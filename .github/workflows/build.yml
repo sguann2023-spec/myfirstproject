@@ -13,18 +13,99 @@ permissions:
 jobs:
   upload-test-file:
     runs-on: ubuntu-latest
+    outputs:
+      # 统一上传到固定目录: client/versioncode/
+      oss_version_path: ${{ steps.set_path.outputs.oss_version_path }}
+      oss_latest_path: versioncode
     steps:
-      - name: Create test file
-        run: |
-          TS=$(date +%Y%m%d%H%M%S)
-          echo "oss upload test: ${TS}" > /tmp/oss-upload-test.txt
-          echo "repo=${GITHUB_REPOSITORY}" >> /tmp/oss-upload-test.txt
-          echo "sha=${GITHUB_SHA}" >> /tmp/oss-upload-test.txt
+      - uses: actions/checkout@v4
 
-      - name: Upload test file to OSS
-        uses: aliyun/ossutil-action@v1.1
+      - name: Set OSS Target Path
+        id: set_path
+        run: |
+          echo "oss_version_path=versioncode/" >> $GITHUB_OUTPUT
+        shell: bash
+        working-directory: ${{ github.workspace }}
+
+  # 任务 2A: macOS 构建并上传到 OSS
+  build-and-deploy-mac-dev:
+    runs-on: macos-latest
+    needs: vars
+    strategy:
+      matrix:
+        node-version: [24.x]
+
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
         with:
-          endpoint: ${{ secrets.MP4_OSS_ENDPOINT }}
-          access-key-id: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
-          access-key-secret: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
-          args: cp -f /tmp/oss-upload-test.txt oss://${{ secrets.MP4_OSS_BUCKET_NAME }}/client/test_oss/oss-upload-test.txt
+          node-version: ${{ matrix.node-version }}
+          cache: 'yarn'
+      
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      
+      - name: Build Mac application
+        run: yarn build:mac --universal
+        shell: bash
+
+      - name: Install ossutil
+        run: |
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.16/ossutil64 -o ossutil
+          chmod +x ossutil
+          sudo mv ossutil /usr/local/bin/ossutil
+
+      - name: Deploy Mac Assets to OSS
+        env:
+          MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
+          MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
+          MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
+          MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
+        run: |
+          ossutil config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
+          ossutil cp -f build/*.zip "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
+          ossutil cp -f build/*.dmg "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
+          ossutil cp -f build/latest-mac.yml "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
+
+  # 任务 2B: Windows 构建并上传到 OSS
+  build-and-deploy-win-dev:
+    runs-on: windows-latest
+    needs: vars
+    strategy:
+      matrix:
+        node-version: [24.x]
+
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'yarn'
+      
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+      
+      - name: Build Windows application
+        run: yarn build:win
+        shell: bash
+
+      - name: Install ossutil
+        run: |
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.16/ossutil64 -o ossutil
+          chmod +x ossutil
+          sudo mv ossutil /usr/local/bin/ossutil
+
+      - name: Deploy Windows Assets to OSS
+        env:
+          MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
+          MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
+          MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
+          MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
+        run: |
+          ossutil config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
+          ossutil cp -f build/*.exe "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
+          ossutil cp -f build/latest.yml "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
