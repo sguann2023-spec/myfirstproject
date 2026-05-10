@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Button, Typography, Input, message, Dropdown, Menu, Tooltip, Modal, Select } from 'antd';
+import { Button, Typography, Input, message, Dropdown, Menu, Tooltip, Modal, Select, Spin } from 'antd';
 import { GlobalOutlined, MinusOutlined, FullscreenOutlined, CloseOutlined, PlusOutlined, DeleteOutlined, SettingOutlined, DownOutlined } from '@ant-design/icons';
 import { GuardProvider, useGuard } from '@authing/guard-react';
 import * as Authing from '@authing/guard';
@@ -15,7 +15,13 @@ const axios = require('axios');
 import { tokenStore } from '../../auth'; // 统一从 index 导入
 import { createDraft } from '../../api/capcut';
 import { addUser } from '../../api/user';
-import logger from '../../shared/logger';
+import { loggerService } from '@logger';
+const logger = loggerService.withContext('LoginPage');
+const APP_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const REDUX_STORE_READY_CHANNEL = 'redux-store-ready';
+const APP_CHECK_FOR_UPDATE_CHANNEL = 'app:check-for-update';
+let loginPreInitPromise = null;
+let loginPreInitCachedError = '';
 
 // --- Authing 配置常量 ---
 const AUTHING_CONFIG = {
@@ -36,6 +42,86 @@ function parseJwt(token) {
         logger.error('parseJwt failed:', e);
         return null;
     }
+}
+
+function extractAgentApiKeyFromClaims(claims = {}) {
+    const namespaced = claims['https://open.vectcut.com/claims'] || claims['https://vectcut.com/claims'] || {};
+    const appMetadata = claims.app_metadata || {};
+    const userMetadata = claims.user_metadata || {};
+    const candidates = [
+        claims.vectcut_api_key,
+        claims.vectcutApiKey,
+        claims.agent_api_key,
+        claims.agentApiKey,
+        claims.api_key,
+        claims.apiKey,
+        namespaced.vectcut_api_key,
+        namespaced.agent_api_key,
+        namespaced.api_key,
+        appMetadata.vectcut_api_key,
+        appMetadata.agent_api_key,
+        appMetadata.api_key,
+        userMetadata.vectcut_api_key,
+        userMetadata.agent_api_key,
+        userMetadata.api_key
+    ];
+    const hit = candidates.find((item) => typeof item === 'string' && item.trim());
+    return hit ? hit.trim() : '';
+}
+
+function normalizeCreationChannel(value) {
+    const s = String(value || '').toLowerCase();
+    if (!s) return '';
+    if (s.includes('wechat') || s.includes('weixin') || s.includes('wx')) return 'wechat';
+    if (s.includes('google') || s.includes('gmail')) return 'google';
+    if (s.includes('phone') || s.includes('sms') || s.includes('mobile')) return 'phone';
+    if (s.includes('email')) return 'email';
+    if (s.includes('username')) return 'username';
+    return s;
+}
+
+function inferCreationChannelFromClaims(claims = {}, accessToken = '') {
+    const candidates = [];
+    const identities = Array.isArray(claims.identities) ? claims.identities : [];
+    identities.forEach((item) => {
+        if (!item || typeof item !== 'object') return;
+        candidates.push(item.provider, item.connection, item.type, item.identityType, item.name);
+    });
+
+    candidates.push(
+        claims.provider,
+        claims.connection,
+        claims.registerSource,
+        claims.source,
+        claims.loginSource
+    );
+
+    const amr = Array.isArray(claims.amr) ? claims.amr : [];
+    candidates.push(...amr);
+
+    const accessClaims = parseJwt(accessToken) || {};
+    if (Array.isArray(accessClaims.amr)) {
+        candidates.push(...accessClaims.amr);
+    }
+    candidates.push(
+        accessClaims.provider,
+        accessClaims.connection,
+        accessClaims.registerSource,
+        accessClaims.source,
+        accessClaims.loginSource
+    );
+
+    for (const raw of candidates) {
+        const normalized = normalizeCreationChannel(raw);
+        if (['wechat', 'google', 'phone', 'email', 'username'].includes(normalized)) {
+            return normalized;
+        }
+    }
+
+    if (claims.phone_number || claims.phone || accessClaims.phone_number) return 'phone';
+    if (claims.email || accessClaims.email) return 'email';
+
+    return 'unknown';
 }
 
 // NetworkSettingsView 组件
@@ -160,10 +246,12 @@ const exchangeToken = async (code, trans) => {
  * @param {string} props.language - 当前语言
  * @param {function} props.toggleLanguage - 切换语言函数
  */
-const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
+const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLanguage }) => {
     const i18n = trans || ((key) => key.replace(/_/g, ' '));
 
     const [viewState, setViewState] = useState('login');
+    const [isLoginPreInitLoading, setIsLoginPreInitLoading] = useState(true);
+    const [loginPreInitError, setLoginPreInitError] = useState('');
     // 展示用的用户名（初始从持久化里读一次）
     const [displayName, setDisplayName] = useState(() => electronStore.get('user')?.name || '');
     // 展示的用户头像
@@ -181,6 +269,103 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
     const handleBackToLogin = () => {
         setViewState('login');
     };
+
+    useEffect(() => {
+        let isMounted = true;
+
+        const runLoginPreInit = async () => {
+            setIsLoginPreInitLoading(true);
+            setLoginPreInitError(loginPreInitCachedError);
+            // await new Promise((resolve) => setTimeout(resolve, 10000));
+
+            if (!loginPreInitPromise) {
+                loginPreInitPromise = (async () => {
+                    const ensureReduxStoreReady = async () => {
+                        try {
+                            if (!window.store || typeof window.store.getState !== 'function' || typeof window.store.dispatch !== 'function') {
+                                window.store = {
+                                    getState: () => ({ llm: { providers: [] } }),
+                                    dispatch: () => undefined
+                                };
+                                logger.info('[LoginPage] Injected fallback window.store before redux-store-ready notify');
+                            }
+                            logger.info('[LoginPage] Notifying redux-store-ready from login pre-init...');
+                            const result = await ipcRenderer.invoke(REDUX_STORE_READY_CHANNEL);
+                            logger.info('[LoginPage] redux-store-ready notify acknowledged', { result });
+                        } catch (error) {
+                            logger.warn('[LoginPage] Failed to notify redux store ready from login pre-init', error);
+                        }
+                    };
+
+                    const initializeAgentServicesWithRetry = async () => {
+                        const maxAttempts = 3;
+                        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+                            try {
+                                await ipcRenderer.invoke('app:initialize-agent-services');
+                                return;
+                            } catch (error) {
+                                const messageText = String(error?.message || '');
+                                const isStoreNotReady = messageText.includes('Timeout waiting for Redux store to be ready');
+                                if (!isStoreNotReady || attempt === maxAttempts) {
+                                    throw error;
+                                }
+                                const delayMs = attempt * 1500;
+                                logger.warn(`[LoginPage] Agent services init retry ${attempt}/${maxAttempts} after ${delayMs}ms`, error);
+                                await new Promise((resolve) => setTimeout(resolve, delayMs));
+                            }
+                        }
+                    };
+
+                    const triggerBackgroundUpdateCheck = () => {
+                        void ipcRenderer
+                            .invoke(APP_CHECK_FOR_UPDATE_CHANNEL)
+                            .then((result) => {
+                                logger.info('[LoginPage] Background check for update finished', {
+                                    hasUpdate: !!result?.updateInfo,
+                                    currentVersion: result?.currentVersion
+                                });
+                            })
+                            .catch((error) => {
+                                logger.warn('[LoginPage] Background check for update failed', error);
+                            });
+                    };
+
+                    try {
+                        await ipcRenderer.invoke('app:initialize-login-services');
+                        await ipcRenderer.invoke('app:register-extended-ipc');
+                        await ensureReduxStoreReady();
+                        triggerBackgroundUpdateCheck();
+                        if (typeof onPrepareHomeRuntime === 'function') {
+                            await onPrepareHomeRuntime();
+                        }
+                        await initializeAgentServicesWithRetry();
+                        await ipcRenderer.invoke('app:bootstrap-builtin-skills');
+                        loginPreInitCachedError = '';
+                    } catch (error) {
+                        logger.error('login pre-init failed:', error);
+                        loginPreInitCachedError = error?.message || 'login pre-init failed';
+                    }
+                })();
+            }
+
+            await loginPreInitPromise;
+
+            if (!isMounted) return;
+
+            if (loginPreInitCachedError) {
+                setLoginPreInitError(loginPreInitCachedError);
+            } else {
+                setLoginPreInitError('');
+            }
+            setIsLoginPreInitLoading(false);
+        };
+
+        runLoginPreInit();
+
+        return () => {
+            isMounted = false;
+        };
+    }, [onPrepareHomeRuntime]);
     
     // --- Authing 登录逻辑 ---
     // 打开 Authing Guard 的封装
@@ -197,6 +382,9 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
 
     // 登录：优先尝试用 refresh_token 静默获取有效令牌，失败再打开 Guard
     const handleLogin = async () => {
+        if (isLoginPreInitLoading) {
+            return;
+        }
         try {
             // 如果已经有 refresh_token，优先静默刷新/校验
             const accessToken = await tokenStore.ensureValidAccessToken();
@@ -205,17 +393,30 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                 if (idToken) {
                     const claims = parseJwt(idToken) || {};
                     const name = claims.name || claims.preferred_username || claims.nickname || claims.email || '';
+                    const agentApiKey = extractAgentApiKeyFromClaims(claims);
+                    const creationChannel = inferCreationChannelFromClaims(claims, accessToken);
                     electronStore.set('user', {
                         id: claims.sub,
                         name,
                         email: claims.email,
-                        avatar: claims.picture || claims.avatar || claims.photo || null
+                        avatar: claims.picture || claims.avatar || claims.photo || null,
+                        agentApiKey: agentApiKey || null
                     });
+                    if (agentApiKey) {
+                        electronStore.set('auth.vectcut_api_key', agentApiKey);
+                    } else {
+                        electronStore.delete('auth.vectcut_api_key');
+                    }
                     setAvatarUrl(claims.picture || claims.avatar || claims.photo || null);
                     setDisplayName(name);
 
                     // 新增：登录成功后写库（静默登录）
-                    addUser({ id: claims.sub, name, avatar: claims.picture || claims.avatar || claims.photo || null });
+                    addUser({
+                        id: claims.sub,
+                        name,
+                        avatar: claims.picture || claims.avatar || claims.photo || null,
+                        creation_channel: creationChannel
+                    });
 
                     if (onLogin) onLogin(idToken);
                     return; // 已静默登录成功，无需弹 Guard
@@ -257,18 +458,31 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                 // 4. 解析 id_token，提取并保存用户信息
                 const claims = parseJwt(id_token) || {};
                 const name = claims.name || claims.preferred_username || claims.nickname || claims.email || '';
+                const agentApiKey = extractAgentApiKeyFromClaims(claims);
+                const creationChannel = inferCreationChannelFromClaims(claims, access_token);
                 electronStore.set('user', {
                     id: claims.sub,
                     name: name,
                     email: claims.email,
-                    avatar: claims.picture || claims.avatar || claims.photo || null
+                    avatar: claims.picture || claims.avatar || claims.photo || null,
+                    agentApiKey: agentApiKey || null
                 });
+                if (agentApiKey) {
+                    electronStore.set('auth.vectcut_api_key', agentApiKey);
+                } else {
+                    electronStore.delete('auth.vectcut_api_key');
+                }
                 // 更新到本地状态以驱动 UI
                 setAvatarUrl(claims.picture || claims.avatar || claims.photo || null);
                 setDisplayName(name);
 
                 // 新增：登录成功后写库（静默登录）
-                addUser({ id: claims.sub, name, avatar: claims.picture || claims.avatar || claims.photo || null });
+                addUser({
+                    id: claims.sub,
+                    name,
+                    avatar: claims.picture || claims.avatar || claims.photo || null,
+                    creation_channel: creationChannel
+                });
 
                 if (onLogin) {
                     onLogin(id_token);
@@ -293,6 +507,9 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
 
     // 强制打开 Authing 登录页（忽略现有会话）
     const forceOpenGuardLogin = () => {
+        if (isLoginPreInitLoading) {
+            return;
+        }
         electronStore.delete('user');
         setDisplayName('');
         setAvatarUrl('');
@@ -347,20 +564,34 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                     </Text>
                 </div>
 
-                {/* 登录按钮：点击后触发 Guard 窗口 */}
-                <Button
-                    id="login-button"
-                    className="login-button"
-                    onClick={handleLogin} // <-- 绑定 Guard 登录流程
-                >
-                    {i18n('login_button')}
-                </Button>
+                {isLoginPreInitLoading ? (
+                    <div style={{ marginTop: 90, textAlign: 'center' }}>
+                        <Spin size="medium" />
+                    </div>
+                ) : (
+                    <>
+                        {/* 登录按钮：点击后触发 Guard 窗口 */}
+                        <Button
+                            id="login-button"
+                            className="login-button"
+                            onClick={handleLogin} // <-- 绑定 Guard 登录流程
+                        >
+                            {i18n('login_button')}
+                        </Button>
 
-                <Text 
-                    className="switch-account" 
-                    onClick={forceOpenGuardLogin}>
-                        {i18n('switch_account')}
-                </Text>
+                        <Text
+                            className="switch-account"
+                            onClick={forceOpenGuardLogin}>
+                                {i18n('switch_account')}
+                        </Text>
+                    </>
+                )}
+
+                {loginPreInitError ? (
+                    <Text style={{ display: 'block', marginTop: 8, color: '#FF4D4F' }}>
+                        {loginPreInitError}
+                    </Text>
+                ) : null}
             </>
         );
     };
@@ -369,6 +600,7 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
         <div 
             style={{ 
                 height: '100%', 
+                fontFamily: APP_FONT_FAMILY,
             }}
         >
         {/* 顶部可拖拽区域 */}
@@ -413,4 +645,3 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
 
 // 导出组件
 export default LoginPage;
-
