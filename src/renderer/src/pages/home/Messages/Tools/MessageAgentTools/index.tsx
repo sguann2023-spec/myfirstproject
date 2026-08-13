@@ -1,12 +1,14 @@
 import { useAppSelector } from '@renderer/store'
 import { selectPendingPermission } from '@renderer/store/toolPermissions'
 import type { NormalToolResponse } from '@renderer/types'
+import type { MCPProgressEvent } from '@shared/config/types'
+import { IpcChannel } from '@shared/IpcChannel'
 import { loggerService } from '@logger'
 import type { CollapseProps } from 'antd'
 import { Collapse } from 'antd'
 import { parse as parsePartialJson } from 'partial-json'
 import React from 'react'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 // 导出所有类型
 export * from './types'
@@ -21,6 +23,7 @@ import { ExitPlanModeTool } from './ExitPlanModeTool'
 import { getEffectiveStatus, StreamingContext, type ToolStatus, ToolStatusIndicator } from './GenericTools'
 import { GlobTool } from './GlobTool'
 import { GrepTool } from './GrepTool'
+import { InspectImageTool } from './InspectImageTool'
 import { MultiEditTool } from './MultiEditTool'
 import { NavigateToolInline } from './NavigateTool'
 import { NotebookEditTool } from './NotebookEditTool'
@@ -28,23 +31,34 @@ import { ReadTool } from './ReadTool'
 import { SearchTool } from './SearchTool'
 import { SkillTool } from './SkillTool'
 import { TaskTool } from './TaskTool'
+import { TaskOutputTool } from './TaskOutputTool'
+import { TodoWriteTool } from './TodoWriteTool'
 import { ToolSearchTool } from './ToolSearchTool'
+import { isAgentMcpToolName, McpServerToolRenderer } from './McpServerToolRenderer'
 import type { ToolInput, ToolOutput } from './types'
 import { AgentToolsType } from './types'
 import { UnknownToolRenderer } from './UnknownToolRenderer'
 import { WebFetchTool } from './WebFetchTool'
 import { WebSearchTool } from './WebSearchTool'
 import { WriteTool } from './WriteTool'
+import { getDisplayToolHasError, getDisplayToolStatus } from '../shared/toolDisplayState'
+
+type ToolRenderer = (props: {
+  input?: any
+  output?: any
+}) => NonNullable<CollapseProps['items']>[number]
 
 // 创建工具渲染器映射
 export const toolRenderers = {
   [AgentToolsType.Read]: ReadTool,
   [AgentToolsType.Task]: TaskTool,
+  [AgentToolsType.TaskOutput]: TaskOutputTool,
   [AgentToolsType.Bash]: BashTool,
   [AgentToolsType.Search]: SearchTool,
   [AgentToolsType.Glob]: GlobTool,
   [AgentToolsType.WebSearch]: WebSearchTool,
   [AgentToolsType.Grep]: GrepTool,
+  [AgentToolsType.InspectImage]: InspectImageTool,
   [AgentToolsType.Write]: WriteTool,
   [AgentToolsType.WebFetch]: WebFetchTool,
   [AgentToolsType.Edit]: EditTool,
@@ -53,8 +67,9 @@ export const toolRenderers = {
   [AgentToolsType.NotebookEdit]: NotebookEditTool,
   [AgentToolsType.ExitPlanMode]: ExitPlanModeTool,
   [AgentToolsType.Skill]: SkillTool,
+  [AgentToolsType.TodoWrite]: TodoWriteTool,
   [AgentToolsType.ToolSearch]: ToolSearchTool
-}
+} satisfies Partial<Record<AgentToolsType, ToolRenderer>>
 
 const logger = loggerService.withContext('MessageAgentTools')
 
@@ -105,10 +120,10 @@ export function renderTool(
   input: ToolInput | Record<string, unknown> | string | undefined,
   output?: ToolOutput | unknown
 ): NonNullable<CollapseProps['items']>[number] {
-  const renderer = toolRenderers[toolName] as (props: {
-    input?: unknown
-    output?: unknown
-  }) => NonNullable<CollapseProps['items']>[number]
+  const renderer = toolRenderers[toolName as keyof typeof toolRenderers] as ToolRenderer | undefined
+  if (!renderer) {
+    return UnknownToolRenderer({ toolName, input, output })
+  }
   return renderer({ input, output })
 }
 
@@ -123,7 +138,9 @@ function ToolContent({
   output,
   isStreaming = false,
   status,
-  hasError = false
+  hasError = false,
+  progress,
+  progressMessage
 }: {
   toolName?: string
   input?: ToolInput | Record<string, unknown>
@@ -131,16 +148,14 @@ function ToolContent({
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
+  progress?: number
+  progressMessage?: string
 }) {
-  const shouldFallbackToUnknownForBash =
-    toolName === AgentToolsType.Bash
-    && output !== undefined
-    && output !== null
-    && typeof output !== 'string'
-
-  const renderedItem = isValidAgentToolsType(toolName) && !shouldFallbackToUnknownForBash
+  const renderedItem = isValidAgentToolsType(toolName)
     ? renderTool(toolName, (input ?? {}) as Record<string, unknown>, output)
-    : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
+    : isAgentMcpToolName(toolName ?? '')
+      ? McpServerToolRenderer({ toolName: toolName ?? 'Tool', input, output, progress, progressMessage })
+      : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const toolContentItem: NonNullable<CollapseProps['items']>[number] = {
     ...renderedItem,
@@ -175,6 +190,8 @@ function ToolContent({
 // 统一的组件渲染入口
 export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolResponse }) {
   const { arguments: args, response, tool, status, partialArguments } = toolResponse
+  const [progress, setProgress] = useState(0)
+  const [progressMessage, setProgressMessage] = useState('')
 
   const pendingPermission = useAppSelector((state) =>
     selectPendingPermission(state.toolPermissions, toolResponse.toolCallId)
@@ -188,6 +205,30 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
       return undefined
     }
   }, [partialArguments])
+
+  useEffect(() => {
+    if (!isAgentMcpToolName(tool?.name || '') || !toolResponse.toolCallId) {
+      setProgress(0)
+      setProgressMessage('')
+      return
+    }
+
+    const removeListener = window.electron.ipcRenderer.on(
+      IpcChannel.Mcp_Progress,
+      (_event: Electron.IpcRendererEvent, data: MCPProgressEvent) => {
+        if (data.callId === toolResponse.toolCallId) {
+          setProgress(data.progress)
+          setProgressMessage(data.message || '')
+        }
+      }
+    )
+
+    return () => {
+      setProgress(0)
+      setProgressMessage('')
+      removeListener()
+    }
+  }, [tool?.name, toolResponse.toolCallId])
 
   React.useEffect(() => {
     const toolName = String(tool?.name || '')
@@ -219,12 +260,14 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
     )
   }
 
-  // TodoWrite tools are always shown in PinnedTodoPanel, never in message stream
+  // TodoWrite is rendered by the pinned panel above the composer, not in the message flow.
   if (tool?.name === AgentToolsType.TodoWrite) {
     return null
   }
 
-  const effectiveStatus = getEffectiveStatus(status, !!pendingPermission)
+  const displayStatus = getDisplayToolStatus(toolResponse, status)
+  const effectiveStatus = getEffectiveStatus(displayStatus, !!pendingPermission)
+  const hasDisplayError = getDisplayToolHasError(toolResponse, status === 'error')
 
   if (effectiveStatus === 'waiting') {
     return <ToolPermissionRequestCard toolResponse={toolResponse} />
@@ -238,7 +281,9 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
       output={isLoading ? undefined : response}
       isStreaming={isLoading}
       status={effectiveStatus}
-      hasError={status === 'error'}
+      hasError={hasDisplayError}
+      progress={progress}
+      progressMessage={progressMessage}
     />
   )
 }

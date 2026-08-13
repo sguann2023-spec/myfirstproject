@@ -16,22 +16,25 @@ import { sessionMessagesTable } from '../database/schema'
 import { agentMessageRepository } from '../database/sessionMessageRepository'
 import type { AgentStreamEvent } from '../interfaces/AgentStreamInterface'
 import ClaudeCodeService from './claudecode'
+import { TextStreamAccumulator, type HeadlessPersistedBlock } from './session-stream-accumulator'
 
 const claudeCodeService = new ClaudeCodeService()
 
 const logger = loggerService.withContext('SessionMessageService')
-const DEFAULT_AGENT_EFFORT: NonNullable<CreateSessionMessageRequest['effort']> = 'high'
-const DEFAULT_AGENT_THINKING: NonNullable<CreateSessionMessageRequest['thinking']> = {
-  type: 'enabled',
-  budgetTokens: 8000
-}
 
 type SessionStreamResult = {
   stream: ReadableStream<TextStreamPart<Record<string, any>>>
+  streamFinished: Promise<void>
   completion: Promise<{
     userMessage?: AgentSessionMessageEntity
     assistantMessage?: AgentSessionMessageEntity
   }>
+}
+
+type PersistedUsage = {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
 }
 
 export type CreateMessageOptions = {
@@ -39,7 +42,7 @@ export type CreateMessageOptions = {
   persist?: boolean
   /** Optional display-safe user content for persistence. When set, this is stored instead of req.content (which may contain security wrappers not meant for display). */
   displayContent?: string
-  /** Images to persist in the user message for UI display (not sent to AI model). */
+  /** User images for persistence and optional multimodal model input. */
   images?: Array<{ data: string; media_type: string }>
 }
 
@@ -59,76 +62,6 @@ function serializeError(error: unknown): { message: string; name?: string; stack
 
   return {
     message: 'Unknown error'
-  }
-}
-
-class TextStreamAccumulator {
-  private textBuffer = ''
-  private totalText = ''
-  private readonly toolCalls = new Map<string, { toolName?: string; input?: unknown }>()
-  private readonly toolResults = new Map<string, unknown>()
-  private initSlashCommands: string[] = []
-
-  add(part: TextStreamPart<Record<string, any>>): void {
-    switch (part.type) {
-      case 'text-start':
-        this.textBuffer = ''
-        break
-      case 'text-delta':
-        if (part.text) {
-          this.textBuffer = part.text
-        }
-        break
-      case 'text-end': {
-        const blockText = (part.providerMetadata?.text?.value as string | undefined) ?? this.textBuffer
-        if (blockText) {
-          this.totalText += blockText
-        }
-        this.textBuffer = ''
-        break
-      }
-      case 'tool-call':
-        if (part.toolCallId) {
-          const legacyPart = part as typeof part & {
-            args?: unknown
-            providerMetadata?: { raw?: { input?: unknown } }
-          }
-          this.toolCalls.set(part.toolCallId, {
-            toolName: part.toolName,
-            input: part.input ?? legacyPart.args ?? legacyPart.providerMetadata?.raw?.input
-          })
-        }
-        break
-      case 'tool-result':
-        if (part.toolCallId) {
-          const legacyPart = part as typeof part & {
-            result?: unknown
-            providerMetadata?: { raw?: unknown }
-          }
-          this.toolResults.set(part.toolCallId, part.output ?? legacyPart.result ?? legacyPart.providerMetadata?.raw)
-        }
-        break
-      case 'raw': {
-        const rawPart = part as typeof part & {
-          rawValue?: { type?: string; slash_commands?: unknown }
-        }
-        const rawValue = rawPart.rawValue
-        if (rawValue?.type === 'init' && Array.isArray(rawValue.slash_commands)) {
-          this.initSlashCommands = rawValue.slash_commands.filter((cmd): cmd is string => typeof cmd === 'string')
-        }
-        break
-      }
-      default:
-        break
-    }
-  }
-
-  getText(): string {
-    return (this.totalText + this.textBuffer).replace(/\n+$/, '')
-  }
-
-  getInitSlashCommands(): string[] {
-    return [...this.initSlashCommands]
   }
 }
 
@@ -201,53 +134,29 @@ export class SessionMessageService extends BaseService {
     abortController: AbortController,
     options?: CreateMessageOptions
   ): Promise<SessionStreamResult> {
-    logger.warn(`[TRACE][SessionMessageService] startSessionMessageStream entered sessionId=${session.id}`)
     const agentSessionId = await this.getLastAgentSessionId(session.id)
-    logger.debug('Session Message stream message data:', { message: req, session_id: agentSessionId })
-    const promptText = String(req?.content || '')
-    logger.info('SessionMessageService invoke probe', {
-      sessionId: session.id,
-      agentId: session.agent_id,
-      model: String(req?.model || session?.model || ''),
-      contentLength: promptText.length,
-      startsWithSlashCommand: /^\/[\w-]+/.test(promptText.trim()),
-      contentPreview: promptText.slice(0, 200),
-      effort: req?.effort ?? DEFAULT_AGENT_EFFORT,
-      thinkingType: req?.thinking?.type ?? DEFAULT_AGENT_THINKING.type
-    })
-
-    const invokeStartedAt = Date.now()
-    logger.info('[TRACE][SessionMessageService] claudeCodeService.invoke start', {
-      sessionId: session.id,
-      agentId: session.agent_id,
-      requestedModel: String(req?.model || session?.model || ''),
-      contentLength: promptText.length
-    })
     const claudeStream = await claudeCodeService.invoke(
       req.content,
       session,
       abortController,
       agentSessionId,
       {
-        effort: req.effort ?? DEFAULT_AGENT_EFFORT,
-        thinking: req.thinking ?? DEFAULT_AGENT_THINKING
+        effort: req.effort,
+        thinking: req.thinking
       },
       req.model,
-      undefined
+      options?.images
     )
-    logger.info('[TRACE][SessionMessageService] claudeCodeService.invoke resolved', {
-      sessionId: session.id,
-      agentId: session.agent_id,
-      elapsedMs: Date.now() - invokeStartedAt,
-      hasSdkSessionId: Boolean(claudeStream?.sdkSessionId)
-    })
     const accumulator = new TextStreamAccumulator()
+    const headlessAssistantMsgId = randomUUID()
 
     let resolveCompletion!: (value: {
       userMessage?: AgentSessionMessageEntity
       assistantMessage?: AgentSessionMessageEntity
     }) => void
     let rejectCompletion!: (reason?: unknown) => void
+    let resolveStreamFinished!: () => void
+    let streamFinishedResolved = false
 
     const completion = new Promise<{
       userMessage?: AgentSessionMessageEntity
@@ -256,8 +165,16 @@ export class SessionMessageService extends BaseService {
       resolveCompletion = resolve
       rejectCompletion = reject
     })
+    const streamFinished = new Promise<void>((resolve) => {
+      resolveStreamFinished = () => {
+        if (streamFinishedResolved) return
+        streamFinishedResolved = true
+        resolve()
+      }
+    })
 
     let finished = false
+    let firstStreamEventLogged = false
 
     const cleanup = () => {
       if (finished) return
@@ -265,20 +182,12 @@ export class SessionMessageService extends BaseService {
       claudeStream.removeAllListeners()
     }
 
-    let firstStreamEventLogged = false
     const stream = new ReadableStream<TextStreamPart<Record<string, any>>>({
       start: (controller) => {
         claudeStream.on('data', async (event: AgentStreamEvent) => {
           if (finished) return
           try {
-            if (!firstStreamEventLogged) {
-              firstStreamEventLogged = true
-              logger.info('[TRACE][SessionMessageService] first stream event received', {
-                sessionId: session.id,
-                eventType: event.type,
-                elapsedMsFromInvokeStart: Date.now() - invokeStartedAt
-              })
-            }
+            if (!firstStreamEventLogged) firstStreamEventLogged = true
             switch (event.type) {
               case 'chunk': {
                 const chunk = event.chunk as TextStreamPart<Record<string, any>> | undefined
@@ -286,15 +195,20 @@ export class SessionMessageService extends BaseService {
                   logger.warn('Received agent chunk event without chunk payload')
                   return
                 }
-
                 accumulator.add(chunk)
                 controller.enqueue(chunk)
+                break
+              }
+
+              case 'stream-finished': {
+                resolveStreamFinished()
                 break
               }
 
               case 'error': {
                 const stderrMessage = (event as any)?.data?.stderr as string | undefined
                 const underlyingError = event.error ?? (stderrMessage ? new Error(stderrMessage) : undefined)
+                resolveStreamFinished()
                 cleanup()
                 const streamError = underlyingError ?? new Error('Stream error')
                 controller.error(streamError)
@@ -303,23 +217,30 @@ export class SessionMessageService extends BaseService {
               }
 
               case 'complete': {
+                resolveStreamFinished()
                 cleanup()
                 controller.close()
                 if (options?.persist) {
                   // Read SDK session_id from the stream object (set by ClaudeCodeService on init)
                   const resolvedSessionId = claudeStream.sdkSessionId || agentSessionId
+                  const assistantBlocks = accumulator.getAssistantBlocks(headlessAssistantMsgId, req.model)
                   logger.debug('Persisting headless exchange with agent session ID', {
                     sdkSessionId: claudeStream.sdkSessionId,
                     fallback: agentSessionId,
-                    resolved: resolvedSessionId
+                    resolved: resolvedSessionId,
+                    accumulator: accumulator.summarizeState(),
+                    assistantBlockCount: assistantBlocks.length,
+                    assistantBlockTypes: assistantBlocks.map((block) => block.type)
                   })
                   this.persistHeadlessExchange(
                     session,
                     options?.displayContent ?? req.content,
-                    accumulator.getText(),
+                    assistantBlocks,
                     resolvedSessionId,
+                    headlessAssistantMsgId,
                     options?.images,
-                    accumulator.getInitSlashCommands()
+                    req.model,
+                    accumulator.getUsage()
                   )
                     .then(resolveCompletion)
                     .catch((err) => {
@@ -333,19 +254,23 @@ export class SessionMessageService extends BaseService {
               }
 
               case 'cancelled': {
+                resolveStreamFinished()
                 cleanup()
                 controller.close()
                 if (options?.persist) {
                   const resolvedSessionId = claudeStream.sdkSessionId || agentSessionId
-                  const partialText = accumulator.getText()
-                  if (partialText) {
+                  const assistantBlocks = accumulator.getAssistantBlocks(headlessAssistantMsgId, req.model)
+                  const usage = accumulator.getUsage()
+                  if (assistantBlocks.length > 0 || usage) {
                     this.persistHeadlessExchange(
                       session,
                       options?.displayContent ?? req.content,
-                      partialText,
+                      assistantBlocks,
                       resolvedSessionId,
+                      headlessAssistantMsgId,
                       options?.images,
-                      accumulator.getInitSlashCommands()
+                      req.model,
+                      usage
                     )
                       .then(resolveCompletion)
                       .catch((err) => {
@@ -374,14 +299,14 @@ export class SessionMessageService extends BaseService {
           }
         })
       },
-      cancel: (reason) => {
+      cancel: (reason: unknown) => {
         cleanup()
         abortController.abort(typeof reason === 'string' ? reason : 'stream cancelled')
         resolveCompletion({})
       }
     })
 
-    return { stream, completion }
+    return { stream, streamFinished, completion }
   }
 
   /**
@@ -391,17 +316,16 @@ export class SessionMessageService extends BaseService {
   private async persistHeadlessExchange(
     session: GetAgentSessionResponse,
     userContent: string,
-    assistantContent: string,
+    assistantBlocksInput: HeadlessPersistedBlock[],
     agentSessionId: string,
+    assistantMsgId: string,
     images?: Array<{ data: string; media_type: string }>,
-    initSlashCommands: string[] = []
+    modelId?: string,
+    usage?: PersistedUsage
   ): Promise<{ userMessage?: AgentSessionMessageEntity; assistantMessage?: AgentSessionMessageEntity }> {
     const now = new Date().toISOString()
     const userMsgId = randomUUID()
-    const assistantMsgId = randomUUID()
     const userBlockId = randomUUID()
-    const assistantBlockId = randomUUID()
-    const assistantToolBlockId = randomUUID()
     const topicId = `agent-session:${session.id}`
 
     // Build image blocks for user message
@@ -449,6 +373,11 @@ export class SessionMessageService extends BaseService {
       ]
     } as AgentPersistedMessage
 
+    const assistantBlocks: HeadlessPersistedBlock[] = assistantBlocksInput.map((block) => ({
+      ...block,
+      messageId: assistantMsgId
+    }))
+
     const assistantPayload = {
       message: {
         id: assistantMsgId,
@@ -457,19 +386,11 @@ export class SessionMessageService extends BaseService {
         topicId,
         createdAt: now,
         status: 'success',
-        blocks: [assistantBlockId],
-        modelId: session.model
+        blocks: assistantBlocks.map((block) => block.id),
+        modelId: modelId || session.model,
+        usage
       },
-      blocks: [
-        {
-          id: assistantBlockId,
-          messageId: assistantMsgId,
-          type: 'main_text',
-          createdAt: now,
-          status: 'success',
-          content: assistantContent
-        }
-      ]
+      blocks: assistantBlocks
     } as AgentPersistedMessage
 
     const result = await agentMessageRepository.persistExchange({
@@ -482,9 +403,15 @@ export class SessionMessageService extends BaseService {
     logger.info('Persisted headless exchange', {
       sessionId: session.id,
       userMessageId: userMsgId,
-      assistantMessageId: assistantMsgId
+      assistantMessageId: assistantMsgId,
+      assistantBlockCount: assistantBlocks.length,
+      assistantToolBlockCount: assistantBlocks.filter((block) => block.type === 'tool').length,
+      assistantUsage: usage,
+      assistantBlockTypes: assistantBlocks.map((block) => String(block.type || 'unknown')),
+      assistantTextChars: assistantBlocks
+        .filter((block) => typeof (block as { content?: unknown }).content === 'string')
+        .reduce((total, block) => total + String((block as { content?: unknown }).content || '').length, 0)
     })
-
     return result
   }
 

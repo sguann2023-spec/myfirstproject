@@ -1,5 +1,6 @@
 import React from 'react';
 import { Plus, X } from 'lucide-react';
+import { isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import './ChatHistoryList.css';
 
 const formatSessionTime = (value) => {
@@ -53,14 +54,14 @@ const ChatHistoryList = ({
     <div className={`chat-history-list ${visible ? 'is-visible' : 'is-hidden'}`}>
       <div className="chat-history-list__header">
         <div className="chat-history-list__title">会话历史</div>
-        <button
+        {/* <button
           type="button"
           className="chat-history-list__new-btn"
           aria-label="新建会话"
           onClick={() => onCreateSession && onCreateSession()}
         >
           <Plus size={14} strokeWidth={2} />
-        </button>
+        </button> */}
       </div>
 
       <div className="chat-history-list__body">
@@ -69,6 +70,12 @@ const ChatHistoryList = ({
         ) : (
           sortedSessions.map((session) => {
             const isActive = session.id === activeSessionId;
+            const isCompleted = typeof session.isCompleted === 'boolean'
+              ? session.isCompleted
+              : isChatSessionCompleted({
+                isPending: session.isPending,
+                isFulfilled: session.isFulfilled
+              });
             return (
               <div
                 key={session.id}
@@ -77,10 +84,13 @@ const ChatHistoryList = ({
               >
                 <div className="chat-history-list__item-top">
                   <span className="chat-history-list__status-slot">
-                    {session.isPending && !isActive && (
-                      <span className="chat-history-list__status-dot is-pending" aria-label="生成中" />
+                    {session.isPending && (
+                      <span
+                        className={`chat-history-list__status-dot is-pending ${isActive ? 'is-active-session' : ''}`}
+                        aria-label="对话中"
+                      />
                     )}
-                    {session.isFulfilled && !session.isPending && !isActive && (
+                    {isCompleted && !isActive && (
                       <span className="chat-history-list__status-dot is-fulfilled" aria-label="已完成" />
                     )}
                   </span>

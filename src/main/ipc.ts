@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { arch } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { loggerService } from '@logger'
 import { isLinux, isMac, isPortable, isWin } from '@main/constant'
@@ -8,6 +9,9 @@ import anthropicService from '@main/services/AnthropicService'
 import { getIpCountry } from '@main/utils/ipService'
 import {
   autoDiscoverGitBash,
+  crossPlatformSpawn,
+  findExecutableInEnv,
+  findBundledPython,
   getBinaryPath,
   getGitBashPathInfo,
   isBinaryExists,
@@ -20,6 +24,7 @@ import type { UpgradeChannel } from '@shared/config/constant'
 import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/config/constant'
 import type { LocalTransferConnectPayload } from '@shared/config/types'
 import { IpcChannel } from '@shared/IpcChannel'
+import { normalizeWebviewRuntimeEnv } from '@shared/webview/runtimeEnv'
 import { extractPdfText } from '@shared/utils/pdf'
 import type {
   AgentPersistedMessage,
@@ -32,9 +37,12 @@ import type {
   ThemeMode
 } from '@types'
 import checkDiskSpace from 'check-disk-space'
+import Store from 'electron-store'
 import type { ProxyConfig } from 'electron'
-import { BrowserWindow, dialog, ipcMain, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, screen, session, shell, systemPreferences, webContents } from 'electron'
 import fontList from 'font-list'
+import ImageGenerateServer from './mcpServers/image-generate'
+import VideoGenerateServer from './mcpServers/video-generate'
 
 import { agentMessageRepository } from './services/agents/database'
 import { skillService } from './services/agents/skills/SkillService'
@@ -42,6 +50,7 @@ import { apiServerService } from './services/ApiServerService'
 import appService from './services/AppService'
 import AppUpdater from './services/AppUpdater'
 import BackupManager from './services/BackupManager'
+import { browserPreviewService } from './services/BrowserPreviewService'
 import CherryINOAuthService from './services/CherryINOAuthService'
 import { codeToolsService } from './services/CodeToolsService'
 import { ConfigKeys, configManager } from './services/ConfigManager'
@@ -49,6 +58,7 @@ import CopilotService from './services/CopilotService'
 import DxtService from './services/DxtService'
 import { ExportService } from './services/ExportService'
 import { externalAppsService } from './services/ExternalAppsService'
+import { feedbackMailService } from './services/FeedbackMailService'
 import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { lanTransferClientService } from './services/lanTransfer'
@@ -69,6 +79,9 @@ import { searchService } from './services/SearchService'
 import { isSafeExternalUrl } from './services/security'
 import { SelectionService } from './services/SelectionService'
 import { registerShortcuts, unregisterAllShortcuts } from './services/ShortcutService'
+import { loggerService as mainLoggerService } from './services/LoggerService'
+import { agentRuntimeAuthService } from './services/agents/services/AgentRuntimeAuthService'
+import { seedWorkspaceTemplates } from './services/agents/services/cherryclaw/seedWorkspace'
 import {
   addEndMessage,
   addStreamMessage,
@@ -104,12 +117,262 @@ import { compress, decompress } from './utils/zip'
 import { installBuiltinSkills } from './utils/builtinSkills'
 
 const logger = loggerService.withContext('IPC')
+const imageGenerateServer = new ImageGenerateServer()
+const videoGenerateServer = new VideoGenerateServer()
+
+void app.whenReady().then(async () => {
+  try {
+    await imageGenerateServer.getImageModelList()
+  } catch (error) {
+    logger.warn('Failed to preload image generation capabilities for IPC bridge', error as Error)
+  }
+
+  try {
+    await videoGenerateServer.getVideoModelList()
+  } catch (error) {
+    logger.warn('Failed to preload video generation capabilities for IPC bridge', error as Error)
+  }
+})
+
+type SkillWatcherEntry = {
+  watcher: fs.FSWatcher
+  refCount: number
+  skillsRoot: string
+  notifyTimer?: NodeJS.Timeout
+}
+
+const SKILL_WATCH_DEBOUNCE_MS = 150
+const skillWatcherEntries = new Map<string, SkillWatcherEntry>()
+const vectcutStore = new Store({ name: 'vectcut' })
+
+function getCachedVectcutApiKey(): string {
+  return String(
+    vectcutStore.get('auth.vectcut_api_key') || process.env.VECTCUT_API_KEY || process.env.VECTCUT_APIKEY || ''
+  ).trim()
+}
+
+async function resolveCurrentVectcutApiKey(): Promise<string> {
+  try {
+    const accessToken = await agentRuntimeAuthService.ensureValidAccessToken()
+    if (typeof accessToken === 'string' && accessToken.trim()) {
+      return accessToken.trim()
+    }
+  } catch (error) {
+    logger.warn('Failed to refresh vectcut api key for skill example run, falling back to cached key', {
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+
+  const cachedToken = getCachedVectcutApiKey()
+  if (cachedToken) {
+    return cachedToken
+  }
+  throw new Error('未获取到当前 API Key，请先登录或配置 VECTCUT_API_KEY')
+}
+
+async function resolveSkillExamplePythonRuntime(): Promise<{ command: string; argsPrefix: string[] }> {
+  if (process.platform === 'win32') {
+    const bundledPythonPath = findBundledPython()
+    if (bundledPythonPath) {
+      return { command: bundledPythonPath, argsPrefix: [] }
+    }
+
+    logger.warn('Bundled Python runtime not found for skill example, falling back to system Python lookup')
+  }
+
+  const candidates = process.platform === 'win32'
+    ? [
+        { commandName: 'python', argsPrefix: [] as string[] },
+        { commandName: 'py', argsPrefix: ['-3'] }
+      ]
+    : [
+        { commandName: 'python3', argsPrefix: [] as string[] },
+        { commandName: 'python', argsPrefix: [] as string[] }
+      ]
+
+  for (const candidate of candidates) {
+    const resolvedCommand = await findExecutableInEnv(candidate.commandName)
+    if (resolvedCommand) {
+      return {
+        command: resolvedCommand,
+        argsPrefix: candidate.argsPrefix
+      }
+    }
+  }
+
+  throw new Error('未找到可用的 Python 3 解释器，请先安装 Python，并确保 `python` 或 `py` 命令可用')
+}
+
+async function runSkillExampleScript(skillPath: string): Promise<{ stdout: string; stderr: string }> {
+  const resolvedSkillPath = path.resolve(String(skillPath || ''))
+  if (!resolvedSkillPath) {
+    throw new Error('无效的技能路径')
+  }
+
+  const examplePath = path.join(resolvedSkillPath, 'examples', 'main.py')
+  await fs.promises.access(examplePath, fs.constants.R_OK)
+
+  const vectcutApiKey = await resolveCurrentVectcutApiKey()
+  const { command, argsPrefix } = await resolveSkillExamplePythonRuntime()
+  const commandArgs = [...argsPrefix, 'main.py']
+  const cwd = path.dirname(examplePath)
+
+  logger.info('Running skill example script', {
+    skillPath: resolvedSkillPath,
+    examplePath,
+    cwd,
+    command,
+    commandArgs,
+    hasVectcutApiKey: Boolean(vectcutApiKey)
+  })
+
+  return await new Promise((resolve, reject) => {
+    const child = crossPlatformSpawn(command, commandArgs, {
+      cwd,
+      env: {
+        ...process.env,
+        VECTCUT_API_KEY: vectcutApiKey
+      },
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timeoutId = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGTERM')
+      reject(new Error('执行示例超时，请稍后重试'))
+    }, 5 * 60 * 1000)
+
+    child.stdout.on('data', (chunk) => {
+      const text = chunk.toString()
+      stdout += text
+      logger.info('Skill example stdout', {
+        skillPath: resolvedSkillPath,
+        chunk: text.trim().slice(0, 2000)
+      })
+    })
+    child.stderr.on('data', (chunk) => {
+      const text = chunk.toString()
+      stderr += text
+      logger.warn('Skill example stderr', {
+        skillPath: resolvedSkillPath,
+        chunk: text.trim().slice(0, 2000)
+      })
+    })
+    child.on('error', (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeoutId)
+      logger.error('Skill example process error', {
+        skillPath: resolvedSkillPath,
+        error: error instanceof Error ? error.message : String(error)
+      })
+      reject(error)
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeoutId)
+      logger.info('Skill example process closed', {
+        skillPath: resolvedSkillPath,
+        exitCode: code,
+        stdoutLength: stdout.length,
+        stderrLength: stderr.length
+      })
+      if (code === 0) {
+        const result = { stdout: stdout.trim(), stderr: stderr.trim() }
+        logger.info('Skill example finished successfully', {
+          skillPath: resolvedSkillPath,
+          stdoutPreview: result.stdout.slice(0, 1000),
+          stderrPreview: result.stderr.slice(0, 1000)
+        })
+        resolve(result)
+        return
+      }
+      reject(new Error((stderr || stdout || `示例执行失败，退出码 ${code}`).trim()))
+    })
+  })
+}
+
+function broadcastSkillChanged(agentId: string, payload: { filename?: string; eventType?: string; skillsRoot?: string } = {}): void {
+  const currentMainWindow = windowService.getMainWindow()
+  if (!currentMainWindow || currentMainWindow.isDestroyed()) return
+  currentMainWindow.webContents.send(IpcChannel.Skill_Changed, { agentId, ...payload })
+}
+
+async function ensureSkillWatcher(agentId: string): Promise<string> {
+  const existing = skillWatcherEntries.get(agentId)
+  if (existing) {
+    existing.refCount += 1
+    return existing.skillsRoot
+  }
+
+  const skillsRoot = await skillService.getAgentSkillsRoot(agentId)
+  await fs.promises.mkdir(skillsRoot, { recursive: true })
+
+  const recursive = isMac || isWin
+  const watcher = fs.watch(
+    skillsRoot,
+    { recursive },
+    (eventType, filename) => {
+      const entry = skillWatcherEntries.get(agentId)
+      if (!entry) return
+
+      if (entry.notifyTimer) {
+        clearTimeout(entry.notifyTimer)
+      }
+
+      entry.notifyTimer = setTimeout(() => {
+        const normalizedFilename = filename == null ? undefined : String(filename)
+        broadcastSkillChanged(agentId, {
+          eventType,
+          filename: normalizedFilename,
+          skillsRoot: entry.skillsRoot
+        })
+      }, SKILL_WATCH_DEBOUNCE_MS)
+    }
+  )
+
+  watcher.on('error', (error) => {
+    logger.warn('Skill watcher error', {
+      agentId,
+      skillsRoot,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  })
+
+  skillWatcherEntries.set(agentId, {
+    watcher,
+    refCount: 1,
+    skillsRoot
+  })
+
+  return skillsRoot
+}
+
+function releaseSkillWatcher(agentId: string): void {
+  const entry = skillWatcherEntries.get(agentId)
+  if (!entry) return
+
+  entry.refCount -= 1
+  if (entry.refCount > 0) return
+
+  if (entry.notifyTimer) {
+    clearTimeout(entry.notifyTimer)
+  }
+  entry.watcher.close()
+  skillWatcherEntries.delete(agentId)
+}
 
 const backupManager = new BackupManager()
 const exportService = new ExportService()
 const obsidianVaultService = new ObsidianVaultService()
 const vertexAIService = VertexAIService.getInstance()
 const dxtService = new DxtService()
+let internalWebsiteWindow: BrowserWindow | null = null
 
 export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) {
   const appUpdater = new AppUpdater()
@@ -142,11 +405,29 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     configPath: getConfigDir(),
     appDataPath: app.getPath('userData'),
     resourcesPath: getResourcePath(),
-    logsPath: loggerService.getLogsDir(),
+    logsPath: mainLoggerService.getLogsDir(),
     arch: arch(),
     isPortable: isWin && 'PORTABLE_EXECUTABLE_DIR' in process.env,
     installPath: path.dirname(app.getPath('exe'))
   }))
+
+  ipcMain.handle(
+    IpcChannel.App_SendFeedbackEmail,
+    async (
+      _,
+      payload: {
+        message: string
+        version: string
+        platform: string
+        logsPath: string
+        user?: { id?: string; name?: string; email?: string }
+        attachments?: Array<{ filename: string; mimeType?: string; contentBase64: string }>
+      }
+    ) => {
+      await feedbackMailService.sendFeedbackMail(payload)
+      return { success: true }
+    }
+  )
 
   ipcMain.handle(IpcChannel.App_Proxy, async (_, proxy: string, bypassRules?: string) => {
     let proxyConfig: ProxyConfig
@@ -171,6 +452,135 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
       return
     }
     return shell.openExternal(url)
+  })
+  ipcMain.handle(IpcChannel.Open_LocalHtmlInBrowser, async (_, url: string) => {
+    let filePath = ''
+    try {
+      const parsed = new URL(url)
+      if (parsed.protocol !== 'file:') {
+        logger.warn(`Blocked non-file URL for local html browser open: ${url}`)
+        return
+      }
+      filePath = fileURLToPath(parsed)
+    } catch {
+      logger.warn(`Blocked invalid file URL for local html browser open: ${url}`)
+      return
+    }
+
+    const extension = path.extname(filePath).toLowerCase()
+    if (!['.html', '.htm'].includes(extension)) {
+      logger.warn(`Blocked non-html file for browser open: ${filePath}`)
+      return
+    }
+
+    if (!fs.existsSync(filePath)) {
+      logger.warn(`Blocked missing html file for browser open: ${filePath}`)
+      return
+    }
+
+    return shell.openExternal(pathToFileURL(filePath).toString())
+  })
+  ipcMain.on(IpcChannel.Payment_NotifySuccess, (event, payload: Record<string, unknown> = {}) => {
+    if (!internalWebsiteWindow || internalWebsiteWindow.isDestroyed()) {
+      return
+    }
+
+    if (event.sender.id !== internalWebsiteWindow.webContents.id) {
+      logger.warn('Blocked payment success notification from unexpected sender')
+      return
+    }
+
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IpcChannel.Payment_Success, payload)
+    }
+
+    internalWebsiteWindow.close()
+  })
+  ipcMain.handle(IpcChannel.Open_InternalWebsite, async (_, url: string) => {
+    if (!isSafeExternalUrl(url)) {
+      logger.warn(`Blocked internal website window for untrusted URL scheme: ${url}`)
+      return
+    }
+
+    if (internalWebsiteWindow && !internalWebsiteWindow.isDestroyed()) {
+      await internalWebsiteWindow.loadURL(url)
+      internalWebsiteWindow.show()
+      internalWebsiteWindow.focus()
+      return
+    }
+
+    const { workAreaSize } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+
+    internalWebsiteWindow = new BrowserWindow({
+      width: workAreaSize.width,
+      height: workAreaSize.height,
+      minWidth: workAreaSize.width,
+      minHeight: workAreaSize.height,
+      show: false,
+      parent: mainWindow,
+      autoHideMenuBar: true,
+      backgroundColor: '#ffffff',
+      webPreferences: {
+        preload: path.join(__dirname, '../preload/payment.js'),
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true
+      }
+    })
+
+    internalWebsiteWindow.on('closed', () => {
+      internalWebsiteWindow = null
+    })
+
+    internalWebsiteWindow.once('ready-to-show', () => {
+      internalWebsiteWindow?.show()
+      internalWebsiteWindow?.focus()
+    })
+
+    internalWebsiteWindow.webContents.on('did-finish-load', () => {
+      void internalWebsiteWindow?.webContents
+        .executeJavaScript(
+          `(() => {
+            if (window.__VECTCUT_INTERNAL_CLOSE_GUARD__) return;
+            const blockedClose = () => undefined;
+            try {
+              Object.defineProperty(window, 'close', {
+                configurable: true,
+                value: blockedClose
+              });
+            } catch {}
+            try {
+              Object.defineProperty(Window.prototype, 'close', {
+                configurable: true,
+                value: blockedClose
+              });
+            } catch {}
+            window.__VECTCUT_INTERNAL_CLOSE_GUARD__ = true;
+          })();`,
+          true
+        )
+        .catch((error) => {
+          logger.warn('Failed to install internal payment close guard.', error)
+        })
+    })
+
+    internalWebsiteWindow.webContents.on('will-navigate', (event, nextUrl) => {
+      if (isSafeExternalUrl(nextUrl)) return
+      event.preventDefault()
+      logger.warn(`Blocked internal website navigation for untrusted URL scheme: ${nextUrl}`)
+    })
+
+    internalWebsiteWindow.webContents.setWindowOpenHandler(({ url: nextUrl }) => {
+      if (!isSafeExternalUrl(nextUrl)) {
+        logger.warn(`Blocked internal website popup for untrusted URL scheme: ${nextUrl}`)
+        return { action: 'deny' }
+      }
+
+      void internalWebsiteWindow?.loadURL(nextUrl)
+      return { action: 'deny' }
+    })
+    await internalWebsiteWindow.loadURL(url)
   })
 
   // Update
@@ -637,6 +1047,10 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   ipcMain.handle(IpcChannel.File_ValidateNotesDirectory, fileManager.validateNotesDirectory.bind(fileManager))
   ipcMain.handle(IpcChannel.File_StartWatcher, fileManager.startFileWatcher.bind(fileManager))
   ipcMain.handle(IpcChannel.File_StopWatcher, fileManager.stopFileWatcher.bind(fileManager))
+  ipcMain.handle(IpcChannel.Image_GetModelList, async () => imageGenerateServer.getImageModelList())
+  ipcMain.handle(IpcChannel.Image_GetCapabilities, async (_, filters = {}) => imageGenerateServer.listImageCapabilities(filters))
+  ipcMain.handle(IpcChannel.Video_GetModelList, async () => videoGenerateServer.getVideoModelList())
+  ipcMain.handle(IpcChannel.Video_GetCapabilities, async (_, filters = {}) => videoGenerateServer.listVideoCapabilities(filters))
   ipcMain.handle(IpcChannel.File_PauseWatcher, fileManager.pauseFileWatcher.bind(fileManager))
   ipcMain.handle(IpcChannel.File_ResumeWatcher, fileManager.resumeFileWatcher.bind(fileManager))
   ipcMain.handle(IpcChannel.File_BatchUploadMarkdown, fileManager.batchUploadMarkdownFiles.bind(fileManager))
@@ -721,6 +1135,13 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     checkMainWindow()
     const [width, height] = mainWindow.getSize() ?? [MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT]
     return [width, height]
+  })
+
+  ipcMain.handle(IpcChannel.Windows_SetSize, (_, width: number, height: number, animate: boolean = false) => {
+    checkMainWindow()
+    const nextWidth = Math.max(MIN_WINDOW_WIDTH, Number(width) || MIN_WINDOW_WIDTH)
+    const nextHeight = Math.max(MIN_WINDOW_HEIGHT, Number(height) || MIN_WINDOW_HEIGHT)
+    mainWindow.setSize(nextWidth, nextHeight, Boolean(animate))
   })
 
   // Window Controls
@@ -912,6 +1333,20 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     const { saveWebviewAsHTML } = await import('./services/WebviewService')
     return await saveWebviewAsHTML(webviewId)
   })
+  ipcMain.handle(IpcChannel.Webview_PrimeRuntimeEnv, async () => {
+    const vectcutApiKey = await resolveCurrentVectcutApiKey()
+    return normalizeWebviewRuntimeEnv({ VECTCUT_API_KEY: vectcutApiKey })
+  })
+  ipcMain.on(IpcChannel.Webview_GetRuntimeEnv, (event) => {
+    const vectcutApiKey = getCachedVectcutApiKey()
+    event.returnValue = normalizeWebviewRuntimeEnv({ VECTCUT_API_KEY: vectcutApiKey })
+  })
+  ipcMain.handle(IpcChannel.BrowserPreview_StateSync, (_event, payload) => {
+    return browserPreviewService.syncState(payload)
+  })
+  ipcMain.handle(IpcChannel.BrowserPreview_CommandResult, (_event, payload) => {
+    return browserPreviewService.resolveCommandResult(payload)
+  })
 
   // store sync
   storeSyncService.registerIpcHandler()
@@ -920,6 +1355,7 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   SelectionService.registerIpcHandler()
 
   ipcMain.handle(IpcChannel.App_QuoteToMain, (_, text: string) => windowService.quoteToMainWindow(text))
+  ipcMain.handle(IpcChannel.App_SendTextToMain, (_, text: string) => windowService.sendTextToMainWindow(text))
 
   ipcMain.handle(IpcChannel.App_SetDisableHardwareAcceleration, (_, isDisable: boolean) => {
     configManager.setDisableHardwareAcceleration(isDisable)
@@ -1050,6 +1486,36 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     }
   })
 
+  ipcMain.handle(IpcChannel.Skill_ListActive, async (_, agentId: string) => {
+    try {
+      const data = await skillService.listActive(agentId)
+      return { success: true, data }
+    } catch (error) {
+      logger.error('Failed to list active agent skills', { agentId, error })
+      return { success: false, error }
+    }
+  })
+
+  ipcMain.handle(IpcChannel.Skill_SubscribeChanges, async (_, agentId: string) => {
+    try {
+      const skillsRoot = await ensureSkillWatcher(agentId)
+      return { success: true, data: { agentId, skillsRoot } }
+    } catch (error) {
+      logger.error('Failed to subscribe skill watcher', { agentId, error })
+      return { success: false, error }
+    }
+  })
+
+  ipcMain.handle(IpcChannel.Skill_UnsubscribeChanges, async (_, agentId: string) => {
+    try {
+      releaseSkillWatcher(agentId)
+      return { success: true }
+    } catch (error) {
+      logger.error('Failed to unsubscribe skill watcher', { agentId, error })
+      return { success: false, error }
+    }
+  })
+
   ipcMain.handle(IpcChannel.Skill_Install, async (_, options) => {
     try {
       const data = await skillService.install(options)
@@ -1110,6 +1576,35 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     }
   })
 
+  ipcMain.handle(IpcChannel.Skill_CopyDirectoryToWorkspace, async (_, payload) => {
+    try {
+      const agentId = typeof payload?.agentId === 'string' ? payload.agentId : 'vectcut_claw_default'
+      const directoryPath = typeof payload?.directoryPath === 'string' ? payload.directoryPath : ''
+      const workspace = typeof payload?.workspace === 'string' ? payload.workspace : ''
+      const sourceSubdir = typeof payload?.sourceSubdir === 'string' ? payload.sourceSubdir : ''
+      const targetRelativePath = typeof payload?.targetRelativePath === 'string' ? payload.targetRelativePath : ''
+      const excludeSubdirs = Array.isArray(payload?.excludeSubdirs)
+        ? payload.excludeSubdirs.map((item: unknown) => String(item || '')).filter(Boolean)
+        : []
+      const data = await skillService.copyDirectoryToWorkspace(directoryPath, workspace, {
+        sourceSubdir,
+        targetRelativePath,
+        excludeSubdirs
+      })
+      if (!sourceSubdir && !targetRelativePath) {
+        broadcastSkillChanged(agentId, {
+          filename: data?.folderName,
+          eventType: 'copy-directory-to-workspace',
+          skillsRoot: path.dirname(data?.targetPath || '')
+        })
+      }
+      return { success: true, data }
+    } catch (error) {
+      logger.error('Failed to copy skill directory to workspace', { payload, error })
+      return { success: false, error }
+    }
+  })
+
   ipcMain.handle(IpcChannel.Skill_ReadFile, async (_, skillId: string, filename: string) => {
     try {
       const data = await skillService.readFile(skillId, filename)
@@ -1140,6 +1635,47 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     } catch (error) {
       logger.error('Failed to list local plugins', { workdir, error })
       return { success: false, error }
+    }
+  })
+
+  ipcMain.handle(IpcChannel.Skill_SeedWorkspace, async (_, workspace: string) => {
+    try {
+      if (!workspace || typeof workspace !== 'string') {
+        return { success: false, error: 'Invalid workspace' }
+      }
+      await seedWorkspaceTemplates(workspace)
+      await skillService.seedWorkspaceSkillsFromGlobal(workspace)
+      return { success: true }
+    } catch (error) {
+      logger.error('Failed to seed workspace skills', { workspace, error })
+      return { success: false, error }
+    }
+  })
+
+  ipcMain.handle(IpcChannel.Skill_RunExample, async (_, payload: { skillPath?: string }) => {
+    try {
+      const skillPath = String(payload?.skillPath || '').trim()
+      if (!skillPath) {
+        return { success: false, error: 'Invalid skill path' }
+      }
+
+      logger.info('IPC received skill example run request', { skillPath })
+      const data = await runSkillExampleScript(skillPath)
+      logger.info('IPC finished skill example run request', {
+        skillPath,
+        stdoutLength: data.stdout.length,
+        stderrLength: data.stderr.length
+      })
+      return { success: true, data }
+    } catch (error) {
+      logger.error('Failed to run skill example', {
+        skillPath: payload?.skillPath,
+        error
+      })
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error)
+      }
     }
   })
 

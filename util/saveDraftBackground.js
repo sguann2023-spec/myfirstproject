@@ -1,13 +1,105 @@
 const fs = require('fs');
 const path = require('path');
-const { Worker } = require('worker_threads');
-const { promisify } = require('util');
-const axios = require('axios');
 const downloader = require('./downloader');
-const { log } = require('console');
 const i18next = require('i18next');
 const logger = require('./loggerBridge').withContext('SaveDraftBackground');
 const { parentPort } = require('worker_threads'); // 新增
+
+function shouldUseElectronSessionDownload(source) {
+  return typeof source === 'string' && /^https?:\/\//i.test(source);
+}
+
+function buildSessionDownloadHeaders() {
+  return {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+    'Accept': '*/*',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
+  };
+}
+
+async function downloadViaElectronSession(url, localFilename, progressCallback, timeout = 180000) {
+  if (!parentPort) {
+    throw new Error('parentPort not available for session download');
+  }
+
+  return new Promise((resolve, reject) => {
+    const reqId = `session-download:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+    let settled = false;
+    let timer = null;
+
+    const resetTimeout = () => {
+      if (timer) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        finish(reject, new Error(`session download timeout after ${Math.ceil(timeout / 1000)}s without progress`));
+      }, timeout + 15000);
+    };
+
+    const cleanup = () => {
+      parentPort.off('message', onMessage);
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
+
+    const finish = (handler, payload) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      handler(payload);
+    };
+
+    const onMessage = (msg) => {
+      if (!msg || msg.reqId !== reqId) return;
+
+      if (msg.type === 'session-download-progress') {
+        resetTimeout();
+        if (typeof progressCallback === 'function') {
+          progressCallback(Number(msg.downloadedBytes || 0), Number(msg.totalBytes || 0));
+        }
+        return;
+      }
+
+      if (msg.type === 'session-download-response') {
+        if (msg.success) {
+          finish(resolve, true);
+        } else {
+          finish(reject, new Error(msg.error || 'session download failed'));
+        }
+      }
+    };
+
+    parentPort.on('message', onMessage);
+    resetTimeout();
+    parentPort.postMessage({
+      type: 'session-download-request',
+      reqId,
+      url,
+      localFilename,
+      timeout,
+      headers: buildSessionDownloadHeaders()
+    });
+  });
+}
+
+function loadUpdateMediaMetadata() {
+  const candidates = [
+    path.resolve(process.cwd(), 'out/util/update_media_metadata.js'),
+    path.resolve(__dirname, '../out/util/update_media_metadata.js'),
+    path.resolve(__dirname, 'update_media_metadata.js')
+  ];
+
+  const target = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!target) {
+    throw new Error('update_media_metadata module not found');
+  }
+
+  logger.info(`[DLTRACE][Worker] load update_media_metadata from ${target}`);
+  return require(target);
+}
+
+const { updateMediaMetadata } = loadUpdateMediaMetadata();
 
 /**
  * 构建资源文件路径
@@ -44,14 +136,9 @@ async function copyFolderRecursive(source, destination) {
   }
 }
 
-async function stabilizeLocalRemoteUrls(script, draftId) {
-  const os = require('os');
-  const cacheDir = path.join(os.tmpdir(), 'CapCutHelper', 'material-cache', String(draftId || Date.now()));
-  await fs.promises.mkdir(cacheDir, { recursive: true });
-
-  const seen = new Map();
+async function stabilizeLocalRemoteUrls(script) {
   const visited = new WeakSet();
-  let replaced = 0;
+  let normalized = 0;
   let missingLocalFiles = 0;
 
   const isLocalLike = (v) => typeof v === 'string' &&
@@ -80,16 +167,10 @@ async function stabilizeLocalRemoteUrls(script, draftId) {
         const src = normalizeLocalPath(val);
         try {
           if (fs.existsSync(src) && fs.statSync(src).isFile()) {
-            let staged = seen.get(src);
-            if (!staged) {
-              const ext = path.extname(src);
-              const base = path.basename(src, ext) || 'material';
-              staged = path.join(cacheDir, `${base}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
-              await fs.promises.copyFile(src, staged);
-              seen.set(src, staged);
+            if (src !== val) {
+              node[key] = src;
+              normalized++;
             }
-            node[key] = staged;
-            replaced++;
           } else {
             missingLocalFiles++;
           }
@@ -102,7 +183,7 @@ async function stabilizeLocalRemoteUrls(script, draftId) {
   };
 
   await walk(script);
-  return { replaced, missingLocalFiles, cacheDir };
+  return { normalized, missingLocalFiles };
 }
 
 /**
@@ -115,7 +196,7 @@ async function stabilizeLocalRemoteUrls(script, draftId) {
  * @param {boolean} is_capcut - 是否为CapCut
  * @returns {Promise<Object>} - 返回结果对象 {success: boolean, error: string, message: string}
  */
-async function saveDraftBackground(draftId, draftName, draftFolder, taskId, progressCallback, is_capcut, apiHost, scriptFromRenderer) {
+async function saveDraftBackground(draftId, draftName, draftFolder, taskId, progressCallback, is_capcut, apiHost, cover, scriptFromRenderer) {
   let script;
   // 如果draftName为空，就应该设置为draftId
   draftName = draftName || draftId;
@@ -126,6 +207,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     taskId: taskId || '',
     is_capcut: Boolean(is_capcut),
     hasApiHost: Boolean(apiHost),
+    hasCover: Boolean(cover),
     hasScriptFromRenderer: Boolean(scriptFromRenderer)
   });
 
@@ -139,8 +221,11 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     throw new Error(errorMessage);
   }
 
-  const draftPath = path.join(draftFolder, draftName);
   const downloadTasks = []; // 存储所有下载任务的完整列表
+  const DOWNLOAD_PROGRESS_THROTTLE_MS = 150;
+  let pendingDownloadProgress = null;
+  let pendingDownloadProgressTimer = null;
+  let lastDownloadProgressAt = 0;
 
   // --- 辅助函数：根据下载任务列表计算总体进度 ---
   const calculateOverallProgress = (tasks) => {
@@ -169,19 +254,14 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
 
   // --- 辅助函数：发送进度报告 (包含文件列表) ---
   const sendProgress = (baseProgress, message, tasks) => {
-      const { overallProgress, totalBytes, downloadedBytes } = calculateOverallProgress(tasks);
+      const { overallProgress } = calculateOverallProgress(tasks);
       
       // 下载部分占 40% (从 30% 到 70%)
       const downloadSectionProgress = overallProgress * 0.40; 
       const finalProgress = Math.floor(baseProgress + downloadSectionProgress);
 
-      const totalMB = totalBytes / 1024 / 1024;
-      const downloadedMB = downloadedBytes / 1024 / 1024;
-      
-      const statusText = `${message} (${downloadedMB.toFixed(2)}MB / ${totalMB.toFixed(2)}MB)`;
-      
       if (progressCallback) {
-          progressCallback(finalProgress, statusText, tasks.map(task => ({
+          progressCallback(finalProgress, message, tasks.map(task => ({
               id: task.id,
               name: task.material.material_name || task.material.name || path.basename(task.localPath),
               url: task.url,
@@ -194,6 +274,52 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
           })));
       }
       return finalProgress;
+  };
+
+  const flushDownloadProgress = () => {
+      pendingDownloadProgressTimer = null;
+      if (!pendingDownloadProgress) {
+        return;
+      }
+      const { baseProgress, message, tasks } = pendingDownloadProgress;
+      pendingDownloadProgress = null;
+      lastDownloadProgressAt = Date.now();
+      sendProgress(baseProgress, message, tasks);
+  };
+
+  const reportDownloadProgress = (baseProgress, message, tasks, options = {}) => {
+      if (!progressCallback) {
+        return;
+      }
+
+      pendingDownloadProgress = { baseProgress, message, tasks };
+      if (options.force) {
+        if (pendingDownloadProgressTimer) {
+          clearTimeout(pendingDownloadProgressTimer);
+          pendingDownloadProgressTimer = null;
+        }
+        flushDownloadProgress();
+        return;
+      }
+
+      const now = Date.now();
+      const remaining = DOWNLOAD_PROGRESS_THROTTLE_MS - (now - lastDownloadProgressAt);
+      if (remaining <= 0) {
+        flushDownloadProgress();
+        return;
+      }
+
+      if (!pendingDownloadProgressTimer) {
+        pendingDownloadProgressTimer = setTimeout(flushDownloadProgress, remaining);
+      }
+  };
+
+  const disposeDownloadProgressReporter = () => {
+      pendingDownloadProgress = null;
+      if (pendingDownloadProgressTimer) {
+        clearTimeout(pendingDownloadProgressTimer);
+        pendingDownloadProgressTimer = null;
+      }
   };
   
   try {
@@ -218,9 +344,9 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     script = parsed;
     logger.info(`成功使用前端提供的脚本，草稿 ${draftName}。`);
 
-    const stagedLocal = await stabilizeLocalRemoteUrls(script, draftId);
-    if (stagedLocal.replaced > 0) {
-      logger.info(`已稳定化本地临时素材路径: ${stagedLocal.replaced} 个，缓存目录: ${stagedLocal.cacheDir}`);
+    const stagedLocal = await stabilizeLocalRemoteUrls(script);
+    if (stagedLocal.normalized > 0) {
+      logger.info(`已规范化本地素材路径: ${stagedLocal.normalized} 个`);
     }
     if (stagedLocal.missingLocalFiles > 0) {
       logger.warn(`检测到失效本地临时素材路径: ${stagedLocal.missingLocalFiles} 个（可能由系统清理临时文件导致）`);
@@ -300,6 +426,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     logger.info(`复制模板目录 ${templatePath} 到草稿路径 ${draftPath}`);
     await copyFolderRecursive(templatePath, draftPath);
     logger.info(`模板目录复制完成`);
+    const draftCoverPath = path.join(draftPath, 'draft_cover.jpg');
     
     if (progressCallback) {
       progressCallback(20, i18next.t('collecting_download_tasks'));
@@ -308,10 +435,64 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     // 3. 收集下载任务 (30%)
     let fileIdCounter = 1;
     const taskIndexByKey = new Map();
+    const isLocalLikePath = (value) => typeof value === 'string'
+      && (value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('file://'));
+    const isHttpLikeUrl = (value) => typeof value === 'string' && /^https?:\/\//i.test(value);
+    const normalizeLocalPath = (value) => {
+      if (typeof value !== 'string' || !value) {
+        return '';
+      }
+      if (!value.startsWith('file://')) {
+        return value;
+      }
+      try {
+        const decoded = decodeURI(value);
+        if (process.platform === 'win32' && /^file:\/\/\/[a-zA-Z]:/.test(decoded)) {
+          return decoded.slice('file:///'.length);
+        }
+        return decoded.replace(/^file:\/\//, '');
+      } catch {
+        return value.replace(/^file:\/\//, '');
+      }
+    };
+    const shouldReferenceLocalSource = (remoteUrl) => isLocalLikePath(remoteUrl) && !isHttpLikeUrl(remoteUrl);
+    const resolveLocalSourcePath = (remoteUrl) => {
+      if (!shouldReferenceLocalSource(remoteUrl)) {
+        return '';
+      }
+      return normalizeLocalPath(remoteUrl);
+    };
+    const assignMaterialSourcePath = (material, localSourcePath) => {
+      if (!material || !localSourcePath) {
+        return;
+      }
+      material.path = localSourcePath;
+      material.replace_path = localSourcePath;
+    };
     
     const addTask = (type, material, remoteUrl, localPath, downloadOptions = {}) => {
         if (!remoteUrl) {
             logger.warn(`文件 ${material.material_name || material.name} 没有 remote_url，跳过下载。`);
+            return;
+        }
+
+        const localSourcePath = resolveLocalSourcePath(remoteUrl);
+        if (localSourcePath && !downloadOptions.forceDownload) {
+            assignMaterialSourcePath(material, localSourcePath);
+            const exists = fs.existsSync(localSourcePath);
+            logger.info(`[DLTRACE][Worker] 本地素材直接引用，跳过下载`, {
+              type,
+              materialName: material.material_name || material.name || '',
+              localSourcePath,
+              exists
+            });
+            if (!exists) {
+              logger.warn(`[DLTRACE][Worker] 本地素材路径当前不存在，但仍按本地引用写入草稿`, {
+                type,
+                materialName: material.material_name || material.name || '',
+                localSourcePath
+              });
+            }
             return;
         }
 
@@ -336,12 +517,49 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             downloadOptions: downloadOptions,
             total: 0,   // 稍后获取文件大小（字节）
             downloaded: 0,  // 初始下载量（字节）
-            status: 'downloading',  // pending | downloading | completed | failed
+            status: 'queued',  // queued | downloading | completed | failed
         };
 
         downloadTasks.push(task);
         taskIndexByKey.set(taskKey, task);
     };
+
+    const coverCandidates = [];
+    const appendCoverCandidate = (value) => {
+      if (Array.isArray(value)) {
+        value.forEach(appendCoverCandidate);
+        return;
+      }
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim();
+      if (!trimmed || coverCandidates.includes(trimmed)) {
+        return;
+      }
+      coverCandidates.push(trimmed);
+    };
+
+    appendCoverCandidate(cover);
+    appendCoverCandidate(script?.cover);
+    appendCoverCandidate(script?.cover_url);
+    appendCoverCandidate(script?.coverUrl);
+    appendCoverCandidate(script?.draft_cover);
+    appendCoverCandidate(script?.draftCover);
+
+    const explicitCoverSource = coverCandidates.find((candidate) =>
+      isHttpLikeUrl(candidate) || shouldReferenceLocalSource(candidate)
+    );
+    if (explicitCoverSource) {
+      logger.info(`[DLTRACE][Worker] 收到草稿封面，将写入 ${draftCoverPath}`);
+      addTask(
+        'cover',
+        { material_name: 'draft_cover.jpg', name: 'draft_cover.jpg' },
+        explicitCoverSource,
+        draftCoverPath,
+        { retry: 3, timeout: 180000, context: 'draft_cover', forceDownload: true }
+      );
+    }
 
     // 收集音频下载任务
     const audios = script.materials.audios;
@@ -351,8 +569,9 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         const materialName = audio.name;
         const localPath = buildAssetPath(draftFolder, draftName, "audio", materialName);
         // 使用辅助函数构建路径
-        if (draftFolder && remoteUrl) {
+        if (draftFolder && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
           audio.path = localPath;
+          audio.replace_path = localPath;
         }
         
         addTask('audio', audio, remoteUrl, localPath);
@@ -370,8 +589,9 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
           const localPath = buildAssetPath(draftFolder, draftName, "image", materialName);
           
           // 更新草稿路径
-          if (draftFolder && remoteUrl) {
+          if (draftFolder && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
             video.path = localPath;
+            video.replace_path = localPath;
           }
           
           addTask('image', video, remoteUrl, localPath);
@@ -379,8 +599,9 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
           const localPath = buildAssetPath(draftFolder, draftName, "video", materialName);
 
           // 更新草稿路径
-          if (draftFolder && remoteUrl) {
+          if (draftFolder && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
             video.path = localPath;
+            video.replace_path = localPath;
           }
           
           addTask('video', video, remoteUrl, localPath);
@@ -461,9 +682,10 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             const materialName = audio.material_name || audio.name; 
             const localPath = buildAssetPath(draftFolder, draftName, "audio", materialName);
 
-            if (draftFolder && materialName && remoteUrl) {
+            if (draftFolder && materialName && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
               // 更新素材路径，为后续草稿写入做准备
               audio.path = localPath; 
+              audio.replace_path = localPath;
             }
 
             if (!remoteUrl) {
@@ -494,22 +716,17 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
 
             if (videoType === 'photo') {
               const localPath = buildAssetPath(draftFolder, draftName, "image", materialName);
-              if (draftFolder && materialName && remoteUrl) {
+              if (draftFolder && materialName && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
                 video.path = localPath;
                 video.replace_path = localPath;
               }
               addTask('image', video, remoteUrl, localPath);
-              const coverDraftId = (nestedDraft && typeof nestedDraft === 'object') ? (nestedDraft.id || nestedDraft.draft_id) : null;
-              if (coverDraftId === "28D7F8DB-7861-49CB-B634-C116DE87AE69") {
-                logger.info(`封面图片 ${materialName}`);
-                const coverPath = path.join(draftPath, "draft_cover.jpg");
-                addTask('image', video, remoteUrl, coverPath);
-              }
               
             } else if (videoType === 'video') {
               const localPath = buildAssetPath(draftFolder, draftName, "video", materialName);
-              if (draftFolder && materialName && remoteUrl) {
+              if (draftFolder && materialName && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
                 video.path = localPath;
+                video.replace_path = localPath;
               }
               addTask('video', video, remoteUrl, localPath);
             }
@@ -579,28 +796,22 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
 
     // 并发执行所有下载任务
     const downloadedPaths = [];
-    let completedFiles = 0;
     const failedDownloads = [];
 
     if (downloadTasks.length > 0) {
       logger.info(`开始并发下载 ${downloadTasks.length} 个文件...`);
       
-      // 使用Promise.all并发下载，最大并发数为16
+      // 使用Promise.all并发下载，最大并发数为4
       // 这里简化处理，实际可能需要更复杂的并发控制
-      const batchSize = 16;
+      const batchSize = 4;
       const batches = [];
       
       for (let i = 0; i < downloadTasks.length; i += batchSize) {
         batches.push(downloadTasks.slice(i, i + batchSize));
       }
-      
-      // 预先获取所有文件大小 (并发进行)
-      await Promise.all(downloadTasks.map(async task => {
-          task.total = await downloader.getFileSize(task.url);
-      }));
-      
-      // 更新一次进度，显示文件总大小
-      sendProgress(30, i18next.t('download_tasks_ready'), downloadTasks);
+
+      // 不再在正式下载前同步预探测所有文件大小，避免 HEAD/Range 失败拖慢启动速度。
+      reportDownloadProgress(30, i18next.t('download_tasks_ready'), downloadTasks, { force: true });
       
       for (const batch of batches) {
         const promises = batch.map(task => {
@@ -608,25 +819,34 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             try {
                 // 1. 更新状态为 downloading
                 task.status = 'downloading';
-                sendProgress(30, i18next.t('downloading'), downloadTasks);
+                reportDownloadProgress(30, i18next.t('downloading'), downloadTasks);
               
                 // 2. 执行下载，传入实时回调
-                await downloader.downloadFile(
-                    task.url, 
-                    task.localPath, 
-                    (downloadedBytes, totalBytes) => {
-                        // 进度回调 (频繁触发)
-                        task.downloaded = downloadedBytes;
-                        // 实时更新 total (如果 totalBytes 在回调中更新)
-                        if (totalBytes > 0) task.total = totalBytes; 
-                        task.status = 'downloading';
-                        // 限制 progressCallback 的调用频率以防性能问题，这里简化为每次都调用
-                        sendProgress(30, i18next.t('downloading'), downloadTasks);
-                    },
-                    task.downloadOptions.retry,
-                    task.downloadOptions.timeout,
-                    task.downloadOptions.context
-                );
+                const onTaskProgress = (downloadedBytes, totalBytes) => {
+                    task.downloaded = downloadedBytes;
+                    if (totalBytes > 0) task.total = totalBytes; 
+                    task.status = 'downloading';
+                    reportDownloadProgress(30, i18next.t('downloading'), downloadTasks);
+                };
+
+                if (shouldUseElectronSessionDownload(task.url)) {
+                    logger.info(`[DLTRACE][Worker] 使用 Electron session 下载素材: ${task.url}`);
+                    await downloadViaElectronSession(
+                        task.url,
+                        task.localPath,
+                        onTaskProgress,
+                        task.downloadOptions.timeout
+                    );
+                } else {
+                    await downloader.downloadFile(
+                        task.url, 
+                        task.localPath, 
+                        onTaskProgress,
+                        task.downloadOptions.retry,
+                        task.downloadOptions.timeout,
+                        task.downloadOptions.context
+                    );
+                }
               
               // 3. 下载成功逻辑
               let finalSize = 0;
@@ -645,6 +865,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
               task.downloaded = finalSize;
               task.total = finalSize; 
               task.status = 'completed';
+              downloadedPaths.push(task.localPath);
 
               if (Array.isArray(task.aliasLocalPaths) && task.aliasLocalPaths.length > 0) {
                 await Promise.all(task.aliasLocalPaths.map(async aliasPath => {
@@ -656,7 +877,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
                 }));
               }
               
-              sendProgress(30, i18next.t('downloading'), downloadTasks);
+              reportDownloadProgress(30, i18next.t('downloading'), downloadTasks, { force: true });
 
               return { success: true, url: task.url };
             } catch (error) {
@@ -666,7 +887,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
               failedDownloads.push({ url: task.url, error: error.message });
               
               // 报告失败，继续处理其他文件
-              sendProgress(30, i18next.t('downloading_with_errors'), downloadTasks);
+              reportDownloadProgress(30, i18next.t('downloading_with_errors'), downloadTasks, { force: true });
 
               return { success: false, url: task.url };
             }
@@ -712,11 +933,29 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         }));
     }
     
-    // 5. 保存草稿信息 (70% - 90%)
+    // 5. 本地更新媒体元数据 (70% - 78%)
     if (progressCallback) {
-      progressCallback(70, i18next.t('saving_draft_info'));
+      progressCallback(70, i18next.t('updating_media_metadata'));
     }
-    logger.info(`任务 ${taskId} 进度70%：正在保存草稿信息。`);
+    logger.info(`任务 ${taskId} 进度70%：正在本地更新媒体元数据。`);
+
+    try {
+      await updateMediaMetadata(script, {
+        onProgress(message) {
+          if (progressCallback && message) {
+            progressCallback(70, message);
+          }
+        }
+      });
+    } catch (metadataError) {
+      logger.error(`任务 ${taskId}：本地更新媒体元数据失败，将继续保存草稿。`, metadataError);
+    }
+
+    // 6. 保存草稿信息 (78% - 90%)
+    if (progressCallback) {
+      progressCallback(78, i18next.t('saving_draft_info'));
+    }
+    logger.info(`任务 ${taskId} 进度78%：正在保存草稿信息。`);
     
     // 保存草稿信息到JSON文件
     await fs.promises.writeFile(
@@ -732,10 +971,21 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
       }
     }
 
-    // 读取并修改 draft_meta_info.json 文件
+    const {
+      draftDate: fixedDraftDate,
+      millisTimestamp: currentMillisTimestamp,
+      microsTimestamp: currentMicrosTimestamp,
+      secondsTimestamp: currentSecondsTimestamp
+    } = getFixedDraftTimestamps();
+    logger.info(
+      `草稿时间固定为 2099-09-01: millis=${currentMillisTimestamp}, micros=${currentMicrosTimestamp}, seconds=${currentSecondsTimestamp}`
+    );
+
+    // 统一更新时间元数据
     try {
       const metaInfoPath = path.join(draftPath, 'draft_meta_info.json');
       let metaInfo = {};
+      const effectiveDraftName = draftName || path.basename(draftPath);
       
       // 检查文件是否存在
       if (fs.existsSync(metaInfoPath)) {
@@ -744,10 +994,11 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         metaInfo = JSON.parse(metaInfoData);
       }
       
-      // 更新时间戳
-      const currentMillisTimestamp = Date.now(); // 毫秒级时间戳
-      logger.info(`当前毫秒级时间戳: ${currentMillisTimestamp}`);
-      const currentMicrosTimestamp = currentMillisTimestamp * 1000; // 微秒级时间戳
+      // 同步当前草稿身份，避免沿用模板草稿的旧路径/名称/ID。
+      metaInfo.draft_id = script && script.id ? script.id : (metaInfo.draft_id || "");
+      metaInfo.draft_name = effectiveDraftName;
+      metaInfo.draft_fold_path = draftPath;
+      metaInfo.draft_root_path = draftFolder;
       metaInfo.tm_draft_create = currentMicrosTimestamp;
       metaInfo.tm_draft_modified = currentMicrosTimestamp;
       
@@ -757,14 +1008,22 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         JSON.stringify(metaInfo, null, 2)
       );
 
+      await upsertDraftSettingsTimes(draftPath, currentSecondsTimestamp, currentSecondsTimestamp);
+
       // 新增：触发草稿目录及父目录的文件系统事件
-      await bumpDraftFolderMTime(draftPath);
-      upsertRootMetaTimes(draftPath, undefined, path.basename(draftPath), currentMicrosTimestamp, currentMicrosTimestamp);
+      await bumpDraftFolderMTime(draftPath, fixedDraftDate);
+      upsertRootMetaTimes(
+        draftPath,
+        script && script.id ? script.id : undefined,
+        effectiveDraftName,
+        currentMicrosTimestamp,
+        currentMicrosTimestamp
+      );
       // pulseDraftSubdir(draftFolder)
       await bounceDraftByMoving(draftPath);
-      await bumpParentDirectoryEvents(draftPath);
+      await bumpParentDirectoryEvents(draftPath, fixedDraftDate);
       
-      logger.info(`已更新 draft_meta_info.json 中的时间戳，并触发目录与父目录事件。`);
+      logger.info(`已更新 draft_meta_info.json、draft_settings、root_meta_info.json 中的时间戳，并触发目录与父目录事件。`);
       if (progressCallback) {
         progressCallback(90, i18next.t('finalizing'));
       }
@@ -795,10 +1054,12 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     if (progressCallback) {
       progressCallback(100, i18next.t('download_complete'));
     }
+    disposeDownloadProgressReporter();
     return { success: true, message: i18next.t('download_complete') };
 
   } catch (error) {
     // 更新任务状态 - 失败
+    disposeDownloadProgressReporter();
     logger.error(`保存草稿 ${draftName} 任务 ${taskId} 失败: ${error?.message || ''}`);
     logger.error('[DLTRACE][Worker] saveDraftBackground:catch', {
       draftId,
@@ -855,11 +1116,23 @@ module.exports = {
 };
 
 // 新增：触发草稿根目录的 mtime/ctime 变化
-async function bumpDraftFolderMTime(draftPath) {
-  const now = new Date();
+function getFixedDraftTimestamps() {
+  // 使用本地时区的 2099-09-01 00:00:00，避免依赖当前系统时间。
+  const draftDate = new Date(2099, 8, 1, 0, 0, 0, 0);
+  const millisTimestamp = draftDate.getTime();
+  return {
+    draftDate,
+    millisTimestamp,
+    microsTimestamp: millisTimestamp * 1000,
+    secondsTimestamp: Math.floor(millisTimestamp / 1000)
+  };
+}
+
+// 新增：触发草稿根目录的 mtime/ctime 变化
+async function bumpDraftFolderMTime(draftPath, targetDate = getFixedDraftTimestamps().draftDate) {
   // 1) 尝试直接更新目录 mtime
   try {
-    await fs.promises.utimes(draftPath, now, now);
+    await fs.promises.utimes(draftPath, targetDate, targetDate);
   } catch (_) {}
   // 2) 创建并删除一个临时文件，更新目录的 mtime/ctime
   try {
@@ -878,12 +1151,11 @@ async function bumpDraftFolderMTime(draftPath) {
 }
 
 // 新增：同时触发父目录事件，确保目录监听器刷新排序
-async function bumpParentDirectoryEvents(draftPath) {
+async function bumpParentDirectoryEvents(draftPath, targetDate = getFixedDraftTimestamps().draftDate) {
   const parentDir = path.dirname(draftPath);
-  const now = new Date();
   // 1) 更新父目录 mtime
   try {
-    await fs.promises.utimes(parentDir, now, now);
+    await fs.promises.utimes(parentDir, targetDate, targetDate);
   } catch (_) {}
   // 2) 在父目录创建并删除一个临时文件
   try {
@@ -952,6 +1224,45 @@ async function bounceDraftByMoving(draftPath) {
     }
 }
 
+async function upsertDraftSettingsTimes(draftFolderPath, draftCreateSeconds, draftLastEditSeconds) {
+    const draftSettingsPath = path.join(draftFolderPath, 'draft_settings');
+
+    let content = '';
+    try {
+        content = await fs.promises.readFile(draftSettingsPath, 'utf8');
+    } catch (_) {
+        content = '[General]\n';
+    }
+
+    let lines = content.replace(/\r\n/g, '\n').split('\n');
+    if (!lines.length || (lines.length === 1 && lines[0] === '')) {
+        lines = ['[General]'];
+    }
+
+    if (!lines.some(line => line.trim() === '[General]')) {
+        lines.unshift('[General]');
+    }
+
+    const upsertLine = (key, value) => {
+        const prefix = `${key}=`;
+        const idx = lines.findIndex(line => line.startsWith(prefix));
+        const nextLine = `${prefix}${value}`;
+        if (idx >= 0) {
+            lines[idx] = nextLine;
+        } else {
+            const generalIdx = lines.findIndex(line => line.trim() === '[General]');
+            const insertAt = generalIdx >= 0 ? generalIdx + 1 : lines.length;
+            lines.splice(insertAt, 0, nextLine);
+        }
+    };
+
+    upsertLine('draft_create_time', draftCreateSeconds);
+    upsertLine('draft_last_edit_time', draftLastEditSeconds);
+
+    const normalized = `${lines.join('\n').replace(/\n+$/g, '')}\n`;
+    await fs.promises.writeFile(draftSettingsPath, normalized, 'utf8');
+}
+
 function upsertRootMetaTimes(draftFolderPath, targetDraftId, targetDraftName, tmCreateMillis, tmModifiedMicros) {
     const fs = require('fs');
     const path = require('path');
@@ -980,15 +1291,26 @@ function upsertRootMetaTimes(draftFolderPath, targetDraftId, targetDraftName, tm
     const draftCoverPath = path.join(draftFolderPath, 'draft_cover.jpg');
     const baseRootPath = path.dirname(draftFolderPath);
     const effectiveName = targetDraftName || path.basename(draftFolderPath);
-
-    const idx = store.findIndex(i =>
-        i.draft_id === targetDraftId ||
-        i.draft_name === effectiveName ||
+    const findIdxBy = predicate => store.findIndex(predicate);
+    // 优先按当前草稿目录/文件/名称命中，避免因为模板复用的旧 draft_id 写到历史条目。
+    let idx = findIdxBy(i =>
         i.draft_fold_path === draftFolderPath ||
         i.draft_json_file === draftJsonPath
     );
+    if (idx < 0) {
+        idx = findIdxBy(i => i.draft_name === effectiveName);
+    }
+    if (idx < 0 && targetDraftId) {
+        idx = findIdxBy(i => i.draft_id === targetDraftId);
+    }
 
     if (idx >= 0) {
+        store[idx].draft_cover = draftCoverPath;
+        store[idx].draft_fold_path = draftFolderPath;
+        store[idx].draft_id = targetDraftId || store[idx].draft_id || "";
+        store[idx].draft_json_file = draftJsonPath;
+        store[idx].draft_name = effectiveName;
+        store[idx].draft_root_path = baseRootPath;
         store[idx].tm_draft_create = tmCreateMillis;
         store[idx].tm_draft_modified = tmModifiedMicros;
     } else {

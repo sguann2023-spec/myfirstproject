@@ -34,18 +34,23 @@ const createMockCallbacks = (
   mockTopicId: string,
   mockAssistant: Assistant,
   dispatch: AppDispatch,
-  getState: () => ReturnType<typeof reducer> & RootState
+  getState: () => ReturnType<typeof reducer> & RootState,
+  options?: {
+    throttledBlockUpdate?: (id: string, update: any) => void
+    cancelThrottledBlockUpdate?: (id: string) => void
+    saveUpdatedBlockToDB?: any
+  }
 ) =>
   createCallbacks({
     blockManager: new BlockManager({
       dispatch,
       getState,
-      saveUpdatedBlockToDB: vi.fn(),
+      saveUpdatedBlockToDB: options?.saveUpdatedBlockToDB ?? vi.fn(),
       saveUpdatesToDB: vi.fn(),
       assistantMsgId: mockAssistantMsgId,
       topicId: mockTopicId,
-      throttledBlockUpdate: vi.fn(),
-      cancelThrottledBlockUpdate: vi.fn()
+      throttledBlockUpdate: options?.throttledBlockUpdate ?? vi.fn(),
+      cancelThrottledBlockUpdate: options?.cancelThrottledBlockUpdate ?? vi.fn()
     }),
     dispatch,
     getState,
@@ -288,6 +293,18 @@ vi.mock('@renderer/utils', () => ({
   uuid: vi.fn(() => 'mock-uuid-' + Math.random().toString(36).slice(2, 11))
 }))
 
+vi.mock('@renderer/services/db/DbService', () => ({
+  dbService: {
+    appendMessage: vi.fn().mockResolvedValue(undefined),
+    updateMessage: vi.fn().mockResolvedValue(undefined),
+    updateSingleBlock: vi.fn().mockResolvedValue(undefined),
+    bulkAddBlocks: vi.fn().mockResolvedValue(undefined),
+    updateMessageAndBlocks: vi.fn().mockResolvedValue(undefined),
+    deleteMessages: vi.fn().mockResolvedValue(undefined),
+    clearMessages: vi.fn().mockResolvedValue(undefined)
+  }
+}))
+
 interface MockTopicsState {
   entities: Record<string, unknown>
 }
@@ -444,6 +461,104 @@ describe('streamCallback Integration Tests', () => {
     expect(message?.usage?.total_tokens).toBe(150)
   })
 
+  it('should flush pending text block updates when stream is aborted', async () => {
+    const pendingUpdates = new Map<string, any>()
+    const throttledBlockUpdate = (id: string, update: any) => {
+      pendingUpdates.set(id, update)
+    }
+    const cancelThrottledBlockUpdate = (id: string) => {
+      const pendingUpdate = pendingUpdates.get(id)
+      if (!pendingUpdate) {
+        return
+      }
+      dispatch(
+        messageBlocksSlice.actions.updateOneBlock({
+          id,
+          changes: pendingUpdate
+        })
+      )
+      pendingUpdates.delete(id)
+    }
+
+    const callbacks = createMockCallbacks(mockAssistantMsgId, mockTopicId, mockAssistant, dispatch, getState, {
+      throttledBlockUpdate,
+      cancelThrottledBlockUpdate
+    })
+    const abortError = Object.assign(new Error('Request aborted by user'), { name: 'AbortError' })
+
+    const chunks: Chunk[] = [
+      { type: ChunkType.LLM_RESPONSE_CREATED },
+      { type: ChunkType.TEXT_START },
+      { type: ChunkType.TEXT_DELTA, text: '半截回复内容' },
+      { type: ChunkType.ERROR, error: abortError }
+    ]
+
+    await processChunks(chunks, callbacks)
+
+    const state = getState()
+    const blocks = Object.values(state.messageBlocks.entities)
+    const textBlock = blocks.find((block) => block.type === MessageBlockType.MAIN_TEXT)
+    const errorBlock = blocks.find((block) => block.type === MessageBlockType.ERROR)
+
+    expect(textBlock).toBeDefined()
+    expect(textBlock?.content).toBe('半截回复内容')
+    expect(textBlock?.status).toBe(MessageBlockStatus.PAUSED)
+    expect(errorBlock).toBeDefined()
+
+    const message = state.messages.entities[mockAssistantMsgId]
+    expect(message?.status).toBe(AssistantMessageStatus.SUCCESS)
+  })
+
+  it('should persist agent text chunks immediately instead of waiting for throttling', async () => {
+    const agentTopicId = 'agent-session:test-session'
+    const agentAssistantMsgId = 'agent-assistant-msg-id'
+    const saveUpdatedBlockToDB = vi.fn()
+
+    store.dispatch(
+      messagesSlice.actions.addMessage({
+        topicId: agentTopicId,
+        message: {
+          id: agentAssistantMsgId,
+          assistantId: mockAssistant.id,
+          role: 'assistant',
+          topicId: agentTopicId,
+          blocks: [],
+          status: AssistantMessageStatus.PENDING,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }
+      })
+    )
+
+    const callbacks = createMockCallbacks(agentAssistantMsgId, agentTopicId, mockAssistant, dispatch, getState, {
+      throttledBlockUpdate: vi.fn(),
+      cancelThrottledBlockUpdate: vi.fn(),
+      saveUpdatedBlockToDB
+    })
+
+    const chunks: Chunk[] = [
+      { type: ChunkType.LLM_RESPONSE_CREATED },
+      { type: ChunkType.TEXT_START },
+      { type: ChunkType.TEXT_DELTA, text: '实时保存的半截内容' }
+    ]
+
+    await processChunks(chunks, callbacks)
+
+    const agentMessage = getState().messages.entities[agentAssistantMsgId]
+    const agentBlocks = Object.values(getState().messageBlocks.entities).filter((block) => block?.messageId === agentAssistantMsgId)
+    const textBlock = agentBlocks.find((block) => block?.type === MessageBlockType.MAIN_TEXT)
+
+    expect(textBlock?.content).toBe('实时保存的半截内容')
+    expect(saveUpdatedBlockToDB).toHaveBeenCalled()
+    expect(saveUpdatedBlockToDB).toHaveBeenLastCalledWith(
+      textBlock?.id,
+      agentAssistantMsgId,
+      agentTopicId,
+      expect.any(Function)
+    )
+    expect(agentMessage?.blocks).toContain(textBlock?.id)
+  })
+
   it('should handle thinking flow', async () => {
     const callbacks = createMockCallbacks(mockAssistantMsgId, mockTopicId, mockAssistant, dispatch, getState)
 
@@ -542,6 +657,100 @@ describe('streamCallback Integration Tests', () => {
     expect(toolBlock?.content).toBe('Tool result')
     expect(toolBlock?.status).toBe(MessageBlockStatus.SUCCESS)
     expect((toolBlock as any)?.toolName).toBe('test-tool')
+  })
+
+  it('should deduplicate duplicate AskUserQuestion tool blocks with identical payloads', async () => {
+    const callbacks = createMockCallbacks(mockAssistantMsgId, mockTopicId, mockAssistant, dispatch, getState)
+
+    const mockAskUserQuestionTool = {
+      id: 'ask-user-question',
+      name: 'AskUserQuestion',
+      description: 'Ask user a question',
+      type: 'provider'
+    } as any
+
+    const duplicatedPayload = {
+      questions: [
+        {
+          question: '这位技术合伙人的投入程度是怎样的？',
+          header: '投入程度',
+          options: [
+            { label: '兼职远程，业余时间做', description: '每周投入10小时以内' },
+            { label: '半职投入', description: '每周投入20小时左右' }
+          ],
+          multiSelect: false
+        }
+      ]
+    }
+
+    const chunks: Chunk[] = [
+      { type: ChunkType.LLM_RESPONSE_CREATED },
+      {
+        type: ChunkType.MCP_TOOL_STREAMING,
+        responses: [
+          {
+            id: 'ask-call-1',
+            tool: mockAskUserQuestionTool,
+            arguments: undefined,
+            status: 'streaming' as const,
+            toolCallId: 'ask-call-1',
+            partialArguments: JSON.stringify(duplicatedPayload)
+          }
+        ]
+      },
+      {
+        type: ChunkType.MCP_TOOL_STREAMING,
+        responses: [
+          {
+            id: 'ask-call-2',
+            tool: mockAskUserQuestionTool,
+            arguments: undefined,
+            status: 'streaming' as const,
+            toolCallId: 'ask-call-2',
+            partialArguments: JSON.stringify(duplicatedPayload)
+          }
+        ]
+      },
+      {
+        type: ChunkType.MCP_TOOL_PENDING,
+        responses: [
+          {
+            id: 'ask-call-1',
+            tool: mockAskUserQuestionTool,
+            arguments: duplicatedPayload,
+            status: 'pending' as const,
+            toolCallId: 'ask-call-1'
+          }
+        ]
+      },
+      {
+        type: ChunkType.MCP_TOOL_PENDING,
+        responses: [
+          {
+            id: 'ask-call-2',
+            tool: mockAskUserQuestionTool,
+            arguments: duplicatedPayload,
+            status: 'pending' as const,
+            toolCallId: 'ask-call-2'
+          }
+        ]
+      },
+      { type: ChunkType.BLOCK_COMPLETE }
+    ]
+
+    await processChunks(chunks, callbacks)
+
+    const state = getState()
+    const blocks = Object.values(state.messageBlocks.entities)
+    const toolBlocks = blocks.filter((block) => block?.type === MessageBlockType.TOOL)
+    const assistantMessage = state.messages.entities[mockAssistantMsgId]
+
+    expect(toolBlocks).toHaveLength(1)
+    expect(assistantMessage?.blocks.filter((blockId) => {
+      const block = state.messageBlocks.entities[blockId]
+      return block?.type === MessageBlockType.TOOL
+    })).toHaveLength(1)
+    expect((toolBlocks[0] as any)?.metadata?.rawMcpToolResponse?.tool?.name).toBe('AskUserQuestion')
   })
 
   it('should handle image generation flow', async () => {
@@ -808,6 +1017,31 @@ describe('streamCallback Integration Tests', () => {
     // 验证消息状态更新为成功（因为是暂停，不是真正的错误）
     const message = state.messages.entities[mockAssistantMsgId]
     expect(message?.status).toBe(AssistantMessageStatus.SUCCESS)
+  })
+
+  it('should inject a fallback text block when assistant completes with no visible content', async () => {
+    const callbacks = createMockCallbacks(mockAssistantMsgId, mockTopicId, mockAssistant, dispatch, getState)
+
+    const chunks: Chunk[] = [
+      { type: ChunkType.LLM_RESPONSE_CREATED },
+      {
+        type: ChunkType.BLOCK_COMPLETE,
+        response: {
+          usage: { prompt_tokens: 10, completion_tokens: 0, total_tokens: 10 },
+          metrics: { completion_tokens: 0, time_completion_millsec: 120 }
+        }
+      }
+    ]
+
+    await processChunks(chunks, callbacks)
+
+    const state = getState()
+    const blocks = Object.values(state.messageBlocks.entities)
+    const textBlock = blocks.find((block) => block.type === MessageBlockType.MAIN_TEXT)
+
+    expect(textBlock).toBeDefined()
+    expect(textBlock?.status).toBe(MessageBlockStatus.SUCCESS)
+    expect((textBlock as any)?.content).toBe('AI什么也没说，重试一下试试')
   })
 
   it('should maintain block reference integrity during streaming', async () => {

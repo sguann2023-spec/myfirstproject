@@ -1,9 +1,14 @@
 import { loggerService } from '@logger'
 import { isWin } from '@main/constant'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import http from 'node:http'
+import https from 'node:https'
+import { Readable } from 'node:stream'
 import { Worker } from 'node:worker_threads'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 
 import { configManager } from './ConfigManager'
 import { registerSessionStreamIpc } from './agents/services/channels/sessionStreamIpc'
@@ -15,6 +20,13 @@ let registered = false
 let authWindow: BrowserWindow | null = null
 let settingsWindow: BrowserWindow | null = null
 const pendingArtistUrlRequests = new Map<string, Worker>()
+const activeDownloadWorkers = new Map<number, {
+  worker: Worker
+  sender: any
+  draftId: string
+  stopReason: string | null
+  lastFileList: any[]
+}>()
 
 function safeHandle(channel: string, handler: Parameters<typeof ipcMain.handle>[1]) {
   try {
@@ -36,6 +48,363 @@ function getMainWindow() {
   const mainWindow = windowService.getMainWindow()
   if (!mainWindow || mainWindow.isDestroyed()) return null
   return mainWindow
+}
+
+type AbortableDownloadRequest = {
+  abort: () => void
+}
+
+async function downloadViaWindowSession(
+  worker: Worker,
+  payload: { reqId?: string; url?: string; localFilename?: string; timeout?: number; headers?: Record<string, string> },
+  draftId: string,
+  jobId: number
+) {
+  const reqId = String(payload?.reqId || '')
+  const url = String(payload?.url || '')
+  const localFilename = String(payload?.localFilename || '')
+  const timeout = Math.max(1000, Number(payload?.timeout || 180000))
+
+  const reply = (message: Record<string, unknown>) => {
+    worker.postMessage({
+      reqId,
+      ...message
+    })
+  }
+
+  if (!reqId || !url || !localFilename) {
+    reply({
+      type: 'session-download-response',
+      success: false,
+      error: 'invalid session download payload'
+    })
+    return
+  }
+
+  const mainWindow = getMainWindow()
+  if (!mainWindow) {
+    reply({
+      type: 'session-download-response',
+      success: false,
+      error: 'mainWindow unavailable for session download'
+    })
+    return
+  }
+
+  let activeRequest: AbortableDownloadRequest | null = null
+  let timeoutError: Error | null = null
+  let timer: NodeJS.Timeout | null = null
+  const resetTimeout = () => {
+    if (timer) {
+      clearTimeout(timer)
+    }
+    timer = setTimeout(() => {
+      timeoutError = new Error(`session download timeout after ${timeout}ms without progress`)
+      activeRequest?.abort()
+    }, timeout)
+  }
+  let completed = false
+  let downloadedBytes = 0
+  let totalBytes = 0
+
+  try {
+    await fs.promises.mkdir(path.dirname(localFilename), { recursive: true })
+
+    logger.info('[DLTRACE][Main] session download start', {
+      jobId,
+      draftId,
+      reqId,
+      url,
+      localFilename
+    })
+    resetTimeout()
+
+    const buildRequestHeaders = async (targetUrl: string) => {
+      const headers: Record<string, string> = {
+        ...(payload?.headers || {})
+      }
+
+      if (!headers.Cookie && !headers.cookie) {
+        try {
+          const cookies = await mainWindow.webContents.session.cookies.get({ url: targetUrl })
+          if (cookies.length > 0) {
+            headers.Cookie = cookies.map((cookie) => `${cookie.name}=${cookie.value}`).join('; ')
+          }
+        } catch (error) {
+          logger.warn('[DLTRACE][Main] read session cookies failed', error as Error)
+        }
+      }
+
+      return headers
+    }
+
+    const downloadWithSessionFetch = async (targetUrl: string) => {
+      const abortController = new AbortController()
+      activeRequest = {
+        abort: () => {
+          abortController.abort()
+        }
+      }
+
+      const response = await mainWindow.webContents.session.fetch(targetUrl, {
+        method: 'GET',
+        headers: payload?.headers || {},
+        signal: abortController.signal
+      })
+
+      if (!response.ok) {
+        throw new Error(`Request failed with status ${response.status}`)
+      }
+
+      if (!response.body) {
+        throw new Error('empty response body')
+      }
+
+      totalBytes = Number(response.headers.get('content-length') || 0)
+      const source = Readable.fromWeb(response.body as NodeReadableStream)
+
+      source.on('data', (chunk) => {
+        resetTimeout()
+        downloadedBytes += Buffer.byteLength(chunk)
+        reply({
+          type: 'session-download-progress',
+          downloadedBytes,
+          totalBytes
+        })
+      })
+
+      await pipeline(source, fs.createWriteStream(localFilename))
+    }
+
+    const waitForSessionFetchRetry = async () => {
+      const delayMs = 5000 + Math.floor(Math.random() * 5001)
+      await new Promise((resolve) => setTimeout(resolve, delayMs))
+      return delayMs
+    }
+
+    const downloadWithNodeRequest = async (targetUrl: string, redirectCount = 0): Promise<void> => {
+      if (redirectCount >= 5) {
+        throw new Error('session download exceeded redirect limit')
+      }
+
+      const requestHeaders = await buildRequestHeaders(targetUrl)
+      const redirectUrl = await new Promise<string | null>((resolve, reject) => {
+        let settled = false
+
+        const finish = (error?: Error, nextUrl?: string | null) => {
+          if (settled) return
+          settled = true
+          if (error) {
+            reject(error)
+            return
+          }
+          resolve(nextUrl || null)
+        }
+
+        const parsedUrl = new URL(targetUrl)
+        const client = parsedUrl.protocol === 'https:' ? https : http
+        const request = client.request(
+          {
+            protocol: parsedUrl.protocol,
+            hostname: parsedUrl.hostname,
+            port: parsedUrl.port || undefined,
+            path: `${parsedUrl.pathname}${parsedUrl.search}`,
+            method: 'GET',
+            headers: requestHeaders
+          },
+          (response) => {
+            const statusCode = Number(response.statusCode || 0)
+            const locationHeader = response.headers.location
+            const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader
+
+            if (statusCode >= 300 && statusCode < 400 && location) {
+              response.resume()
+              finish(undefined, new URL(location, targetUrl).toString())
+              return
+            }
+
+            if (statusCode < 200 || statusCode >= 300) {
+              response.resume()
+              finish(new Error(`Request failed with status ${statusCode || 'unknown'}`))
+              return
+            }
+
+            const contentLengthHeader = response.headers['content-length']
+            const contentLengthValue = Array.isArray(contentLengthHeader) ? contentLengthHeader[0] : contentLengthHeader
+            totalBytes = Number(contentLengthValue || 0)
+
+            response.on('data', (chunk) => {
+              resetTimeout()
+              downloadedBytes += Buffer.byteLength(chunk)
+              reply({
+                type: 'session-download-progress',
+                downloadedBytes,
+                totalBytes
+              })
+            })
+
+            response.on('aborted', () => {
+              finish(new Error('session download aborted'))
+            })
+
+            pipeline(response, fs.createWriteStream(localFilename))
+              .then(() => finish())
+              .catch((error) => finish(error instanceof Error ? error : new Error(String(error))))
+          }
+        )
+
+        activeRequest = {
+          abort: () => {
+            request.destroy(timeoutError || new Error('session download aborted'))
+          }
+        }
+
+        request.on('error', (error) => {
+          finish(timeoutError || (error instanceof Error ? error : new Error(String(error))))
+        })
+
+        request.end()
+      })
+
+      if (redirectUrl) {
+        await downloadWithNodeRequest(redirectUrl, redirectCount + 1)
+      }
+    }
+
+    const nodeMaxAttempts = 3
+    let nodeAttempt = 0
+    let nodeError: unknown = null
+
+    while (nodeAttempt < nodeMaxAttempts) {
+      nodeAttempt += 1
+      try {
+        await downloadWithNodeRequest(url)
+        nodeError = null
+        break
+      } catch (error) {
+        nodeError = error
+        const message = timeoutError?.message || (error instanceof Error ? error.message : String(error))
+
+        downloadedBytes = 0
+        totalBytes = 0
+        try {
+          await fs.promises.unlink(localFilename)
+        } catch {}
+
+        if (nodeAttempt < nodeMaxAttempts && !timeoutError) {
+          logger.warn('[DLTRACE][Main] node request failed, retrying node request', {
+            jobId,
+            draftId,
+            reqId,
+            url,
+            attempt: nodeAttempt,
+            maxAttempts: nodeMaxAttempts,
+            error: message
+          })
+          continue
+        }
+
+        logger.warn('[DLTRACE][Main] node request failed, fallback to session.fetch', {
+          jobId,
+          draftId,
+          reqId,
+          url,
+          attempts: nodeAttempt,
+          error: message
+        })
+
+        const sessionFetchMaxAttempts = 3
+        let sessionFetchAttempt = 0
+
+        while (sessionFetchAttempt < sessionFetchMaxAttempts) {
+          sessionFetchAttempt += 1
+          try {
+            await downloadWithSessionFetch(url)
+            nodeError = null
+            break
+          } catch (sessionFetchError) {
+            const sessionFetchMessage = timeoutError?.message || (sessionFetchError instanceof Error ? sessionFetchError.message : String(sessionFetchError))
+
+            downloadedBytes = 0
+            totalBytes = 0
+            try {
+              await fs.promises.unlink(localFilename)
+            } catch {}
+
+            if (sessionFetchAttempt >= sessionFetchMaxAttempts || timeoutError) {
+              throw sessionFetchError
+            }
+
+            const retryDelayMs = await waitForSessionFetchRetry()
+            logger.warn('[DLTRACE][Main] session.fetch failed, retrying session.fetch', {
+              jobId,
+              draftId,
+              reqId,
+              url,
+              attempt: sessionFetchAttempt,
+              maxAttempts: sessionFetchMaxAttempts,
+              retryDelayMs,
+              error: sessionFetchMessage
+            })
+          }
+        }
+
+        if (!nodeError) {
+          break
+        }
+      }
+    }
+
+    if (nodeError) {
+      throw nodeError
+    }
+
+    completed = true
+
+    reply({
+      type: 'session-download-progress',
+      downloadedBytes,
+      totalBytes: totalBytes || downloadedBytes
+    })
+    reply({
+      type: 'session-download-response',
+      success: true
+    })
+
+    logger.info('[DLTRACE][Main] session download complete', {
+      jobId,
+      draftId,
+      reqId,
+      url,
+      downloadedBytes,
+      totalBytes
+    })
+  } catch (error) {
+    try {
+      await fs.promises.unlink(localFilename)
+    } catch {}
+
+    const message = error instanceof Error ? error.message : String(error)
+    logger.error('[DLTRACE][Main] session download failed', {
+      jobId,
+      draftId,
+      reqId,
+      url,
+      error: message
+    })
+    reply({
+      type: 'session-download-response',
+      success: false,
+      error: message
+    })
+  } finally {
+    if (timer) {
+      clearTimeout(timer)
+    }
+    if (!completed) {
+      activeRequest?.abort()
+    }
+  }
 }
 
 function resolveWorkerScriptPath() {
@@ -187,6 +556,42 @@ function registerLegacyWindowChannels() {
       }
     })
   })
+
+  safeHandle('restart-beginner-guide', async (_event) => {
+    const senderWindow = BrowserWindow.fromWebContents(_event.sender)
+    const mainWindow = windowService.createMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed()) return { success: false }
+
+    mainWindow.show()
+    mainWindow.focus()
+
+    const notifyRenderer = () => {
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('restart-beginner-guide')
+      }
+    }
+
+    if (mainWindow.webContents.isLoadingMainFrame()) {
+      await new Promise<void>((resolve) => {
+        const handleReady = () => {
+          resolve()
+        }
+
+        mainWindow.webContents.once('did-finish-load', handleReady)
+        mainWindow.once('closed', handleReady)
+      })
+    }
+    notifyRenderer()
+
+    const targetWindow = senderWindow && !senderWindow.isDestroyed()
+      ? senderWindow
+      : (settingsWindow && !settingsWindow.isDestroyed() ? settingsWindow : null)
+
+    if (targetWindow && !targetWindow.isDestroyed()) {
+      targetWindow.close()
+    }
+    return { success: true }
+  })
 }
 
 function registerLegacyUpdaterChannels() {
@@ -219,6 +624,7 @@ function registerLegacyDownloadChannels() {
 
   safeOn('process-parameters', (event, params: any = {}) => {
     const draftId = String(params?.draft_id || '').trim()
+    const jobId = Number(params?.jobId || 0) || Date.now()
     if (!draftId) {
       event.reply('download-error', 'missing draft_id')
       return
@@ -236,8 +642,18 @@ function registerLegacyDownloadChannels() {
       }
     })
 
-    let lastFileList: unknown[] = []
+    const runtime = {
+      worker,
+      sender: event.sender,
+      draftId,
+      stopReason: null,
+      lastFileList: [] as any[]
+    }
+    activeDownloadWorkers.set(jobId, runtime)
     worker.on('message', (message: any) => {
+      const activeRuntime = activeDownloadWorkers.get(jobId)
+      if (!activeRuntime || activeRuntime.worker !== worker) return
+
       if (message?.type === 'log') {
         const moduleName = String(message.module || 'LegacyWorker')
         const logMessage = String(message.message || '')
@@ -267,9 +683,15 @@ function registerLegacyDownloadChannels() {
         return
       }
 
+      if (message?.type === 'session-download-request') {
+        void downloadViaWindowSession(worker, message, draftId, jobId)
+        return
+      }
+
       if (message?.type === 'progress') {
-        if (Array.isArray(message.fileList)) lastFileList = message.fileList
-        event.reply('download-progress', {
+        if (Array.isArray(message.fileList)) activeRuntime.lastFileList = message.fileList
+        activeRuntime.sender.send('download-progress', {
+          jobId,
           progress: Number(message.progress || 0),
           text: String(message.message || ''),
           fileList: message.fileList
@@ -278,42 +700,119 @@ function registerLegacyDownloadChannels() {
       }
 
       if (message?.type === 'complete') {
+        activeDownloadWorkers.delete(jobId)
         logger.info('[DLTRACE][Main] worker complete', {
+          jobId,
           draftId,
           message: String(message.message || 'download complete')
         })
-        event.reply('download-complete', {
+        activeRuntime.sender.send('download-complete', {
+          jobId,
           draft_id: draftId,
-          message: message.message || 'download complete'
+          message: message.message || 'download complete',
+          fileList: activeRuntime.lastFileList
         })
         return
       }
 
       if (message?.type === 'error') {
+        activeDownloadWorkers.delete(jobId)
+        if (activeRuntime.stopReason) {
+          logger.info('[DLTRACE][Main] worker stopped by user action', {
+            jobId,
+            draftId,
+            action: activeRuntime.stopReason
+          })
+          return
+        }
         logger.error('[DLTRACE][Main] worker error', {
+          jobId,
           draftId,
           error: String(message.error || 'download failed'),
           message: String(message.message || ''),
-          fileListCount: Array.isArray(lastFileList) ? lastFileList.length : -1
+          fileListCount: Array.isArray(activeRuntime.lastFileList) ? activeRuntime.lastFileList.length : -1
         })
-        event.reply('download-error', {
+        activeRuntime.sender.send('download-error', {
+          jobId,
           error: String(message.error || 'download failed'),
-          fileList: lastFileList
+          fileList: activeRuntime.lastFileList
         })
       }
     })
 
     worker.on('error', (error) => {
-      logger.error('Download worker failed', error)
+      const activeRuntime = activeDownloadWorkers.get(jobId)
+      activeDownloadWorkers.delete(jobId)
+      if (activeRuntime?.stopReason) {
+        logger.info('[DLTRACE][Main] worker error ignored after user stop', {
+          jobId,
+          draftId,
+          action: activeRuntime.stopReason
+        })
+        return
+      }
+      if (error instanceof Error) logger.error('Download worker failed', error)
+      else logger.error('Download worker failed', { error: String(error) })
       const message = error instanceof Error ? error.message : String(error)
-      event.reply('download-error', message || 'download worker error')
+      event.sender.send('download-error', {
+        jobId,
+        error: message || 'download worker error'
+      })
     })
     worker.on('exit', (code) => {
+      const activeRuntime = activeDownloadWorkers.get(jobId)
+      activeDownloadWorkers.delete(jobId)
       logger.info('[DLTRACE][Main] worker exit', {
+        jobId,
         draftId,
         code
       })
+
+      if (!activeRuntime?.stopReason && code !== 0) {
+        logger.error('[DLTRACE][Main] worker exit with non-zero code', {
+          jobId,
+          draftId,
+          code,
+          fileListCount: Array.isArray(activeRuntime?.lastFileList) ? activeRuntime.lastFileList.length : -1
+        })
+        activeRuntime?.sender.send('download-error', {
+          jobId,
+          error: `download worker exited unexpectedly with code ${code}`,
+          fileList: activeRuntime?.lastFileList
+        })
+      }
     })
+  })
+
+  safeHandle('control-download-worker', async (_event, payload: any = {}) => {
+    const jobId = Number(payload?.jobId || 0)
+    const action = String(payload?.action || 'stop')
+
+    if (!jobId) {
+      return { ok: false, error: 'missing jobId' }
+    }
+
+    const runtime = activeDownloadWorkers.get(jobId)
+    if (!runtime) {
+      return { ok: true, alreadyStopped: true, action }
+    }
+
+    runtime.stopReason = action
+    try {
+      const exitCode = await runtime.worker.terminate()
+      return { ok: true, action, exitCode }
+    } catch (error) {
+      logger.error('[DLTRACE][Main] terminate worker failed', {
+        jobId,
+        action,
+        message: error instanceof Error ? error.message : String(error)
+      })
+      return {
+        ok: false,
+        action,
+        error: error instanceof Error ? error.message : String(error)
+      }
+    }
   })
 
   safeOn('resolve-artist-effect-url-response', (_event, payload: any) => {
@@ -400,7 +899,7 @@ function registerLegacyMiscChannels() {
         return { ok: false, error: 'missing upload url' }
       }
 
-      const logsDir = loggerService.getLogsDir()
+      const logsDir = typeof (loggerService as any).getLogsDir === 'function' ? (loggerService as any).getLogsDir() : ''
       const candidates = fs.existsSync(logsDir)
         ? fs
             .readdirSync(logsDir)
@@ -455,10 +954,16 @@ function registerLegacyMiscChannels() {
   safeOn('log-message', (_event, payload: { level?: string; messages?: unknown[] } = {}) => {
     const level = String(payload.level || 'info')
     const messages = Array.isArray(payload.messages) ? payload.messages : []
-    if (level === 'error') logger.error(...(messages as any[]))
-    else if (level === 'warn') logger.warn(...(messages as any[]))
-    else if (level === 'debug') logger.debug(...(messages as any[]))
-    else logger.info(...(messages as any[]))
+    const [firstMessage, ...restMessages] = messages as any[]
+    if (firstMessage === undefined) return
+    const messageText = firstMessage instanceof Error ? firstMessage.message : String(firstMessage)
+    const context = restMessages.length > 0
+      ? { payload: firstMessage, extraMessages: restMessages }
+      : (firstMessage instanceof Error ? firstMessage : { payload: firstMessage })
+    if (level === 'error') logger.error(messageText, context)
+    else if (level === 'warn') logger.warn(messageText, context)
+    else if (level === 'debug') logger.debug(messageText, context)
+    else logger.info(messageText, context)
   })
 }
 

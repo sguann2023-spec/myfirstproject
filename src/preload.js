@@ -20,12 +20,14 @@ const AGENT_CHANNELS = Object.freeze({
     SkillInstallFromDirectory: 'skill:install-from-directory',
     SkillUninstall: 'skill:uninstall',
     SkillRescan: 'skill:list',
+    SkillListActive: 'skill:list-active',
     SkillRun: 'agent:skills:run'
 });
 
 const CHERRY_CHAT_CHANNELS = Object.freeze({
     SessionCreate: 'cherry-chat-stream:session:create',
     SessionGet: 'cherry-chat-stream:session:get',
+    SessionUpdate: 'cherry-chat-stream:session:update',
     SessionList: 'cherry-chat-stream:session:list',
     SessionMessageCreate: 'cherry-chat-stream:message:create',
     SessionMessageList: 'cherry-chat-stream:message:list',
@@ -41,6 +43,7 @@ const CHERRY_CHAT_CHANNELS = Object.freeze({
 const createAgentSessionBridge = (channels, { hasSubscription = true } = {}) => ({
     createSession: (payload) => ipcRenderer.invoke(channels.SessionCreate, payload),
     getSession: (sessionId) => ipcRenderer.invoke(channels.SessionGet, { sessionId }),
+    updateSession: (payload) => ipcRenderer.invoke(channels.SessionUpdate, payload),
     listSessions: (payload = {}) => ipcRenderer.invoke(channels.SessionList, payload),
     listMessages: (sessionId) => ipcRenderer.invoke(channels.SessionMessageList, { sessionId }),
     createMessage: ({ sessionId, content, ...extraPayload } = {}) =>
@@ -140,11 +143,31 @@ const electronBridge = {
             const skills = Array.isArray(result?.data) ? result.data : [];
             return { ok: Boolean(result?.success), skills };
         },
+        listActive: async ({ agentId = 'vectcut_claw_default' } = {}) => {
+            const result = await ipcRenderer.invoke(AGENT_CHANNELS.SkillListActive, agentId);
+            const skills = Array.isArray(result?.data) ? result.data : [];
+            return { ok: Boolean(result?.success), skills };
+        },
         toggle: ({ agentId = 'vectcut_claw_default', skillId, isEnabled } = {}) =>
             ipcRenderer.invoke(AGENT_CHANNELS.SkillToggle, { agentId, skillId, isEnabled }),
         installFromDirectory: ({ agentId = 'vectcut_claw_default', directoryPath, isEnabled = true } = {}) =>
-            ipcRenderer.invoke(AGENT_CHANNELS.SkillInstallFromDirectory, { agentId, skillPath: directoryPath, isEnabled }),
+            ipcRenderer.invoke(AGENT_CHANNELS.SkillInstallFromDirectory, { agentId, directoryPath, isEnabled }),
+        copyDirectoryToWorkspace: ({ agentId = 'vectcut_claw_default', directoryPath, workspace, sourceSubdir, targetRelativePath, excludeSubdirs } = {}) =>
+            ipcRenderer.invoke('skill:copy-directory-to-workspace', { agentId, directoryPath, workspace, sourceSubdir, targetRelativePath, excludeSubdirs }),
         uninstall: ({ skillId } = {}) => ipcRenderer.invoke(AGENT_CHANNELS.SkillUninstall, skillId),
+        seedWorkspace: async ({ workspace } = {}) => {
+            const result = await ipcRenderer.invoke('skill:seed-workspace', workspace);
+            return { ok: Boolean(result?.success), error: result?.error };
+        },
+        runExample: async ({ skillPath } = {}) => {
+            const result = await ipcRenderer.invoke('skill:run-example', { skillPath });
+            return {
+                ok: Boolean(result?.success),
+                error: result?.error,
+                stdout: result?.data?.stdout,
+                stderr: result?.data?.stderr
+            };
+        },
         rescan: async ({ agentId = 'vectcut_claw_default' } = {}) => {
             const result = await ipcRenderer.invoke(AGENT_CHANNELS.SkillRescan, agentId);
             const skills = Array.isArray(result?.data) ? result.data : [];

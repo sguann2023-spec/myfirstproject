@@ -1,24 +1,46 @@
 import { loggerService } from '@logger'
-import { isWin } from '@main/constant'
+import { isMac, isWin } from '@main/constant'
 import { getIpCountry } from '@main/utils/ipService'
 import { generateUserAgent } from '@main/utils/systemInfo'
 import { APP_NAME, FeedUrl, UpdateConfigUrl, UpdateMirror, UpgradeChannel } from '@shared/config/constant'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { UpdateInfo } from 'builder-util-runtime'
 import { CancellationToken } from 'builder-util-runtime'
-import { app, net } from 'electron'
+import { app, BrowserWindow, net } from 'electron'
 import type { AppUpdater as _AppUpdater, Logger, NsisUpdater, UpdateCheckResult } from 'electron-updater'
 import { autoUpdater } from 'electron-updater'
 import path from 'path'
 import semver from 'semver'
 
 import { configManager } from './ConfigManager'
+import MacArchUpdateProvider from './MacArchUpdateProvider'
 import { windowService } from './WindowService'
 
 const logger = loggerService.withContext('AppUpdater')
 
 const PROXY_PREFIX = 'https://gh-proxy.com/';
 const LEGACY_AUTO_UPDATER_FEED_URL = 'https://player.install-ai-guider.top/client/latest'
+const BINGO_CHANNEL_SEGMENT = 'bingo'
+
+function detectChannelKeyFromPath(): 'default' | 'bingo' {
+  try {
+    const exePath = String(app.getPath('exe') || '').trim().toLowerCase()
+    if (exePath.includes('bingocut')) {
+      return 'bingo'
+    }
+  } catch (error) {
+    logger.warn('Failed to detect updater channel from executable path', error as Error)
+  }
+  return 'default'
+}
+
+function getLegacyAutoUpdaterFeedUrl() {
+  const channelKey = detectChannelKeyFromPath()
+  if (channelKey === 'bingo') {
+    return `${LEGACY_AUTO_UPDATER_FEED_URL}/${BINGO_CHANNEL_SEGMENT}`
+  }
+  return LEGACY_AUTO_UPDATER_FEED_URL
+}
 
 function getCommonHeaders() {
   return {
@@ -65,6 +87,11 @@ export default class AppUpdater {
   private cancellationToken: CancellationToken = new CancellationToken()
   private updateCheckResult: UpdateCheckResult | null = null
 
+  private broadcastUpdateEvent(channel: string, ...args: unknown[]) {
+    const windows = BrowserWindow.getAllWindows().filter((browserWindow) => !browserWindow.isDestroyed())
+    windows.forEach((browserWindow) => browserWindow.webContents.send(channel, ...args))
+  }
+
   constructor() {
     autoUpdater.logger = logger as Logger
     autoUpdater.forceDevUpdateConfig = !app.isPackaged
@@ -78,29 +105,29 @@ export default class AppUpdater {
 
     autoUpdater.on('error', (error) => {
       logger.error('update error', error)
-      windowService.getMainWindow()?.webContents.send(IpcChannel.UpdateError, error)
+      this.broadcastUpdateEvent(IpcChannel.UpdateError, error)
     })
 
     autoUpdater.on('update-available', (releaseInfo: UpdateInfo) => {
       logger.info('update available', releaseInfo)
       const processedReleaseInfo = this.processReleaseInfo(releaseInfo)
-      windowService.getMainWindow()?.webContents.send(IpcChannel.UpdateAvailable, processedReleaseInfo)
+      this.broadcastUpdateEvent(IpcChannel.UpdateAvailable, processedReleaseInfo)
     })
 
     // 检测到不需要更新时
     autoUpdater.on('update-not-available', () => {
-      windowService.getMainWindow()?.webContents.send(IpcChannel.UpdateNotAvailable)
+      this.broadcastUpdateEvent(IpcChannel.UpdateNotAvailable)
     })
 
     // 更新下载进度
     autoUpdater.on('download-progress', (progress) => {
-      windowService.getMainWindow()?.webContents.send(IpcChannel.DownloadProgress, progress)
+      this.broadcastUpdateEvent(IpcChannel.DownloadProgress, progress)
     })
 
     // 当需要更新的内容下载完成后
     autoUpdater.on('update-downloaded', (releaseInfo: UpdateInfo) => {
       const processedReleaseInfo = this.processReleaseInfo(releaseInfo)
-      windowService.getMainWindow()?.webContents.send(IpcChannel.UpdateDownloaded, processedReleaseInfo)
+      this.broadcastUpdateEvent(IpcChannel.UpdateDownloaded, processedReleaseInfo)
       logger.info('update downloaded', processedReleaseInfo)
     })
 
@@ -242,18 +269,33 @@ export default class AppUpdater {
   }
 
   private async _setFeedUrl() {
-    // Use legacy updater feed to keep compatibility with original main.js behavior.
+    // Use an arch-aware custom provider on macOS because electron-updater's generic
+    // provider only reads latest-mac.yml and cannot target latest-mac-arm64.yml.
+    const feedUrl = getLegacyAutoUpdaterFeedUrl()
+    const channelKey = detectChannelKeyFromPath()
     this.autoUpdater.channel = UpgradeChannel.LATEST
-    this.autoUpdater.setFeedURL({
-      provider: 'generic',
-      url: LEGACY_AUTO_UPDATER_FEED_URL,
-      channel: UpgradeChannel.LATEST
-    })
+    if (isMac) {
+      this.autoUpdater.setFeedURL({
+        provider: 'custom',
+        updateProvider: MacArchUpdateProvider,
+        url: feedUrl,
+        channel: UpgradeChannel.LATEST
+      } as any)
+    } else {
+      // Keep legacy generic feed behavior for non-mac platforms.
+      this.autoUpdater.setFeedURL({
+        provider: 'generic',
+        url: feedUrl,
+        channel: UpgradeChannel.LATEST
+      })
+    }
     this.autoUpdater.allowDowngrade = false
     this.autoUpdater.disableDifferentialDownload = true
     logger.info('Using legacy auto updater feed URL', {
-      feedUrl: LEGACY_AUTO_UPDATER_FEED_URL,
-      channel: UpgradeChannel.LATEST
+      feedUrl,
+      channelKey,
+      channel: UpgradeChannel.LATEST,
+      provider: isMac ? 'custom-mac-arch' : 'generic'
     })
   }
 
@@ -285,7 +327,9 @@ export default class AppUpdater {
         // 如果 autoDownload 为 false，则需要再调用下面的函数触发下
         // do not use await, because it will block the return of this function
         logger.info('downloadUpdate manual by check for updates', this.cancellationToken)
-        void this.autoUpdater.downloadUpdate(this.cancellationToken)
+        void this.autoUpdater.downloadUpdate(this.cancellationToken).catch((error) => {
+          logger.error('downloadUpdate failed after check for updates', error as Error)
+        })
       }
 
       return {
@@ -303,7 +347,9 @@ export default class AppUpdater {
 
   public quitAndInstall() {
     app.isQuitting = true
-    setImmediate(() => autoUpdater.quitAndInstall(true, true))
+    const isSilent = process.platform !== 'win32'
+    logger.info('Triggering quitAndInstall', { isSilent, isForceRunAfter: true, platform: process.platform })
+    setImmediate(() => autoUpdater.quitAndInstall(isSilent, true))
   }
 
   /**

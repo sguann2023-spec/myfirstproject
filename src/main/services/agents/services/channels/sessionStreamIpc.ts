@@ -4,6 +4,7 @@ import { getDataPath } from '@main/utils'
 import { IpcChannel } from '@shared/IpcChannel'
 import { sql } from 'drizzle-orm'
 import { ipcMain } from 'electron'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -14,7 +15,8 @@ import { CHERRY_CLAW_AGENT_ID } from '../builtin/BuiltinAgentIds'
 import { sessionStreamBus, type SessionStreamChunk } from './SessionStreamBus'
 
 const activeSubscriptions = new Map<string, () => void>()
-const activeAbortControllers = new Map<string, AbortController>()
+const activeAbortControllers = new Map<string, { controller: AbortController; requestId: string }>()
+const cancelledRequestIds = new Set<string>()
 let sessionStreamIpcRegistered = false
 let sessionMessageServicePromise: Promise<import('../SessionMessageService').SessionMessageService | null> | null = null
 let channelMessageHandlerPromise: Promise<import('./ChannelMessageHandler').ChannelMessageHandler | null> | null = null
@@ -136,15 +138,25 @@ async function ensureDefaultAgentExists(modelHint?: string): Promise<boolean> {
   const existing = await agentService.getAgent(DEFAULT_RUNTIME_AGENT_ID)
   if (existing) {
     const hasPath = Array.isArray((existing as any).accessible_paths) && (existing as any).accessible_paths.length > 0
-    if (!hasPath) {
+    const normalizedHintModel = await normalizeProviderModelId(String(modelHint || '').trim())
+    const existingModel = String((existing as any).model || '').trim()
+    const shouldBackfillModel = !existingModel && !!normalizedHintModel
+
+    if (!hasPath || shouldBackfillModel) {
       try {
         const database = await (agentService as any).getDatabase()
+        const updatePayload: Record<string, unknown> = {
+          updated_at: new Date().toISOString()
+        }
+        if (!hasPath) {
+          updatePayload.accessible_paths = JSON.stringify([workspacePath])
+        }
+        if (shouldBackfillModel) {
+          updatePayload.model = normalizedHintModel
+        }
         await database
           .update(agentsTable)
-          .set({
-            accessible_paths: JSON.stringify([workspacePath]),
-            updated_at: new Date().toISOString()
-          })
+          .set(updatePayload)
           .where(sql`${agentsTable.id} = ${DEFAULT_RUNTIME_AGENT_ID}`)
       } catch {
         // ignore race / transient DB issues
@@ -208,6 +220,7 @@ const LegacyChannels = Object.freeze({
 const CherryChannels = Object.freeze({
   SessionCreate: IpcChannel.CherryChatStream_SessionCreate,
   SessionGet: IpcChannel.CherryChatStream_SessionGet,
+  SessionUpdate: IpcChannel.CherryChatStream_SessionUpdate,
   SessionList: IpcChannel.CherryChatStream_SessionList,
   SessionMessageCreate: IpcChannel.CherryChatStream_MessageCreate,
   SessionMessageList: IpcChannel.CherryChatStream_MessageList,
@@ -219,6 +232,20 @@ const CherryChannels = Object.freeze({
 
 function buildSubscriptionKey(channel: string, sessionId: string): string {
   return `${channel}::${sessionId}`
+}
+
+function isRequestCancelled(requestId: string): boolean {
+  return cancelledRequestIds.has(requestId)
+}
+
+function markRequestCancelled(requestId: string): void {
+  cancelledRequestIds.add(requestId)
+}
+
+function clearCancelledRequest(requestId: string): void {
+  setTimeout(() => {
+    cancelledRequestIds.delete(requestId)
+  }, 30_000)
 }
 
 async function resolveSessionById(sessionId: string, preferredAgentId?: string) {
@@ -284,15 +311,23 @@ export function registerSessionStreamIpc(): void {
 
   const registerAbortHandler = (abortChannel: string) => {
     ipcMain.handle(abortChannel, async (_event, { sessionId }: { sessionId: string }) => {
-      const controller = activeAbortControllers.get(sessionId)
-      if (controller) {
-        controller.abort()
+      const activeRequest = activeAbortControllers.get(sessionId)
+      if (activeRequest) {
+        logger.info('[SessionStreamIpc] Abort requested for active stream', {
+          sessionId,
+          requestId: activeRequest.requestId,
+          hasSubscribers: sessionStreamBus.hasSubscribers(sessionId),
+          subscriberCount: sessionStreamBus.subscriberCount(sessionId)
+        })
+        markRequestCancelled(activeRequest.requestId)
+        activeRequest.controller.abort()
         activeAbortControllers.delete(sessionId)
         sessionStreamBus.publish(sessionId, {
           sessionId,
           agentId: '',
-          type: 'error',
-          error: { message: 'Request aborted by user', code: 'ABORTED' } as any
+          requestId: activeRequest.requestId,
+          type: 'cancelled',
+          error: { message: 'Request aborted by user', code: 'ABORTED' }
         })
         return { success: true }
       }
@@ -327,6 +362,27 @@ export function registerSessionStreamIpc(): void {
     }
   }
 
+  const handleSessionUpdate = async (_event: unknown, payload: any = {}) => {
+    try {
+      const sessionId = String(payload?.sessionId || payload?.id || '').trim()
+      if (!sessionId) return { ok: false, error: 'sessionId is required' }
+      const existing = await resolveSessionById(sessionId, payload?.agent_id)
+      if (!existing) return { ok: false, error: 'session not found' }
+
+      const { sessionId: _sessionId, id: _id, ...updates } = payload || {}
+      if (existing.agent_id === DEFAULT_RUNTIME_AGENT_ID) {
+        const ensured = await ensureDefaultAgentExists(String(updates?.model || '').trim())
+        if (!ensured) return { ok: false, error: 'Agent not found' }
+      }
+      const session = await sessionService.updateSession(existing.agent_id, sessionId, updates)
+      if (!session) return { ok: false, error: 'session not found' }
+      broadcastSessionChanged(existing.agent_id, sessionId, true)
+      return { ok: true, session }
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
   const handleSessionList = async (_event: unknown, payload: any = {}) => {
     try {
       const agentId = String(payload?.agent_id || '').trim() || undefined
@@ -353,39 +409,80 @@ export function registerSessionStreamIpc(): void {
     try {
       const sessionId = String(payload?.sessionId || '').trim()
       const content = String(payload?.content || '').trim()
+      const requestId = String(payload?.requestId || '').trim() || randomUUID()
+      const images = Array.isArray(payload?.images)
+        ? payload.images.filter(
+            (item: unknown): item is { data: string; media_type: string } =>
+              !!item &&
+              typeof item === 'object' &&
+              typeof (item as { data?: unknown }).data === 'string' &&
+              typeof (item as { media_type?: unknown }).media_type === 'string'
+          )
+        : undefined
       if (!sessionId) return { ok: false, error: 'sessionId is required' }
       if (!content) return { ok: false, error: 'content is required' }
 
-      const session = await resolveSessionById(sessionId, payload?.agent_id)
+      let session = await resolveSessionById(sessionId, payload?.agent_id)
       if (!session) return { ok: false, error: 'session not found' }
       const sessionMessageService = await getSessionMessageService()
       const rawModel = String(payload?.model || '').trim()
+      if (session.agent_id === DEFAULT_RUNTIME_AGENT_ID) {
+        const ensured = await ensureDefaultAgentExists(rawModel)
+        if (!ensured) return { ok: false, error: 'Agent not found' }
+      }
       const normalizedModel = await normalizeProviderModelId(rawModel)
       const effectiveModel = normalizedModel || rawModel
       logger.info('[SessionStreamIpc] SessionMessageCreate model resolved', {
         sessionId,
         rawModel,
         normalizedModel,
-        effectiveModel
+        effectiveModel,
+        imageCount: images?.length ?? 0
       })
+      if (effectiveModel && effectiveModel !== String(session.model || '').trim()) {
+        const updatedSession = await sessionService.updateSession(session.agent_id, sessionId, {
+          model: effectiveModel
+        })
+        if (updatedSession) {
+          session = updatedSession
+        }
+      }
 
       const abortController = new AbortController()
-      activeAbortControllers.set(sessionId, abortController)
+      activeAbortControllers.set(sessionId, { controller: abortController, requestId })
       sessionStreamBus.publish(sessionId, {
         sessionId,
         agentId: session.agent_id,
+        requestId,
         type: 'started'
       })
       const streamStartedAt = Date.now()
-      const { stream, completion } = await sessionMessageService.createSessionMessage(
+      const { stream, streamFinished, completion } = await sessionMessageService.createSessionMessage(
         session,
         { content, model: effectiveModel || undefined, effort: payload?.effort, thinking: payload?.thinking },
         abortController,
-        { persist: true, displayContent: content }
+        { persist: true, displayContent: content, images }
       )
       logger.info('[SessionStreamIpc][TRACE] createSessionMessage resolved', {
         sessionId,
         elapsedMs: Date.now() - streamStartedAt
+      })
+      void streamFinished.then(() => {
+        if (isRequestCancelled(requestId)) {
+          return
+        }
+        logger.info('[SessionStreamIpc] Publishing stream-finished event to session stream bus', {
+          sessionId,
+          requestId,
+          hasSubscribers: sessionStreamBus.hasSubscribers(sessionId),
+          subscriberCount: sessionStreamBus.subscriberCount(sessionId)
+        })
+        sessionStreamBus.publish(sessionId, {
+          sessionId,
+          agentId: session.agent_id,
+          requestId,
+          type: 'stream-finished'
+        })
       })
 
       void (async () => {
@@ -397,6 +494,7 @@ export function registerSessionStreamIpc(): void {
             if (firstChunkLogged) return
             logger.warn('[SessionStreamIpc][TRACE] waiting too long for first chunk', {
               sessionId,
+              requestId,
               waitMs: Date.now() - streamStartedAt,
               hasSubscribers: sessionStreamBus.hasSubscribers(sessionId),
               subscriberCount: sessionStreamBus.subscriberCount(sessionId)
@@ -405,12 +503,16 @@ export function registerSessionStreamIpc(): void {
           while (true) {
             const { done, value } = await reader.read()
             if (done) break
+            if (isRequestCancelled(requestId)) {
+              break
+            }
             chunkCount += 1
             if (!firstChunkLogged) {
               firstChunkLogged = true
               clearTimeout(firstChunkWarnTimer)
               logger.info('[SessionStreamIpc][TRACE] first chunk received', {
                 sessionId,
+                requestId,
                 elapsedMs: Date.now() - streamStartedAt,
                 chunkType: (value as any)?.type || '',
                 hasSubscribers: sessionStreamBus.hasSubscribers(sessionId),
@@ -420,13 +522,19 @@ export function registerSessionStreamIpc(): void {
             sessionStreamBus.publish(sessionId, {
               sessionId,
               agentId: session.agent_id,
+              requestId,
               type: 'chunk',
               chunk: value
             })
           }
           clearTimeout(firstChunkWarnTimer)
+          if (isRequestCancelled(requestId)) {
+            await completion.catch(() => undefined)
+            return
+          }
           logger.info('[SessionStreamIpc][TRACE] reader loop completed', {
             sessionId,
+            requestId,
             chunkCount,
             elapsedMs: Date.now() - streamStartedAt
           })
@@ -438,32 +546,51 @@ export function registerSessionStreamIpc(): void {
             : []
           logger.info('[SessionStreamIpc] Headless completion persisted', {
             sessionId,
+            requestId,
             userMessageId: completionResult?.userMessage?.id,
             assistantMessageId: completionResult?.assistantMessage?.id,
-            persistedAssistantBlockCount: persistedAssistantBlocks.length
+            persistedAssistantBlockCount: persistedAssistantBlocks.length,
+            persistedAssistantBlockTypes: persistedAssistantBlocks.map((block: any) => String(block?.type || 'unknown')),
+            persistedAssistantTextChars: persistedAssistantBlocks.reduce((total: number, block: any) => {
+              return total + (typeof block?.content === 'string' ? block.content.length : 0)
+            }, 0)
           })
           logger.info('[SessionStreamIpc] Publishing complete event to session stream bus', {
             sessionId,
+            requestId,
             hasSubscribers: sessionStreamBus.hasSubscribers(sessionId),
             subscriberCount: sessionStreamBus.subscriberCount(sessionId)
           })
           // Persist runs in main process for this IPC route, so force renderer
           // to reload from DB to pick up non-text blocks (e.g. tool blocks).
           broadcastSessionChanged(session.agent_id, sessionId, true)
-          sessionStreamBus.publish(sessionId, { sessionId, agentId: session.agent_id, type: 'complete' })
-        } catch (error) {
           sessionStreamBus.publish(sessionId, {
             sessionId,
             agentId: session.agent_id,
+            requestId,
+            type: 'complete'
+          })
+        } catch (error) {
+          if (isRequestCancelled(requestId)) {
+            return
+          }
+          sessionStreamBus.publish(sessionId, {
+            sessionId,
+            agentId: session.agent_id,
+            requestId,
             type: 'error',
             error: { message: error instanceof Error ? error.message : String(error) }
           })
         } finally {
-          activeAbortControllers.delete(sessionId)
+          const activeRequest = activeAbortControllers.get(sessionId)
+          if (activeRequest?.requestId === requestId) {
+            activeAbortControllers.delete(sessionId)
+          }
+          clearCancelledRequest(requestId)
         }
       })()
 
-      return { ok: true }
+      return { ok: true, requestId }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
@@ -483,8 +610,12 @@ export function registerSessionStreamIpc(): void {
         delete normalizedReq.model
       }
 
+      if (!Array.isArray(normalizedReq.accessible_paths)) {
+        normalizedReq.accessible_paths = []
+      }
+
       if (agentId === DEFAULT_RUNTIME_AGENT_ID) {
-        const ensured = await ensureDefaultAgentExists(normalizedReq?.model)
+        const ensured = await ensureDefaultAgentExists(normalizedReq.model)
         if (!ensured) {
           return { ok: false, error: 'Agent not found' }
         }
@@ -505,6 +636,7 @@ export function registerSessionStreamIpc(): void {
 
   ipcMain.handle(CherryChannels.SessionCreate, handleSessionCreate)
   ipcMain.handle(CherryChannels.SessionGet, handleSessionGet)
+  ipcMain.handle(CherryChannels.SessionUpdate, handleSessionUpdate)
   ipcMain.handle(CherryChannels.SessionList, handleSessionList)
   ipcMain.handle(CherryChannels.SessionMessageList, handleSessionMessageList)
   ipcMain.handle(CherryChannels.SessionMessageCreate, handleSessionMessageCreate)

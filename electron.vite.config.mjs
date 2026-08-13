@@ -1,13 +1,25 @@
 import react from '@vitejs/plugin-react-swc'
 import { defineConfig } from 'electron-vite'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { transformWithEsbuild } from 'vite'
 import pkg from './package.json' with { type: 'json' }
 
+const require = createRequire(import.meta.url)
+const { getChannelBrandConfig, getChannelBrandKey } = require('./channel-branding/index.cjs')
 const isDev = process.env.NODE_ENV === 'development'
+const channelBrand = getChannelBrandKey()
+const rendererChannelInviteCode = getChannelBrandConfig(channelBrand).inviteCode || ''
 
 export default defineConfig({
   main: {
+    define: {
+      'process.env.FEEDBACK_SMTP_HOST': JSON.stringify(process.env.FEEDBACK_SMTP_HOST || ''),
+      'process.env.FEEDBACK_SMTP_PORT': JSON.stringify(process.env.FEEDBACK_SMTP_PORT || ''),
+      'process.env.FEEDBACK_SMTP_USER': JSON.stringify(process.env.FEEDBACK_SMTP_USER || ''),
+      'process.env.FEEDBACK_SMTP_PASS': JSON.stringify(process.env.FEEDBACK_SMTP_PASS || ''),
+      'process.env.FEEDBACK_TO_EMAIL': JSON.stringify(process.env.FEEDBACK_TO_EMAIL || '')
+    },
     resolve: {
       alias: {
         '@main': resolve('src/main'),
@@ -41,10 +53,24 @@ export default defineConfig({
       }
     },
     build: {
-      sourcemap: isDev
+      sourcemap: isDev,
+      rollupOptions: {
+        input: {
+          index: resolve('src/preload/index.ts'),
+          payment: resolve('src/preload/payment.ts'),
+          webviewEnv: resolve('src/preload/webviewEnv.ts')
+        },
+        output: {
+          entryFileNames: '[name].js'
+        }
+      }
     }
   },
   renderer: {
+    define: {
+      'import.meta.env.RENDERER_VITE_CHANNEL_BRAND': JSON.stringify(channelBrand),
+      'import.meta.env.RENDERER_VITE_AUTH_INVITE_CODE': JSON.stringify(rendererChannelInviteCode)
+    },
     plugins: [
       {
         name: 'legacy-jsx-in-src',

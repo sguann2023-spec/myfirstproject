@@ -1,13 +1,60 @@
 import React from 'react';
 import { Check, Copy, RefreshCw, Trash2 } from 'lucide-react';
 import { Tooltip, message as antMessage } from 'antd';
+import { Provider, useSelector } from 'react-redux';
 import './MessageItem.css';
 import MessageContent from '../MessageContent/MessageContent';
 import MessageHeader from '../MessageHeader/MessageHeader';
+import MessageTokens from '../../../../renderer/src/pages/home/Messages/MessageTokens';
+import appStore from '../../../../renderer/src/store';
 import { buildErrorSignature } from '../../../../shared/chatError';
 import { loggerService } from '@logger';
 const DEBUG_CHAT_LOADING = false && process.env.NODE_ENV !== 'production';
 const logger = loggerService.withContext('ChatLoading/MessageItem');
+
+const buildImageAttachmentSignature = (attachments = []) => JSON.stringify(
+  (Array.isArray(attachments) ? attachments : []).map((item) => ({
+    uid: String(item?.uid || ''),
+    name: String(item?.name || ''),
+    url: String(item?.url || ''),
+    previewUrl: String(item?.previewUrl || ''),
+    thumbnailUrl: String(item?.thumbnailUrl || ''),
+    fileType: String(item?.fileType || '')
+  }))
+);
+
+const buildUsageSignature = (usage = null) => JSON.stringify({
+  total_tokens: Number(usage?.total_tokens || 0),
+  prompt_tokens: Number(usage?.prompt_tokens || 0),
+  completion_tokens: Number(usage?.completion_tokens || 0),
+  cost: Number(usage?.cost || 0)
+});
+
+const buildMetricsSignature = (metrics = null) => JSON.stringify({
+  completion_tokens: Number(metrics?.completion_tokens || 0),
+  time_completion_millsec: Number(metrics?.time_completion_millsec || 0),
+  time_first_token_millsec: Number(metrics?.time_first_token_millsec || 0)
+});
+
+const LiveAssistantMessageTokens = ({ fallbackMessage, storeAssistantMessageId }) => {
+  const storeMessage = useSelector((state) => state?.messages?.entities?.[storeAssistantMessageId] || null);
+  const resolvedMessage = storeMessage
+    ? {
+      ...fallbackMessage,
+      ...storeMessage,
+      model: storeMessage?.model || fallbackMessage?.model,
+      modelId: storeMessage?.modelId || fallbackMessage?.modelId,
+      usage: storeMessage?.usage || fallbackMessage?.usage,
+      metrics: storeMessage?.metrics || fallbackMessage?.metrics
+    }
+    : fallbackMessage;
+
+  if (!resolvedMessage?.usage) {
+    return null;
+  }
+
+  return <MessageTokens message={resolvedMessage} />;
+};
 
 const MessageItem = ({
   message,
@@ -25,6 +72,8 @@ const MessageItem = ({
   userAvatar,
 }) => {
   const isAssistant = role === 'assistant';
+  const storeAssistantMessageId = String(message?.storeAssistantMessageId || '').trim();
+  const canUseLiveAssistantTokens = isAssistant && Boolean(storeAssistantMessageId);
   const [copied, setCopied] = React.useState(false);
 
   React.useEffect(() => {
@@ -100,6 +149,20 @@ const MessageItem = ({
                 <Trash2 size={15} className="chat-panel__message-action-icon" />
               </button>
             </Tooltip>
+            {(canUseLiveAssistantTokens || message?.usage) ? (
+              <div className="chat-panel__message-tokens">
+                {canUseLiveAssistantTokens ? (
+                  <Provider store={appStore}>
+                    <LiveAssistantMessageTokens
+                      fallbackMessage={message}
+                      storeAssistantMessageId={storeAssistantMessageId}
+                    />
+                  </Provider>
+                ) : (
+                  <MessageTokens message={message} />
+                )}
+              </div>
+            ) : null}
           </div>
         )}
       </div>
@@ -137,6 +200,10 @@ export default React.memo(MessageItem, (prevProps, nextProps) => {
   const nextMessage = nextProps.message || {};
   const prevError = buildErrorSignature(prevMessage.error);
   const nextError = buildErrorSignature(nextMessage.error);
+  const prevUsage = buildUsageSignature(prevMessage.usage);
+  const nextUsage = buildUsageSignature(nextMessage.usage);
+  const prevMetrics = buildMetricsSignature(prevMessage.metrics);
+  const nextMetrics = buildMetricsSignature(nextMessage.metrics);
   return (
     prevProps.role === nextProps.role
     && prevProps.onCopyAssistantMessage === nextProps.onCopyAssistantMessage
@@ -155,6 +222,9 @@ export default React.memo(MessageItem, (prevProps, nextProps) => {
     && prevMessage.role === nextMessage.role
     && prevMessage.createdAt === nextMessage.createdAt
     && prevMessage.updatedAt === nextMessage.updatedAt
+    && prevUsage === nextUsage
+    && prevMetrics === nextMetrics
+    && buildImageAttachmentSignature(prevMessage.imageAttachments) === buildImageAttachmentSignature(nextMessage.imageAttachments)
     && prevError === nextError
   );
 });

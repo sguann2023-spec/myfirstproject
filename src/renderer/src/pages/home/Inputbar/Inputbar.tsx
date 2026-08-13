@@ -31,6 +31,7 @@ import { spanManagerService } from '@renderer/services/SpanManagerService'
 import { estimateTextTokens as estimateTxtTokens, estimateUserPromptUsage } from '@renderer/services/TokenService'
 import WebSearchService from '@renderer/services/WebSearchService'
 import { useAppDispatch, useAppSelector } from '@renderer/store'
+import { newMessagesActions, selectMessagesForTopic } from '@renderer/store/newMessage'
 import { sendMessage as _sendMessage } from '@renderer/store/thunk/messageThunk'
 import {
   type Assistant,
@@ -41,6 +42,7 @@ import {
   TopicType
 } from '@renderer/types'
 import type { MessageInputBaseParams } from '@renderer/types/newMessage'
+import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
 import { delay } from '@renderer/utils'
 import { getSendMessageShortcutLabel } from '@renderer/utils/input'
 import { documentExts, imageExts, textExts } from '@shared/config/constant'
@@ -50,6 +52,7 @@ import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useStat
 import { useTranslation } from 'react-i18next'
 
 import { InputbarCore } from './components/InputbarCore'
+import { PinnedTodoPanel } from './components/PinnedTodoPanel'
 import InputbarTools from './InputbarTools'
 import KnowledgeBaseInput from './KnowledgeBaseInput'
 import MentionModelsInput from './MentionModelsInput'
@@ -167,6 +170,7 @@ const InputbarInner: FC<InputbarInnerProps> = ({ assistant: initialAssistant, se
   const { pauseMessages } = useMessageOperations(topic)
   const loading = useTopicLoading(topic)
   const dispatch = useAppDispatch()
+  const topicMessages = useAppSelector((state) => selectMessagesForTopic(state, topic.id))
   const isVisionAssistant = useMemo(() => isVisionModel(model), [model])
   const isGenerateImageAssistant = useMemo(() => isGenerateImageModel(model), [model])
   const { setTimeoutTimer } = useTimer()
@@ -232,6 +236,35 @@ const InputbarInner: FC<InputbarInnerProps> = ({ assistant: initialAssistant, se
         })
       })
 
+  const sendExternalMessage = useCallback(async (inputText: string) => {
+    const content = String(inputText || '').trim()
+    if (!content || loading || checkRateLimit(assistant)) {
+      return
+    }
+
+    logger.info('Starting to send external message')
+
+    const parent = spanManagerService.startTrace(
+      { topicId: topic.id, name: 'sendExternalMessage', inputs: content },
+      [assistant.model]
+    )
+    void EventEmitter.emit(EVENT_NAMES.SEND_MESSAGE, { topicId: topic.id, traceId: parent?.spanContext().traceId })
+
+    try {
+      const baseUserMessage: MessageInputBaseParams = { assistant, topic, content }
+      baseUserMessage.usage = await estimateUserPromptUsage(baseUserMessage)
+
+      const { message, blocks } = getUserMessage(baseUserMessage)
+      message.traceId = parent?.spanContext().traceId
+
+      void dispatch(_sendMessage(message, blocks, assistant, topic.id))
+      focusTextarea()
+    } catch (error) {
+      logger.warn('Failed to send external message:', error as Error)
+      parent?.recordException(error as Error)
+    }
+  }, [assistant, topic, loading, dispatch, focusTextarea])
+
   const sendMessage = useCallback(async () => {
     if (checkRateLimit(assistant)) {
       return
@@ -287,6 +320,16 @@ const InputbarInner: FC<InputbarInnerProps> = ({ assistant: initialAssistant, se
     focusTextarea
   ])
 
+  useEffect(() => {
+    const sendListener = window.electron?.ipcRenderer.on(IpcChannel.App_SendTextToMain, (_, inputText: string) => {
+      void sendExternalMessage(inputText)
+    })
+
+    return () => {
+      sendListener?.()
+    }
+  }, [sendExternalMessage])
+
   const tokenCountProps = useMemo(() => {
     if (!config.showTokenCount || estimateTokenCount === undefined || !showInputEstimatedTokens) {
       return undefined
@@ -299,9 +342,31 @@ const InputbarInner: FC<InputbarInnerProps> = ({ assistant: initialAssistant, se
     }
   }, [config.showTokenCount, contextCount, estimateTokenCount, showInputEstimatedTokens])
 
+  const latestAgentSessionId = useMemo(() => {
+    for (let index = topicMessages.length - 1; index >= 0; index -= 1) {
+      const agentSessionId = topicMessages[index]?.agentSessionId?.trim()
+      if (agentSessionId) {
+        return agentSessionId
+      }
+    }
+    return null
+  }, [topicMessages])
+
   const onPause = useCallback(async () => {
     await pauseMessages()
-  }, [pauseMessages])
+
+    if (!latestAgentSessionId) {
+      return
+    }
+
+    await (window as any).api.agentSessionStream.abort(latestAgentSessionId)
+    dispatch(
+      newMessagesActions.setTopicLoading({
+        topicId: buildAgentSessionTopicId(latestAgentSessionId),
+        loading: false
+      })
+    )
+  }, [dispatch, latestAgentSessionId, pauseMessages])
 
   const clearTopic = useCallback(async () => {
     if (loading) {
@@ -494,6 +559,15 @@ const InputbarInner: FC<InputbarInnerProps> = ({ assistant: initialAssistant, se
     </>
   )
 
+  const pinnedTodoTopicId = latestAgentSessionId ? buildAgentSessionTopicId(latestAgentSessionId) : topic.id
+
+  const pinnedTodoSessionActive = useAppSelector((state) => {
+    const loadingByTopic = state.messages.loadingByTopic
+    return Boolean(loadingByTopic[topic.id] || loadingByTopic[pinnedTodoTopicId])
+  })
+
+  const pinnedContent = <PinnedTodoPanel topicId={pinnedTodoTopicId} sessionActive={pinnedTodoSessionActive} />
+
   return (
     <InputbarCore
       scope={scope}
@@ -512,6 +586,7 @@ const InputbarInner: FC<InputbarInnerProps> = ({ assistant: initialAssistant, se
       leftToolbar={leftToolbar}
       rightToolbar={rightToolbar}
       topContent={topContent}
+      pinnedContent={pinnedContent}
     />
   )
 }

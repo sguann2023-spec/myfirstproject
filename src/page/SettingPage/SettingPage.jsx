@@ -1,25 +1,37 @@
 // SettingPage.jsx
-import { useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Spin } from 'antd';
 import './SettingPage.css';
 
+import AccountSecurityIcon from '../../../public/account_security.svg';
 import GeneralSettingIcon from '../../../public/settings_general.png';
-import { InfoCircleOutlined } from '@ant-design/icons';
-import GeneralSettings from '../../components/GeneralSettings/GeneralSettings';
-import AboutUs from '../../components/AboutUs/AboutUs';
-import { loggerService } from '@logger';
-const logger = loggerService.withContext('SettingPage');
+import PrivacyIcon from '../../../public/privacy.svg';
+import { InfoCircleOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { getCurrentChannelBrandConfig } from '../../../channel-branding/runtime';
+const GeneralSettings = lazy(() => import('../../components/GeneralSettings/GeneralSettings'));
+const HelpSettings = lazy(() => import('../../components/HelpSettings/HelpSettings'));
+const AccountSecurity = lazy(() => import('../../components/AccountSecurity/AccountSecurity'));
+const AboutUs = lazy(() => import('../../components/AboutUs/AboutUs'));
+const PolicyAgreement = lazy(() => import('../../components/PolicyAgreement/PolicyAgreement'));
+const CURRENT_CHANNEL_BRAND_CONFIG = getCurrentChannelBrandConfig();
+const ABOUT_TITLE = CURRENT_CHANNEL_BRAND_CONFIG.ui.aboutTitle;
 
 // 菜单项数据
 const settingMenuItems = [
+  { key: 'account-security', icon: <img src={AccountSecurityIcon} alt="Account Security" className="setting-icon" />, title: '账号与安全', component: AccountSecurity },
   { key: 'general', icon: <img src={GeneralSettingIcon} alt="General Settings" className="setting-icon" />, title: '通用', component: GeneralSettings },
-  { key: 'about', icon: <InfoCircleOutlined />, title: '关于流光剪辑', component: AboutUs },
+  { key: 'help', icon: <QuestionCircleOutlined />, title: '使用帮助', component: HelpSettings },
+  { key: 'about', icon: <InfoCircleOutlined />, title: ABOUT_TITLE, component: AboutUs },
+  { key: 'policy', icon: <img src={PrivacyIcon} alt="Policy Agreement" className="setting-icon" />, title: '政策与协议', component: PolicyAgreement }
 ];
 
 const SettingPage = () => {
-  // 默认选中 'general'
-  const [selectedKey, setSelectedKey] = useState('general');
+  // 默认选中 'account-security'
+  const [selectedKey, setSelectedKey] = useState('account-security');
   const isWindows = typeof process !== 'undefined' && process.platform === 'win32';
-  logger.debug('settingPage');
+  useEffect(() => {
+    document.getElementById('spinner')?.remove();
+  }, []);
 
   const handleWinCtrl = (action) => {
     try {
@@ -88,7 +100,9 @@ const SettingPage = () => {
                 {settingMenuItems.find(item => item.key === selectedKey)?.title || '通用'}
                 </div>
                 <div className="setting-content-body">
-                <SelectedComponent />
+                <Suspense fallback={<div className="setting-content-loading"><Spin size="large" /></div>}>
+                  <SelectedComponent />
+                </Suspense>
                 </div>
             </div>
         </div>

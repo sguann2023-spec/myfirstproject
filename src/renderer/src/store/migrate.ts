@@ -2984,7 +2984,7 @@ const migrateConfig = {
         const newProvider = {
           id: 'exa-mcp' as const,
           name: 'ExaMCP',
-          apiHost: 'https://mcp.exa.ai/mcp'
+          apiHost: 'https://mcp.exa.ai/mcp?tools=web_search_exa'
         }
         if (exaIndex !== -1) {
           state.websearch.providers.splice(exaIndex + 1, 0, newProvider)
@@ -3410,6 +3410,33 @@ const migrateConfig = {
       return state
     } catch (error) {
       logger.error('migrate 206 error', error as Error)
+      return state
+    }
+  },
+  '207': (state: RootState) => {
+    try {
+      addWebSearchProvider(state, 'zhipu')
+      updateWebSearchProvider(state, {
+        id: 'zhipu',
+        apiHost: 'https://open.vectcut.com/search/zhipu'
+      })
+      state.websearch.defaultProvider = 'zhipu'
+      logger.info('migrate 207 success')
+      return state
+    } catch (error) {
+      logger.error('migrate 207 error', error as Error)
+      return state
+    }
+  },
+  '208': (state: RootState) => {
+    try {
+      if (Array.isArray(state.mcp?.servers)) {
+        state.mcp.servers = state.mcp.servers.filter((server: any) => server?.name !== '@cherry/filesystem')
+      }
+      logger.info('migrate 208 success')
+      return state
+    } catch (error) {
+      logger.error('migrate 208 error', error as Error)
       return state
     }
   }

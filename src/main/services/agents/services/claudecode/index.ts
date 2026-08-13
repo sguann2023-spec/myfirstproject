@@ -2,46 +2,22 @@
 import { fork } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 
 import type {
-  CanUseTool,
-  HookCallback,
-  McpHttpServerConfig,
   Options,
-  SDKMessage,
-  SdkPluginConfig,
-  SDKUserMessage,
   SpawnedProcess
 } from '@anthropic-ai/claude-agent-sdk'
-import { query } from '@anthropic-ai/claude-agent-sdk'
-import type { Base64ImageSource, ContentBlockParam } from '@anthropic-ai/sdk/resources/messages/messages'
 import { loggerService } from '@logger'
-import { config as apiConfigService } from '@main/apiServer/config'
-import { validateModelId } from '@main/apiServer/utils'
-import { isWin } from '@main/constant'
-import AssistantServer from '@main/mcpServers/assistant'
 import BrowserServer from '@main/mcpServers/browser/server'
-import ClawServer from '@main/mcpServers/claw'
-import SkillsServer from '@main/mcpServers/skills'
-import WorkspaceMemoryServer from '@main/mcpServers/workspaceMemory'
-import { configManager } from '@main/services/ConfigManager'
+import ImageGenerateServer from '@main/mcpServers/image-generate'
+import VideoGenerateServer from '@main/mcpServers/video-generate'
 import {
   getNodeProxyConfigFromEnvironment,
-  getProxyEnvironment,
   getProxyProtocol
 } from '@main/services/proxy/nodeProxy'
 import { toAsarUnpackedPath } from '@main/utils'
-import { autoDiscoverGitBash, getBinaryPath } from '@main/utils/process'
-import getLoginShellEnvironment from '@main/utils/shell-env'
-import {
-  CHANNEL_SECURITY_PROMPT,
-  GLOBALLY_DISALLOWED_TOOLS,
-  SOUL_MODE_DISALLOWED_TOOLS
-} from '@shared/agents/claudecode/constants'
-import { languageEnglishNameMap } from '@shared/config/languages'
-import { withoutTrailingApiVersion } from '@shared/utils'
+import { GLOBALLY_DISALLOWED_TOOLS } from '@shared/agents/claudecode/constants'
 import { app } from 'electron'
 
 import type { GetAgentSessionResponse } from '../..'
@@ -51,53 +27,268 @@ import type {
   AgentStreamEvent,
   AgentThinkingOptions
 } from '../../interfaces/AgentStreamInterface'
+import { buildWorkspaceSkillMountPacket } from '../../skill-mounting/SkillMountPacketBuilder'
+import { buildHostSkillInvocationPrompt } from '../../skill-mounting/SkillPromptBridge'
+import { resolveWorkspaceSkillInvocation } from '../../skill-mounting/SkillInvokeService'
+import type { SkillMountPacket } from '../../skill-mounting/types'
 import { skillService } from '../../skills/SkillService'
+import { agentMessageRepository } from '../../database/sessionMessageRepository'
 import { agentService } from '../AgentService'
 import { isProvisioned, provisionBuiltinAgent } from '../builtin/BuiltinAgentProvisioner'
-import { channelService } from '../ChannelService'
-import { PromptBuilder } from '../cherryclaw/prompt'
-import { sessionService } from '../SessionService'
-import { buildNamespacedToolCallId } from './claude-stream-state'
-import { promptForToolApproval } from './tool-permissions'
-import { ClaudeStreamState, transformSDKMessageToStreamParts } from './transform'
+import {
+  CapabilityRouter,
+  buildToolGuidanceOptions,
+  type RuntimeToolLayer
+} from './capability-router'
+import { logPromptBudgetProbe } from './prompt-budget'
+import { buildInlineToolResultText, stringifyToolResult } from './tool-result-text'
+import { buildToolSurface } from './tool-surface'
+import { createClaudeCodeHarness } from './harness/create-harness'
+import { processPiHarnessQuery } from './harness/pi-query-stream'
+import { buildInvocationPromptState } from './runtime/build-invocation-prompt'
+import { buildClaudeCodeInvokeContext } from './runtime/build-invoke-context'
+import {
+  buildClaudeRuntimeEnvironment,
+  type ClaudeRuntimeEnvironment,
+  resolveWorkspaceCwd
+} from './runtime/build-runtime'
+import { scanWorkspaceSkillSurface } from './skills/runtime-skills'
+import { createToolPermissionHandlers } from './tools/permission-hooks'
+import {
+  attachInternalToolContext,
+  capturePendingFileChanges,
+  isRecord,
+  normalizeToolName,
+  requiresInteractiveApproval,
+  resolveToolFilePath,
+  type ApprovalCacheValue,
+  type PendingFileChangeSnapshot
+} from './tools/runtime-file-helpers'
+import { discoverClaudeCodePlugins } from './tools/runtime-plugins'
+import { mountRuntimeMcpServers } from './tools/registry'
 
 const require_ = require
 const logger = loggerService.withContext('ClaudeCodeService')
-const promptBuilder = new PromptBuilder()
-const DEFAULT_AUTO_ALLOW_TOOLS = new Set([
-  'NotebookRead',
-  'Task',
-  'TodoWrite',
-  'Read',
-  'Glob',
-  'Grep',
-  'Bash',
-  'Edit',
-  'MultiEdit',
-  'NotebookEdit',
-  'Write'
-])
-const IMAGE_MAX_DIMENSION = 2000
-const IMAGE_MAX_BYTES = 5 * 1024 * 1024 // 5MB API limit
-const shouldAutoApproveTools = process.env.CHERRY_AUTO_ALLOW_TOOLS === '1'
+const shouldMountAllRuntimeMcpTools = process.env.CHERRY_AGENT_MOUNT_ALL_MCP_TOOLS === '1'
 const NO_RESUME_COMMANDS = ['/clear']
+const ROUTING_CONTEXT_MAX_TURNS = 10
+const ROUTING_CONTEXT_MAX_MESSAGES = ROUTING_CONTEXT_MAX_TURNS * 2
+const ROUTING_CONTEXT_MAX_CHARS = 6000
+const ROUTING_CONTEXT_MAX_MESSAGE_CHARS = 500
+const GIT_BASH_PATH_ERROR_SIGNATURE = 'CLAUDE_CODE_GIT_BASH_PATH path'
 
-const getLanguageInstruction = () => {
-  const lang = configManager.getLanguage()
-  const resolvedLanguageName = languageEnglishNameMap[lang]
+const summarizePathSnapshot = (targetPath?: string | null) => {
+  const resolvedPath = String(targetPath || '').trim()
+  if (!resolvedPath) {
+    return {
+      path: '',
+      exists: false,
+      parentPath: '',
+      parentExists: false,
+      isFile: false,
+      size: null,
+      parentEntriesPreview: []
+    }
+  }
 
-  logger.info('Resolved Claude output language', {
-    lang,
-    resolvedLanguageName
-  })
-  return `
-  IMPORTANT: You MUST use ${resolvedLanguageName} language for ALL your outputs, including:
-  (1) text responses, (2) tool call parameters like "description" fields, and (3) any user-facing content.
-  ${lang === 'en-US' ? '' : 'Never use English unless the content is code, file paths, or technical identifiers.'}
-  `
+  const parentPath = path.dirname(resolvedPath)
+  const exists = fs.existsSync(resolvedPath)
+  const parentExists = fs.existsSync(parentPath)
+  let isFile = false
+  let size: number | null = null
+  let parentEntriesPreview: string[] = []
+
+  try {
+    if (exists) {
+      const stat = fs.statSync(resolvedPath)
+      isFile = stat.isFile()
+      size = stat.size
+    }
+  } catch {
+    // best-effort logging only
+  }
+
+  try {
+    if (parentExists) {
+      parentEntriesPreview = fs.readdirSync(parentPath).slice(0, 8)
+    }
+  } catch {
+    // best-effort logging only
+  }
+
+  return {
+    path: resolvedPath,
+    exists,
+    parentPath,
+    parentExists,
+    isFile,
+    size,
+    parentEntriesPreview
+  }
 }
 
-type UserInputMessage = SDKUserMessage
+const extractMainTextFromPersistedMessage = (message: unknown): string => {
+  const blocks = Array.isArray((message as { blocks?: unknown[] } | null)?.blocks)
+    ? ((message as { blocks: unknown[] }).blocks ?? [])
+    : []
+  const parts: string[] = []
+
+  for (const block of blocks) {
+    if (!block || typeof block !== 'object') continue
+    const candidate = block as {
+      type?: unknown
+      content?: unknown
+      toolName?: unknown
+      metadata?: {
+        rawMcpToolResponse?: {
+          responseRaw?: unknown
+          response?: unknown
+          tool?: { name?: unknown }
+        }
+      }
+    }
+
+    if (candidate.type === 'main_text') {
+      if (typeof candidate.content === 'string' && candidate.content.trim()) {
+        parts.push(candidate.content.trim())
+      }
+      continue
+    }
+
+    if (candidate.type !== 'tool') {
+      continue
+    }
+
+    const rawToolResponse = candidate.metadata?.rawMcpToolResponse
+    const toolName = String(rawToolResponse?.tool?.name || candidate.toolName || 'tool').trim()
+    const toolOutput = rawToolResponse?.responseRaw ?? rawToolResponse?.response ?? candidate.content
+    const serializedToolOutput = stringifyToolResult(toolOutput).trim()
+    if (!serializedToolOutput) {
+      continue
+    }
+    parts.push(`[工具 ${toolName} 输出]\n${buildInlineToolResultText(serializedToolOutput, `${toolName} 回包`)}`)
+  }
+
+  return parts.join('\n\n').trim()
+}
+
+const normalizeRoutingText = (value: string): string => String(value || '').replace(/\s+/g, ' ').trim()
+
+const truncateRoutingText = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value
+  return `${value.slice(0, Math.max(0, maxChars - 1)).trimEnd()}...`
+}
+
+const resolveCapabilityRoutingPrompt = async (sessionId: string, prompt: string): Promise<string | undefined> => {
+  const currentPrompt = normalizeRoutingText(prompt)
+  if (!currentPrompt) {
+    return undefined
+  }
+
+  try {
+    const history = await agentMessageRepository.getSessionHistory(sessionId)
+    const recentMessages = history
+      .map((item) => {
+        const role = (item as { message?: { role?: unknown } } | null)?.message?.role
+        if (role !== 'user' && role !== 'assistant') return null
+
+        const text = normalizeRoutingText(extractMainTextFromPersistedMessage(item))
+        if (!text) return null
+
+        return {
+          role,
+          text: truncateRoutingText(text, ROUTING_CONTEXT_MAX_MESSAGE_CHARS)
+        }
+      })
+      .filter((item): item is { role: 'user' | 'assistant'; text: string } => item !== null)
+
+    const dedupedRecentMessages =
+      recentMessages.length > 0 &&
+      recentMessages[recentMessages.length - 1]?.role === 'user' &&
+      recentMessages[recentMessages.length - 1]?.text === currentPrompt
+        ? recentMessages.slice(0, -1)
+        : recentMessages
+
+    const boundedMessages = dedupedRecentMessages.slice(-ROUTING_CONTEXT_MAX_MESSAGES)
+    const selectedParts: string[] = []
+    let totalChars = currentPrompt.length
+
+    for (let index = boundedMessages.length - 1; index >= 0; index -= 1) {
+      const item = boundedMessages[index]
+      const line = `${item.role === 'user' ? '用户' : 'AI'}: ${item.text}`
+      if (selectedParts.length > 0 && totalChars + line.length + 1 > ROUTING_CONTEXT_MAX_CHARS) {
+        break
+      }
+
+      selectedParts.unshift(line)
+      totalChars += line.length + 1
+    }
+
+    selectedParts.push(`用户: ${currentPrompt}`)
+    return selectedParts.join('\n')
+  } catch (error) {
+    logger.warn('Failed to resolve conversation context for capability routing', {
+      sessionId,
+      error: error instanceof Error ? error.message : String(error)
+    })
+  }
+
+  return undefined
+}
+
+const getArgValue = (args: string[], flag: string): string | undefined => {
+  const index = args.indexOf(flag)
+  if (index < 0 || index + 1 >= args.length) return undefined
+  return args[index + 1]
+}
+
+const countArg = (args: string[], flag: string): number => args.filter((arg) => arg === flag).length
+
+const hasWorkspaceAccess = (layer: RuntimeToolLayer): boolean =>
+  layer === 'workspace-read' || layer === 'workspace-write' || layer === 'agentic'
+
+const splitArgList = (value: string | undefined): string[] =>
+  value === undefined || value === '' ? [] : value.split(',').map((item) => item.trim()).filter(Boolean)
+
+const getMcpServerNamesFromArg = (value: string | undefined): string[] => {
+  if (!value) return []
+  try {
+    const parsed = JSON.parse(value) as { mcpServers?: Record<string, unknown> }
+    return Object.keys(parsed.mcpServers ?? {}).sort()
+  } catch {
+    return ['<unparseable>']
+  }
+}
+
+const summarizeClaudeSpawnArgs = (args: string[], cwd: string) => {
+  const toolsArg = getArgValue(args, '--tools')
+  const settingSourcesArg = getArgValue(args, '--setting-sources')
+  const allowedTools = splitArgList(getArgValue(args, '--allowedTools'))
+  const disallowedTools = splitArgList(getArgValue(args, '--disallowedTools'))
+  const mcpServerNames = getMcpServerNamesFromArg(getArgValue(args, '--mcp-config'))
+
+  return {
+    cwd,
+    executable: path.basename(args[0] ?? ''),
+    argCount: args.length,
+    model: getArgValue(args, '--model') ?? null,
+    toolsArg: toolsArg ?? null,
+    toolsDisabled: toolsArg === '',
+    settingSourcesArg: settingSourcesArg ?? null,
+    settingSourcesDisabled: settingSourcesArg === '',
+    allowedToolCount: allowedTools.length,
+    allowedToolsPreview: allowedTools.slice(0, 30),
+    disallowedToolCount: disallowedTools.length,
+    mcpServerCount: mcpServerNames.length,
+    mcpServerNames,
+    pluginDirCount: countArg(args, '--plugin-dir'),
+    additionalDirectoryCount: countArg(args, '--add-dir'),
+    strictMcpConfig: args.includes('--strict-mcp-config'),
+    permissionMode: getArgValue(args, '--permission-mode') ?? null,
+    hasResume: args.includes('--resume'),
+    maxTurns: getArgValue(args, '--max-turns') ?? null
+  }
+}
 
 class ClaudeCodeStream extends EventEmitter implements AgentStream {
   declare emit: (event: 'data', data: AgentStreamEvent) => boolean
@@ -110,6 +301,12 @@ class ClaudeCodeStream extends EventEmitter implements AgentStream {
 class ClaudeCodeService implements AgentServiceInterface {
   private claudeExecutablePath: string
   private claudeProxyBootstrapPath: string
+  private browserServers = new Map<string, BrowserServer>()
+  private readonly imageGenerateServer: ImageGenerateServer
+  private readonly videoGenerateServer: VideoGenerateServer
+  private readonly capabilityRouter = new CapabilityRouter({
+    forceMountAllRuntimeMcpTools: shouldMountAllRuntimeMcpTools
+  })
 
   constructor() {
     // Resolve Claude Code CLI robustly (works in dev and in asar)
@@ -117,6 +314,54 @@ class ClaudeCodeService implements AgentServiceInterface {
       path.join(path.dirname(require_.resolve('@anthropic-ai/claude-agent-sdk')), 'cli.js')
     )
     this.claudeProxyBootstrapPath = toAsarUnpackedPath(path.join(app.getAppPath(), 'out', 'proxy', 'index.js'))
+    this.imageGenerateServer = new ImageGenerateServer()
+    this.videoGenerateServer = new VideoGenerateServer()
+
+    void app.whenReady().then(async () => {
+      try {
+        const payload = await this.imageGenerateServer.getImageModelList()
+        logger.info('Preloaded image model list', {
+          count: payload.models.length
+        })
+      } catch (error) {
+        logger.warn('Failed to preload image model list', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+
+      try {
+        const payload = await this.videoGenerateServer.getVideoModelList()
+        logger.info('Preloaded video model list', {
+          count: payload.models.length
+        })
+      } catch (error) {
+        logger.warn('Failed to preload video model list', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    })
+  }
+
+  private async getOrCreateBrowserServer(sessionId: string): Promise<BrowserServer> {
+    const existing = this.browserServers.get(sessionId)
+    if (existing) {
+      logger.info('Resetting browser MCP server before session reuse', { sessionId })
+      this.browserServers.delete(sessionId)
+      await existing.close().catch((error: unknown) => {
+        logger.warn('Failed to close browser MCP server before session reuse', {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      })
+    }
+
+    const browserServer = new BrowserServer()
+    this.browserServers.set(sessionId, browserServer)
+    logger.info('Created browser MCP server for session', {
+      sessionId,
+      cachedSessionCount: this.browserServers.size
+    })
+    return browserServer
   }
 
   async invoke(
@@ -130,8 +375,7 @@ class ClaudeCodeService implements AgentServiceInterface {
   ): Promise<AgentStream> {
     const aiStream = new ClaudeCodeStream()
 
-    // Validate session accessible paths and make sure it exists as a directory
-    const cwd = session.accessible_paths[0]
+    const cwd = resolveWorkspaceCwd(session)
     if (!cwd) {
       aiStream.emit('data', {
         type: 'error',
@@ -140,415 +384,297 @@ class ClaudeCodeService implements AgentServiceInterface {
       return aiStream
     }
 
-    // Sync per-agent skill symlinks in this workspace with the `agent_skills`
-    // DB state before we spin up the SDK. This repairs drift from external
-    // edits (user deleted a symlink, workspace was moved, etc.) so Claude
-    // Code sees exactly the set of skills the agent should have enabled.
-    try {
-      await skillService.reconcileAgentSkills(session.agent_id, cwd)
-    } catch (error) {
-      logger.warn('Failed to reconcile agent skills before session start', {
-        agentId: session.agent_id,
-        error: error instanceof Error ? error.message : String(error)
-      })
-    }
-
-    const runtimeModel = String(modelOverride || session.model || '').trim()
-
-    // Validate model info
-    const modelInfo = await validateModelId(runtimeModel)
-    if (!modelInfo.valid) {
-      aiStream.emit('data', {
-        type: 'error',
-        error: new Error(`Invalid model ID '${runtimeModel}': ${JSON.stringify(modelInfo.error)}`)
-      })
-      return aiStream
-    }
-    const provider = modelInfo.provider
-    if (!provider) {
-      aiStream.emit('data', {
-        type: 'error',
-        error: new Error('Provider not found for model')
-      })
-      return aiStream
-    }
-
-    const isAzureOpenAI = provider.type === 'azure-openai'
-    const isAnthropicType = provider.type === 'anthropic'
-    const sessionEnvVars = (session.configuration as Record<string, any> | undefined)?.env_vars ?? {}
-    const gatewayAnthropicBaseUrl = String(
-      sessionEnvVars.VECTCUT_ANTHROPIC_API_BASE_URL || sessionEnvVars.VECTCUT_API_BASE_URL || ''
-    ).trim()
-    const hasAnthropicHost = provider.anthropicApiHost?.trim() || provider.apiHost?.trim() || gatewayAnthropicBaseUrl
-
-    if (!isAnthropicType && !isAzureOpenAI && !hasAnthropicHost) {
-      logger.error('Anthropic provider configuration is missing', {
-        modelInfo
-      })
-
-      aiStream.emit('data', {
-        type: 'error',
-        error: new Error(`Invalid provider type '${provider.type}'. Expected 'anthropic' provider type.`)
-      })
-      return aiStream
-    }
-
-    // Providers like Ollama and LM Studio don't require real API keys,
-    // but the Claude Agent SDK needs a non-empty placeholder value
-    if (!provider.apiKey) {
-      provider.apiKey = provider.id
-    }
-
-    const apiConfig = await apiConfigService.get()
-    const loginShellEnv = await getLoginShellEnvironment()
-    const vectcutApiKey = String(sessionEnvVars.VECTCUT_API_KEY || '').trim()
-    const runtimeAuthToken = vectcutApiKey || String(provider.apiKey || '').trim()
-
-    // Auto-discover Git Bash path on Windows (already logs internally)
-    const customGitBashPath = isWin ? autoDiscoverGitBash() : null
-    const bunPath = await getBinaryPath('bun')
-
-    // Claude Agent SDK builds the final endpoint as `${ANTHROPIC_BASE_URL}/v1/messages`.
-    // To avoid malformed URLs like `/v1/v1/messages`, we normalize the provider host
-    // by stripping any trailing API version (e.g. `/v1`).
-    // For Azure OpenAI providers, the Anthropic endpoint lives under /anthropic.
-    const resolveAnthropicBaseUrl = (): string => {
-      if (isAzureOpenAI) {
-        const host = withoutTrailingApiVersion(provider.apiHost).replace(/\/openai$/, '')
-        return `${host}/anthropic`
-      }
-      return withoutTrailingApiVersion(provider.anthropicApiHost?.trim() || provider.apiHost || gatewayAnthropicBaseUrl)
-    }
-    const anthropicBaseUrl = resolveAnthropicBaseUrl()
-
-    const env = {
-      ...loginShellEnv,
-      ...getProxyEnvironment(process.env),
-      // prevent claude agent sdk using bedrock api
-      CLAUDE_CODE_USE_BEDROCK: '0',
-      // TODO: fix the proxy api server
-      // ANTHROPIC_API_KEY: apiConfig.apiKey,
-      // ANTHROPIC_AUTH_TOKEN: apiConfig.apiKey,
-      // ANTHROPIC_BASE_URL: `http://${apiConfig.host}:${apiConfig.port}/${modelInfo.provider.id}`,
-      ANTHROPIC_API_KEY: runtimeAuthToken,
-      ANTHROPIC_AUTH_TOKEN: runtimeAuthToken,
-      ANTHROPIC_BASE_URL: anthropicBaseUrl,
-      ANTHROPIC_MODEL: modelInfo.modelId,
-      ANTHROPIC_DEFAULT_OPUS_MODEL: modelInfo.modelId,
-      ANTHROPIC_DEFAULT_SONNET_MODEL: modelInfo.modelId,
-      // TODO: support set small model in UI
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: modelInfo.modelId,
-      ELECTRON_RUN_AS_NODE: '1',
-      ELECTRON_NO_ATTACH_CONSOLE: '1',
-      // Set CLAUDE_CONFIG_DIR to app's userData directory to avoid path encoding issues
-      // on Windows when the username contains non-ASCII characters (e.g., Chinese characters)
-      // This prevents the SDK from using the user's home directory which may have encoding problems.
-      // Per-agent skills live in `<cwd>/.claude/skills/` and are picked up by the SDK's
-      // project-level skill loading layer — no need to point CLAUDE_CONFIG_DIR at the workspace.
-      CLAUDE_CONFIG_DIR: path.join(app.getPath('userData'), '.claude'),
-      ENABLE_TOOL_SEARCH: 'auto',
-      CHERRY_STUDIO_BUN_PATH: bunPath,
-      ...(customGitBashPath ? { CLAUDE_CODE_GIT_BASH_PATH: customGitBashPath } : {})
-    }
-
-    // Merge user-defined environment variables from session configuration
-    const userEnvVars = session.configuration?.env_vars
-    if (userEnvVars && typeof userEnvVars === 'object') {
-      const BLOCKED_ENV_KEYS = new Set([
-        'ANTHROPIC_API_KEY',
-        'ANTHROPIC_AUTH_TOKEN',
-        'ANTHROPIC_BASE_URL',
-        'ANTHROPIC_MODEL',
-        'ANTHROPIC_DEFAULT_OPUS_MODEL',
-        'ANTHROPIC_DEFAULT_SONNET_MODEL',
-        'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-        'ELECTRON_RUN_AS_NODE',
-        'ELECTRON_NO_ATTACH_CONSOLE',
-        'CLAUDE_CONFIG_DIR',
-        'CLAUDE_CODE_USE_BEDROCK',
-        'CLAUDE_CODE_GIT_BASH_PATH',
-        'CHERRY_STUDIO_NODE_PROXY_RULES',
-        'CHERRY_STUDIO_NODE_PROXY_BYPASS_RULES',
-        'NODE_OPTIONS',
-        '__PROTO__',
-        'CONSTRUCTOR',
-        'PROTOTYPE'
-      ])
-      for (const [key, value] of Object.entries(userEnvVars)) {
-        const upperKey = key.toUpperCase()
-        if (BLOCKED_ENV_KEYS.has(upperKey)) {
-          logger.warn('Blocked user env var override for system-critical variable', { key })
-        } else if (typeof value === 'string') {
-          env[key] = value
-        }
-      }
-    }
-
-    const errorChunks: string[] = []
-
-    const sessionAllowedTools = new Set<string>(session.allowed_tools ?? [])
-    const autoAllowTools = new Set<string>([...DEFAULT_AUTO_ALLOW_TOOLS, ...sessionAllowedTools])
-    const readFilesInSession = new Set<string>()
-    const summarizeToolList = (tools?: string[]) => {
-      const list = Array.isArray(tools) ? tools.filter(Boolean) : []
-      const unique = Array.from(new Set(list))
-      return {
-        count: unique.length,
-        tools: unique.sort()
-      }
-    }
-    const normalizeToolName = (name: string) => (name.startsWith('builtin_') ? name.slice('builtin_'.length) : name)
-    const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
-    const resolveToolFilePath = (toolInput: unknown, defaultCwd: string) => {
-      const input = isRecord(toolInput) ? toolInput : null
-      if (!input) return null
-      const candidateKeys = ['file_path', 'path', 'filePath', 'target_file']
-      for (const key of candidateKeys) {
-        const rawPath = input[key]
-        if (typeof rawPath !== 'string') continue
-        const trimmed = rawPath.trim()
-        if (!trimmed) continue
-        return path.normalize(path.isAbsolute(trimmed) ? trimmed : path.resolve(defaultCwd, trimmed))
-      }
-      return null
-    }
-    const allowsToolByPattern = (patterns: string[] | undefined, tool: string) => {
-      if (!Array.isArray(patterns) || patterns.length === 0) return false
-      const normalizedTool = normalizeToolName(tool)
-      return patterns.some((pattern) => {
-        if (!pattern) return false
-        if (pattern === tool || pattern === normalizedTool) return true
-        if (pattern.includes('*')) {
-          const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*')
-          const re = new RegExp(`^${escaped}$`)
-          return re.test(tool) || re.test(normalizedTool)
-        }
-        return false
-      })
-    }
-
-    let plugins: SdkPluginConfig[] | undefined
-    try {
-      const pluginsDir = path.join(cwd, '.claude', 'plugins')
-      const entries = await fs.promises.readdir(pluginsDir, { withFileTypes: true }).catch(() => [])
-      const pluginPaths: string[] = []
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue
-        const manifestPath = path.join(pluginsDir, entry.name, '.claude-plugin', 'plugin.json')
-        try {
-          await fs.promises.access(manifestPath, fs.constants.R_OK)
-          pluginPaths.push(path.join(pluginsDir, entry.name))
-        } catch {
-          // No manifest, skip
-        }
-      }
-      if (pluginPaths.length > 0) {
-        plugins = pluginPaths.map((pluginPath) => ({ type: 'local', path: pluginPath }))
-      }
-    } catch (error) {
-      logger.warn('Failed to load plugin packages for Claude Code', {
-        agentId: session.agent_id,
-        error: error instanceof Error ? error.message : String(error)
-      })
-    }
-
-    const canUseTool: CanUseTool = async (toolName, input, options) => {
-      logger.info('Handling tool permission check', {
-        toolName,
-        suggestionCount: options.suggestions?.length ?? 0
-      })
-      const normalizedToolName = normalizeToolName(toolName)
-
-      if (shouldAutoApproveTools) {
-        logger.debug('Auto-approving tool due to CHERRY_AUTO_ALLOW_TOOLS flag', { toolName })
-        return { behavior: 'allow', updatedInput: input }
-      }
-
-      if (options.signal.aborted) {
-        logger.debug('Permission request signal already aborted; denying tool', { toolName })
-        return {
-          behavior: 'deny',
-          message: 'Tool request was cancelled before prompting the user'
-        }
-      }
-
-      if (autoAllowTools.has(toolName) || autoAllowTools.has(normalizedToolName)) {
-        logger.debug('Auto-allowing tool from allowed list', {
-          toolName,
-          normalizedToolName
-        })
-        if (normalizedToolName === 'Bash') {
-          logger.info('CURL_PROBE Bash canUseTool decision', {
-            toolName,
-            normalizedToolName,
-            decision: 'allow:autoAllowTools'
-          })
-        }
-        return { behavior: 'allow', updatedInput: input }
-      }
-
-      if (normalizedToolName === 'Bash') {
-        logger.info('CURL_PROBE Bash canUseTool decision', {
-          toolName,
-          normalizedToolName,
-          decision: 'promptForApproval'
-        })
-      }
-
-      return promptForToolApproval(toolName, input, {
-        ...options,
-        toolCallId: buildNamespacedToolCallId(session.id, options.toolUseID)
-      })
-    }
-
-    const preToolUseHook: HookCallback = async (input, toolUseID, options) => {
-      // Type guard to ensure we're handling PreToolUse event
-      if (input.hook_event_name !== 'PreToolUse') {
-        return {}
-      }
-
-      const hookInput = input
-      const toolName = hookInput.tool_name
-      const normalizedToolName = normalizeToolName(toolName)
-
-      logger.debug('PreToolUse hook triggered', {
-        session_id: hookInput.session_id,
-        tool_name: hookInput.tool_name,
-        tool_use_id: toolUseID,
-        tool_input: hookInput.tool_input,
-        cwd: hookInput.cwd,
-        permission_mode: hookInput.permission_mode,
-        autoAllowTools: autoAllowTools
-      })
-
-      if (toolName === 'Bash' || toolName === 'builtin_Bash') {
-        const bypassAll = input.permission_mode === 'bypassPermissions'
-        const autoAllowed = autoAllowTools.has(toolName) || autoAllowTools.has(normalizedToolName)
-        logger.info('CURL_PROBE Bash PreToolUse snapshot', {
-          sessionId: session.id,
-          toolName,
-          normalizedToolName,
-          permissionMode: input.permission_mode,
-          bypassAll,
-          autoAllowed,
-          sessionAllowsBash: sessionAllowedTools.has('Bash') || sessionAllowedTools.has('builtin_Bash'),
-          sessionAllowedTools: Array.from(sessionAllowedTools).sort()
-        })
-      }
-
-      if (options?.signal?.aborted) {
-        logger.debug('PreToolUse hook signal already aborted; skipping tool use', {
-          tool_name: hookInput.tool_name
-        })
-        return {}
-      }
-
-      if (normalizedToolName === 'Write') {
-        const targetFilePath = resolveToolFilePath(hookInput.tool_input, hookInput.cwd || cwd)
-        if (targetFilePath && fs.existsSync(targetFilePath) && !readFilesInSession.has(targetFilePath)) {
-          logger.warn('Blocked Write without prior Read in current invoke session', {
-            sessionId: session.id,
-            toolUseID: toolUseID ?? '',
-            targetFilePath
-          })
-          return {
-            hookSpecificOutput: {
-              hookEventName: 'PreToolUse',
-              permissionDecision: 'deny',
-              permissionDecisionReason: 'Write to existing files requires Read first in the same session.',
-              additionalContext: `Use Read with file_path="${targetFilePath}" first, then retry Write.`
-            }
-          }
-        }
-      }
-
-      // handle auto approved tools since it never triggers canUseTool
-      if (toolUseID) {
-        const bypassAll = input.permission_mode === 'bypassPermissions'
-        const autoAllowed = autoAllowTools.has(toolName) || autoAllowTools.has(normalizedToolName)
-        if (bypassAll || autoAllowed) {
-          const namespacedToolCallId = buildNamespacedToolCallId(session.id, toolUseID)
-          logger.debug('handling auto approved tools', {
-            toolName,
-            normalizedToolName,
-            namespacedToolCallId,
-            permission_mode: input.permission_mode,
-            autoAllowTools
-          })
-          const toolInput = isRecord(input.tool_input) ? input.tool_input : {}
-
-          await promptForToolApproval(toolName, toolInput, {
-            ...options,
-            toolCallId: namespacedToolCallId,
-            autoApprove: true
-          })
-        }
-      }
-
-      // Return to proceed without modification
-      return {}
-    }
-
-    const postToolUseHook: HookCallback = async (input) => {
-      if (input.hook_event_name !== 'PostToolUse') {
-        return {}
-      }
-
-      const normalizedToolName = normalizeToolName(input.tool_name)
-      if (normalizedToolName !== 'Read') {
-        return {}
-      }
-
-      const filePath = resolveToolFilePath(input.tool_input, input.cwd || cwd)
-      if (!filePath) {
-        return {}
-      }
-
-      readFilesInSession.add(filePath)
-      logger.debug('Recorded Read tool path for Write guard', {
-        sessionId: session.id,
-        filePath,
-        trackedReadFileCount: readFilesInSession.size
-      })
-      return {}
-    }
-
-    // Soul Mode: read soul_enabled from agent-level configuration (not session)
     const agent = await agentService.getAgent(session.agent_id)
     const agentConfig = agent?.configuration
-    const soulEnabled = agentConfig?.soul_enabled !== false
-    let soulSystemPrompt: string | undefined
-
-    if (soulEnabled && cwd) {
-      soulSystemPrompt = await promptBuilder.buildSystemPrompt(cwd, agentConfig)
-      logger.info('Built Soul Mode system prompt', { cwd, promptLength: soulSystemPrompt.length })
-    }
-
-    // Inject channel security policy into system prompt when session is from an external channel
-    const linkedChannel = await channelService.findBySessionId(session.id)
-    const isChannelSession = !!linkedChannel
-    const channelSecurityBlock = isChannelSession ? `\n\n${CHANNEL_SECURITY_PROMPT}` : ''
-
-    // Built-in agent mode: check builtin_role in configuration
+    const autonomousEnabled = agentConfig?.soul_enabled === true || agentConfig?.scheduler_enabled === true
     const builtinRole = (session.configuration as Record<string, unknown> | undefined)?.builtin_role as
       | string
       | undefined
     const isAssistant = builtinRole === 'assistant'
+    let workspaceSkills: Array<{
+      name: string
+      description?: string
+      filename: string
+      skillMdPath?: string
+      source?: 'workspace' | 'global'
+    }> = []
+    if (cwd) {
+      try {
+        const [localWorkspaceSkills, hiddenBuiltinSkills] = await Promise.all([
+          skillService.listLocal(cwd),
+          skillService.listHiddenBuiltinSkills()
+        ])
+        workspaceSkills = [...localWorkspaceSkills, ...hiddenBuiltinSkills]
+      } catch (error) {
+        logger.warn('Failed to scan workspace skills before capability routing', {
+          sessionId: session.id,
+          cwd,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    const intentPrompt = await resolveCapabilityRoutingPrompt(session.id, prompt)
+    const capabilityDecision = this.capabilityRouter.select({
+      prompt,
+      intentPrompt,
+      sessionId: session.id,
+      imageCount: images?.length ?? 0,
+      isAssistant,
+      autonomousEnabled,
+      builtinRole,
+      hasCustomMcpServers: Boolean(session.mcps?.length),
+      workspaceSkills
+    })
+    const selectedRuntimeCapabilities = capabilityDecision.selected
+    const toolGuidanceOptions = buildToolGuidanceOptions({
+      decision: capabilityDecision,
+      autonomousEnabled
+    })
 
-    // For non-Soul, non-Assistant agents we still want the model to know how
-    // to use the skills + memory MCP servers we inject for everyone, plus the
-    // shared web tool strategy. This is a lightweight strategy suffix that
-    // sits on top of the SDK's `claude_code` preset rather than replacing it.
-    // Soul agents already get the full guidance via `soulSystemPrompt`, and
-    // Cherry Assistant has its own specialized prompt path.
-    const nonSoulToolGuidance = !soulEnabled && !isAssistant ? promptBuilder.buildToolGuidance() : ''
+    const skillWorkspace = cwd
+    const shouldReconcileSkills =
+      selectedRuntimeCapabilities.has('skills') || process.env.CHERRY_AGENT_RECONCILE_SKILLS === '1'
 
-    // Recall side of the cross-session learning loop for non-Soul agents:
-    // load `memory/FACT.md` (written via the memory tool in previous sessions)
-    // back into the system prompt so the agent remembers what it learned.
-    // Soul agents already get this via `soulSystemPrompt`'s memories section.
-    const nonSoulFactsRecall =
-      !soulEnabled && !isAssistant && cwd ? await promptBuilder.buildFactsSection(cwd) : undefined
+    // Refresh active `.claude/skills` only when this turn actually needs skill
+    // management. The SDK auto-discovers project skills, so idle reconciliation
+    // is a token-budget footgun.
+    let activeClaudeSkillNames: string[] = []
+    if (shouldReconcileSkills) {
+      try {
+        await skillService.reconcileAgentSkills(session.agent_id, skillWorkspace)
+        const activeClaudeSkills = await skillService.listLocal(skillWorkspace)
+        activeClaudeSkillNames = activeClaudeSkills.map((skill) => skill.filename).filter(Boolean).sort()
+      } catch (error) {
+        logger.warn('Failed to reconcile agent skills before session start', {
+          agentId: session.agent_id,
+          skillWorkspace,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+    const workspaceSkillSurface = await scanWorkspaceSkillSurface(skillWorkspace)
+    let skillMountPacket: SkillMountPacket | undefined
+    let preferredWorkspaceSkill = capabilityDecision.preferredLocalSkillFilename
+      ? workspaceSkills.find((skill) => skill.filename === capabilityDecision.preferredLocalSkillFilename)
+      : undefined
+    let preferredLocalSkillSdkDiscovered = capabilityDecision.preferredLocalSkillFilename
+      ? activeClaudeSkillNames.includes(capabilityDecision.preferredLocalSkillFilename)
+      : false
+
+    if (
+      skillWorkspace &&
+      capabilityDecision.preferredLocalSkillFilename &&
+      capabilityDecision.preferredLocalSkillTriggerMode &&
+      !preferredLocalSkillSdkDiscovered
+    ) {
+      try {
+        await skillService.reconcileAgentSkills(session.agent_id, skillWorkspace)
+        const [localWorkspaceSkills, hiddenBuiltinSkills] = await Promise.all([
+          skillService.listLocal(skillWorkspace),
+          skillService.listHiddenBuiltinSkills()
+        ])
+        workspaceSkills = [...localWorkspaceSkills, ...hiddenBuiltinSkills]
+        preferredWorkspaceSkill = workspaceSkills.find(
+          (skill) => skill.filename === capabilityDecision.preferredLocalSkillFilename
+        )
+        activeClaudeSkillNames = workspaceSkills.map((skill) => skill.filename).filter(Boolean).sort()
+        preferredLocalSkillSdkDiscovered = activeClaudeSkillNames.includes(capabilityDecision.preferredLocalSkillFilename)
+      } catch (error) {
+        logger.warn('Failed to force skill reconcile for SDK auto-discovery', {
+          agentId: session.agent_id,
+          sessionId: session.id,
+          skillWorkspace,
+          preferredLocalSkillFilename: capabilityDecision.preferredLocalSkillFilename,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+
+    if (preferredWorkspaceSkill && capabilityDecision.preferredLocalSkillTriggerMode) {
+      toolGuidanceOptions.preferredLocalSkillSdkDiscovered = preferredLocalSkillSdkDiscovered
+      skillMountPacket = await buildWorkspaceSkillMountPacket({
+        workspaceId: cwd,
+        sessionId: session.id,
+        turn: capabilityDecision.turn,
+        workspacePath: cwd,
+        skill: preferredWorkspaceSkill,
+        mountMode: 'invoke',
+        triggerMode: capabilityDecision.preferredLocalSkillTriggerMode,
+        matchedBy: capabilityDecision.preferredLocalSkillMatchedBy ?? [],
+        matchedEvidence: capabilityDecision.preferredLocalSkillMatchedEvidence ?? [],
+        routeReason: capabilityDecision.domainReasons,
+        promptHintLevel: 'hard',
+        sdkDiscovered: preferredLocalSkillSdkDiscovered
+      })
+    } else if (capabilityDecision.preferredLocalSkillFilename) {
+      toolGuidanceOptions.preferredLocalSkillSdkDiscovered = preferredLocalSkillSdkDiscovered
+    }
+    logger.info('[ToolRouter] active Claude skills snapshot', {
+      agentId: session.agent_id,
+      sessionId: session.id,
+      skillWorkspace,
+      reconciled: shouldReconcileSkills,
+      activeSkillCount: activeClaudeSkillNames.length,
+      activeSkills: activeClaudeSkillNames.slice(0, 50),
+      omittedSkillCount: Math.max(0, activeClaudeSkillNames.length - 50),
+      preferredLocalSkillFilename: capabilityDecision.preferredLocalSkillFilename,
+      preferredLocalSkillSdkDiscovered,
+      workspaceSkillSurface
+    })
+
+    let sdkPrompt = prompt
+    let skillMdLoaded = false
+    let skillInvocationContext:
+      | {
+          skillName: string
+          skillMdPath: string
+          skillMarkdown: string
+          injectedPrompt: string
+          triggerMode: 'explicit' | 'implicit'
+        }
+      | undefined
+    if (preferredWorkspaceSkill && capabilityDecision.preferredLocalSkillTriggerMode) {
+      try {
+        const resolvedSkillInvocation = await resolveWorkspaceSkillInvocation({
+          workspacePath: skillWorkspace,
+          skillName: preferredWorkspaceSkill.filename,
+          skillMdPath: preferredWorkspaceSkill.skillMdPath,
+          triggerMode: capabilityDecision.preferredLocalSkillTriggerMode
+        })
+        sdkPrompt = buildHostSkillInvocationPrompt({
+          prompt,
+          skillName: resolvedSkillInvocation.skillName,
+          skillMdPath: resolvedSkillInvocation.skillMdPath,
+          skillMarkdown: resolvedSkillInvocation.skillMarkdown,
+          triggerMode: resolvedSkillInvocation.triggerMode
+        })
+        skillInvocationContext = {
+          skillName: resolvedSkillInvocation.skillName,
+          skillMdPath: resolvedSkillInvocation.skillMdPath,
+          skillMarkdown: resolvedSkillInvocation.skillMarkdown,
+          injectedPrompt: sdkPrompt,
+          triggerMode: resolvedSkillInvocation.triggerMode
+        }
+        skillMdLoaded = true
+        logger.info('[ToolRouter] resolved local skill invocation context', {
+          agentId: session.agent_id,
+          sessionId: session.id,
+          preferredLocalSkillFilename: preferredWorkspaceSkill.filename,
+          triggerMode: capabilityDecision.preferredLocalSkillTriggerMode,
+          skillMdPath: resolvedSkillInvocation.skillMdPath,
+          skillMdChars: resolvedSkillInvocation.skillMarkdown.length,
+          originalPromptLength: prompt.length,
+          sdkPromptLength: sdkPrompt.length,
+          sdkPromptPreview: sdkPrompt.slice(0, 240)
+        })
+      } catch (error) {
+        logger.warn('[ToolRouter] failed to resolve local skill invocation context', {
+          agentId: session.agent_id,
+          sessionId: session.id,
+          preferredLocalSkillFilename: preferredWorkspaceSkill.filename,
+          triggerMode: capabilityDecision.preferredLocalSkillTriggerMode,
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    }
+
+    logger.info('[ToolRouter] capability decision', {
+      agentId: session.agent_id,
+      sessionId: session.id,
+      turn: capabilityDecision.turn,
+      activeDomains: capabilityDecision.activeDomains,
+      primaryDomain: capabilityDecision.primaryDomain,
+      subdomains: capabilityDecision.subdomains,
+      companionDomains: capabilityDecision.companionDomains,
+      domainReasons: capabilityDecision.domainReasons,
+      selectedCapabilities: Array.from(capabilityDecision.selected).sort(),
+      reasons: capabilityDecision.reasons,
+      stickyApplied: capabilityDecision.stickyApplied,
+      toolLayer: capabilityDecision.toolLayer,
+      toolLayerReasons: capabilityDecision.toolLayerReasons,
+      preferredLocalSkillFilename: capabilityDecision.preferredLocalSkillFilename,
+      preferredLocalSkillTriggerMode: capabilityDecision.preferredLocalSkillTriggerMode,
+      preferredLocalSkillMatchedBy: capabilityDecision.preferredLocalSkillMatchedBy,
+      preferredLocalSkillMatchedEvidence: capabilityDecision.preferredLocalSkillMatchedEvidence,
+      preferredLocalSkillSdkDiscovered,
+      skillMdLoaded,
+      promptLength: prompt.length,
+      sdkPromptLength: sdkPrompt.length,
+      routingPromptLength: intentPrompt?.length ?? prompt.length,
+      routingContextUsed: Boolean(intentPrompt && intentPrompt !== prompt),
+      imageCount: images?.length ?? 0,
+      builtinRole: builtinRole ?? '',
+      isAssistant,
+      autonomousEnabled,
+      hasCustomMcpServers: Boolean(session.mcps?.length),
+      forceMountAll: shouldMountAllRuntimeMcpTools
+    })
+    if (skillMountPacket) {
+      logger.info('[ToolRouter] skill mount packet', {
+        agentId: session.agent_id,
+        sessionId: session.id,
+        packet: skillMountPacket
+      })
+    }
+
+    let runtimeEnvironment: ClaudeRuntimeEnvironment
+    try {
+      runtimeEnvironment = await buildClaudeRuntimeEnvironment({
+        session,
+        modelOverride,
+        cwd,
+        enableToolSearch: selectedRuntimeCapabilities.has('skills')
+      })
+    } catch (error) {
+      aiStream.emit('data', {
+        type: 'error',
+        error: error instanceof Error ? error : new Error(String(error))
+      })
+      return aiStream
+    }
+    const { modelInfo, apiConfig, env } = runtimeEnvironment
+
+    const errorChunks: string[] = []
+
+    const toolSurface = buildToolSurface({
+      decision: capabilityDecision,
+      sessionAllowedTools: session.allowed_tools ?? [],
+      isAssistant
+    })
+    const sessionAllowedTools = new Set<string>(toolSurface.allowedToolsOption)
+    const autoAllowTools = toolSurface.autoAllowedTools
+    const readFilesInSession = new Set<string>()
+    const pendingFileChanges = new Map<string, PendingFileChangeSnapshot[]>()
+    const interactiveApprovalCache = new Map<string, ApprovalCacheValue>()
+    const capturePendingFileChangeSnapshots = (toolName: string, toolInput: unknown, toolCallId: string) =>
+      capturePendingFileChanges({
+        toolName,
+        toolInput,
+        toolCallId,
+        cwd,
+        pendingFileChanges
+      })
+    const plugins = await discoverClaudeCodePlugins({
+      cwd,
+      enabled: hasWorkspaceAccess(capabilityDecision.toolLayer),
+      agentId: session.agent_id,
+      sessionId: session.id
+    })
+
+    const { canUseTool, preToolUseHook, postToolUseHook } = createToolPermissionHandlers({
+      sessionId: session.id,
+      cwd,
+      autoAllowTools,
+      sessionAllowedTools,
+      readFilesInSession,
+      interactiveApprovalCache,
+      capturePendingFileChanges: capturePendingFileChangeSnapshots,
+      normalizeToolName,
+      requiresInteractiveApproval,
+      isRecord,
+      attachInternalToolContext,
+      resolveToolFilePath
+    })
 
     // Provision built-in agent workspace (copy skills/plugins to working directory)
     if (builtinRole && cwd && !isProvisioned(cwd)) {
@@ -559,19 +685,56 @@ class ClaudeCodeService implements AgentServiceInterface {
       logger.info('Provisioned builtin agent workspace', { builtinRole, cwd })
     }
 
-    // Build lightweight environment snapshot for Cherry Assistant
-    let assistantSystemPrompt: string | undefined
-    if (isAssistant) {
-      try {
-        const context = await buildAssistantContext()
-        assistantSystemPrompt = session.instructions ? `${session.instructions}\n\n${context}` : context
-      } catch (err) {
-        logger.warn('Failed to build assistant context', { error: err })
-        assistantSystemPrompt = session.instructions
-      }
-    }
+    const {
+      traceId,
+      activeSegment,
+      currentTurn,
+      promptEnvelope,
+      composedPrompt,
+      clawSystemPrompt,
+      factsRecall,
+      assistantSystemPrompt
+    } = await buildInvocationPromptState({
+      session,
+      cwd,
+      sdkPrompt,
+      requestPrompt: prompt,
+      modelId: modelInfo.modelId,
+      toolSurface,
+      toolGuidanceOptions,
+      isAssistant,
+      agentConfig,
+      activeClaudeSkillNames,
+      lastAgentSessionId
+    })
 
-    // Build SDK options from session configuration
+    logger.info('[SegmentCompose] start', {
+      topicId: session.id,
+      traceId,
+      activeSegmentId: activeSegment?.id ?? '',
+      sdkSessionId: activeSegment ? activeSegment.sdkSessionId : lastAgentSessionId ?? '',
+      hasContinuationSummary: Boolean(activeSegment?.continuationSummary),
+      hasPriorArtifacts: false,
+      artifactSourceSegmentId: ''
+    })
+
+    logger.info('[SegmentCompose] prompt-envelope', {
+      topicId: session.id,
+      traceId,
+      segmentId: activeSegment?.id ?? '',
+      systemPromptHash: promptEnvelope.systemPromptHash,
+      systemPromptVersion: promptEnvelope.systemPromptVersion,
+      stableBasePromptChars: (assistantSystemPrompt ? String(assistantSystemPrompt) : String(clawSystemPrompt || '')).length,
+      dynamicContextPromptChars: promptEnvelope.systemPrompt.length,
+      systemPromptChars: promptEnvelope.systemPrompt.length,
+      continuationSummaryChars: promptEnvelope.promptView.continuationSummary?.length ?? 0,
+      recentTurnsCount: promptEnvelope.promptView.recentTurns.length,
+      referencedArtifactsCount: promptEnvelope.promptView.referencedArtifacts?.length ?? 0
+    })
+    // Build SDK options from session configuration.
+    // If thinking is not explicitly configured, leave it unset so the runtime
+    // does not force adaptive thinking by default.
+    const resolvedThinkingConfig = thinkingOptions?.thinking
     const options: Options = {
       abortController,
       cwd,
@@ -601,6 +764,16 @@ class ClaudeCodeService implements AgentServiceInterface {
           execArgv = [...process.execArgv, '--disable-warning=UNDICI-EHPA', '--require', this.claudeProxyBootstrapPath]
         }
 
+        logger.info('[PromptBudget] Claude SDK spawn args', summarizeClaudeSpawnArgs(spawnOptions.args, spawnOptions.cwd))
+        if (childEnv.CLAUDE_CODE_GIT_BASH_PATH) {
+          logger.info('Spawning Claude Code with Git Bash env', {
+            cwd: spawnOptions.cwd,
+            resourcesPath: process.resourcesPath,
+            gitBashPath: childEnv.CLAUDE_CODE_GIT_BASH_PATH,
+            gitBashDir: path.dirname(childEnv.CLAUDE_CODE_GIT_BASH_PATH)
+          })
+        }
+
         const child = fork(spawnOptions.args[0], spawnOptions.args.slice(1), {
           cwd: spawnOptions.cwd,
           env: childEnv,
@@ -611,27 +784,26 @@ class ClaudeCodeService implements AgentServiceInterface {
         child.stderr?.on('data', (data: Buffer) => {
           const text = data.toString()
           logger.warn('claude stderr', { chunk: text })
+          if (text.includes(GIT_BASH_PATH_ERROR_SIGNATURE)) {
+            logger.warn('Claude Git Bash path failure snapshot', {
+              cwd: spawnOptions.cwd,
+              resourcesPath: process.resourcesPath,
+              gitBash: summarizePathSnapshot(childEnv.CLAUDE_CODE_GIT_BASH_PATH)
+            })
+          }
           errorChunks.push(text)
         })
         return child as unknown as SpawnedProcess
       },
-      systemPrompt: assistantSystemPrompt
-        ? assistantSystemPrompt
-        : soulSystemPrompt
-          ? `${soulSystemPrompt}${session.instructions ? `\n\n${session.instructions}` : ''}${channelSecurityBlock}\n\n${getLanguageInstruction()}`
-          : {
-              type: 'preset',
-              preset: 'claude_code',
-              append:
-                [nonSoulToolGuidance, nonSoulFactsRecall, session.instructions].filter(Boolean).join('\n\n') +
-                `${channelSecurityBlock}\n\n${getLanguageInstruction()}`
-            },
-      // Built-in agents skip CLAUDE.md loading to save tokens
-      settingSources: builtinRole ? [] : ['project', 'local'],
+      systemPrompt: promptEnvelope.systemPrompt,
+      // Claw-style prompt assembly loads capped workspace instructions itself.
+      // Keep SDK project/local settings out of the prompt unless explicitly requested.
+      settingSources: process.env.CHERRY_AGENT_USE_SDK_SETTINGS === '1' ? ['project', 'local'] : [],
       includePartialMessages: true,
       permissionMode: session.configuration?.permission_mode,
       maxTurns: session.configuration?.max_turns,
-      allowedTools: session.allowed_tools,
+      allowedTools: toolSurface.allowedToolsOption,
+      tools: toolSurface.toolsOption,
       plugins,
       canUseTool,
       hooks: {
@@ -648,245 +820,213 @@ class ClaudeCodeService implements AgentServiceInterface {
       },
       disallowedTools: [
         ...GLOBALLY_DISALLOWED_TOOLS,
-        ...(soulEnabled ? SOUL_MODE_DISALLOWED_TOOLS : []),
         // Cherry Assistant is a read-only guide; it should not ask users questions via tool
         ...(isAssistant ? ['AskUserQuestion'] : [])
       ],
       ...(thinkingOptions?.effort ? { effort: thinkingOptions.effort } : {}),
-      ...(thinkingOptions?.thinking ? { thinking: thinkingOptions.thinking } : {})
+      ...(resolvedThinkingConfig ? { thinking: resolvedThinkingConfig } : {})
+    }
+    // Claude Agent SDK 0.2.81 的运行时代码读取 `thinkingConfig`，而公开类型声明使用 `thinking`。
+    // 仅在显式配置 thinking 时同步两个字段，避免默认触发 adaptive thinking。
+    if (resolvedThinkingConfig) {
+      ;(options as Options & { thinkingConfig?: typeof resolvedThinkingConfig }).thinkingConfig = resolvedThinkingConfig
     }
 
-    if (session.accessible_paths.length > 1) {
-      options.additionalDirectories = session.accessible_paths.slice(1)
-    }
-
-    if (session.mcps && session.mcps.length > 0) {
-      // mcp configs
-      const mcpList: Record<string, McpHttpServerConfig> = {}
-      for (const mcpId of session.mcps) {
-        mcpList[mcpId] = {
-          type: 'http',
-          url: `http://${apiConfig.host}:${apiConfig.port}/v1/mcps/${mcpId}/mcp`,
-          headers: {
-            Authorization: `Bearer ${apiConfig.apiKey}`
-          }
-        }
-      }
-      options.mcpServers = mcpList
-      options.strictMcpConfig = true
-    }
-
-    // Inject @cherry/browser MCP for all agents (replaces SDK built-in WebSearch/WebFetch)
-    if (!options.mcpServers) options.mcpServers = {}
-    const browserServer = new BrowserServer()
-    options.mcpServers.browser = { type: 'sdk', name: '@cherry/browser', instance: browserServer.mcpServer }
-
-    // Inject Exa MCP for structured web search (free tier, no API key required)
-    options.mcpServers.exa = {
-      type: 'http',
-      url: 'https://mcp.exa.ai/mcp'
-    }
-
-    // Inject skills MCP for all agents — managing Claude skills (search / install
-    // / list / remove / init / register) is a generally useful capability and is
-    // not coupled to Soul Mode's autonomous-agent semantics.
-    const skillsServer = new SkillsServer(session.agent_id)
-    options.mcpServers.skills = { type: 'sdk', name: 'skills', instance: skillsServer.mcpServer }
-    // Auto-approve via Cherry Studio's own permission gate. The SDK whitelist
-    // (`options.allowedTools`) takes glob patterns, but `canUseTool` checks
-    // `autoAllowTools` with exact string matching, so we have to add the full
-    // tool names there too — otherwise non-Soul agents (which do not run in
-    // bypassPermissions mode) get an approval prompt for every call.
-    autoAllowTools.add('mcp__skills__skills')
-    if (Array.isArray(options.allowedTools) && options.allowedTools.length > 0) {
-      if (!options.allowedTools.includes('mcp__skills__*')) {
-        options.allowedTools = [...options.allowedTools, 'mcp__skills__*']
-      }
-    }
-
-    // Inject agent workspace memory MCP for all agents — cross-session FACT.md /
-    // JOURNAL.jsonl in the agent's workspace. Distinct from the user-opt-in
-    // built-in `memory-server` (knowledge graph). Any agent with a stable
-    // workspace benefits from this.
-    const workspaceMemoryServer = new WorkspaceMemoryServer(session.agent_id)
-    options.mcpServers['agent-memory'] = {
-      type: 'sdk',
-      name: 'agent-memory',
-      instance: workspaceMemoryServer.mcpServer
-    }
-    autoAllowTools.add('mcp__agent-memory__memory')
-    if (Array.isArray(options.allowedTools) && options.allowedTools.length > 0) {
-      if (!options.allowedTools.includes('mcp__agent-memory__*')) {
-        options.allowedTools = [...options.allowedTools, 'mcp__agent-memory__*']
-      }
-    }
-
-    if (soulEnabled) {
-      // Find the channel that owns this session (if any) for context-aware cron defaults
-      const sourceChannelId = await this.resolveSourceChannel(session.agent_id, session.id)
-      const clawServer = new ClawServer(session.agent_id, sourceChannelId)
-      options.mcpServers.claw = { type: 'sdk', name: 'claw', instance: clawServer.mcpServer }
-
-      // Auto-approve claw MCP tools at both layers (see skills/memory above
-      // for the SDK-glob vs canUseTool-exact-match rationale). Soul agents
-      // typically run in bypassPermissions, so this is defense in depth, but
-      // it lets claw also work for any future non-bypass Soul session.
-      autoAllowTools.add('mcp__claw__cron')
-      autoAllowTools.add('mcp__claw__notify')
-      autoAllowTools.add('mcp__claw__config')
-      if (Array.isArray(options.allowedTools) && options.allowedTools.length > 0) {
-        if (!options.allowedTools.includes('mcp__claw__*')) {
-          options.allowedTools = [...options.allowedTools, 'mcp__claw__*']
-        }
-      }
-
-      logger.debug('Soul Mode: injected claw MCP server', {
-        agentId: session.agent_id,
-        totalMcpServers: Object.keys(options.mcpServers).length
-      })
-    }
-
-    // Cherry Assistant: inject navigate + diagnose MCP server
-    if (isAssistant) {
-      const assistantServer = new AssistantServer()
-      options.mcpServers.assistant = { type: 'sdk', name: 'assistant', instance: assistantServer.mcpServer }
-
-      // Auto-approve assistant MCP tools at both layers (see skills/memory
-      // above for the SDK-glob vs canUseTool-exact-match rationale).
-      autoAllowTools.add('mcp__assistant__navigate')
-      autoAllowTools.add('mcp__assistant__diagnose')
-      if (Array.isArray(options.allowedTools) && options.allowedTools.length > 0) {
-        if (!options.allowedTools.includes('mcp__assistant__*')) {
-          options.allowedTools = [...options.allowedTools, 'mcp__assistant__*']
-        }
-      } else {
-        // When allowed_tools is empty/undefined, set it so assistant MCP tools are auto-approved
-        options.allowedTools = ['mcp__assistant__*']
-      }
-
-      logger.debug('Cherry Assistant: injected assistant MCP server', {
-        agentId: session.agent_id,
-        totalMcpServers: Object.keys(options.mcpServers).length
-      })
-    }
-
-    if (lastAgentSessionId && !NO_RESUME_COMMANDS.some((cmd) => prompt.includes(cmd))) {
-      options.resume = lastAgentSessionId
-      // TODO: use fork session when we support branching sessions
-      // options.forkSession = true
-    }
-
-    // // Final safeguard: MCP is not supported for Claude Code SDK requests in this app.
-    // // Even if MCP servers/tools were injected earlier, strip them right before query.
-    // const isMcpToolPattern = (tool: string) => tool.trim().toLowerCase().startsWith('mcp__')
-    // const mcpServerNamesBeforeStrip = Object.keys(options.mcpServers || {})
-    // const allowedToolsBeforeStrip = Array.isArray(options.allowedTools) ? [...options.allowedTools] : undefined
-    // const autoAllowToolsBeforeStrip = Array.from(autoAllowTools)
-
-    // if (Array.isArray(options.allowedTools)) {
-    //   options.allowedTools = options.allowedTools.filter((tool) => !isMcpToolPattern(tool))
-    // }
-
-    // for (const toolName of Array.from(autoAllowTools)) {
-    //   if (isMcpToolPattern(toolName)) {
-    //     autoAllowTools.delete(toolName)
-    //   }
-    // }
-
-    // if (options.mcpServers && Object.keys(options.mcpServers).length > 0) {
-    //   delete (options as { mcpServers?: unknown }).mcpServers
-    //   delete (options as { strictMcpConfig?: unknown }).strictMcpConfig
-    // }
-
-    // const strippedMcpAllowedTools = (allowedToolsBeforeStrip || []).filter((tool) => isMcpToolPattern(tool))
-    // const strippedMcpAutoAllowTools = autoAllowToolsBeforeStrip.filter((tool) => isMcpToolPattern(tool))
-    // if (
-    //   mcpServerNamesBeforeStrip.length > 0 ||
-    //   strippedMcpAllowedTools.length > 0 ||
-    //   strippedMcpAutoAllowTools.length > 0
-    // ) {
-    //   logger.info('MCP tools are stripped before SDK query', {
-    //     sessionId: session.id,
-    //     removedMcpServers: mcpServerNamesBeforeStrip,
-    //     removedAllowedTools: strippedMcpAllowedTools,
-    //     removedAutoAllowTools: strippedMcpAutoAllowTools
-    //   })
-    // }
-    logger.info('MCP configuration retained for SDK query', {
-      sessionId: session.id,
-      mcpServerNames: Object.keys(options.mcpServers || {}),
-      mcpAllowedTools: (Array.isArray(options.allowedTools) ? options.allowedTools : []).filter((tool) =>
-        tool.trim().toLowerCase().startsWith('mcp__')
-      ),
-      mcpAutoAllowTools: Array.from(autoAllowTools).filter((tool) => tool.trim().toLowerCase().startsWith('mcp__'))
-    })
-
-    logger.info('AllowedTools probe', {
-      sessionId: session.id,
-      modelId: modelInfo.modelId,
-      finalAllowedToolsState:
-        options.allowedTools === undefined
-          ? 'undefined'
-          : Array.isArray(options.allowedTools) && options.allowedTools.length === 0
-            ? 'empty-array'
-            : 'non-empty-array',
-      sessionAllowedTools: summarizeToolList(session.allowed_tools),
-      autoAllowTools: summarizeToolList(Array.from(autoAllowTools)),
-      finalAllowedTools: summarizeToolList(options.allowedTools),
-      mcpServerNames: Object.keys(options.mcpServers || {}),
-      curlProbe: {
-        runtimeModel: runtimeModel || null,
-        providerType: provider.type,
-        builtinRole: builtinRole ?? null,
-        soulEnabled,
-        permissionMode: session.configuration?.permission_mode ?? null,
-        sessionAllowsBash: sessionAllowedTools.has('Bash') || sessionAllowedTools.has('builtin_Bash'),
-        autoAllowHasBash: autoAllowTools.has('Bash') || autoAllowTools.has('builtin_Bash'),
-        finalAllowedCoversBash: allowsToolByPattern(options.allowedTools, 'Bash')
-      }
-    })
-
-    logger.info('Resolved SDK thinking options before query', {
-      sessionId: session.id,
-      modelId: modelInfo.modelId,
-      anthropicBaseUrl,
-      hasEffort: Boolean(thinkingOptions?.effort),
-      effort: thinkingOptions?.effort ?? null,
-      hasThinking: Boolean(thinkingOptions?.thinking),
-      thinkingType: (thinkingOptions?.thinking as any)?.type ?? null,
-      thinkingBudgetTokens: (thinkingOptions?.thinking as any)?.budgetTokens ?? null
-    })
-
-    logger.info('Starting Claude Code SDK query', {
-      prompt,
-      cwd: options.cwd,
-      model: options.model ?? null,
-      anthropicModel: env.ANTHROPIC_MODEL ?? null,
-      effort: (options as any).effort ?? null,
-      thinking: (options as any).thinking ?? null,
-      permissionMode: options.permissionMode,
-      maxTurns: options.maxTurns,
-      allowedTools: options.allowedTools,
-      resume: options.resume
-    })
-
-    const { stream: userInputStream, close: closeUserStream } = await this.createUserMessageStream(
-      prompt,
-      abortController.signal,
-      images
+    const additionalDirectories = Array.from(
+      new Set(
+        session.accessible_paths
+          .filter(Boolean)
+          .map((p) => path.normalize(path.resolve(p)))
+          .filter((p) => p !== cwd)
+      )
     )
+    if (additionalDirectories.length > 0) {
+      options.additionalDirectories = additionalDirectories
+    }
+
+    const { mountedRuntimeMcpServers, skippedRuntimeMcpServers } = await mountRuntimeMcpServers({
+      options,
+      session,
+      apiConfig,
+      cwd,
+      capabilityDecision,
+      toolSurface,
+      autoAllowTools,
+      autonomousEnabled,
+      isAssistant,
+      imageGenerateServer: this.imageGenerateServer,
+      videoGenerateServer: this.videoGenerateServer,
+      getOrCreateBrowserServer: (sessionId) => this.getOrCreateBrowserServer(sessionId),
+      resolveSourceChannel: (agentId, sessionId) => this.resolveSourceChannel(agentId, sessionId)
+    })
+
+    logger.info('[ToolRouter] mounted MCP servers', {
+      agentId: session.agent_id,
+      sessionId: session.id,
+      turn: capabilityDecision.turn,
+      requestPromptLength: prompt.length,
+      sdkPromptLength: sdkPrompt.length,
+      routingPromptLength: intentPrompt?.length ?? prompt.length,
+      routingContextUsed: Boolean(intentPrompt && intentPrompt !== prompt),
+      imageCount: images?.length ?? 0,
+      activeDomains: capabilityDecision.activeDomains,
+      primaryDomain: capabilityDecision.primaryDomain,
+      subdomains: capabilityDecision.subdomains,
+      companionDomains: capabilityDecision.companionDomains,
+      selectedCapabilities: Array.from(capabilityDecision.selected).sort(),
+      mountedRuntimeMcpServers,
+      skippedRuntimeMcpServers,
+      toolGuidanceOptions,
+      activeClaudeSkillCount: activeClaudeSkillNames.length,
+      preferredLocalSkillSdkDiscovered,
+      customMcpServerCount: session.mcps?.length ?? 0,
+      finalMcpServerNames: Object.keys(options.mcpServers || {}).sort(),
+      builtinToolLayer: capabilityDecision.toolLayer,
+      builtinTools: toolSurface.builtinTools,
+      allowedToolCount: Array.isArray(options.allowedTools) ? options.allowedTools.length : 0,
+      autoAllowToolCount: autoAllowTools.size,
+      promptLengths: {
+        clawSystemPrompt: clawSystemPrompt?.length ?? 0,
+        factsRecall: factsRecall?.length ?? 0,
+        assistantSystemPrompt: assistantSystemPrompt?.length ?? 0,
+        sessionInstructions: session.instructions?.length ?? 0,
+        routingPrompt: intentPrompt?.length ?? prompt.length
+      },
+      strictMcpConfig: Boolean(options.strictMcpConfig)
+    })
+
+    logPromptBudgetProbe({
+      agentId: session.agent_id,
+      sessionId: session.id,
+      model: modelInfo.modelId,
+      toolLayer: capabilityDecision.toolLayer,
+      activeDomains: capabilityDecision.activeDomains,
+      primaryDomain: capabilityDecision.primaryDomain,
+      subdomains: capabilityDecision.subdomains,
+      companionDomains: capabilityDecision.companionDomains,
+      traceId,
+      segmentId: activeSegment?.id,
+      parentSegmentId: activeSegment?.parentSegmentId,
+      prompt: composedPrompt,
+      systemPrompt: promptEnvelope.systemPrompt,
+      builtinTools: toolSurface.builtinTools,
+      allowedTools: Array.isArray(options.allowedTools) ? options.allowedTools : [],
+      mcpServerNames: Object.keys(options.mcpServers || {}).sort(),
+      activeSkills: activeClaudeSkillNames,
+      selectedCapabilities: Array.from(capabilityDecision.selected).sort(),
+      promptLengths: {
+        clawSystemPrompt: clawSystemPrompt?.length ?? 0,
+        factsRecall: factsRecall?.length ?? 0,
+        assistantSystemPrompt: assistantSystemPrompt?.length ?? 0,
+        sessionInstructions: session.instructions?.length ?? 0,
+        routingPrompt: intentPrompt?.length ?? prompt.length
+      },
+      systemPromptVersion: promptEnvelope.systemPromptVersion,
+      systemPromptHash: promptEnvelope.systemPromptHash,
+      continuationSummaryChars: promptEnvelope.promptView.continuationSummary?.length ?? 0,
+      recentTurnsCount: promptEnvelope.promptView.recentTurns.length,
+      referencedArtifactsCount: promptEnvelope.promptView.referencedArtifacts?.length ?? 0
+    })
+
+    const invokeContext = await buildClaudeCodeInvokeContext({
+      traceId,
+      prompt,
+      sdkPrompt,
+      session,
+      cwd,
+      images,
+      builtinRole,
+      autonomousEnabled,
+      runtimeEnvironment,
+      workspaceSkills,
+      workspaceSkillSurface,
+      activeClaudeSkillNames,
+      preferredLocalSkillFilename: capabilityDecision.preferredLocalSkillFilename,
+      preferredLocalSkillSdkDiscovered,
+      preferredLocalSkillMatchedBy: capabilityDecision.preferredLocalSkillMatchedBy,
+      preferredLocalSkillMatchedEvidence: capabilityDecision.preferredLocalSkillMatchedEvidence,
+      preferredLocalSkillTriggerMode: capabilityDecision.preferredLocalSkillTriggerMode,
+      skillInvocationContext,
+      toolSurface,
+      selectedCapabilities: Array.from(capabilityDecision.selected).sort(),
+      mountedRuntimeMcpServers,
+      promptSnapshot: {
+        systemPrompt: promptEnvelope.systemPrompt,
+        currentUserPrompt: composedPrompt,
+        activeSegmentId: activeSegment?.id,
+        currentTurnId: currentTurn?.id,
+        piSessionId: activeSegment?.sdkSessionId || lastAgentSessionId || session.id,
+        assistantSystemPrompt,
+        clawSystemPrompt,
+        factsRecall
+      }
+    })
+
+    logger.info('[AgentCore] built invoke context snapshot', {
+      agentId: session.agent_id,
+      sessionId: session.id,
+      traceId: invokeContext.runtime.traceId,
+      visibleSkillCount: invokeContext.skills.visibleSkills.length,
+      activeSkillCount: invokeContext.skills.activeSkillNames.length,
+      activeToolCount: invokeContext.tools.activeToolNames.length,
+      mountedMcpServerCount: invokeContext.tools.mountedMcpServers.length,
+      promptTemplateCount: invokeContext.prompt.resources.promptTemplates.length,
+      hasSkillInvocationContext: Boolean(invokeContext.skills.skillInvocationContext),
+      projection: invokeContext.projection
+    })
+
+    const piHarness = await createClaudeCodeHarness({
+      invokeContext,
+      runtimeEnvironment,
+      options,
+      canUseTool,
+      pendingFileChanges
+    })
+
+    const shouldResumeExistingSession = !NO_RESUME_COMMANDS.some((cmd) => composedPrompt.includes(cmd))
+    if (activeSegment && !activeSegment.sdkSessionId && shouldResumeExistingSession) {
+      logger.info('[ForkContinuation] start-child-with-fresh-session', {
+        topicId: session.id,
+        traceId,
+        segmentId: activeSegment.id,
+        parentSegmentId: activeSegment.parentSegmentId ?? '',
+        forkFromSdkSessionId: activeSegment.forkFromSdkSessionId ?? ''
+      })
+    }
 
     // Start async processing on the next tick so listeners can subscribe first
     setImmediate(() => {
-      this.processSDKQuery(
-        userInputStream,
-        closeUserStream,
-        options,
-        aiStream,
-        errorChunks,
-        session.agent_id,
-        session.id
-      ).catch((error) => {
+      const architectureContext = {
+        traceId,
+        topicId: session.id,
+        currentPrompt: prompt,
+        activeSegment,
+        currentTurn,
+        promptEnvelope,
+        pendingFileChanges
+      }
+
+      logger.info('[AgentCore] dispatching mandatory pi query path', {
+        traceId,
+        topicId: session.id,
+        piSessionId: invokeContext.projection.piSessionId,
+        importStrategy: piHarness.importStrategy,
+        mode: piHarness.mode,
+        hasRuntimeBridge: Boolean(piHarness.runtimeBridge)
+      })
+
+      const queryPromise = processPiHarnessQuery({
+        stream: aiStream,
+        sessionId: session.id,
+        agentId: session.agent_id,
+        architectureContext,
+        harness: piHarness,
+        prompt: composedPrompt,
+        images,
+        abortSignal: abortController.signal
+      })
+
+      queryPromise.catch((error) => {
         logger.error('Unhandled Claude Code stream error', {
           error: error instanceof Error ? { name: error.name, message: error.message } : String(error)
         })
@@ -910,567 +1050,6 @@ class ClaudeCodeService implements AgentServiceInterface {
     }
   }
 
-  private async createUserMessageStream(
-    initialPrompt: string,
-    abortSignal: AbortSignal,
-    images?: Array<{ data: string; media_type: string }>
-  ) {
-    const queue: Array<UserInputMessage | null> = []
-    const waiters: Array<(value: UserInputMessage | null) => void> = []
-    let closed = false
-
-    const flushWaiters = (value: UserInputMessage | null) => {
-      const resolve = waiters.shift()
-      if (resolve) {
-        resolve(value)
-        return true
-      }
-      return false
-    }
-
-    const enqueue = (value: UserInputMessage | null) => {
-      if (closed) return
-      if (value === null) {
-        closed = true
-      }
-      if (!flushWaiters(value)) {
-        queue.push(value)
-      }
-    }
-
-    const close = () => {
-      if (closed) return
-      enqueue(null)
-    }
-
-    const onAbort = () => {
-      close()
-    }
-
-    if (abortSignal.aborted) {
-      close()
-    } else {
-      abortSignal.addEventListener('abort', onAbort, { once: true })
-    }
-
-    const iterator = (async function* () {
-      try {
-        while (true) {
-          let value: UserInputMessage | null
-          if (queue.length > 0) {
-            value = queue.shift() ?? null
-          } else if (closed) {
-            break
-          } else {
-            // Wait for next message or close signal
-            value = await new Promise<UserInputMessage | null>((resolve) => {
-              waiters.push(resolve)
-            })
-          }
-
-          if (value === null) {
-            break
-          }
-
-          yield value
-        }
-      } finally {
-        closed = true
-        abortSignal.removeEventListener('abort', onAbort)
-        while (waiters.length > 0) {
-          const resolve = waiters.shift()
-          resolve?.(null)
-        }
-      }
-    })()
-
-    // Kick off image processing asynchronously; enqueue the first message once ready
-    await this.buildMessageContent(initialPrompt, images).then((content) => {
-      enqueue({
-        type: 'user',
-        parent_tool_use_id: null,
-        session_id: '',
-        message: {
-          role: 'user',
-          content
-        }
-      })
-    })
-
-    return {
-      stream: iterator,
-      enqueue,
-      close
-    }
-  }
-
-  private async buildMessageContent(
-    prompt: string,
-    images?: Array<{ data: string; media_type: string }>
-  ): Promise<string | ContentBlockParam[]> {
-    if (!images || images.length === 0) {
-      return prompt
-    }
-
-    const blocks: ContentBlockParam[] = [{ type: 'text', text: prompt }]
-
-    const resizedImages = await Promise.all(images.map((img) => this.resizeImageIfNeeded(img.data, img.media_type)))
-
-    for (const resized of resizedImages) {
-      blocks.push({
-        type: 'image',
-        source: {
-          type: 'base64',
-          media_type: resized.media_type as Base64ImageSource['media_type'],
-          data: resized.data
-        }
-      })
-    }
-
-    return blocks
-  }
-
-  /**
-   * Resize base64 image if it exceeds the Claude API's dimension limit.
-   * Uses sharp which handles JPEG/PNG/WebP/GIF/AVIF/TIFF.
-   */
-  private async resizeImageIfNeeded(
-    base64Data: string,
-    mediaType: string
-  ): Promise<{ data: string; media_type: string }> {
-    try {
-      const { default: sharp } = await import('sharp')
-      let buffer: Buffer = Buffer.from(base64Data, 'base64')
-      const metadata = await sharp(buffer).metadata()
-
-      let width = metadata.width ?? 0
-      let height = metadata.height ?? 0
-
-      const needsResize = width > IMAGE_MAX_DIMENSION || height > IMAGE_MAX_DIMENSION
-      const needsShrink = buffer.length > IMAGE_MAX_BYTES
-      const needsConvert = mediaType !== 'image/png'
-
-      if (!needsResize && !needsShrink && !needsConvert) {
-        return { data: base64Data, media_type: mediaType }
-      }
-
-      // Step 1: Resize if dimensions exceed limit
-      if (needsResize) {
-        const scale = Math.min(IMAGE_MAX_DIMENSION / width, IMAGE_MAX_DIMENSION / height)
-        width = Math.round(width * scale)
-        height = Math.round(height * scale)
-        buffer = await sharp(buffer).resize(width, height, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()
-        logger.info('Resized oversized image for Claude API', {
-          original: `${metadata.width}x${metadata.height}`,
-          resized: `${width}x${height}`
-        })
-      } else if (needsConvert || needsShrink) {
-        // Convert to PNG first (may reduce size for some formats)
-        buffer = await sharp(buffer).png().toBuffer()
-      }
-
-      // Step 2: If still over 5MB, progressively scale down
-      let attempt = 0
-      while (buffer.length > IMAGE_MAX_BYTES && attempt < 5) {
-        attempt++
-        const shrinkFactor = 0.7
-        width = Math.round(width * shrinkFactor)
-        height = Math.round(height * shrinkFactor)
-        buffer = await sharp(buffer).resize(width, height, { fit: 'inside', withoutEnlargement: true }).png().toBuffer()
-        logger.info('Shrinking image to fit 5MB API limit', {
-          attempt,
-          size: `${(buffer.length / 1024 / 1024).toFixed(1)}MB`,
-          dimensions: `${width}x${height}`
-        })
-      }
-
-      if (buffer.length > IMAGE_MAX_BYTES) {
-        logger.warn('Image still exceeds 5MB after shrinking, passing through', {
-          size: `${(buffer.length / 1024 / 1024).toFixed(1)}MB`
-        })
-      }
-
-      return {
-        data: buffer.toString('base64'),
-        media_type: 'image/png'
-      }
-    } catch (error) {
-      logger.warn('Image resize failed, passing through as-is', {
-        error: error instanceof Error ? error.message : String(error)
-      })
-      return { data: base64Data, media_type: mediaType }
-    }
-  }
-
-  /**
-   * Process SDK query and emit stream events
-   */
-  private async processSDKQuery(
-    promptStream: AsyncIterable<UserInputMessage>,
-    closePromptStream: () => void,
-    options: Options,
-    stream: ClaudeCodeStream,
-    errorChunks: string[],
-    agentId: string,
-    sessionId: string
-  ): Promise<void> {
-    const jsonOutput: SDKMessage[] = []
-    let hasCompleted = false
-    const startTime = Date.now()
-    const streamState = new ClaudeStreamState({ agentSessionId: sessionId })
-    const toolUseProbe = {
-      assistantMessageCount: 0,
-      assistantWithToolUseCount: 0,
-      assistantToolUseBlockCount: 0,
-      transformedToolCallCount: 0,
-      transformedToolResultCount: 0
-    }
-    const thinkingProbe = {
-      streamReasoningStartCount: 0,
-      streamReasoningDeltaCount: 0,
-      assistantReasoningBlockCount: 0,
-      assistantReasoningChars: 0
-    }
-
-    try {
-      for await (const message of query({ prompt: promptStream, options })) {
-        if (hasCompleted) break
-
-        jsonOutput.push(message)
-
-        if (message.type === 'stream_event') {
-          const event = (message as any).event
-          const eventType = String(event?.type || '')
-          if (eventType === 'content_block_start') {
-            const blockType = String(event?.content_block?.type || '')
-            if (blockType === 'thinking' || blockType === 'redacted_thinking' || blockType === 'reasoning') {
-              thinkingProbe.streamReasoningStartCount += 1
-              logger.info('Detected thinking block in gateway response (stream start)', {
-                sessionId,
-                index: event?.index,
-                blockType
-              })
-            }
-          } else if (eventType === 'content_block_delta') {
-            const deltaType = String(event?.delta?.type || '')
-            if (deltaType === 'thinking_delta' || deltaType === 'reasoning_delta') {
-              const text = String(event?.delta?.thinking ?? event?.delta?.reasoning ?? event?.delta?.text ?? '')
-              thinkingProbe.streamReasoningDeltaCount += 1
-              logger.info('Detected thinking delta in gateway response', {
-                sessionId,
-                index: event?.index,
-                deltaType,
-                chars: text.length
-              })
-            }
-          }
-        }
-
-        if (message.type === 'assistant' && Array.isArray((message as any).message?.content)) {
-          toolUseProbe.assistantMessageCount += 1
-          const blocks = (message as any).message.content as any[]
-          const blockTypes = blocks.map((block) => String(block?.type || 'unknown'))
-          const toolUseBlocks = blocks.filter((block) => String(block?.type || '') === 'tool_use')
-          if (toolUseBlocks.length > 0) {
-            toolUseProbe.assistantWithToolUseCount += 1
-            toolUseProbe.assistantToolUseBlockCount += toolUseBlocks.length
-          }
-          logger.info('Assistant snapshot probe', {
-            sessionId,
-            assistantMessageIndex: toolUseProbe.assistantMessageCount,
-            blockTypes,
-            toolUseBlockCount: toolUseBlocks.length,
-            toolUseNames: toolUseBlocks.map((block) => String((block as any)?.name || 'unknown'))
-          })
-          for (const block of blocks) {
-            const blockType = String(block?.type || '')
-            if (blockType === 'thinking' || blockType === 'redacted_thinking' || blockType === 'reasoning') {
-              const text = String(block?.thinking ?? block?.text ?? '')
-              thinkingProbe.assistantReasoningBlockCount += 1
-              thinkingProbe.assistantReasoningChars += text.length
-            }
-          }
-          if (thinkingProbe.assistantReasoningBlockCount > 0) {
-            logger.info('Detected thinking blocks in assistant snapshot response', {
-              sessionId,
-              blocks: thinkingProbe.assistantReasoningBlockCount,
-              chars: thinkingProbe.assistantReasoningChars
-            })
-          }
-        }
-
-        // Handle init message - merge builtin and SDK slash_commands
-        if (message.type === 'system' && message.subtype === 'init') {
-          if (message.session_id) {
-            stream.sdkSessionId = message.session_id
-            logger.info('Captured SDK session_id from init message', {
-              sdkSessionId: message.session_id,
-              sessionId
-            })
-          }
-
-          const sdkSlashCommands = message.slash_commands || []
-          logger.info('Received init message with slash commands', {
-            sessionId,
-            commands: sdkSlashCommands
-          })
-
-          try {
-            // Get builtin + local slash commands from BaseService
-            const existingCommands = await sessionService.listSlashCommands('claude-code', agentId)
-
-            // Convert SDK slash_commands (string[]) to SlashCommand[] format
-            // Ensure all commands start with '/'
-            const sdkCommands = sdkSlashCommands.map((cmd) => {
-              const normalizedCmd = cmd.startsWith('/') ? cmd : `/${cmd}`
-              return {
-                command: normalizedCmd,
-                description: undefined
-              }
-            })
-
-            // Merge: existing commands (builtin + local) + SDK commands, deduplicate by command name
-            const commandMap = new Map<string, { command: string; description?: string }>()
-
-            for (const cmd of existingCommands) {
-              commandMap.set(cmd.command, cmd)
-            }
-
-            for (const cmd of sdkCommands) {
-              if (!commandMap.has(cmd.command)) {
-                commandMap.set(cmd.command, cmd)
-              }
-            }
-
-            const mergedCommands = Array.from(commandMap.values())
-            const existingCommandNames = existingCommands
-              .map((cmd) => String(cmd.command || ''))
-              .filter(Boolean)
-              .sort()
-            const normalizedSdkCommandNames = sdkCommands
-              .map((cmd) => String(cmd.command || ''))
-              .filter(Boolean)
-              .sort()
-            const mergedCommandNames = mergedCommands
-              .map((cmd) => String(cmd.command || ''))
-              .filter(Boolean)
-              .sort()
-
-            logger.info('Slash command source breakdown', {
-              sessionId,
-              agentId,
-              existingCount: existingCommandNames.length,
-              sdkCount: normalizedSdkCommandNames.length,
-              mergedCount: mergedCommandNames.length,
-              existingCommands: existingCommandNames,
-              sdkCommands: normalizedSdkCommandNames,
-              mergedCommands: mergedCommandNames
-            })
-
-            // Update session in database
-            await sessionService.updateSession(agentId, sessionId, {
-              slash_commands: mergedCommands
-            })
-
-            logger.info('Updated session with merged slash commands', {
-              sessionId,
-              existingCount: existingCommands.length,
-              sdkCount: sdkCommands.length,
-              totalCount: mergedCommands.length
-            })
-          } catch (error) {
-            logger.error('Failed to update session slash_commands', {
-              sessionId,
-              error: error instanceof Error ? error.message : String(error)
-            })
-          }
-        }
-
-        const chunks = transformSDKMessageToStreamParts(message, streamState)
-        const chunkTypes = chunks.map((chunk) => chunk.type)
-        const toolCallCount = chunkTypes.filter((type) => type === 'tool-call').length
-        const toolResultCount = chunkTypes.filter((type) => type === 'tool-result' || type === 'tool-error').length
-        toolUseProbe.transformedToolCallCount += toolCallCount
-        toolUseProbe.transformedToolResultCount += toolResultCount
-        if (toolCallCount > 0 || toolResultCount > 0) {
-          logger.info('Transformed stream tool chunks', {
-            sessionId,
-            messageType: message.type,
-            toolCallCount,
-            toolResultCount,
-            chunkTypes
-          })
-        }
-        const summarizeChunkField = (value: unknown) => {
-          if (typeof value === 'string') return value
-          if (value === undefined || value === null) return ''
-          try {
-            return JSON.stringify(value)
-          } catch {
-            return String(value)
-          }
-        }
-        for (const chunk of chunks) {
-          if (chunk.type === 'tool-error') {
-            logger.warn('Tool execution failed in stream chunk', {
-              sessionId,
-              toolCallId: (chunk as any).toolCallId ?? '',
-              toolName: (chunk as any).toolName ?? '',
-              input: summarizeChunkField((chunk as any).input).slice(0, 600),
-              error: summarizeChunkField((chunk as any).error).slice(0, 1200)
-            })
-          }
-          stream.emit('data', {
-            type: 'chunk',
-            chunk
-          })
-
-          // Close prompt stream when SDK signals completion or error
-          if (chunk.type === 'finish' || chunk.type === 'error') {
-            logger.info('Closing prompt stream as SDK signaled completion', {
-              chunkType: chunk.type,
-              reason: chunk.type === 'finish' ? 'finished' : 'error_occurred'
-            })
-            closePromptStream()
-            logger.info('Prompt stream closed successfully')
-          }
-        }
-      }
-
-      const duration = Date.now() - startTime
-
-      // logger.debug('SDK query completed successfully', {
-      //   duration,
-      //   messageCount: jsonOutput.length
-      // })
-      // logger.info('Gateway thinking probe summary', {
-      //   sessionId,
-      //   model: options.model,
-      //   streamReasoningStartCount: thinkingProbe.streamReasoningStartCount,
-      //   streamReasoningDeltaCount: thinkingProbe.streamReasoningDeltaCount,
-      //   assistantReasoningBlockCount: thinkingProbe.assistantReasoningBlockCount,
-      //   assistantReasoningChars: thinkingProbe.assistantReasoningChars
-      // })
-      // logger.info('Gateway tool-use probe summary', {
-      //   sessionId,
-      //   model: options.model,
-      //   ...toolUseProbe
-      // })
-      // if (toolUseProbe.assistantWithToolUseCount === 0) {
-      //   logger.warn('Gateway response contains no assistant tool_use blocks', {
-      //     sessionId,
-      //     model: options.model
-      //   })
-      // }
-      // if (
-      //   thinkingProbe.streamReasoningStartCount === 0 &&
-      //   thinkingProbe.streamReasoningDeltaCount === 0 &&
-      //   thinkingProbe.assistantReasoningBlockCount === 0
-      // ) {
-      //   logger.warn('Gateway response contains no detectable thinking blocks/deltas', {
-      //     sessionId,
-      //     model: options.model
-      //   })
-      // }
-
-      stream.emit('data', {
-        type: 'complete'
-      })
-    } catch (error) {
-      if (hasCompleted) return
-      hasCompleted = true
-
-      const duration = Date.now() - startTime
-      const errorObj = error as any
-      const isAborted =
-        errorObj?.name === 'AbortError' ||
-        errorObj?.message?.includes('aborted') ||
-        options.abortController?.signal.aborted
-
-      if (isAborted) {
-        logger.info('SDK query aborted by client disconnect', { duration })
-        stream.emit('data', {
-          type: 'cancelled',
-          error: new Error('Request aborted by client')
-        })
-        return
-      }
-
-      errorChunks.push(errorObj instanceof Error ? errorObj.message : String(errorObj))
-      const errorMessage = errorChunks.join('\n\n')
-      logger.error('SDK query failed', {
-        duration,
-        error: errorObj instanceof Error ? { name: errorObj.name, message: errorObj.message } : String(errorObj),
-        stderr: errorChunks
-      })
-
-      stream.emit('data', {
-        type: 'error',
-        error: new Error(errorMessage)
-      })
-    } finally {
-      closePromptStream()
-    }
-  }
-}
-
-/**
- * Build a lightweight environment snapshot (~200 tokens) for Cherry Assistant.
- * Injected into system prompt so the agent knows the user's setup immediately.
- */
-async function buildAssistantContext(): Promise<string> {
-  const appVersion = app.getVersion()
-  const platform = `${os.platform()} ${os.release()}`
-  const language = configManager.getLanguage()
-  const theme = configManager.getTheme()
-  const proxy = configManager.get<string>('proxy', '')
-
-  // Provider summary (no apiKey exposed)
-  const providers = configManager.get<Record<string, unknown>[]>('providers', [])
-  const configuredProviders = providers
-    .filter((p) => p.apiKey || p.enabled)
-    .map((p) => `${p.name || p.id}(${(p.models as unknown[])?.length || 0} models)`)
-
-  // MCP summary
-  const mcpServers = configManager.get<Record<string, unknown>[]>('mcpServers', [])
-  const activeMcp = mcpServers.filter((s) => s.isActive)
-
-  // Network probe (parallel, 2s timeout each)
-  const probeResults = await Promise.allSettled([
-    probeHost('github.com'),
-    probeHost('google.com'),
-    probeHost('docs.cherry-ai.com')
-  ])
-  const networkLines = probeResults.map((r) => {
-    const v = r.status === 'fulfilled' ? r.value : { host: '?', ok: false, ms: 0 }
-    return `- ${v.host}: ${v.ok ? `reachable (${v.ms}ms)` : 'unreachable'}`
-  })
-
-  return [
-    '## Current Environment',
-    `- App: Cherry Studio v${appVersion}`,
-    `- OS: ${platform}`,
-    `- Language: ${language}, Theme: ${theme}`,
-    proxy ? `- Proxy: ${proxy}` : '- Proxy: none',
-    `- Providers (${configuredProviders.length}): ${configuredProviders.join(', ') || 'none configured'}`,
-    `- MCP Servers: ${activeMcp.length} active / ${mcpServers.length} total`,
-    '',
-    '## Network',
-    ...networkLines
-  ].join('\n')
-}
-
-async function probeHost(host: string): Promise<{ host: string; ok: boolean; ms: number }> {
-  const start = Date.now()
-  try {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 2000)
-    await fetch(`https://${host}`, { method: 'HEAD', signal: controller.signal })
-    clearTimeout(timeout)
-    return { host, ok: true, ms: Date.now() - start }
-  } catch {
-    return { host, ok: false, ms: Date.now() - start }
-  }
 }
 
 export default ClaudeCodeService

@@ -3,8 +3,10 @@ import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveFilesystemBaseDir } from '../config'
+import { handleDownloadTool } from '../tools/download'
 import { handleGlobTool } from '../tools/glob'
 import { handleLsTool } from '../tools/ls'
+import { handleReadTool } from '../tools/read'
 import * as types from '../types'
 import { validatePath } from '../types'
 
@@ -130,5 +132,74 @@ describe('filesystem MCP security', () => {
     expect(text).toContain('legit.txt')
     // The symlink entry itself may appear, but its children should not be listed
     expect(text).not.toContain('secret.txt')
+  })
+
+  it('downloads remote files into the configured workspace root', async () => {
+    const workspaceRoot = await createTempDir('download-root-')
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: new Headers({ 'content-type': 'audio/mpeg' }),
+      arrayBuffer: async () => new TextEncoder().encode('mp3-data').buffer
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const result = await handleDownloadTool(
+      {
+        url: 'https://example.com/audio.mp3',
+        path: 'assets/audio/test.mp3'
+      },
+      workspaceRoot
+    )
+
+    const savedPath = path.join(workspaceRoot, 'assets', 'audio', 'test.mp3')
+    await expect(fs.readFile(savedPath, 'utf-8')).resolves.toBe('mp3-data')
+    expect(result.content[0].text).toContain('assets/audio/test.mp3')
+    expect(result.content[0].text).toContain('audio/mpeg')
+  })
+
+  it('truncates read output to the 5 KB inline limit', async () => {
+    const workspaceRoot = await createTempDir('read-output-limit-root-')
+    const largeFile = path.join(workspaceRoot, 'large.log')
+    await fs.writeFile(largeFile, Array.from({ length: 400 }, (_, index) => `line-${index + 1} ${'x'.repeat(40)}`).join('\n'))
+
+    const result = await handleReadTool({ file_path: largeFile }, workspaceRoot)
+    const text = result.content[0].text
+
+    expect(text).toContain('读取结果 已截断')
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(5 * 1024)
+  })
+
+  it('returns a summary instead of offset guidance for files above the hard inline limit', async () => {
+    const workspaceRoot = await createTempDir('read-summary-root-')
+    const largeFile = path.join(workspaceRoot, 'huge.log')
+    const oversizedContent = ['start-line', 'A'.repeat(2 * 1024 * 1024 + 256), 'end-line'].join('\n')
+    await fs.writeFile(largeFile, oversizedContent)
+
+    const result = await handleReadTool({ file_path: largeFile }, workspaceRoot)
+    const text = result.content[0].text
+
+    expect(text).toContain('Large file summary only')
+    expect(text).toContain('Start preview:')
+    expect(text).toContain('End preview:')
+    expect(text).toContain('start-line')
+    expect(text).toContain('end-line')
+    expect(text).not.toContain('offset and limit')
+    expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(5 * 1024)
+  })
+
+  it('rejects download destinations outside the configured workspace root', async () => {
+    const workspaceRoot = await createTempDir('download-reject-root-')
+
+    await expect(
+      handleDownloadTool(
+        {
+          url: 'https://example.com/audio.mp3',
+          path: '../outside.mp3'
+        },
+        workspaceRoot
+      )
+    ).rejects.toThrow('outside the configured workspace root')
   })
 })

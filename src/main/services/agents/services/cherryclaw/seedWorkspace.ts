@@ -1,43 +1,8 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises'
-import path from 'node:path'
+import { mkdir } from 'node:fs/promises'
 
 import { loggerService } from '@logger'
 
 const logger = loggerService.withContext('SeedWorkspace')
-
-const SOUL_TEMPLATE = `# Soul
-
-> This file defines who you are. Update it as your personality evolves.
-
-## Personality
-
-
-## Tone & Communication Style
-
-
-## Core Principles
-
-
-## Boundaries
-
-`
-
-const USER_TEMPLATE = `# User Profile
-
-> This file describes the user you serve. Update it as you learn more.
-
-## Name
-
-
-## Preferences
-
-
-## Timezone
-
-
-## Context
-
-`
 
 /**
  * The bootstrap instruction is embedded as a constant (not written to disk).
@@ -79,37 +44,13 @@ Guidelines:
 export const SOUL_CONTENT_THRESHOLD = 50
 
 /**
- * Seed workspace with template files for soul mode.
- * Idempotent: only writes files that don't already exist.
+ * Ensure the workspace root exists for soul mode.
  */
 export async function seedWorkspaceTemplates(workspacePath: string): Promise<void> {
   try {
-    // Ensure workspace and memory directories exist
     await mkdir(workspacePath, { recursive: true })
-    await mkdir(path.join(workspacePath, 'memory'), { recursive: true })
-
-    const seeds: Array<{ filePath: string; content: string }> = [
-      { filePath: path.join(workspacePath, 'SOUL.md'), content: SOUL_TEMPLATE },
-      { filePath: path.join(workspacePath, 'USER.md'), content: USER_TEMPLATE }
-    ]
-
-    for (const { filePath, content } of seeds) {
-      const exists = await fileExists(filePath)
-      if (!exists) {
-        await writeFile(filePath, content, 'utf-8')
-        logger.info(`Seeded template: ${path.basename(filePath)}`, { path: filePath })
-      }
-    }
+    logger.info('Ensured workspace directory exists', { path: workspacePath })
   } catch (error) {
     logger.error('Failed to seed workspace templates', error as Error)
-  }
-}
-
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await stat(filePath)
-    return true
-  } catch {
-    return false
   }
 }

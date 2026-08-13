@@ -29,6 +29,7 @@ import type {
 import { WEB_SEARCH_SOURCE } from '@renderer/types'
 import type { CitationMessageBlock, MessageBlock, ToolMessageBlock } from '@renderer/types/newMessage'
 import { MessageBlockType } from '@renderer/types/newMessage'
+import { extractAgentSessionIdFromTopicId, isAgentSessionTopicId } from '@renderer/utils/agentSession'
 
 import type { RootState } from './index' // 确认 RootState 从 store/index.ts 导出
 
@@ -369,11 +370,40 @@ export interface TodoWriteToolMessageBlock extends Omit<ToolMessageBlock, 'metad
   }
 }
 
-/**
- * Check if todos have any incomplete items
- */
-const hasIncompleteTodos = (todos: TodoItem[]): boolean =>
-  todos.some((todo) => todo.status === 'pending' || todo.status === 'in_progress')
+const normalizeTodoItems = (value: unknown): TodoItem[] | null => {
+  const source =
+    typeof value === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(value)
+          } catch {
+            return null
+          }
+        })()
+      : value
+
+  if (!Array.isArray(source)) {
+    return null
+  }
+
+  const normalized = source
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null
+      const record = item as Partial<TodoItem> & Record<string, unknown>
+      const content = typeof record.content === 'string' ? record.content.trim() : ''
+      if (!content) return null
+      const status =
+        record.status === 'completed' || record.status === 'in_progress' || record.status === 'pending'
+          ? record.status
+          : 'pending'
+      const activeForm =
+        typeof record.activeForm === 'string' && record.activeForm.trim().length > 0 ? record.activeForm : content
+      return { content, status, activeForm }
+    })
+    .filter((item): item is TodoItem => item !== null)
+
+  return normalized.length > 0 ? normalized : null
+}
 
 /**
  * Check if a block is a TodoWrite tool block
@@ -385,14 +415,14 @@ export const isTodoWriteBlock = (block: MessageBlock | undefined): block is Todo
   // Defensive: validate todos is actually an array to prevent dirty data from crashing selectors (#12804)
   const args = toolResponse.arguments
   if (!args || typeof args !== 'object' || Array.isArray(args)) return false
-  return Array.isArray(args.todos)
+  return normalizeTodoItems(args.todos) !== null
 }
 
 /**
  * Information about active todos for PinnedTodoPanel
  */
 export interface ActiveTodoInfo {
-  /** All todos from the latest block with incomplete items */
+  /** All todos from the latest TodoWrite block */
   todos: TodoItem[]
   /** Current active todo (in_progress or first pending) */
   activeTodo: TodoItem | undefined
@@ -405,10 +435,10 @@ export interface ActiveTodoInfo {
 }
 
 /**
- * Select active todo info for a topic in a single pass.
- * Returns undefined if no TodoWrite block with incomplete todos exists.
+ * Select the latest TodoWrite info for a topic in a single pass.
+ * Returns undefined if no TodoWrite block exists for the topic.
  *
- * Used by PinnedTodoPanel to display current task progress above the inputbar.
+ * Used by PinnedTodoPanel to display the most recent TodoWrite snapshot above the inputbar.
  */
 export const selectActiveTodoInfo = createSelector(
   [
@@ -418,38 +448,56 @@ export const selectActiveTodoInfo = createSelector(
     (_state: RootState, topicId: string) => topicId
   ],
   (messageEntities, blockEntities, messageIdsByTopic, topicId): ActiveTodoInfo | undefined => {
-    const topicMessageIds = messageIdsByTopic[topicId]
-    if (!topicMessageIds?.length) return undefined
-
     const blockIdsByMessage: Record<string, string[]> = {}
     let latestBlock: TodoWriteToolMessageBlock | undefined
+    const visitedMessageIds = new Set<string>()
 
-    for (const messageId of topicMessageIds) {
-      const message = messageEntities[messageId]
-      if (!message?.blocks?.length) continue
+    const collectFromMessageIds = (messageIds: string[] | undefined) => {
+      if (!messageIds?.length) return
 
-      for (const blockId of message.blocks) {
-        const block = blockEntities[blockId]
-        if (isTodoWriteBlock(block)) {
-          const ids = (blockIdsByMessage[messageId] ??= [])
-          ids.push(blockId)
-          const todos = block.metadata.rawMcpToolResponse?.arguments?.todos
-          if (todos && hasIncompleteTodos(todos)) {
+      for (const messageId of messageIds) {
+        if (visitedMessageIds.has(messageId)) continue
+        visitedMessageIds.add(messageId)
+
+        const message = messageEntities[messageId]
+        if (!message?.blocks?.length) continue
+
+        for (const blockId of message.blocks) {
+          const block = blockEntities[blockId]
+          if (isTodoWriteBlock(block)) {
+            const ids = (blockIdsByMessage[messageId] ??= [])
+            ids.push(blockId)
             latestBlock = block
           }
         }
       }
     }
-    if (!latestBlock) return undefined
-    const todos = latestBlock.metadata.rawMcpToolResponse?.arguments?.todos
-    if (!todos) return undefined
+
+    collectFromMessageIds(messageIdsByTopic[topicId])
+
+    // Home chat messages store agent replies under the home topic id while also carrying agentSessionId.
+    // When the pinned panel receives an agent-session topic id, fall back to messages linked to that session.
+    if (!latestBlock && isAgentSessionTopicId(topicId)) {
+      const agentSessionId = extractAgentSessionIdFromTopicId(topicId)
+      const fallbackMessageIds = Object.keys(messageEntities).filter((messageId) => {
+        const message = messageEntities[messageId]
+        return message?.agentSessionId?.trim() === agentSessionId
+      })
+      collectFromMessageIds(fallbackMessageIds)
+    }
+
+    const targetBlock = latestBlock
+    if (!targetBlock) return undefined
+    const normalizedTodos = normalizeTodoItems(targetBlock.metadata.rawMcpToolResponse?.arguments?.todos)
+    if (!normalizedTodos) return undefined
     const activeTodo =
-      todos.find((todo) => todo.status === 'in_progress') ?? todos.find((todo) => todo.status === 'pending')
+      normalizedTodos.find((todo) => todo.status === 'in_progress') ??
+      normalizedTodos.find((todo) => todo.status === 'pending')
     return {
-      todos,
+      todos: normalizedTodos,
       activeTodo,
-      completedCount: todos.filter((todo) => todo.status === 'completed').length,
-      totalCount: todos.length,
+      completedCount: normalizedTodos.filter((todo) => todo.status === 'completed').length,
+      totalCount: normalizedTodos.length,
       blockIdsByMessage
     }
   }

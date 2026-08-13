@@ -298,6 +298,68 @@ describe('Claude → AiSDK transform', () => {
     expect(toolResults[1].output).toBe('total 42\n...')
   })
 
+  it('keeps raw oversized tool results and hard-truncates the inline view to 16KB', () => {
+    const state = new ClaudeStreamState({ agentSessionId: 'limit-test-session' })
+    const oversized = 'a'.repeat(20 * 1024)
+
+    const assistantParts = transformSDKMessageToStreamParts(
+      {
+        ...baseStreamMetadata,
+        type: 'assistant',
+        uuid: uuid(30),
+        message: {
+          id: 'msg-tool-limit',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-test',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'tool-limit',
+              name: 'Read',
+              input: { file_path: '/huge.json' }
+            }
+          ],
+          stop_reason: 'tool_use',
+          stop_sequence: null,
+          usage: {}
+        }
+      } as unknown as SDKMessage,
+      state
+    )
+
+    expect(assistantParts.map((part) => part.type)).toEqual(['tool-call'])
+
+    const parts = transformSDKMessageToStreamParts(
+      {
+        ...baseStreamMetadata,
+        type: 'user',
+        uuid: uuid(31),
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'tool-limit',
+              content: oversized,
+              is_error: false
+            }
+          ]
+        }
+      } as SDKMessage,
+      state
+    )
+
+    const toolResult = parts.find((part) => part.type === 'tool-result') as Extract<
+      (typeof parts)[number],
+      { type: 'tool-result' }
+    >
+    expect(typeof toolResult.output).toBe('string')
+    expect((toolResult.output as string)).toContain('已截断')
+    expect(Buffer.byteLength(toolResult.output as string, 'utf8')).toBeLessThanOrEqual(16 * 1024)
+    expect((toolResult as any).rawOutput).toBe(oversized)
+  })
+
   it('handles streaming text completion', () => {
     const state = new ClaudeStreamState({ agentSessionId: baseStreamMetadata.session_id })
     const parts: ReturnType<typeof transformSDKMessageToStreamParts>[number][] = []
@@ -567,5 +629,99 @@ describe('Claude → AiSDK transform', () => {
     >
     expect(finish.usage).toMatchObject({ inputTokens: 3, outputTokens: 7, totalTokens: 10 })
     expect(finish.finishReason).toBe('stop')
+  })
+
+  it('only emits the incremental suffix when an assistant snapshot arrives after partial text streaming', () => {
+    const state = new ClaudeStreamState({ agentSessionId: baseStreamMetadata.session_id })
+    const parts: ReturnType<typeof transformSDKMessageToStreamParts>[number][] = []
+
+    const messages: SDKMessage[] = [
+      {
+        ...baseStreamMetadata,
+        type: 'stream_event',
+        uuid: uuid(50),
+        event: {
+          type: 'message_start',
+          message: {
+            id: 'msg-partial-stream',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-test',
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: {}
+          }
+        }
+      } as unknown as SDKMessage,
+      {
+        ...baseStreamMetadata,
+        type: 'stream_event',
+        uuid: uuid(51),
+        event: {
+          type: 'content_block_start',
+          index: 0,
+          content_block: {
+            type: 'text',
+            text: ''
+          }
+        }
+      } as unknown as SDKMessage,
+      {
+        ...baseStreamMetadata,
+        type: 'stream_event',
+        uuid: uuid(52),
+        event: {
+          type: 'content_block_delta',
+          index: 0,
+          delta: {
+            type: 'text_delta',
+            text: '前半段'
+          }
+        }
+      } as unknown as SDKMessage,
+      {
+        ...baseStreamMetadata,
+        type: 'assistant',
+        uuid: uuid(53),
+        message: {
+          id: 'msg-partial-snapshot',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-test',
+          content: [
+            {
+              type: 'thinking',
+              thinking: 'internal',
+              signature: 'sig'
+            },
+            {
+              type: 'text',
+              text: '前半段后半段'
+            }
+          ],
+          stop_reason: 'end_turn',
+          stop_sequence: null,
+          usage: {
+            input_tokens: 3,
+            output_tokens: 7
+          }
+        }
+      } as unknown as SDKMessage
+    ]
+
+    for (const message of messages) {
+      parts.push(...transformSDKMessageToStreamParts(message, state))
+    }
+
+    expect(parts.map((part) => part.type)).toEqual(['start-step', 'text-start', 'text-delta', 'text-delta', 'text-end', 'finish-step'])
+
+    const textDeltas = parts.filter((part) => part.type === 'text-delta') as Extract<
+      (typeof parts)[number],
+      { type: 'text-delta' }
+    >[]
+    expect(textDeltas).toHaveLength(2)
+    expect(textDeltas[0].text).toBe('前半段')
+    expect(textDeltas[1].text).toBe('后半段')
   })
 })

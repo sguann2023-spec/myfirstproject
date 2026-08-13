@@ -1,13 +1,15 @@
 import CodeViewer from '@renderer/components/CodeViewer'
+import ImageViewer from '@renderer/components/ImageViewer'
 import { getLanguageByFilePath } from '@renderer/utils/code-language'
 import { formatFileSize } from '@renderer/utils/file'
 import type { CollapseProps } from 'antd'
 import { useTranslation } from 'react-i18next'
 
+import { extractPreviewContentFromToolResult } from '../shared/callToolResult'
 import { truncateOutput } from '../shared/truncateOutput'
 import { ClickableFilePath } from './ClickableFilePath'
 import { SkeletonValue, ToolHeader, TruncatedIndicator } from './GenericTools'
-import type { ReadToolInput as ReadToolInputType, ReadToolOutput as ReadToolOutputType, TextOutput } from './types'
+import type { ReadToolInput as ReadToolInputType, ReadToolOutput as ReadToolOutputType } from './types'
 import { AgentToolsType } from './types'
 
 const removeSystemReminderTags = (text: string): string => {
@@ -21,23 +23,6 @@ const removeSystemReminderTags = (text: string): string => {
  */
 const stripLineNumbers = (text: string): string => {
   return text.replace(/^ *\d+→/gm, '')
-}
-
-const normalizeOutputString = (output?: ReadToolOutputType): string | null => {
-  if (!output) return null
-
-  const toText = (item: TextOutput) => removeSystemReminderTags(item.text)
-
-  if (Array.isArray(output)) {
-    return output
-      .filter((item): item is TextOutput => item.type === 'text')
-      .map(toText)
-      .join('')
-  }
-
-  if (typeof output !== 'string') return null
-
-  return removeSystemReminderTags(output)
 }
 
 const getOutputStats = (outputString: string | null) => {
@@ -57,7 +42,9 @@ export function ReadTool({
   output?: ReadToolOutputType
 }): NonNullable<CollapseProps['items']>[number] {
   const { t } = useTranslation()
-  const outputString = normalizeOutputString(output)
+  const preview = extractPreviewContentFromToolResult(output)
+  const outputString = preview.text ? removeSystemReminderTags(preview.text) : null
+  const imageOutputs = preview.images
   const stats = getOutputStats(outputString)
   const filename = input?.file_path?.split('/').pop()
   const language = getLanguageByFilePath(input?.file_path ?? '')
@@ -84,18 +71,30 @@ export function ReadTool({
         showStatus={false}
       />
     ),
-    children: strippedOutput ? (
+    children: strippedOutput || imageOutputs.length > 0 ? (
       <div>
-        <CodeViewer
-          value={strippedOutput}
-          language={language}
-          expanded={false}
-          wrapped={false}
-          minHeight={100}
-          maxHeight={240}
-          options={{ lineNumbers: true }}
-        />
-        {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+        {strippedOutput && (
+          <>
+            <CodeViewer
+              value={strippedOutput}
+              language={language}
+              expanded={false}
+              wrapped={false}
+              minHeight={100}
+              maxHeight={240}
+              options={{ lineNumbers: true }}
+            />
+            {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+          </>
+        )}
+        {imageOutputs.map((image, index) => (
+          <div key={`${image.mimeType}-${index}`} style={{ marginTop: strippedOutput ? 12 : 0 }}>
+            <ImageViewer
+              src={image.kind === 'url' ? image.source : `data:${image.mimeType};base64,${image.source}`}
+              style={{ maxWidth: 300, maxHeight: 300, padding: 0, borderRadius: 8 }}
+            />
+          </div>
+        ))}
       </div>
     ) : (
       <SkeletonValue value={null} width="100%" fallback={null} />

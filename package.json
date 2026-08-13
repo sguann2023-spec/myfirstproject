@@ -1,20 +1,26 @@
 {
   "name": "@sun-guannan/vectcut",
-  "version": "1.5.2",
+  "version": "1.6.11",
   "description": "VectCut Application",
   "main": "./out/main/index.js",
   "scripts": {
     "start": "electron-vite preview",
     "dev": "electron-vite",
     "debug:vite": "electron-vite -- --inspect --sourcemap --remote-debugging-port=9222",
+    "prepare:portable-git:win": "node ./util/prepare-portable-git.js",
+    "prepare:portable-python:win": "node ./util/prepare-portable-python.js",
+    "prepare:portable-ffmpeg": "node ./util/prepare-portable-ffmpeg.js",
+    "prepare:portable-ffmpeg:mac": "node ./util/prepare-portable-ffmpeg.js --target-platform darwin --target-arches x64,arm64",
+    "prepare:portable-ffmpeg:win": "node ./util/prepare-portable-ffmpeg.js --target-platform win32 --target-arches x64",
+    "build:protect-util": "node ./util/obfuscate-update-media-metadata.js",
     "build:vite": "electron-vite build",
     "build:main": "tsc -p tsconfig.main.json --noEmitOnError false || true && tsc-alias -p tsconfig.main.json && node -e \"const fs=require('fs');const path=require('path');const src=path.join(process.cwd(),'src/main/integration/nutstore/sso/lib/index.mjs');const dst=path.join(process.cwd(),'dist-main/src/main/integration/nutstore/sso/lib/index.mjs');fs.mkdirSync(path.dirname(dst),{recursive:true});fs.copyFileSync(src,dst);\"",
-    "build": "pnpm run build:vite && electron-builder --mac dmg zip --universal && electron-builder --win",
-    "build:mac": "pnpm run build:vite && electron-builder --mac dmg zip --universal",
-    "build:mac:ci": "pnpm run build:vite && electron-builder --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true",
-    "build:mac:arm64": "pnpm run build:vite && electron-builder --mac dmg zip --arm64",
-    "build:win": "pnpm run build:vite && electron-builder --win",
-    "build:win:x64": "ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://cdn.npmmirror.com/binaries/electron-builder/ env -u HTTP_PROXY -u http_proxy -u HTTPS_PROXY -u https_proxy -u ALL_PROXY -u all_proxy pnpm run build:vite && electron-builder --win --x64",
+    "build": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-ffmpeg:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --universal && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && electron-builder --config electron-builder.config.cjs --win",
+    "build:mac": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-ffmpeg:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --universal",
+    "build:mac:ci": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-ffmpeg:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true",
+    "build:mac:arm64": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-ffmpeg:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --arm64",
+    "build:win": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && electron-builder --config electron-builder.config.cjs --win",
+    "build:win:x64": "ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://cdn.npmmirror.com/binaries/electron-builder/ env -u HTTP_PROXY -u http_proxy -u HTTPS_PROXY -u https_proxy -u ALL_PROXY -u all_proxy pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && electron-builder --config electron-builder.config.cjs --win --x64",
     "dev-start": "pnpm run dev",
     "test": "echo \"No tests specified\" && exit 0",
     "preinstall": "node -e \"const ua=process.env.npm_config_user_agent||'';if(!ua.includes('pnpm')){console.error('Please use pnpm to install dependencies.');process.exit(1)}\"",
@@ -32,6 +38,9 @@
       ]
     },
     "asar": true,
+    "asarUnpack": [
+      "**/*.node"
+    ],
     "directories": {
       "output": "build"
     },
@@ -52,10 +61,24 @@
         "from": "./resources",
         "to": "resources",
         "filter": [
-          "**/*"
+          "**/*",
+          "!gitbash/**/*.7z.exe",
+          "!python/x64/python-3.14.5-embed-amd64.zip",
+          "!python/arm64/python-3.14.5-embed-arm64.zip"
+        ]
+      },
+      {
+        "from": "node_modules/ffprobe-static/bin/win32/x64",
+        "to": "ffprobe/win32/x64",
+        "filter": [
+          "ffprobe.exe"
         ]
       }
     ],
+    "dmg": {
+      "size": "3g",
+      "shrink": false
+    },
     "mac": {
       "category": "public.app-category.utilities",
       "hardenedRuntime": true,
@@ -63,8 +86,14 @@
       "entitlements": "build-resources/entitlements.mac.plist",
       "entitlementsInherit": "build-resources/entitlements.mac.inherit.plist",
       "mergeASARs": false,
-      "asarUnpack": [
-        "**/*.node"
+      "extraFiles": [
+        {
+          "from": "node_modules/ffprobe-static/bin/darwin/${arch}",
+          "to": "Frameworks/ffprobe/darwin/${arch}",
+          "filter": [
+            "ffprobe"
+          ]
+        }
       ],
       "x64ArchFiles": "**/node_modules/**/*",
       "icon": "src/logo.icns",
@@ -109,11 +138,20 @@
         {
           "from": "skills",
           "to": "skills"
+        },
+        {
+          "from": "build-resources/windows",
+          "to": "redist",
+          "filter": [
+            "vc_redist.x64.exe"
+          ]
         }
       ]
     },
     "nsis": {
-      "oneClick": true,
+      "include": "build-resources/installer.nsh",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
       "shortcutName": "流光剪辑",
       "uninstallDisplayName": "流光剪辑"
@@ -173,6 +211,8 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@e965/xlsx": "^0.20.3",
+    "@earendil-works/pi-agent-core": "0.83.0",
+    "@earendil-works/pi-ai": "0.83.0",
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@emotion/is-prop-valid": "^1.4.0",
@@ -231,6 +271,7 @@
     "ai": "^6.0.168",
     "ansi-to-react": "^6.2.6",
     "antd": "^5.27.0",
+    "antd-img-crop": "^4.30.0",
     "archiver": "^7.0.1",
     "async-mutex": "^0.5.0",
     "axios": "^1.13.2",
@@ -267,6 +308,7 @@
     "fast-diff": "^1.3.0",
     "fast-xml-parser": "^5.7.2",
     "fetch-socks": "^1.3.2",
+    "ffprobe-static": "^3.1.0",
     "font-list": "^2.0.0",
     "form-data": "^4.0.5",
     "framer-motion": "^12.38.0",
@@ -306,6 +348,7 @@
     "motion": "^12.38.0",
     "nanoid": "^5.1.11",
     "node-stream-zip": "^1.15.0",
+    "nodemailer": "^9.0.1",
     "notion-helper": "^1.3.30",
     "npx-scope-finder": "^2.0.2",
     "officeparser": "^4.2.0",
@@ -323,6 +366,7 @@
     "qrcode.react": "^4.2.0",
     "rc-virtual-list": "^3.19.2",
     "react": "^19.2.0",
+    "react-audio-visualizer-pro": "^0.4.1",
     "react-dom": "^19.2.0",
     "react-error-boundary": "^6.1.1",
     "react-hotkeys-hook": "^5.2.4",
@@ -351,6 +395,7 @@
     "semver": "^7.7.4",
     "sharp": "^0.34.5",
     "shiki": "^4.0.2",
+    "siriwave": "^2.4.0",
     "strict-url-sanitise": "npm:@braintree/sanitize-url@^7.1.1",
     "string-width": "^8.2.1",
     "striptags": "^3.2.0",
@@ -404,7 +449,9 @@
     "@babel/preset-react": "^7.23.3",
     "@babel/preset-typescript": "^7.28.5",
     "@tailwindcss/postcss": "^4.2.4",
+    "@types/adm-zip": "^0.5.8",
     "@types/node": "^25.6.0",
+    "@types/nodemailer": "^8.0.1",
     "@types/react": "^19.2.2",
     "@types/react-dom": "^19.2.2",
     "@vitejs/plugin-react-swc": "^3.11.0",

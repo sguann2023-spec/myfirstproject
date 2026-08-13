@@ -12,7 +12,7 @@
  *   3. `content_block_delta`              → append incremental text / reasoning / tool JSON,
  *        emitting only the delta to minimise UI churn.
  *   4. `content_block_stop`               → emit the matching `*-end` event and release the block.
- *   5. `message_delta`                    → capture usage + stop reason but defer emission.
+ *   5. `message_delta`                    → capture usage + stop reason and emit interim usage updates.
  *   6. `message_stop`                     → emit `finish-step` with cached usage & reason, then reset.
  *   7. Assistant snapshots with `tool_use` finalise the tool block (`tool-call`).
  *   8. User snapshots with `tool_result` emit `tool-result`/`tool-error` using the cached payload.
@@ -23,15 +23,16 @@
 import type { SDKMessage } from '@anthropic-ai/claude-agent-sdk'
 import type { ImageBlockParam, TextBlockParam } from '@anthropic-ai/sdk/resources/messages/messages'
 import { loggerService } from '@logger'
-import type { CallToolResult, ImageContent, TextContent } from '@modelcontextprotocol/sdk/types.js'
+import type { CallToolResult, ImageContent, ResourceLink, TextContent } from '@modelcontextprotocol/sdk/types.js'
 import type { LanguageModelUsage, ProviderMetadata, TextStreamPart } from 'ai'
+import { limitInlineText, limitInlineToolPayload, sanitizeInlinePayload } from '@shared/sessionPayloadLimits'
 import { v4 as uuidv4 } from 'uuid'
 
 import { ClaudeStreamState } from './claude-stream-state'
 import { convertClaudeCodeUsage, mapClaudeCodeFinishReason, mapClaudeCodeStopReason } from './utils'
 
 const logger = loggerService.withContext('ClaudeCodeTransform')
-
+const TOOL_EVENT_PREVIEW_LIMIT = 400
 type AgentStreamPart = TextStreamPart<Record<string, any>>
 
 type ToolUseContent = {
@@ -42,7 +43,8 @@ type ToolUseContent = {
 }
 
 /** Anthropic API ToolResultBlockParam content (from Claude Code SDK messages) */
-type AnthropicToolResultContent = string | Array<TextBlockParam | ImageBlockParam>
+type AnthropicResourceLink = ResourceLink & { type: 'resource_link' }
+type AnthropicToolResultContent = string | Array<TextBlockParam | ImageBlockParam | AnthropicResourceLink>
 
 type ToolResultContent = {
   type: 'tool_result'
@@ -72,6 +74,22 @@ const emptyUsage: LanguageModelUsage = {
  * our own to ensure the downstream renderer can stitch chunks together.
  */
 const generateMessageId = (): string => `msg_${uuidv4().replace(/-/g, '')}`
+const limitInlineMessageText = (text: string, label: string): string => limitInlineText(text, { label })
+const limitInlineGeneralPayload = (value: unknown, label: string): unknown => sanitizeInlinePayload(value, { label })
+const limitInlineToolResultPayload = (value: unknown, label: string): unknown => limitInlineToolPayload(value, { label })
+
+const summarizeForLog = (value: unknown): string => {
+  if (typeof value === 'string') {
+    return value.length > TOOL_EVENT_PREVIEW_LIMIT ? `${value.slice(0, TOOL_EVENT_PREVIEW_LIMIT)}...` : value
+  }
+  try {
+    const serialized = JSON.stringify(value)
+    if (!serialized) return ''
+    return serialized.length > TOOL_EVENT_PREVIEW_LIMIT ? `${serialized.slice(0, TOOL_EVENT_PREVIEW_LIMIT)}...` : serialized
+  } catch {
+    return String(value ?? '')
+  }
+}
 
 /**
  * Converts Anthropic API tool_result content into MCP CallToolResult format.
@@ -90,7 +108,7 @@ function toMcpToolResult(content: AnthropicToolResultContent): CallToolResult | 
     return content
   }
 
-  const mapped: Array<TextContent | ImageContent> = content.map((item) => {
+  const mapped: Array<TextContent | ImageContent | AnthropicResourceLink> = content.map((item) => {
     if (item.type === 'image' && item.source.type === 'base64') {
       return {
         type: 'image' as const,
@@ -98,7 +116,7 @@ function toMcpToolResult(content: AnthropicToolResultContent): CallToolResult | 
         mimeType: item.source.media_type
       }
     }
-    return item as TextContent
+    return item as TextContent | AnthropicResourceLink
   })
 
   return { content: mapped }
@@ -141,7 +159,6 @@ const sdkMessageToProviderMetadata = (message: SDKMessage): ProviderMetadata => 
  * blocks across calls so that incremental deltas can be correlated correctly.
  */
 export function transformSDKMessageToStreamParts(sdkMessage: SDKMessage, state: ClaudeStreamState): AgentStreamPart[] {
-  logger.silly('Transforming SDKMessage', { message: JSON.stringify(sdkMessage) })
   switch (sdkMessage.type) {
     case 'assistant':
       return handleAssistantMessage(sdkMessage, state)
@@ -178,7 +195,7 @@ function handleAssistantMessage(
   const isStreamingActive = state.hasActiveStep()
 
   if (typeof content === 'string') {
-    const sanitizedContent = stripLocalCommandTags(content)
+    const sanitizedContent = limitInlineMessageText(stripLocalCommandTags(content), '助手回复')
     if (!sanitizedContent) {
       return chunks
     }
@@ -223,7 +240,7 @@ function handleAssistantMessage(
       case 'text': {
         const sanitizedText = stripLocalCommandTags(block.text)
         if (sanitizedText) {
-          textBlocks.push(sanitizedText)
+          textBlocks.push(limitInlineMessageText(sanitizedText, '助手回复'))
         }
         break
       }
@@ -246,6 +263,13 @@ function handleAssistantMessage(
   }
 
   if (!isStreamingActive) {
+    logger.info('Assistant text snapshot fell back to non-streaming text emission', {
+      sessionId: message.session_id,
+      messageUuid: message.uuid || '',
+      textChars: combinedText.length,
+      textBlockCount: textBlocks.length,
+      reason: 'assistant_snapshot_without_active_stream'
+    })
     const id = message.uuid?.toString() || generateMessageId()
     state.beginStep()
     chunks.push({
@@ -274,6 +298,19 @@ function handleAssistantMessage(
 
   const existingTextBlock = state.getFirstOpenTextBlock()
   const fallbackId = existingTextBlock?.id || message.uuid?.toString() || generateMessageId()
+  const incrementalText =
+    existingTextBlock && combinedText.startsWith(existingTextBlock.text)
+      ? combinedText.slice(existingTextBlock.text.length)
+      : combinedText
+  logger.info('Assistant text snapshot merged into streaming step', {
+    sessionId: message.session_id,
+    messageUuid: message.uuid || '',
+    textChars: combinedText.length,
+    textBlockCount: textBlocks.length,
+    reusedOpenTextBlock: Boolean(existingTextBlock),
+    incrementalTextChars: incrementalText.length,
+    reason: existingTextBlock ? 'assistant_snapshot_after_partial_stream' : 'assistant_snapshot_without_open_text_block'
+  })
   if (!existingTextBlock) {
     chunks.push({
       type: 'text-start',
@@ -281,12 +318,14 @@ function handleAssistantMessage(
       providerMetadata
     })
   }
-  chunks.push({
-    type: 'text-delta',
-    id: fallbackId,
-    text: combinedText,
-    providerMetadata
-  })
+  if (incrementalText) {
+    chunks.push({
+      type: 'text-delta',
+      id: fallbackId,
+      text: incrementalText,
+      providerMetadata
+    })
+  }
   chunks.push({
     type: 'text-end',
     id: fallbackId,
@@ -306,15 +345,22 @@ function handleAssistantToolUse(
   chunks: AgentStreamPart[]
 ): void {
   const toolCallId = state.getNamespacedToolCallId(block.id)
+  logger.info('Claude assistant tool_use snapshot emitted', {
+    sessionId: (providerMetadata?.anthropic as Record<string, unknown> | undefined)?.session_id || '',
+    toolCallId,
+    rawToolCallId: block.id,
+    toolName: block.name,
+    inputPreview: summarizeForLog(block.input)
+  })
   chunks.push({
     type: 'tool-call',
     toolCallId,
     toolName: block.name,
-    input: block.input,
+    input: limitInlineGeneralPayload(block.input, `${block.name} 输入`),
     providerExecuted: true,
     providerMetadata
   })
-  state.completeToolBlock(block.id, block.name, block.input, providerMetadata)
+  state.completeToolBlock(block.id, block.name, limitInlineGeneralPayload(block.input, `${block.name} 输入`), providerMetadata)
 }
 
 /**
@@ -377,24 +423,39 @@ function handleUserMessage(
         const toolResult = block as ToolResultContent
         const pendingCall = state.consumePendingToolCall(toolResult.tool_use_id)
         const toolCallId = pendingCall?.toolCallId ?? state.getNamespacedToolCallId(toolResult.tool_use_id)
+        logger.info('Claude user tool_result snapshot emitted', {
+          sessionId: message.session_id,
+          toolCallId,
+          rawToolCallId: toolResult.tool_use_id,
+          toolName: pendingCall?.toolName ?? 'unknown',
+          isError: Boolean(toolResult.is_error),
+          inputPreview: summarizeForLog(pendingCall?.input),
+          outputPreview: summarizeForLog(toolResult.content)
+        })
         if (toolResult.is_error) {
+          const rawError = toMcpToolResult(toolResult.content)
           chunks.push({
             type: 'tool-error',
             toolCallId,
             toolName: pendingCall?.toolName ?? 'unknown',
             input: pendingCall?.input,
-            error: toolResult.content,
+            error: limitInlineToolResultPayload(rawError, `${pendingCall?.toolName ?? 'tool'} 错误输出`),
+            rawError,
             providerExecuted: true
           } as AgentStreamPart)
         } else {
-          chunks.push({
-            type: 'tool-result',
-            toolCallId,
-            toolName: pendingCall?.toolName ?? 'unknown',
-            input: pendingCall?.input,
-            output: toMcpToolResult(toolResult.content),
-            providerExecuted: true
-          })
+          const rawOutput = toMcpToolResult(toolResult.content)
+          chunks.push(
+            {
+              type: 'tool-result',
+              toolCallId,
+              toolName: pendingCall?.toolName ?? 'unknown',
+              input: pendingCall?.input,
+              output: limitInlineToolResultPayload(rawOutput, `${pendingCall?.toolName ?? 'tool'} 回包`),
+              rawOutput,
+              providerExecuted: true
+            } as AgentStreamPart
+          )
         }
       }
     }
@@ -414,7 +475,7 @@ function handleUserMessage(
       return chunks
     }
 
-    const filteredContent = filterCommandTags(content)
+    const filteredContent = limitInlineMessageText(filterCommandTags(content), '用户消息')
     if (!filteredContent) {
       return chunks
     }
@@ -443,7 +504,7 @@ function handleUserMessage(
   for (const block of content) {
     if (block.type === 'text') {
       const rawText = (block as { text: string }).text
-      const filteredText = filterCommandTags(rawText)
+      const filteredText = limitInlineMessageText(filterCommandTags(rawText), '用户消息')
 
       if (filteredText) {
         const id = message.uuid?.toString() || generateMessageId()
@@ -506,7 +567,11 @@ function handleStreamEvent(
     case 'content_block_stop': {
       const block = state.closeBlock(event.index)
       if (!block) {
-        logger.warn('Received content_block_stop for unknown index', { index: event.index })
+        logger.warn('Received content_block_stop for unknown index', {
+          index: event.index,
+          openBlocks: state.getOpenBlockSnapshot(),
+          hasActiveStep: state.hasActiveStep()
+        })
         break
       }
 
@@ -526,6 +591,13 @@ function handleStreamEvent(
           })
           break
         case 'tool':
+          logger.info('Claude tool input block stopped', {
+            sessionId: (providerMetadata?.anthropic as Record<string, unknown> | undefined)?.session_id || '',
+            toolCallId: block.toolCallId,
+            toolName: block.toolName,
+            index: event.index,
+            resolvedInputPreview: summarizeForLog(block.resolvedInput)
+          })
           chunks.push({
             type: 'tool-input-end',
             id: block.toolCallId,
@@ -542,6 +614,13 @@ function handleStreamEvent(
       const finishReason = mapClaudeCodeStopReason(event.delta.stop_reason)
       const usage = convertClaudeCodeUsage(event.usage)
       state.setPendingUsage(usage, finishReason)
+      if ((usage.inputTokens ?? 0) > 0 || (usage.outputTokens ?? 0) > 0 || (usage.totalTokens ?? 0) > 0) {
+        chunks.push({
+          type: 'usage',
+          usage,
+          providerMetadata
+        } as unknown as AgentStreamPart)
+      }
       break
     }
 
@@ -718,6 +797,16 @@ function handleSystemMessage(message: Extract<SDKMessage, { type: 'system' }>): 
         session_id: message.session_id,
         slash_commands: message.slash_commands,
         tools: message.tools,
+        raw: message
+      }
+    })
+  } else if (message.subtype === 'status' && String((message as any).status || '') === 'compacting') {
+    chunks.push({
+      type: 'raw',
+      rawValue: {
+        type: 'compact_status',
+        session_id: message.session_id,
+        status: 'compacting',
         raw: message
       }
     })

@@ -142,12 +142,19 @@ export class SessionService extends BaseService {
       ...req
     }
 
-    // Session-isolated workspace:
-    // each conversation gets its own folder with copied skill folders under
-    // `<sessionWorkspace>/.claude/skills/<skillName>/...`.
-    const sessionWorkspace = await this.prepareSessionWorkspaceWithSkills(agentId, id)
-    const baseAccessiblePaths = Array.isArray(sessionData.accessible_paths) ? sessionData.accessible_paths : []
-    sessionData.accessible_paths = [sessionWorkspace, ...baseAccessiblePaths.filter((p) => p !== sessionWorkspace)]
+    const requestedAccessiblePaths = Array.isArray(req.accessible_paths)
+      ? req.accessible_paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : []
+    sessionData.accessible_paths = requestedAccessiblePaths
+    const selectedWorkspacePath = String(
+      ((sessionData.configuration as Record<string, unknown> | undefined)?.selected_workspace_path as string | undefined) || ''
+    ).trim()
+    if (requestedAccessiblePaths.length > 0 && !selectedWorkspacePath) {
+      sessionData.configuration = {
+        ...((sessionData.configuration as Record<string, unknown> | undefined) ?? {}),
+        selected_workspace_path: requestedAccessiblePaths[0]
+      } as unknown as CreateSessionRequest['configuration']
+    }
 
     await this.validateAgentModels(agent.type, {
       model: sessionData.model,
@@ -295,18 +302,47 @@ export class SessionService extends BaseService {
     // We'll skip this validation for now to avoid circular dependencies
 
     const now = new Date().toISOString()
+    const normalizedUpdates: UpdateSessionRequest = { ...updates }
 
-    if (updates.accessible_paths !== undefined) {
-      if (updates.accessible_paths.length === 0) {
+    if (normalizedUpdates.accessible_paths !== undefined) {
+      if (normalizedUpdates.accessible_paths.length === 0) {
         throw new Error('accessible_paths must not be empty')
       }
-      updates.accessible_paths = this.resolveAccessiblePaths(updates.accessible_paths, existing.agent_id)
+      normalizedUpdates.accessible_paths = this.resolveAccessiblePaths(normalizedUpdates.accessible_paths, existing.agent_id)
+    }
+
+    if (Object.prototype.hasOwnProperty.call(normalizedUpdates, 'configuration')) {
+      const existingConfiguration =
+        existing.configuration && typeof existing.configuration === 'object'
+          ? (existing.configuration as Record<string, unknown>)
+          : {}
+      const incomingConfiguration =
+        normalizedUpdates.configuration && typeof normalizedUpdates.configuration === 'object'
+          ? (normalizedUpdates.configuration as Record<string, unknown>)
+          : {}
+      const existingEnvVars =
+        existingConfiguration.env_vars && typeof existingConfiguration.env_vars === 'object'
+          ? (existingConfiguration.env_vars as Record<string, unknown>)
+          : {}
+      const incomingEnvVars =
+        incomingConfiguration.env_vars && typeof incomingConfiguration.env_vars === 'object'
+          ? (incomingConfiguration.env_vars as Record<string, unknown>)
+          : {}
+
+      normalizedUpdates.configuration = {
+        ...existingConfiguration,
+        ...incomingConfiguration,
+        env_vars: {
+          ...existingEnvVars,
+          ...incomingEnvVars
+        }
+      } as UpdateSessionRequest['configuration']
     }
 
     const modelUpdates: Partial<Record<AgentModelField, string | undefined>> = {}
     for (const field of this.modelFields) {
-      if (Object.prototype.hasOwnProperty.call(updates, field)) {
-        modelUpdates[field] = updates[field as keyof UpdateSessionRequest] as string | undefined
+      if (Object.prototype.hasOwnProperty.call(normalizedUpdates, field)) {
+        modelUpdates[field] = normalizedUpdates[field as keyof UpdateSessionRequest] as string | undefined
       }
     }
 
@@ -314,7 +350,7 @@ export class SessionService extends BaseService {
       await this.validateAgentModels(existing.agent_type, modelUpdates)
     }
 
-    const serializedUpdates = this.serializeJsonFields(updates)
+    const serializedUpdates = this.serializeJsonFields(normalizedUpdates)
 
     const updateData: Partial<SessionRow> = {
       updated_at: now
@@ -369,36 +405,56 @@ export class SessionService extends BaseService {
     return resolved === root || resolved.startsWith(root + path.sep)
   }
 
-  private async prepareSessionWorkspaceWithSkills(agentId: string, sessionId: string): Promise<string> {
+  private async prepareSessionWorkspaceWithSkills(
+    agentId: string,
+    sessionId: string,
+    agentWorkspace?: string
+  ): Promise<string> {
     const sessionWorkspace = path.join(this.getManagedSessionsRoot(), agentId, sessionId)
-    const targetSkillsRoot = path.join(sessionWorkspace, '.claude', 'skills')
-    const sourceSkillsRoot = path.resolve(getDataPath('Skills'))
+    const sessionClaudeDir = path.join(sessionWorkspace, '.claude')
+    const sessionSkillsRoot = path.join(sessionClaudeDir, 'skills')
+    const agentSkillsRoot = agentWorkspace
+      ? path.join(path.resolve(agentWorkspace), '.claude', 'skills')
+      : undefined
 
-    await fs.promises.mkdir(targetSkillsRoot, { recursive: true })
+    await fs.promises.mkdir(sessionClaudeDir, { recursive: true })
+
+    if (!agentSkillsRoot) {
+      logger.warn('Preparing session workspace without shared agent skills because agent workspace is missing', {
+        agentId,
+        sessionId,
+        workspace: sessionWorkspace
+      })
+      await fs.promises.mkdir(sessionSkillsRoot, { recursive: true })
+      return sessionWorkspace
+    }
 
     try {
-      const entries = await fs.promises.readdir(sourceSkillsRoot, { withFileTypes: true })
-      const skillDirs = entries.filter((entry) => entry.isDirectory())
+      await fs.promises.mkdir(agentSkillsRoot, { recursive: true })
+      await fs.promises.rm(sessionSkillsRoot, { recursive: true, force: true })
+      await fs.promises.symlink(
+        agentSkillsRoot,
+        sessionSkillsRoot,
+        process.platform === 'win32' ? 'junction' : 'dir'
+      )
 
-      for (const entry of skillDirs) {
-        const source = path.join(sourceSkillsRoot, entry.name)
-        const target = path.join(targetSkillsRoot, entry.name)
-        await fs.promises.cp(source, target, { recursive: true })
-      }
-
-      logger.info('Prepared session workspace with copied skills', {
+      logger.info('Prepared session workspace with shared agent skills', {
         agentId,
         sessionId,
         workspace: sessionWorkspace,
-        skillsCount: skillDirs.length
+        agentWorkspace,
+        agentSkillsRoot
       })
     } catch (error) {
-      logger.warn('Failed to copy skills into session workspace', {
+      logger.warn('Failed to link agent skills into session workspace', {
         agentId,
         sessionId,
         workspace: sessionWorkspace,
+        agentWorkspace,
+        agentSkillsRoot,
         error: error instanceof Error ? error.message : String(error)
       })
+      await fs.promises.mkdir(sessionSkillsRoot, { recursive: true })
     }
 
     return sessionWorkspace

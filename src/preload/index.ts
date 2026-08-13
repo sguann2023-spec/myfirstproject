@@ -135,6 +135,16 @@ const api = {
   relaunchApp: (options?: Electron.RelaunchOptions) => ipcRenderer.invoke(IpcChannel.App_RelaunchApp, options),
   resetData: () => ipcRenderer.invoke(IpcChannel.App_ResetData),
   openWebsite: (url: string) => ipcRenderer.invoke(IpcChannel.Open_Website, url),
+  openLocalHtmlInBrowser: (url: string) => ipcRenderer.invoke(IpcChannel.Open_LocalHtmlInBrowser, url),
+  openInternalWebsite: (url: string) => ipcRenderer.invoke(IpcChannel.Open_InternalWebsite, url),
+  sendFeedbackEmail: (payload: {
+    message: string
+    version: string
+    platform: string
+    logsPath: string
+    user?: { id?: string; name?: string; email?: string }
+    attachments?: Array<{ filename: string; mimeType?: string; contentBase64: string }>
+  }) => ipcRenderer.invoke(IpcChannel.App_SendFeedbackEmail, payload),
   getCacheSize: () => ipcRenderer.invoke(IpcChannel.App_GetCacheSize),
   clearCache: () => ipcRenderer.invoke(IpcChannel.App_ClearCache),
   logToMain: (source: LogSourceWithContext, level: LogLevel, message: string, data: any[]) =>
@@ -340,7 +350,9 @@ const api = {
     setMinimumSize: (width: number, height: number) =>
       ipcRenderer.invoke(IpcChannel.Windows_SetMinimumSize, width, height),
     resetMinimumSize: () => ipcRenderer.invoke(IpcChannel.Windows_ResetMinimumSize),
-    getSize: (): Promise<[number, number]> => ipcRenderer.invoke(IpcChannel.Windows_GetSize)
+    getSize: (): Promise<[number, number]> => ipcRenderer.invoke(IpcChannel.Windows_GetSize),
+    setSize: (width: number, height: number, animate: boolean = false): Promise<void> =>
+      ipcRenderer.invoke(IpcChannel.Windows_SetSize, width, height, animate)
   },
   fileService: {
     upload: (provider: Provider, file: FileMetadata): Promise<FileUploadResponse> =>
@@ -504,6 +516,7 @@ const api = {
       ipcRenderer.invoke(IpcChannel.Webview_SetSpellCheckEnabled, webviewId, isEnable),
     printToPDF: (webviewId: number) => ipcRenderer.invoke(IpcChannel.Webview_PrintToPDF, webviewId),
     saveAsHTML: (webviewId: number) => ipcRenderer.invoke(IpcChannel.Webview_SaveAsHTML, webviewId),
+    primeRuntimeEnv: () => ipcRenderer.invoke(IpcChannel.Webview_PrimeRuntimeEnv),
     onFindShortcut: (callback: (payload: WebviewKeyEvent) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: WebviewKeyEvent) => {
         callback(payload)
@@ -767,6 +780,8 @@ const api = {
   skill: {
     list: (agentId?: string): Promise<SkillResult<InstalledSkill[]>> =>
       ipcRenderer.invoke(IpcChannel.Skill_List, agentId),
+    listActive: (agentId: string): Promise<SkillResult<InstalledSkill[]>> =>
+      ipcRenderer.invoke(IpcChannel.Skill_ListActive, agentId),
     install: (options: SkillInstallOptions): Promise<SkillResult<InstalledSkill>> =>
       ipcRenderer.invoke(IpcChannel.Skill_Install, options),
     uninstall: (skillId: string): Promise<SkillResult<void>> => ipcRenderer.invoke(IpcChannel.Skill_Uninstall, skillId),
@@ -871,6 +886,7 @@ const legacyElectronAPI = {
   cherryChatStream: {
     createSession: (payload: any) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionCreate, payload),
     getSession: (sessionId: string) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionGet, { sessionId }),
+    updateSession: (payload: any) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionUpdate, payload),
     listSessions: (payload: any = {}) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionList, payload),
     listMessages: (sessionId: string) => ipcRenderer.invoke(IpcChannel.CherryChatStream_MessageList, { sessionId }),
     createMessage: ({ sessionId, content, ...extraPayload }: any = {}) =>
@@ -913,11 +929,66 @@ const legacyElectronAPI = {
       const skills = Array.isArray((result as any)?.data) ? (result as any).data : []
       return { ok: Boolean((result as any)?.success), skills }
     },
+    listActive: async ({ agentId = 'vectcut_claw_default' }: { agentId?: string } = {}) => {
+      const result = await ipcRenderer.invoke(IpcChannel.Skill_ListActive, agentId)
+      const skills = Array.isArray((result as any)?.data) ? (result as any).data : []
+      return { ok: Boolean((result as any)?.success), skills }
+    },
     toggle: ({ agentId = 'vectcut_claw_default', skillId, isEnabled }: any = {}) =>
       ipcRenderer.invoke(IpcChannel.Skill_Toggle, { agentId, skillId, isEnabled }),
     installFromDirectory: ({ agentId = 'vectcut_claw_default', directoryPath, isEnabled = true }: any = {}) =>
-      ipcRenderer.invoke(IpcChannel.Skill_InstallFromDirectory, { agentId, skillPath: directoryPath, isEnabled }),
+      ipcRenderer.invoke(IpcChannel.Skill_InstallFromDirectory, { agentId, directoryPath, isEnabled }),
+    copyDirectoryToWorkspace: ({
+      agentId = 'vectcut_claw_default',
+      directoryPath,
+      workspace,
+      sourceSubdir,
+      targetRelativePath,
+      excludeSubdirs
+    }: {
+      agentId?: string
+      directoryPath: string
+      workspace: string
+      sourceSubdir?: string
+      targetRelativePath?: string
+      excludeSubdirs?: string[]
+    }) =>
+      ipcRenderer.invoke(IpcChannel.Skill_CopyDirectoryToWorkspace, {
+        agentId,
+        directoryPath,
+        workspace,
+        sourceSubdir,
+        targetRelativePath,
+        excludeSubdirs
+      }),
     uninstall: ({ skillId }: { skillId: string }) => ipcRenderer.invoke(IpcChannel.Skill_Uninstall, skillId),
+    listLocal: async ({ workdir }: { workdir: string }) => {
+      const result = await ipcRenderer.invoke(IpcChannel.Skill_ListLocal, workdir)
+      const skills = Array.isArray((result as any)?.data) ? (result as any).data : []
+      return { ok: Boolean((result as any)?.success), skills }
+    },
+    seedWorkspace: async ({ workspace }: { workspace: string }) => {
+      const result = await ipcRenderer.invoke(IpcChannel.Skill_SeedWorkspace, workspace)
+      return { ok: Boolean((result as any)?.success), error: (result as any)?.error }
+    },
+    runExample: async ({ skillPath }: { skillPath: string }) => {
+      const result = await ipcRenderer.invoke(IpcChannel.Skill_RunExample, { skillPath })
+      return {
+        ok: Boolean((result as any)?.success),
+        error: (result as any)?.error,
+        stdout: (result as any)?.data?.stdout,
+        stderr: (result as any)?.data?.stderr
+      }
+    },
+    subscribeChanges: ({ agentId = 'vectcut_claw_default' }: { agentId?: string } = {}) =>
+      ipcRenderer.invoke(IpcChannel.Skill_SubscribeChanges, agentId),
+    unsubscribeChanges: ({ agentId = 'vectcut_claw_default' }: { agentId?: string } = {}) =>
+      ipcRenderer.invoke(IpcChannel.Skill_UnsubscribeChanges, agentId),
+    onChanged: (callback: (payload: any) => void): (() => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload)
+      ipcRenderer.on(IpcChannel.Skill_Changed, listener)
+      return () => ipcRenderer.off(IpcChannel.Skill_Changed, listener)
+    },
     rescan: async ({ agentId = 'vectcut_claw_default' }: { agentId?: string } = {}) => {
       const result = await ipcRenderer.invoke(IpcChannel.Skill_List, agentId)
       const skills = Array.isArray((result as any)?.data) ? (result as any).data : []
@@ -925,6 +996,24 @@ const legacyElectronAPI = {
     },
     run: ({ skillName, args = [], envVars = {} }: { skillName: string; args?: string[]; envVars?: Record<string, string> }) =>
       ipcRenderer.invoke('agent:skills:run', { skillName, args, envVars })
+  },
+  imageGeneration: {
+    getModelList: () => ipcRenderer.invoke(IpcChannel.Image_GetModelList),
+    getCapabilities: (filters: {
+      model?: string
+      tier?: string
+      ratio?: string
+      includePrices?: boolean
+    } = {}) => ipcRenderer.invoke(IpcChannel.Image_GetCapabilities, filters)
+  },
+  videoGeneration: {
+    getModelList: () => ipcRenderer.invoke(IpcChannel.Video_GetModelList),
+    getCapabilities: (filters: {
+      model?: string
+      tier?: string
+      ratio?: string
+      includePrices?: boolean
+    } = {}) => ipcRenderer.invoke(IpcChannel.Video_GetCapabilities, filters)
   }
 }
 

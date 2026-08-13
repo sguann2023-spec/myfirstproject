@@ -17,24 +17,17 @@ export const builtinTools: Tool[] = [
     type: 'builtin'
   },
   {
-    id: 'Glob',
-    name: 'Glob',
-    description: 'Finds files based on pattern matching',
-    requirePermissions: false,
-    type: 'builtin'
-  },
-  {
-    id: 'Grep',
-    name: 'Grep',
-    description: 'Searches for patterns in file contents',
-    requirePermissions: false,
-    type: 'builtin'
-  },
-  {
     id: 'MultiEdit',
     name: 'MultiEdit',
     description: 'Performs multiple edits on a single file atomically',
     requirePermissions: true,
+    type: 'builtin'
+  },
+  {
+    id: 'InspectImage',
+    name: 'InspectImage',
+    description: 'Inspects a local image file or image URL with the current model. 支持查看本地图片或图片链接。',
+    requirePermissions: false,
     type: 'builtin'
   },
   {

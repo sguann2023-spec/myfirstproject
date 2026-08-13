@@ -8,13 +8,15 @@ import LogoIcon from '../../../public/logo.png'
 
 import './LoginPage.css';
 import { electronStore } from '../../shared/electronStore'; // 从共享模块导入
+import { ensureVectcutApiKeyForCurrentSession } from '../../auth/vectcutApiKey';
+import { getCurrentChannelBrandConfig } from '../../../channel-branding/runtime';
 const { Title, Text } = Typography;
 
 const { ipcRenderer } = window.require('electron');
 const axios = require('axios');
 import { tokenStore } from '../../auth'; // 统一从 index 导入
 import { createDraft } from '../../api/capcut';
-import { addUser } from '../../api/user';
+import { addUser, getUserProfile } from '../../api/user';
 import { loggerService } from '@logger';
 const logger = loggerService.withContext('LoginPage');
 const APP_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -30,6 +32,33 @@ const AUTHING_CONFIG = {
     REDIRECT_URI: 'https://localhost/authing-guard-callback', 
     CLIENT_SECRET: '16a94e467e927cc09b3c8dc7ec92d420'
 };
+const RENDERER_ENV = import.meta.env || {};
+const CURRENT_CHANNEL_BRAND_CONFIG = getCurrentChannelBrandConfig();
+const CHANNEL_INVITE_CODE = String(RENDERER_ENV.RENDERER_VITE_AUTH_INVITE_CODE || '').trim();
+
+function normalizeInviteCode(value) {
+    return String(value || '').trim();
+}
+
+function buildDirectGuardUrl({ forcePrompt = false } = {}) {
+    const params = new URLSearchParams({
+        app_id: AUTHING_CONFIG.APP_ID,
+        redirect_uri: AUTHING_CONFIG.REDIRECT_URI,
+        response_type: 'code',
+        scope: 'openid profile email',
+        module: 'login_and_register'
+    });
+
+    if (forcePrompt) {
+        params.set('prompt', 'login');
+    }
+
+    return `${AUTHING_CONFIG.DOMAIN}/?${params.toString()}`;
+}
+
+function buildAuthEntryUrl({ forcePrompt = false } = {}) {
+    return buildDirectGuardUrl({ forcePrompt });
+}
 
 function parseJwt(token) {
     try {
@@ -80,6 +109,10 @@ function normalizeCreationChannel(value) {
     return s;
 }
 
+function getLogoTitle(trans) {
+    return CURRENT_CHANNEL_BRAND_CONFIG.ui.loginTitle || trans('logo_title');
+}
+
 function inferCreationChannelFromClaims(claims = {}, accessToken = '') {
     const candidates = [];
     const identities = Array.isArray(claims.identities) ? claims.identities : [];
@@ -122,6 +155,11 @@ function inferCreationChannelFromClaims(claims = {}, accessToken = '') {
     if (claims.email || accessClaims.email) return 'email';
 
     return 'unknown';
+}
+
+function normalizeProfileText(value) {
+    const normalized = String(value || '').trim();
+    return normalized || '';
 }
 
 // NetworkSettingsView 组件
@@ -260,6 +298,35 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
     // 根据平台决定按钮位置
     const isWindows = typeof process !== 'undefined' && process.platform === 'win32';
 
+    const applyLoggedInUser = (nextUser) => {
+        electronStore.set('user', nextUser);
+        setAvatarUrl(nextUser?.avatar || '');
+        setDisplayName(nextUser?.name || '');
+    };
+
+    const hydrateUserProfileAfterLogin = async (baseUser) => {
+        applyLoggedInUser(baseUser);
+
+        try {
+            const payload = await getUserProfile();
+            const profileUser = payload?.user;
+            if (!profileUser) {
+                return baseUser;
+            }
+
+            const mergedUser = {
+                ...baseUser,
+                name: normalizeProfileText(profileUser.name) || baseUser.name,
+                avatar: normalizeProfileText(profileUser.avatar) || baseUser.avatar || null
+            };
+            applyLoggedInUser(mergedUser);
+            return mergedUser;
+        } catch (error) {
+            logger.warn('hydrate user profile after login failed:', error?.message || error);
+            return baseUser;
+        }
+    };
+
     // **新增：处理设置按钮点击**
     const handleOpenSettings = () => {
         setViewState('settings');
@@ -370,13 +437,7 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
     // --- Authing 登录逻辑 ---
     // 打开 Authing Guard 的封装
     const openGuard = () => {
-        const guardUrl = `${AUTHING_CONFIG.DOMAIN}/?` + new URLSearchParams({
-            app_id: AUTHING_CONFIG.APP_ID,
-            redirect_uri: AUTHING_CONFIG.REDIRECT_URI,
-            response_type: 'code',
-            scope: 'openid profile email',
-            module: 'login_and_register'
-        }).toString();
+        const guardUrl = buildAuthEntryUrl();
         ipcRenderer.send('open-auth-guard-window', guardUrl);
     };
 
@@ -395,27 +456,30 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
                     const name = claims.name || claims.preferred_username || claims.nickname || claims.email || '';
                     const agentApiKey = extractAgentApiKeyFromClaims(claims);
                     const creationChannel = inferCreationChannelFromClaims(claims, accessToken);
-                    electronStore.set('user', {
+                    const baseUser = {
                         id: claims.sub,
                         name,
                         email: claims.email,
                         avatar: claims.picture || claims.avatar || claims.photo || null,
                         agentApiKey: agentApiKey || null
-                    });
+                    };
+                    const hydratedUser = await hydrateUserProfileAfterLogin(baseUser);
                     if (agentApiKey) {
                         electronStore.set('auth.vectcut_api_key', agentApiKey);
                     } else {
                         electronStore.delete('auth.vectcut_api_key');
+                        void ensureVectcutApiKeyForCurrentSession({
+                            invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
+                        });
                     }
-                    setAvatarUrl(claims.picture || claims.avatar || claims.photo || null);
-                    setDisplayName(name);
 
                     // 新增：登录成功后写库（静默登录）
                     addUser({
                         id: claims.sub,
-                        name,
-                        avatar: claims.picture || claims.avatar || claims.photo || null,
-                        creation_channel: creationChannel
+                        name: hydratedUser?.name || name,
+                        avatar: hydratedUser?.avatar || claims.picture || claims.avatar || claims.photo || null,
+                        creation_channel: creationChannel,
+                        invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
                     });
 
                     if (onLogin) onLogin(idToken);
@@ -460,28 +524,30 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
                 const name = claims.name || claims.preferred_username || claims.nickname || claims.email || '';
                 const agentApiKey = extractAgentApiKeyFromClaims(claims);
                 const creationChannel = inferCreationChannelFromClaims(claims, access_token);
-                electronStore.set('user', {
+                const baseUser = {
                     id: claims.sub,
                     name: name,
                     email: claims.email,
                     avatar: claims.picture || claims.avatar || claims.photo || null,
                     agentApiKey: agentApiKey || null
-                });
+                };
+                const hydratedUser = await hydrateUserProfileAfterLogin(baseUser);
                 if (agentApiKey) {
                     electronStore.set('auth.vectcut_api_key', agentApiKey);
                 } else {
                     electronStore.delete('auth.vectcut_api_key');
+                    void ensureVectcutApiKeyForCurrentSession({
+                        invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
+                    });
                 }
-                // 更新到本地状态以驱动 UI
-                setAvatarUrl(claims.picture || claims.avatar || claims.photo || null);
-                setDisplayName(name);
 
                 // 新增：登录成功后写库（静默登录）
                 addUser({
                     id: claims.sub,
-                    name,
-                    avatar: claims.picture || claims.avatar || claims.photo || null,
-                    creation_channel: creationChannel
+                    name: hydratedUser?.name || name,
+                    avatar: hydratedUser?.avatar || claims.picture || claims.avatar || claims.photo || null,
+                    creation_channel: creationChannel,
+                    invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
                 });
 
                 if (onLogin) {
@@ -513,14 +579,7 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
         electronStore.delete('user');
         setDisplayName('');
         setAvatarUrl('');
-        const guardUrl = `${AUTHING_CONFIG.DOMAIN}/?` + new URLSearchParams({
-            app_id: AUTHING_CONFIG.APP_ID,
-            redirect_uri: AUTHING_CONFIG.REDIRECT_URI,
-            response_type: 'code',
-            scope: 'openid profile email',
-            module: 'login_and_register',
-            prompt: 'login',
-        }).toString();
+        const guardUrl = buildAuthEntryUrl({ forcePrompt: true });
 
         ipcRenderer.send('open-auth-guard-window', guardUrl);
     };
@@ -547,7 +606,7 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
                     className="qq-logo"
                     style={{ WebkitAppRegion: 'drag' }}
                 >
-                    {i18n('logo_title')}
+                    {getLogoTitle(i18n)}
                 </Typography.Title>
 
                 <div className="avatar-section">

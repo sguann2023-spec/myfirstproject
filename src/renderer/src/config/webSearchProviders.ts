@@ -69,8 +69,7 @@ export const WEB_SEARCH_PROVIDERS: WebSearchProvider[] = [
   {
     id: 'zhipu',
     name: 'Zhipu',
-    apiHost: 'https://open.bigmodel.cn/api/paas/v4/web_search',
-    apiKey: ''
+    apiHost: 'https://open.vectcut.com/search/zhipu'
   },
   {
     id: 'tavily',
@@ -94,7 +93,7 @@ export const WEB_SEARCH_PROVIDERS: WebSearchProvider[] = [
   {
     id: 'exa-mcp',
     name: 'ExaMCP',
-    apiHost: 'https://mcp.exa.ai/mcp'
+    apiHost: 'https://mcp.exa.ai/mcp?tools=web_search_exa'
   },
   {
     id: 'bocha',

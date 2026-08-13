@@ -17,12 +17,13 @@
 .chat-panel__message-body {
   margin-top: -12px;
   margin-left: 45px;
-  max-width: calc(100% - 45px);
+  max-width: calc(100% - 90px);
 }
 
 .chat-panel__message-body.user {
-  margin-left: 0;
+  margin-left: 45px;
   margin-right: 45px;
+  min-width: 0;
   background: #ccebff;
   border-radius: 8px;
   padding: 6px 10px;
@@ -30,7 +31,7 @@
 }
 
 .chat-panel__message-body.assistant {
-  width: calc(100% - 45px);
+  width: calc(100% - 90px);
   min-width: 0;
   color: #111;
 }
@@ -51,6 +52,13 @@
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+}
+
+.chat-panel__message-tokens {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .chat-panel__message-action-btn {

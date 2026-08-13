@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { mkdir, readdir } from 'node:fs/promises'
 
 import { loggerService } from '@logger'
@@ -47,7 +48,7 @@ function buildSkillIdentifier(skill: SkillSearchResult): string {
 const SKILLS_TOOL: Tool = {
   name: 'skills',
   description:
-    "Manage Claude skills. Use 'search' to find skills from the marketplace, 'install' to install a marketplace skill, 'remove' to uninstall, or 'list' to see installed skills. To author a brand-new skill, use 'init' to prepare a target directory, write SKILL.md and supporting files into that directory, then call 'register' to add it to the global skill list and enable it for the current session.",
+    "Manage Claude skills. Use 'list' first to inspect skills visible to the current app from the shared global skills directory. Use 'search' only to find skills from the marketplace, 'install' to install a marketplace skill, 'remove' to uninstall, or 'list' to see installed shared skills. To author a brand-new skill, use 'init' to prepare a target directory under the shared global skills folder, write SKILL.md and supporting files into that directory, then call 'register' to validate it.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -58,7 +59,7 @@ const SKILLS_TOOL: Tool = {
       },
       query: {
         type: 'string',
-        description: "Search query for finding skills in the marketplace (required for 'search')"
+        description: "Search query for finding skills in the marketplace only (required for 'search'). Do not use this to check whether a shared global skill already exists."
       },
       identifier: {
         type: 'string',
@@ -68,7 +69,7 @@ const SKILLS_TOOL: Tool = {
       name: {
         type: 'string',
         description:
-          "Skill folder name. Required for 'remove' (from list results), 'init' (the new skill's folder name), and 'register' (same name passed to init)."
+          "Skill folder name. Required for 'remove' (from list results), 'init' (the new skill's folder name), and 'register' (same name passed to init). Prefer names discovered from action='list'."
       }
     },
     required: ['action']
@@ -85,9 +86,11 @@ const SKILLS_TOOL: Tool = {
 class SkillsServer {
   public mcpServer: McpServer
   private agentId: string
+  private workspacePath?: string
 
-  constructor(agentId: string) {
+  constructor(agentId: string, workspacePath?: string) {
     this.agentId = agentId
+    this.workspacePath = workspacePath
     this.mcpServer = new McpServer(
       {
         name: 'skills',
@@ -198,20 +201,20 @@ class SkillsServer {
     const installed = await skillService.install({
       installSource: `claude-plugins:${identifier}`
     })
-    // Enable the freshly-installed skill for the CURRENT agent only. Other
-    // agents remain untouched — skill enablement is per-agent.
-    const enabled = await skillService.toggle({
-      skillId: installed.id,
-      agentId: this.agentId,
-      isEnabled: true
-    })
+    const enabled = this.workspacePath
+      ? await skillService.enableSkillInWorkspace(installed.id, this.workspacePath)
+      : await skillService.toggle({
+          skillId: installed.id,
+          agentId: this.agentId,
+          isEnabled: true
+        })
 
     logger.info('Skill installed via tool', { agentId: this.agentId, identifier, name: installed.name })
     return {
       content: [
         {
           type: 'text' as const,
-          text: `Skill installed${enabled?.isEnabled ? ' and enabled for this agent' : ' (warning: failed to enable)'}:\n  Name: ${installed.name}\n  Description: ${installed.description ?? 'N/A'}\n  Folder: ${installed.folderName}\n  Enabled: ${enabled?.isEnabled ?? false}`
+          text: `Skill installed${enabled?.isEnabled ? ' and shared globally' : ''}:\n  Name: ${installed.name}\n  Description: ${installed.description ?? 'N/A'}\n  Folder: ${installed.folderName}\n  Enabled: ${enabled?.isEnabled ?? false}`
         }
       ]
     }
@@ -220,6 +223,24 @@ class SkillsServer {
   private async removeSkill(args: Record<string, string | undefined>) {
     const name = args.name
     if (!name) throw new McpError(ErrorCode.InvalidParams, "'name' is required for remove (skill folder name)")
+
+    const localSkill = this.workspacePath
+      ? await skillService.getActiveSkillByFolderNameInWorkspace(this.workspacePath, name)
+      : await skillService.getActiveSkillByFolderName(this.agentId, name)
+    const globalSkill = await skillService.getByFolderName(name)
+
+    if (localSkill && !globalSkill) {
+      if (this.workspacePath) {
+        await skillService.removeLocalSkillFromWorkspace(this.workspacePath, name)
+      } else {
+        await skillService.removeAgentLocalSkill(this.agentId, name)
+      }
+
+      logger.info('Shared skill removed via workspace-scoped tool', { agentId: this.agentId, name })
+      return {
+        content: [{ type: 'text' as const, text: `Shared skill "${name}" removed.` }]
+      }
+    }
 
     await skillService.uninstallByFolderName(name)
 
@@ -230,27 +251,93 @@ class SkillsServer {
   }
 
   private async listSkills() {
-    const skills = await skillService.list(this.agentId)
+    if (this.workspacePath) {
+      const [globalSkills, localSkills, hiddenGlobalSkills] = await Promise.all([
+        skillService.list(),
+        skillService.listLocal(this.workspacePath),
+        skillService.listHiddenBuiltinSkills()
+      ])
+      const localBySanitizedFolder = new Map(
+        localSkills.map((skill) => [skillService.getSkillFolderName(skill.filename), skill])
+      )
 
-    if (skills.length === 0) {
+      const results = [
+        ...globalSkills.map((skill) => {
+          const localSkill = localBySanitizedFolder.get(skill.folderName)
+          return {
+            name: skill.name,
+            folder: localSkill?.filename ?? skill.folderName,
+            path: localSkill?.path ?? skillService.getSkillDirectory(skill.folderName),
+            description: skill.description ?? null,
+            enabled: Boolean(localSkill)
+          }
+        }),
+        ...hiddenGlobalSkills.map((skill) => ({
+          name: skill.name,
+          folder: skill.filename,
+          path: path.dirname(skill.skillMdPath),
+          description: skill.description ?? null,
+          enabled: true
+        })),
+        ...localSkills
+          .filter((skill) => !globalSkills.some((globalSkill) => globalSkill.folderName === skillService.getSkillFolderName(skill.filename)))
+          .map((skill) => ({
+            name: skill.name,
+            folder: skill.filename,
+            path: skill.path,
+            description: skill.description ?? null,
+            enabled: true
+          }))
+      ]
+
+      if (results.length === 0) {
+        return { content: [{ type: 'text' as const, text: 'No skills installed.' }] }
+      }
+
+      logger.info('Skills list via tool', { agentId: this.agentId, workspacePath: this.workspacePath, count: results.length })
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }]
+      }
+    }
+
+    const [globalSkills, activeSkills, hiddenGlobalSkills] = await Promise.all([
+      skillService.list(this.agentId),
+      skillService.listActive(this.agentId),
+      skillService.listHiddenBuiltinSkills()
+    ])
+    const activeSkillMap = new Map(activeSkills.map((skill) => [skill.folderName, skill]))
+    const activeOnlySkills = activeSkills.filter((active) => !globalSkills.some((skill) => skill.folderName === active.folderName))
+    const skills = [...globalSkills, ...activeOnlySkills]
+
+    if (skills.length === 0 && hiddenGlobalSkills.length === 0) {
       return { content: [{ type: 'text' as const, text: 'No skills installed.' }] }
     }
 
-    // Include the absolute on-disk path so the model can patch a skill in
-    // place via the native Read / Edit tools when it discovers the skill is
-    // outdated, incomplete, or wrong (the live symlink picks up file edits
-    // immediately, so no separate "patch" tool is needed).
-    const results = skills.map((s) => ({
-      name: s.name,
-      folder: s.folderName,
-      path: skillService.getSkillDirectory(s.folderName),
-      description: s.description ?? null,
-      enabled: s.isEnabled
+    const results = await Promise.all(
+      skills.map(async (s) => {
+        const activeSkill = activeSkillMap.get(s.folderName)
+        return {
+          name: s.name,
+          folder: s.folderName,
+          path: activeSkill
+            ? skillService.getSkillDirectory(s.folderName)
+            : skillService.getSkillDirectory(s.folderName),
+          description: s.description ?? null,
+          enabled: Boolean(activeSkill ?? s.isEnabled)
+        }
+      })
+    )
+    const hiddenResults = hiddenGlobalSkills.map((skill) => ({
+      name: skill.name,
+      folder: skill.filename,
+      path: path.dirname(skill.skillMdPath),
+      description: skill.description ?? null,
+      enabled: true
     }))
 
     logger.info('Skills list via tool', { agentId: this.agentId, count: results.length })
     return {
-      content: [{ type: 'text' as const, text: JSON.stringify(results, null, 2) }]
+      content: [{ type: 'text' as const, text: JSON.stringify([...results, ...hiddenResults], null, 2) }]
     }
   }
 
@@ -258,15 +345,29 @@ class SkillsServer {
     const name = args.name
     if (!name) throw new McpError(ErrorCode.InvalidParams, "'name' is required for init")
 
-    const skillDir = skillService.getSkillDirectory(name)
+    const folderName = skillService.getSkillFolderName(name)
+    const skillDir = this.workspacePath
+      ? skillService.getSkillDirectoryInWorkspace(this.workspacePath, folderName)
+      : await skillService.getAgentSkillDirectory(this.agentId, folderName)
 
-    // Check for collision with an existing skill in DB.
-    const existingSkill = await skillService.getByFolderName(name)
+    const existingGlobalSkill = await skillService.getByFolderName(folderName)
+    if (existingGlobalSkill) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `A global skill named "${existingGlobalSkill.name}" already exists with folder "${folderName}". ` +
+          `Choose a different name to avoid colliding with the shared skill registry.`
+      )
+    }
+
+    // Check for collision with an existing skill already enabled for this agent.
+    const existingSkill = this.workspacePath
+      ? await skillService.getActiveSkillByFolderNameInWorkspace(this.workspacePath, folderName)
+      : await skillService.getActiveSkillByFolderName(this.agentId, folderName)
     if (existingSkill) {
       throw new McpError(
         ErrorCode.InvalidParams,
-        `A skill named "${existingSkill.name}" already exists with folder "${name}". ` +
-          `Choose a different name, or use action="remove" with name="${name}" first if you intend to replace it.`
+        `A skill named "${existingSkill.name}" already exists for this agent with folder "${folderName}". ` +
+          `Choose a different name, or use action="remove" with name="${folderName}" first if you intend to replace it.`
       )
     }
 
@@ -305,7 +406,7 @@ class SkillsServer {
             skillDir,
             ``,
             `Write SKILL.md and any supporting files (scripts/, references/, assets/) directly into this directory.`,
-            `When the skill is ready, call skills with action="register" and name="${name}" to register it in the global skill list and enable it for the current session.`,
+            `When the skill is ready, call skills with action="register" and name="${folderName}" to validate it and make it available to every conversation.`,
             `You can re-edit files in place and call register again to refresh.`
           ].join('\n')
         }
@@ -317,9 +418,12 @@ class SkillsServer {
     const name = args.name
     if (!name) throw new McpError(ErrorCode.InvalidParams, "'name' is required for register")
 
-    const skillDir = skillService.getSkillDirectory(name)
+    const folderName = skillService.getSkillFolderName(name)
+    const skillDir = this.workspacePath
+      ? skillService.getSkillDirectoryInWorkspace(this.workspacePath, folderName)
+      : await skillService.getAgentSkillDirectory(this.agentId, folderName)
 
-    // Pre-flight: ensure SKILL.md exists before attempting install
+    // Pre-flight: ensure SKILL.md exists before confirming agent-level registration
     try {
       const entries = await readdir(skillDir)
       if (!entries.some((e) => e.toLowerCase() === 'skill.md')) {
@@ -343,29 +447,20 @@ class SkillsServer {
       )
     }
 
-    const installed = await skillService.installFromDirectory({ directoryPath: skillDir })
-    // Same per-agent scope as installSkill above — register only enables the
-    // skill for the current agent, not globally.
-    const enabled = await skillService.toggle({
-      skillId: installed.id,
-      agentId: this.agentId,
-      isEnabled: true
-    })
-
     logger.info('Skill registered via tool', {
       agentId: this.agentId,
-      name: installed.name,
-      folderName: installed.folderName
+      folderName,
+      skillDir
     })
     return {
       content: [
         {
           type: 'text' as const,
           text: [
-            `Skill "${installed.name}" registered${enabled?.isEnabled ? ' and enabled for this agent' : ' (warning: failed to enable)'}.`,
-            `  Folder: ${installed.folderName}`,
-            `  Description: ${installed.description ?? 'N/A'}`,
-            `  Enabled: ${enabled?.isEnabled ?? false}`
+            `Skill "${folderName}" registered for this agent.`,
+            `  Folder: ${folderName}`,
+            `  Path: ${skillDir}`,
+            `  Scope: agent-local`
           ].join('\n')
         }
       ]

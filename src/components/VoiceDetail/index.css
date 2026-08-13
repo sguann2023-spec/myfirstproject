@@ -1,0 +1,150 @@
+.voice-detail {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.voice-detail__main {
+  min-width: 0;
+  flex: 1;
+}
+
+.voice-detail__price {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+  color: #666666;
+  white-space: nowrap;
+}
+
+.voice-detail__price-icon {
+  width: 12px;
+  height: 12px;
+  display: block;
+  flex: 0 0 auto;
+}
+
+.voice-detail__title {
+  font-size: 12px;
+  font-weight: 400;
+  color: #000;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.voice-detail__title--member {
+  color: var(--member-color, #da9b60);
+}
+
+.voice-detail__favorite {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.voice-detail__copy {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin-right: -6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  color: #000;
+}
+
+.voice-detail__delete {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  margin-right: -8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  color: #ff3251;
+}
+
+.voice-card:hover .voice-detail__favorite,
+.voice-card:hover .voice-detail__delete,
+.voice-card:hover .voice-detail__copy,
+.voice-detail__delete:focus-visible,
+.voice-detail__copy:focus-visible,
+.voice-detail__favorite:focus-visible,
+.voice-detail__favorite.is-favorited {
+  opacity: 1;
+}
+
+.voice-card:hover .voice-detail__price {
+  color: #4d4d4d;
+}
+
+.voice-detail__favorite:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.voice-detail__delete:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.voice-detail__copy:hover {
+  color: #111827;
+}
+
+.voice-detail__delete:hover {
+  color: #ff3251;
+}
+
+.voice-detail__copy-icon {
+  display: block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.voice-detail__delete-icon {
+  display: block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+
+.voice-detail__favorite-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.voice-detail__description {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #666666;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

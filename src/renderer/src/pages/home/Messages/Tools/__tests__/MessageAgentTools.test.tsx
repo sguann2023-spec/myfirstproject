@@ -120,6 +120,10 @@ vi.mock('@renderer/components/CodeViewer', () => ({
   default: ({ value }: any) => <pre data-testid="code-viewer">{value}</pre>
 }))
 
+vi.mock('@renderer/components/ImageViewer', () => ({
+  default: ({ src }: any) => <img data-testid="image-viewer" src={src} alt="mock-image-viewer" />
+}))
+
 // Mock LoadingIcon
 vi.mock('@renderer/components/Icons', () => ({
   LoadingIcon: () => <span data-testid="loading-icon" />
@@ -138,6 +142,7 @@ describe('MessageAgentTools', () => {
     'message.tools.labels.todoWrite': 'Todo Write',
     'message.tools.labels.edit': 'Edit',
     'message.tools.labels.write': 'Write',
+    'message.tools.labels.taskOutput': 'Task Output',
     'message.tools.labels.grep': 'Grep',
     'message.tools.labels.glob': 'Glob',
     'message.tools.labels.webSearch': 'Web Search',
@@ -203,6 +208,7 @@ describe('MessageAgentTools', () => {
     it('should return true for valid tool types', () => {
       expect(isValidAgentToolsType('Read')).toBe(true)
       expect(isValidAgentToolsType('Bash')).toBe(true)
+      expect(isValidAgentToolsType('TaskOutput')).toBe(true)
     })
 
     it('should return false for invalid tool types', () => {
@@ -309,6 +315,58 @@ describe('MessageAgentTools', () => {
       expect(screen.getByText('Read File')).toBeInTheDocument()
     })
 
+    it('should render image output for Read tool results', () => {
+      const toolResponse = createToolResponse({
+        tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
+        status: 'done',
+        arguments: { file_path: '/test.png' },
+        response: [
+          {
+            type: 'image',
+            data: 'ZmFrZS1iYXNlNjQ=',
+            mimeType: 'image/png'
+          }
+        ]
+      })
+
+      render(<MessageAgentTools toolResponse={toolResponse} />)
+
+      expect(screen.getByText('Read File')).toBeInTheDocument()
+      expect(screen.getByTestId('image-viewer')).toHaveAttribute('src', 'data:image/png;base64,ZmFrZS1iYXNlNjQ=')
+    })
+
+    it('should render TaskOutput with string response', () => {
+      const toolResponse = createToolResponse({
+        tool: { id: 'TaskOutput', name: 'TaskOutput', description: 'Task output', type: 'provider' },
+        status: 'done',
+        arguments: { description: 'Subtask result' },
+        response: '## Summary\n\nSubagent finished successfully.'
+      })
+
+      render(<MessageAgentTools toolResponse={toolResponse} />)
+
+      expect(screen.getByText('Task Output')).toBeInTheDocument()
+      expect(screen.getByText('Summary')).toBeInTheDocument()
+      expect(screen.getByText('Subagent finished successfully.')).toBeInTheDocument()
+    })
+
+    it('should not render TodoWrite in message flow', () => {
+      const toolResponse = createToolResponse({
+        tool: { id: 'TodoWrite', name: 'TodoWrite', description: 'Creates todos', type: 'provider' },
+        status: 'done',
+        arguments: {
+          todos: [
+            { content: 'Task 1', status: 'completed', activeForm: 'Completing task 1' },
+            { content: 'Task 2', status: 'pending', activeForm: 'Completing task 2' }
+          ]
+        }
+      })
+
+      const { container } = render(<MessageAgentTools toolResponse={toolResponse} />)
+
+      expect(container.firstChild).toBeNull()
+    })
+
     it('should render error state correctly', () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Read', name: 'Read', description: 'Read a file', type: 'provider' },
@@ -366,6 +424,21 @@ describe('MessageAgentTools', () => {
       // Command should be visible in the dedicated renderer (ANSI colorizer splits tokens across spans)
       const container = screen.getByTestId('collapse-content-Bash')
       expect(container.textContent).toContain('npm install')
+    })
+
+    it('should render structured CallToolResult output without crashing', () => {
+      const toolResponse = createToolResponse({
+        tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
+        status: 'done',
+        response: {
+          content: [{ type: 'text', text: '(no output)' }]
+        }
+      })
+
+      render(<MessageAgentTools toolResponse={toolResponse} />)
+
+      const container = screen.getByTestId('collapse-content-Bash')
+      expect(container.textContent).toContain('(no output)')
     })
   })
 })

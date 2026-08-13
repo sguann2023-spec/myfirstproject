@@ -1,7 +1,9 @@
-import { useAppDispatch } from '@renderer/store'
+import { useAppDispatch, useAppSelector } from '@renderer/store'
 import { removeBlocksThunk } from '@renderer/store/thunk/messageThunk'
+import { buildAgentSessionTopicId } from '@renderer/utils/agentSession'
 import { Typography } from 'antd'
-import { CheckCircle, ChevronDown, ChevronUp, Circle, Loader2, X } from 'lucide-react'
+import { LoadingIcon } from '@renderer/components/Icons'
+import { CheckCircle, ChevronDown, ChevronUp, Circle, X } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -12,27 +14,65 @@ import { useActiveTodos } from '../hooks/useActiveTodos'
 
 const { Text } = Typography
 
-const TodoStatusIcon: FC<{ status: TodoItem['status'] }> = ({ status }) => {
+const TodoStatusIcon: FC<{ status: TodoItem['status']; sessionActive?: boolean }> = ({ status, sessionActive = false }) => {
   switch (status) {
     case 'completed':
-      return <CheckCircle size={14} className="text-green-500" />
+      return <CheckCircle size={14} style={{ color: '#98E0AC' }} />
     case 'in_progress':
-      return <Loader2 size={14} className="animate-spin text-blue-500" />
+      return sessionActive ? (
+        <LoadingIcon size={14} style={{ color: 'var(--color-primary)' }} />
+      ) : (
+        <Circle size={14} style={{ color: 'var(--color-primary)' }} />
+      )
     case 'pending':
     default:
-      return <Circle size={14} className="text-gray-400" />
+      return <Circle size={14} style={{ color: 'var(--color-text-3)' }} />
   }
 }
 
 interface PinnedTodoPanelProps {
   topicId: string
+  sessionActive?: boolean
+  sessionFulfilled?: boolean
 }
 
-export const PinnedTodoPanel: FC<PinnedTodoPanelProps> = ({ topicId }) => {
+export const PinnedTodoPanel: FC<PinnedTodoPanelProps> = ({
+  topicId,
+  sessionActive = false,
+  sessionFulfilled = false
+}) => {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const activeTodoInfo = useActiveTodos(topicId)
   const [isCollapsed, setIsCollapsed] = useState(true)
+  const resolvedSessionActive = useAppSelector((state) => {
+    if (sessionActive) {
+      return true
+    }
+
+    const loadingByTopic = state.messages.loadingByTopic
+    if (loadingByTopic[topicId]) {
+      return true
+    }
+
+    if (!activeTodoInfo) {
+      return false
+    }
+
+    return Object.keys(activeTodoInfo.blockIdsByMessage).some((messageId) => {
+      const message = state.messages.entities[messageId]
+      if (!message) {
+        return false
+      }
+
+      if (loadingByTopic[message.topicId]) {
+        return true
+      }
+
+      const agentSessionId = message.agentSessionId?.trim()
+      return agentSessionId ? Boolean(loadingByTopic[buildAgentSessionTopicId(agentSessionId)]) : false
+    })
+  })
 
   const handleClose = useCallback(
     async (e: React.MouseEvent) => {
@@ -53,7 +93,24 @@ export const PinnedTodoPanel: FC<PinnedTodoPanelProps> = ({ topicId }) => {
     return null
   }
 
-  const { todos, activeTodo, completedCount, totalCount } = activeTodoInfo
+  const { todos } = activeTodoInfo
+  const incompleteCount = todos.filter((todo: TodoItem) => todo.status !== 'completed').length
+  const displayTodos =
+    sessionFulfilled && incompleteCount === 1
+      ? todos.map((todo: TodoItem) =>
+          todo.status === 'completed'
+            ? todo
+            : {
+                ...todo,
+                status: 'completed' as const
+              }
+        )
+      : todos
+  const displayActiveTodo =
+    displayTodos.find((todo: TodoItem) => todo.status === 'in_progress') ??
+    displayTodos.find((todo: TodoItem) => todo.status === 'pending')
+  const displayCompletedCount = displayTodos.filter((todo: TodoItem) => todo.status === 'completed').length
+  const displayTotalCount = displayTodos.length
 
   return (
     <Container>
@@ -61,15 +118,17 @@ export const PinnedTodoPanel: FC<PinnedTodoPanelProps> = ({ topicId }) => {
         <PanelHeader onClick={() => setIsCollapsed(!isCollapsed)}>
           <HeaderLeft>
             {isCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-            {isCollapsed && activeTodo ? (
+            {isCollapsed && displayActiveTodo ? (
               <>
-                <TodoStatusIcon status={activeTodo.status} />
+                  <TodoStatusIcon status={displayActiveTodo.status} sessionActive={resolvedSessionActive} />
                 <HeaderTitle>
-                  {activeTodo.status === 'in_progress' ? activeTodo.activeForm : activeTodo.content}
+                    {displayActiveTodo.status === 'in_progress' && resolvedSessionActive
+                    ? displayActiveTodo.activeForm
+                    : displayActiveTodo.content}
                 </HeaderTitle>
               </>
             ) : (
-              <HeaderTitle>{t('agent.todo.panel.title', { completed: completedCount, total: totalCount })}</HeaderTitle>
+              <HeaderTitle>{t('agent.todo.panel.title', { completed: displayCompletedCount, total: displayTotalCount })}</HeaderTitle>
             )}
           </HeaderLeft>
           <CloseButton onClick={handleClose}>
@@ -77,11 +136,11 @@ export const PinnedTodoPanel: FC<PinnedTodoPanelProps> = ({ topicId }) => {
           </CloseButton>
         </PanelHeader>
         <TodoList $collapsed={isCollapsed}>
-          {todos.map((todo, index) => (
+          {displayTodos.map((todo: TodoItem, index: number) => (
             <TodoItemRow key={`${todo.content}-${index}`} $completed={todo.status === 'completed'}>
-              <TodoStatusIcon status={todo.status} />
+                <TodoStatusIcon status={todo.status} sessionActive={resolvedSessionActive} />
               <TodoContent $completed={todo.status === 'completed'}>
-                {todo.status === 'in_progress' ? todo.activeForm : todo.content}
+                  {todo.status === 'in_progress' && resolvedSessionActive ? todo.activeForm : todo.content}
               </TodoContent>
             </TodoItemRow>
           ))}

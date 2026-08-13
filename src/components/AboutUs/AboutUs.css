@@ -5,15 +5,30 @@
   padding-right: 14px;
   display: flex;
   flex-direction: column;
+  gap: 24px;
+}
+
+.about-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.about-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #333;
+  margin-left: 20px;
 }
 
 .about-card {
   background: #fff;
-  border-radius: 12px;
+  border-radius: 8px;
   padding: 5px 18px;
   display: inline-flex;
   align-items: center;
   gap: 12px;
+  min-height: 70px;
 }
 
 .about-logo {
@@ -23,10 +38,106 @@
   border-radius: 50%;
 }
 
+.about-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
 .about-version {
   font-size: 14px;
   color: #000000;
   font-weight: 500;
+}
+
+.about-status {
+  font-size: 12px;
+  color: #888888;
+}
+
+.about-update-button {
+  padding: 4px 10px;
+  border: 1px solid #d9d9dc;
+  background: #fff;
+  color: #000000;
+  font-size: 12px;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, opacity 0.2s ease;
+}
+
+.about-update-button:hover:not(:disabled) {
+  border-color: #cfd0d3;
+}
+
+.about-update-button:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.about-feedback-card {
+  background: #fff;
+  border-radius: 8px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 240px;
+}
+
+.about-feedback-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.about-feedback-textarea.ant-input {
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  resize: none;
+}
+
+.about-feedback-textarea.ant-input:focus,
+.about-feedback-textarea.ant-input-focused {
+  border-color: #111111;
+  background: #ffffff;
+  box-shadow: none;
+}
+
+.about-feedback-textarea.ant-input::placeholder {
+  color: #a0a0a0;
+}
+
+.about-feedback-label {
+  font-size: 13px;
+  color: #666666;
+}
+
+.about-feedback-error {
+  font-size: 12px;
+  color: #d93025;
+}
+
+.about-upload-trigger {
+  color: #b5b5b5;
+  font-size: 20px;
+}
+
+.about-feedback-actions {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.about-feedback-status {
+  margin-right: auto;
+  font-size: 12px;
+  color: #666666;
 }
 
 .about-footer {

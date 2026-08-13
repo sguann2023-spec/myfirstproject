@@ -2,6 +2,7 @@ import type { MCPTool, MCPToolResponse, NormalToolResponse } from '@renderer/typ
 import type { ToolMessageBlock } from '@renderer/types/newMessage'
 import { isToolAutoApproved } from '@renderer/utils/mcp-tools'
 import { Flex, Tooltip } from 'antd'
+import { parse as parsePartialJson } from 'partial-json'
 import {
   Bot,
   DoorOpen,
@@ -12,6 +13,7 @@ import {
   Globe,
   ListTodo,
   NotebookPen,
+  ScanSearch,
   PencilRuler,
   Search,
   ShieldCheck,
@@ -19,12 +21,15 @@ import {
   Wrench
 } from 'lucide-react'
 import type { FC, ReactNode } from 'react'
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 
+import { renderToolChangeStats } from './MessageAgentTools/changeStats'
 import { type ToolStatus, ToolStatusIndicator } from './MessageAgentTools/GenericTools'
 import { AgentToolsType } from './MessageAgentTools/types'
+import { getMcpToolDisplayName, parseMcpToolName } from './shared/mcpToolDisplay'
+import { getDisplayToolHasError, getDisplayToolStatus } from './shared/toolDisplayState'
 
 export interface ToolHeaderProps {
   block?: ToolMessageBlock
@@ -48,6 +53,7 @@ const getAgentToolIcon = (toolName: string): ReactNode => {
     case AgentToolsType.Read:
       return <FileText size={14} />
     case AgentToolsType.Task:
+    case AgentToolsType.TaskOutput:
       return <Bot size={14} />
     case AgentToolsType.Bash:
     case AgentToolsType.BashOutput:
@@ -58,6 +64,8 @@ const getAgentToolIcon = (toolName: string): ReactNode => {
       return <FolderSearch size={14} />
     case AgentToolsType.Grep:
       return <FileSearch size={14} />
+    case AgentToolsType.InspectImage:
+      return <ScanSearch size={14} />
     case AgentToolsType.Write:
       return <FileText size={14} />
     case AgentToolsType.Edit:
@@ -81,11 +89,20 @@ const getAgentToolIcon = (toolName: string): ReactNode => {
 }
 
 const getAgentToolLabel = (toolName: string, t: (key: string) => string): string => {
+  if (toolName.startsWith('mcp__')) {
+    const parts = parseMcpToolName(toolName)
+    return getMcpToolDisplayName({ ...parts, t })
+  }
+
   switch (toolName) {
     case AgentToolsType.Read:
       return t('message.tools.labels.readFile')
     case AgentToolsType.Task:
       return t('message.tools.labels.task')
+    case AgentToolsType.TaskOutput: {
+      const translated = t('message.tools.labels.taskOutput')
+      return translated === 'message.tools.labels.taskOutput' ? 'Task Output' : translated
+    }
     case AgentToolsType.Bash:
       return t('message.tools.labels.bash')
     case AgentToolsType.BashOutput:
@@ -96,6 +113,8 @@ const getAgentToolLabel = (toolName: string, t: (key: string) => string): string
       return t('message.tools.labels.glob')
     case AgentToolsType.Grep:
       return t('message.tools.labels.grep')
+    case AgentToolsType.InspectImage:
+      return '图片理解'
     case AgentToolsType.Write:
       return t('message.tools.labels.write')
     case AgentToolsType.Edit:
@@ -155,9 +174,19 @@ const ToolName = styled(Flex)`
   font-weight: 500;
   color: var(--color-text);
   flex-shrink: 0;
+  align-items: center;
 
   .tool-icon {
     color: var(--color-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    line-height: 0;
+  }
+
+  .tool-icon svg {
+    display: block;
   }
 
   .name {
@@ -214,22 +243,41 @@ const ToolHeader: FC<ToolHeaderProps> = ({
 
   const toolName = propToolName || tool?.name || 'Tool'
 
-  const status = propStatus || (toolResponse?.status as ToolStatus)
-  const hasError = propHasError ?? toolResponse?.response?.isError === true
+  const status = (propStatus || getDisplayToolStatus(toolResponse)) as ToolStatus
+  const hasError = getDisplayToolHasError(toolResponse, propHasError)
 
   const description = params ?? getToolDescription(toolResponse)
+  const parsedPartialArgs = useMemo(() => {
+    const partialArguments = toolResponse?.partialArguments
+    if (!partialArguments) return undefined
+
+    try {
+      return parsePartialJson(partialArguments)
+    } catch {
+      return undefined
+    }
+  }, [toolResponse?.partialArguments])
+  const derivedStats = useMemo(() => {
+    if (stats !== undefined) return stats
+
+    const toolInput = toolResponse?.arguments ?? parsedPartialArgs
+    return renderToolChangeStats(toolName, toolInput)
+  }, [stats, toolName, toolResponse?.arguments, parsedPartialArgs])
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
 
   if (block && tool?.type === 'mcp') {
     const mcpTool = tool as MCPTool
+    const displayName = getMcpToolDisplayName({
+      serverName: mcpTool.serverName,
+      toolName: mcpTool.name,
+      t
+    })
     return (
       <Container>
         <ToolName align="center" gap={6}>
           <Wrench size={14} className="tool-icon" />
-          <span className="name">
-            {mcpTool.serverName} : {mcpTool.name}
-          </span>
+          <span className="name">{displayName}</span>
           {isToolAutoApproved(mcpTool) && (
             <Tooltip title={t('message.tools.autoApproveEnabled')} mouseLeaveDelay={0}>
               <ShieldCheck size={14} color="var(--color-primary)" />
@@ -237,7 +285,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
           )}
         </ToolName>
         {description && <Description>{description}</Description>}
-        {stats && <Stats>{stats}</Stats>}
+        {derivedStats && <Stats>{derivedStats}</Stats>}
         {showStatus && status && (
           <StatusWrapper>
             <ToolStatusIndicator status={status} hasError={hasError} />
@@ -254,7 +302,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
         <span className="name">{getAgentToolLabel(toolName, t)}</span>
       </ToolName>
       {description && <Description>{description}</Description>}
-      {stats && <Stats>{stats}</Stats>}
+      {derivedStats && <Stats>{derivedStats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>
           <ToolStatusIndicator status={status} hasError={hasError} />

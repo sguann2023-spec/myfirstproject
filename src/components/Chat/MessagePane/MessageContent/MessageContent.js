@@ -1,13 +1,24 @@
-import { configureStore } from '@reduxjs/toolkit';
 import React from 'react';
-import { Provider } from 'react-redux';
+import { Image } from 'antd';
+import { Provider, useSelector } from 'react-redux';
+import '@renderer/assets/styles/index.css';
 import MessageBlockRenderer from '@renderer/pages/home/Messages/Blocks';
 import { MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage';
+import appStore from '../../../../renderer/src/store';
+import { upsertManyBlocks } from '../../../../renderer/src/store/messageBlock';
 import Markdown from '../Markdown/Markdown';
-import { buildErrorSignature } from '../../../../shared/chatError';
 import './MessageContent.css';
 
 const DEBUG_CHAT_LOADING = false && process.env.NODE_ENV !== 'production';
+
+const getUserImageAttachmentPreviewUrl = (attachment = {}) => (
+  String(
+    attachment?.previewUrl
+    || attachment?.thumbnailUrl
+    || attachment?.url
+    || ''
+  ).trim()
+);
 
 const normalizeBlockType = (value) => {
   const type = String(value || '').toLowerCase();
@@ -39,14 +50,31 @@ const normalizeBlockType = (value) => {
   }
 };
 
-const normalizeBlockStatus = (value) => {
+const normalizeBlockStatus = (value, { isLoading = false, blockType = MessageBlockType.UNKNOWN } = {}) => {
   const status = String(value || '').toLowerCase();
-  if (!status) return MessageBlockStatus.SUCCESS;
+  if (!status) {
+    if (blockType === MessageBlockType.ERROR) return MessageBlockStatus.ERROR;
+    return isLoading ? MessageBlockStatus.STREAMING : MessageBlockStatus.SUCCESS;
+  }
   if (status === 'pending') return MessageBlockStatus.PENDING;
   if (status === 'processing') return MessageBlockStatus.PROCESSING;
   if (status === 'streaming' || status === 'running' || status === 'invoking') return MessageBlockStatus.STREAMING;
   if (status === 'error' || status === 'failed') return MessageBlockStatus.ERROR;
   return MessageBlockStatus.SUCCESS;
+};
+
+const buildAssistantMessageStatus = ({ message, isLoading, entities, blockIds }) => {
+  if (message?.error) return 'error';
+  if (isLoading) return 'processing';
+  const hasActiveBlock = blockIds.some((id) => {
+    const status = entities[id]?.status;
+    return (
+      status === MessageBlockStatus.PENDING
+      || status === MessageBlockStatus.PROCESSING
+      || status === MessageBlockStatus.STREAMING
+    );
+  });
+  return hasActiveBlock ? 'processing' : 'success';
 };
 
 const buildAssistantBlockState = ({ message, isLoading }) => {
@@ -59,12 +87,16 @@ const buildAssistantBlockState = ({ message, isLoading }) => {
   sourceBlocks.forEach((rawBlock, index) => {
     if (!rawBlock || typeof rawBlock !== 'object') return;
     const id = String(rawBlock?.id || `${messageId}-block-${index}`);
+    const type = normalizeBlockType(rawBlock?.type);
     entities[id] = {
       ...rawBlock,
       id,
       messageId: String(rawBlock?.messageId || messageId),
-      type: normalizeBlockType(rawBlock?.type),
-      status: normalizeBlockStatus(rawBlock?.status),
+      type,
+      status: normalizeBlockStatus(rawBlock?.status, {
+        isLoading,
+        blockType: type
+      }),
       createdAt: String(rawBlock?.createdAt || createdAt),
       updatedAt: rawBlock?.updatedAt ? String(rawBlock.updatedAt) : undefined
     };
@@ -109,6 +141,7 @@ const buildAssistantBlockState = ({ message, isLoading }) => {
       status: MessageBlockStatus.PROCESSING,
       createdAt
     };
+    blockIds.push(loadingId);
   }
 
   return {
@@ -117,66 +150,128 @@ const buildAssistantBlockState = ({ message, isLoading }) => {
   };
 };
 
-const createToolStore = (entities = {}) =>
-  configureStore({
-    reducer: (
-      state = {
-        settings: {
-          renderInputMessageAsMarkdown: false,
-          mathEngine: 'KaTeX',
-          mathEnableSingleDollar: true,
-          codeExecution: {
-            enabled: false,
-            timeoutMinutes: 1
-          },
-          codeEditor: {
-            enabled: false,
-            themeLight: 'auto',
-            themeDark: 'auto',
-            highlightActiveLine: false,
-            foldGutter: false,
-            autocompletion: true,
-            keymap: false
-          },
-          codePreview: {
-            themeLight: 'auto',
-            themeDark: 'auto'
-          },
-          codeViewer: {
-            themeLight: 'auto',
-            themeDark: 'auto'
-          },
-          codeImageTools: true,
-          codeCollapsible: true,
-          codeWrappable: false
-        },
-        messageBlocks: { entities },
-        toolPermissions: { requests: {} }
-      }
-    ) => state
-  });
+const LiveAssistantMessageContent = ({ fallbackMessage, storeAssistantMessageId, isLoading = false }) => {
+  const storeMessage = useSelector((state) => state?.messages?.entities?.[storeAssistantMessageId] || null);
+  const fallbackAssistantState = React.useMemo(
+    () => buildAssistantBlockState({ message: fallbackMessage, isLoading }),
+    [fallbackMessage, isLoading]
+  );
+  const fallbackAssistantStatus = React.useMemo(
+    () => buildAssistantMessageStatus({
+      message: fallbackMessage,
+      isLoading,
+      entities: fallbackAssistantState.entities,
+      blockIds: fallbackAssistantState.blockIds
+    }),
+    [fallbackMessage, isLoading, fallbackAssistantState]
+  );
+  const fallbackAssistantCreatedAt = React.useMemo(
+    () => String(fallbackMessage?.createdAt || new Date().toISOString()),
+    [fallbackMessage?.id, fallbackMessage?.createdAt]
+  );
+
+  React.useEffect(() => {
+    const fallbackBlocks = fallbackAssistantState.blockIds
+      .map((id) => fallbackAssistantState.entities[id])
+      .filter(Boolean);
+    if (fallbackBlocks.length === 0) return;
+    if (!storeMessage) {
+      appStore.dispatch(upsertManyBlocks(fallbackBlocks));
+      return;
+    }
+    const placeholderBlocks = fallbackBlocks.filter((block) => block?.type === MessageBlockType.UNKNOWN);
+    if (placeholderBlocks.length > 0) {
+      appStore.dispatch(upsertManyBlocks(placeholderBlocks));
+    }
+  }, [storeMessage, fallbackAssistantState]);
+
+  const resolvedMessage = storeMessage
+    ? {
+      ...storeMessage,
+      status: isLoading ? fallbackAssistantStatus : (storeMessage?.status || fallbackAssistantStatus),
+      error: fallbackMessage?.error || storeMessage?.error || null
+    }
+    : {
+      id: String(fallbackMessage?.id || storeAssistantMessageId || ''),
+      role: 'assistant',
+      assistantId: '',
+      topicId: '',
+      createdAt: fallbackAssistantCreatedAt,
+      status: fallbackAssistantStatus,
+      blocks: fallbackAssistantState.blockIds,
+      error: fallbackMessage?.error || null
+    };
+  const blocks = React.useMemo(() => {
+    const resolvedBlockIds = Array.isArray(resolvedMessage?.blocks) ? resolvedMessage.blocks : [];
+    const placeholderBlockIds = fallbackAssistantState.blockIds.filter((id) => {
+      const block = fallbackAssistantState.entities[id];
+      return block?.type === MessageBlockType.UNKNOWN;
+    });
+    return isLoading
+      ? [...resolvedBlockIds, ...placeholderBlockIds.filter((id) => !resolvedBlockIds.includes(id))]
+      : resolvedBlockIds;
+  }, [resolvedMessage?.blocks, fallbackAssistantState, isLoading]);
+
+  return (
+    <div className="chat-message-content tw-scope chat-tool-layout-fix">
+      <MessageBlockRenderer blocks={blocks} message={resolvedMessage} />
+    </div>
+  );
+};
 
 const MessageContent = ({ message, isLoading = false }) => {
   const role = String(message?.role || '').toLowerCase();
   const isAssistant = role === 'assistant';
+  const storeAssistantMessageId = String(message?.storeAssistantMessageId || '').trim();
+  const canUseLiveRendererStore = isAssistant && Boolean(storeAssistantMessageId);
+
+  if (canUseLiveRendererStore) {
+    return (
+      <Provider store={appStore}>
+        <LiveAssistantMessageContent
+          fallbackMessage={message}
+          storeAssistantMessageId={storeAssistantMessageId}
+          isLoading={isLoading}
+        />
+      </Provider>
+    );
+  }
 
   const assistantState = React.useMemo(
     () => buildAssistantBlockState({ message, isLoading }),
     [message, isLoading]
   );
-  const toolStore = React.useMemo(
-    () => createToolStore(assistantState.entities),
-    [assistantState]
+  const assistantStatus = React.useMemo(
+    () => buildAssistantMessageStatus({
+      message,
+      isLoading,
+      entities: assistantState.entities,
+      blockIds: assistantState.blockIds
+    }),
+    [message, isLoading, assistantState]
+  );
+  const assistantCreatedAt = React.useMemo(
+    () => String(message?.createdAt || new Date().toISOString()),
+    [message?.id, message?.createdAt]
   );
   const assistantMessage = React.useMemo(() => ({
     id: String(message?.id || ''),
     role: 'assistant',
     assistantId: '',
     topicId: '',
-    createdAt: new Date().toISOString(),
-    status: isLoading ? 'processing' : 'success',
+    createdAt: assistantCreatedAt,
+    status: assistantStatus,
     blocks: assistantState.blockIds
-  }), [message, isLoading, assistantState.blockIds]);
+  }), [assistantCreatedAt, assistantStatus, message?.id, assistantState.blockIds]);
+
+  React.useEffect(() => {
+    if (!isAssistant) return;
+    const assistantBlocks = assistantState.blockIds
+      .map((id) => assistantState.entities[id])
+      .filter(Boolean);
+    if (assistantBlocks.length === 0) return;
+    appStore.dispatch(upsertManyBlocks(assistantBlocks));
+  }, [isAssistant, assistantState]);
 
   React.useEffect(() => {
     if (!DEBUG_CHAT_LOADING) return;
@@ -192,15 +287,48 @@ const MessageContent = ({ message, isLoading = false }) => {
   }, [message, isLoading, role, isAssistant, assistantState.blockIds.length]);
 
   if (!isAssistant) {
+    const imageAttachments = Array.isArray(message?.imageAttachments)
+      ? message.imageAttachments.filter((item) => (
+        item
+        && typeof item === 'object'
+        && String(item?.fileType || '').toLowerCase().startsWith('image/')
+        && getUserImageAttachmentPreviewUrl(item)
+      ))
+      : [];
     return (
       <div className="chat-message-content">
-        <Markdown content={String(message?.content || '')} />
+        <div className="chat-message-user-text">
+          {String(message?.content || '')}
+        </div>
+        {imageAttachments.length > 0 && (
+          <Image.PreviewGroup>
+            <div className="chat-message-user-attachments" aria-label="图片附件">
+              {imageAttachments.map((attachment, index) => {
+                const previewUrl = getUserImageAttachmentPreviewUrl(attachment);
+                const name = String(attachment?.name || `图片 ${index + 1}`);
+                return (
+                  <div
+                    key={String(attachment?.uid || attachment?.url || `${name}-${index}`)}
+                    className="chat-message-user-attachment">
+                    <Image
+                      className="chat-message-user-attachment__image"
+                      src={previewUrl}
+                      alt={name}
+                      width={120}
+                      height={120}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </Image.PreviewGroup>
+        )}
       </div>
     );
   }
 
   return (
-    <Provider store={toolStore}>
+    <Provider store={appStore}>
       <div className="chat-message-content tw-scope chat-tool-layout-fix">
         <MessageBlockRenderer blocks={assistantState.blockIds} message={assistantMessage} />
       </div>
@@ -208,18 +336,4 @@ const MessageContent = ({ message, isLoading = false }) => {
   );
 };
 
-export default React.memo(MessageContent, (prevProps, nextProps) => {
-  const prevMessage = prevProps.message || {};
-  const nextMessage = nextProps.message || {};
-  const prevError = buildErrorSignature(prevMessage.error);
-  const nextError = buildErrorSignature(nextMessage.error);
-  return (
-    prevProps.isLoading === nextProps.isLoading
-    && prevMessage.id === nextMessage.id
-    && prevMessage.content === nextMessage.content
-    && prevMessage.role === nextMessage.role
-    && prevMessage.createdAt === nextMessage.createdAt
-    && prevMessage.updatedAt === nextMessage.updatedAt
-    && prevError === nextError
-  );
-});
+export default React.memo(MessageContent);

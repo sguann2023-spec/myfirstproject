@@ -1,7 +1,14 @@
 import React from 'react';
+import { Provider } from 'react-redux';
+import { loggerService } from '@logger';
+import { PinnedTodoPanel } from '@renderer/pages/home/Inputbar/components/PinnedTodoPanel';
+import { useActiveTodos } from '@renderer/pages/home/Inputbar/hooks/useActiveTodos';
+import { IpcChannel } from '@shared/IpcChannel';
 import ChatShell from './ChatShell/ChatShell';
 import MessagePane from './MessagePane/MessagePane';
 import Composer from './Composer/Composer';
+import appStore from '../../renderer/src/store';
+const logger = loggerService.withContext('Chat');
 
 const formatMessageTime = (value) => {
   if (!value) return '';
@@ -18,35 +25,72 @@ const formatMessageTime = (value) => {
 };
 
 const normalizeMessages = (session) => (Array.isArray(session?.messages) ? session.messages : []);
-const EMPTY_WELCOME_TEXT = '初次见面，你的剪辑伙伴已就位';
-const QUICK_PROMPTS = [
-  {
-    label: '把这条视频的气口去掉',
-    prompt: '请处理这个视频(<https://player.install-ai-guider.top/example/koubo_test3.mp4>)，把气口去掉',
-  },
-  {
-    label: '给我添加一下网感字幕',
-    prompt: '请基于这个视频(<https://player.install-ai-guider.top/example/koubo_test5.mp4>)添加网感字幕',
-  },
-  {
-    label: '把这几条视频混剪在一起',
-    prompt: '将下面的这几条空镜素材混剪在一起(<https://player.install-ai-guider.top/example/broll_real_1.mp4>,<https://player.install-ai-guider.top/example/broll_real_2.mp4>,<https://player.install-ai-guider.top/example/broll_real_3.mp4>,<https://player.install-ai-guider.top/example/broll_real_4.mp4>,<https://player.install-ai-guider.top/example/broll_real_5.mp4>,<https://player.install-ai-guider.top/example/broll_real_6.mp4>,<https://player.install-ai-guider.top/example/broll_real_7.mp4>,<https://player.install-ai-guider.top/example/broll_real_8.mp4>,<https://player.install-ai-guider.top/example/broll_real_9.mp4>,<https://player.install-ai-guider.top/example/broll_real_10.mp4>)',
-  }
-];
-const formatModelDisplayName = (value) => (
-  String(value || '')
-    .split('-')
-    .filter(Boolean)
-    .map((part) => {
-      const lower = part.toLowerCase();
-      if (lower === 'gpt') return 'GPT';
-      return part.charAt(0).toUpperCase() + part.slice(1);
-    })
-    .join('-')
-);
+const EMPTY_WELCOME_TEXT = '从剪辑技能开始';
+const CREATE_SKILL_PROMPT_TEMPLATE = [
+  '请用 skill-creator 帮我创建一个技能。',
+  '',
+  '- 技能名字：xxx',
+  '- 这个技能负责：xxx',
+  '- 当我需要 xxx，或者执行 xxx 任务的时候，需要调用它',
+  '- 它的第一步：xxx',
+  '- 它的第二步：xxx',
+  '- 它的第三步：xxx',
+  '- 它通常接收的输入：xxx',
+  '- 它最终应该输出：xxx',
+  '- 它更适合的剪辑场景：短视频文案 / 编导策划 / 脚本生成 / 分镜拆解 / 混剪执行 / 字幕包装 / 其他',
+  '- 如果需要固定脚本、工具或工作流，也请一起设计',
+  '',
+].join('\n');
+const formatModelDisplayName = (value) => String(value || '').trim();
+const buildFileCommentMessage = ({ filePath, fileName, lineNumber, comment }) => {
+  const targetPath = String(filePath || fileName || '').trim();
+  const targetLine = Number(lineNumber || 0);
+  const normalizedComment = String(comment || '').trim();
+  return [
+    '请根据以下代码评论修改文件：',
+    `文件：${targetPath || '未知文件'}`,
+    `行号：${targetLine || '未知行号'}`,
+    `评论内容：${normalizedComment}`
+  ].join('\n');
+};
+const buildHomeChatTopicId = (chatId) => {
+  const normalizedChatId = String(chatId || '').trim();
+  return normalizedChatId ? `home-chat-${normalizedChatId}` : '';
+};
+const ChatPinnedTodoPanelContent = ({ topicId, sessionFulfilled = false }) => {
+  const activeTodoInfo = useActiveTodos(topicId);
+
+  if (!activeTodoInfo) return null;
+
+  return (
+    <div style={{ padding: '1px 24px 8px 16px' }}>
+      <PinnedTodoPanel topicId={topicId} sessionFulfilled={sessionFulfilled} />
+    </div>
+  );
+};
+
+const ChatPinnedTodoPanel = ({ topicId, sessionFulfilled = false }) => {
+  if (!topicId) return null;
+
+  return (
+    <Provider store={appStore}>
+      <ChatPinnedTodoPanelContent topicId={topicId} sessionFulfilled={sessionFulfilled} />
+    </Provider>
+  );
+};
+
+const getSessionWorkspacePath = (session) => {
+  const config = session?.configuration && typeof session.configuration === 'object' ? session.configuration : {};
+  return String(config.selected_workspace_path || session?.accessible_paths?.[0] || '').trim();
+};
 
 const Chat = ({
   session,
+  agentId: agentIdProp,
+  runtimeSessionId,
+  sessionFulfilled = false,
+  input,
+  setInput,
   onSendMessage,
   onStopSending,
   onCopyAssistantMessage,
@@ -60,48 +104,232 @@ const Chat = ({
   onModelChange,
   historyVisible = true,
   onToggleHistory,
+  onCreateSession,
+  onEnsureRuntimeSession,
+  workspaceStatus = '',
   sessionTitle = '新对话',
   sessionTitleRenaming = false,
   sessionTitleNewlyRenamed = false,
   onRenameSessionTitle,
   userName = '',
   userAvatar = '',
+  webPreview = null,
+  onCloseWebPreview,
+  onOpenWebPreview,
+  onQuickPromptAction,
+  beginnerGuideDownloadPaneRef = null,
+  beginnerGuideSettingsPaneRef = null,
+  onRefreshCredits,
 }) => {
-  const [input, setInput] = React.useState('');
   const messageEndRef = React.useRef(null);
   const inputRef = React.useRef(null);
-  const prevMessageCountRef = React.useRef(0);
+  const childrensBookQuickPromptRef = React.useRef(null);
+  const agentId = agentIdProp || session?.agentId || session?.agent_id;
+  const chatTopicId = React.useMemo(() => buildHomeChatTopicId(session?.id), [session?.id]);
+  const currentWorkspacePath = React.useMemo(() => getSessionWorkspacePath(session), [session]);
+  const currentModelMeta = React.useMemo(() => {
+    const selectedModel = String(model || '').trim();
+    const matchedOption = (Array.isArray(modelOptions) ? modelOptions : []).find((item) => {
+      if (!item || typeof item !== 'object') return false;
+      const candidateValue = String(item?.value || item?.id || item?.name || '').trim();
+      return candidateValue && candidateValue === selectedModel;
+    }) || null;
+
+    return {
+      name: String(matchedOption?.label || matchedOption?.displayText || selectedModel || '').trim(),
+      icon: String(matchedOption?.icon || matchedOption?.iconUrl || matchedOption?.black_icon || '').trim()
+    };
+  }, [model, modelOptions]);
 
   const messages = normalizeMessages(session);
-
-  React.useEffect(() => {
-    const nextCount = Array.isArray(messages) ? messages.length : 0;
-    const prevCount = prevMessageCountRef.current;
-    if (nextCount > prevCount) {
-      messageEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
-    prevMessageCountRef.current = nextCount;
-  }, [messages]);
 
   React.useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  const handleSend = (nextText) => {
-    const text = String(typeof nextText === 'string' ? nextText : input).trim();
-    if (!text || sessionSending || modelListLoading) return;
-    onSendMessage && onSendMessage(text);
+  const insertSkillMention = React.useCallback((skill) => {
+    const mentionLabel = String(skill?.name || skill?.folderName || skill?.filename || skill?.id || '').trim();
+    if (!mentionLabel) return;
+
+    const currentText = String(input || '');
+    const inputElement = inputRef.current;
+    const isInputFocused = typeof inputElement?.isFocused === 'function'
+      ? inputElement.isFocused()
+      : inputElement && document.activeElement === inputElement;
+    const selectionRange = typeof inputElement?.getSelectionRange === 'function'
+      ? inputElement.getSelectionRange()
+      : {
+        start: isInputFocused ? (inputElement?.selectionStart ?? currentText.length) : currentText.length,
+        end: isInputFocused ? (inputElement?.selectionEnd ?? currentText.length) : currentText.length,
+      };
+    const selectionStart = selectionRange?.start ?? currentText.length;
+    const selectionEnd = selectionRange?.end ?? selectionStart;
+    const prefix = currentText.slice(0, selectionStart);
+    const suffix = currentText.slice(selectionEnd);
+    const mentionText = `@${mentionLabel}`;
+    const needsLeadingBreak = prefix.length > 0 && !/\s$/.test(prefix);
+    const needsTrailingSpace = suffix.length > 0 && !/^\s/.test(suffix);
+    const nextText = `${prefix}${needsLeadingBreak ? '\n' : ''}${mentionText}${needsTrailingSpace ? ' ' : ''}${suffix}`;
+    const nextCursor = prefix.length + (needsLeadingBreak ? 1 : 0) + mentionText.length;
+
+    setInput(nextText);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextCursor, nextCursor);
+    });
+  }, [input, setInput]);
+
+  const insertSkillModifyPrompt = React.useCallback((skill) => {
+    const mentionLabel = String(skill?.name || skill?.folderName || skill?.filename || skill?.id || '').trim();
+    if (!mentionLabel) return;
+
+    const currentText = String(input || '');
+    const inputElement = inputRef.current;
+    const isInputFocused = typeof inputElement?.isFocused === 'function'
+      ? inputElement.isFocused()
+      : inputElement && document.activeElement === inputElement;
+    const selectionRange = typeof inputElement?.getSelectionRange === 'function'
+      ? inputElement.getSelectionRange()
+      : {
+        start: isInputFocused ? (inputElement?.selectionStart ?? currentText.length) : currentText.length,
+        end: isInputFocused ? (inputElement?.selectionEnd ?? currentText.length) : currentText.length,
+      };
+    const selectionStart = selectionRange?.start ?? currentText.length;
+    const selectionEnd = selectionRange?.end ?? selectionStart;
+    const prefix = currentText.slice(0, selectionStart);
+    const suffix = currentText.slice(selectionEnd);
+    const promptText = `修改@${mentionLabel}`;
+    const needsLeadingBreak = prefix.length > 0 && !/\s$/.test(prefix);
+    const needsTrailingSpace = suffix.length > 0 && !/^\s/.test(suffix);
+    const nextText = `${prefix}${needsLeadingBreak ? '\n' : ''}${promptText}${needsTrailingSpace ? ' ' : ''}${suffix}`;
+    const nextCursor = prefix.length + (needsLeadingBreak ? 1 : 0) + promptText.length;
+
+    setInput(nextText);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextCursor, nextCursor);
+    });
+  }, [input, setInput]);
+
+  const insertQuickSkillMention = React.useCallback((skill) => {
+    const mentionLabel = String(skill?.name || skill?.folderName || skill?.filename || skill?.id || '').trim();
+    if (!mentionLabel) return;
+
+    const currentText = String(input || '');
+    const inputElement = inputRef.current;
+    const isInputFocused = typeof inputElement?.isFocused === 'function'
+      ? inputElement.isFocused()
+      : inputElement && document.activeElement === inputElement;
+    const selectionRange = typeof inputElement?.getSelectionRange === 'function'
+      ? inputElement.getSelectionRange()
+      : {
+        start: isInputFocused ? (inputElement?.selectionStart ?? currentText.length) : currentText.length,
+        end: isInputFocused ? (inputElement?.selectionEnd ?? currentText.length) : currentText.length,
+      };
+    const selectionStart = selectionRange?.start ?? currentText.length;
+    const selectionEnd = selectionRange?.end ?? selectionStart;
+    const prefix = currentText.slice(0, selectionStart);
+    const suffix = currentText.slice(selectionEnd);
+    const mentionText = `@${mentionLabel}`;
+    const needsLeadingBreak = prefix.length > 0 && !/\s$/.test(prefix);
+    const needsTrailingSpace = suffix.length > 0 && !/^\s/.test(suffix);
+    const nextText = `${prefix}${needsLeadingBreak ? '\n' : ''}${mentionText}${needsTrailingSpace ? ' ' : ''}${suffix}`;
+    const nextCursor = prefix.length + (needsLeadingBreak ? 1 : 0) + mentionText.length;
+
+    setInput(nextText);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(nextCursor, nextCursor);
+    });
+  }, [input, setInput]);
+
+  const insertCreateSkillPrompt = React.useCallback(() => {
+    const nextText = CREATE_SKILL_PROMPT_TEMPLATE;
+    const firstPlaceholderIndex = nextText.indexOf('xxx');
+    const cursorStart = firstPlaceholderIndex >= 0 ? firstPlaceholderIndex : nextText.length;
+    const cursorEnd = firstPlaceholderIndex >= 0 ? firstPlaceholderIndex + 3 : nextText.length;
+
+    setInput(nextText);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      if (typeof inputRef.current?.setSelectionRange === 'function') {
+        inputRef.current.setSelectionRange(cursorStart, cursorEnd);
+      }
+    });
+  }, [input, setInput]);
+
+  const handleSend = (nextText, options = {}) => {
+    const rawText = typeof nextText === 'string'
+      ? nextText
+      : (nextText && typeof nextText === 'object' ? nextText.text : input);
+    const text = String(rawText || '').trim();
+    if (!text || sessionSending || modelListLoading) return false;
+    onSendMessage && onSendMessage(text, options);
     setInput('');
+    return true;
   };
+
+  const handleSubmitFileComment = React.useCallback((payload = {}) => {
+    const nextMessage = buildFileCommentMessage(payload);
+    return handleSend(nextMessage);
+  }, [handleSend]);
+
+  React.useEffect(() => {
+    const offSendText = window.ipc?.on(IpcChannel.App_SendTextToMain, (nextText) => {
+      const normalizedText = String(nextText || '').trim();
+      logger.info('Received App_SendTextToMain in chat renderer', {
+        textLength: normalizedText.length,
+        sessionSending: Boolean(sessionSending),
+        modelListLoading: Boolean(modelListLoading)
+      });
+      const sent = handleSend(nextText);
+      if (!sent) {
+        logger.info('Fell back to filling chat input from App_SendTextToMain', {
+          textLength: normalizedText.length
+        });
+        setInput(normalizedText);
+        window.requestAnimationFrame(() => {
+          inputRef.current?.focus();
+        });
+      } else {
+        logger.info('Sent message immediately from App_SendTextToMain', {
+          textLength: normalizedText.length
+        });
+      }
+    });
+
+    return () => {
+      offSendText?.();
+    };
+  }, [handleSend]);
 
   return (
     <ChatShell
+      agentId={agentId}
+      runtimeSessionId={runtimeSessionId}
       historyVisible={historyVisible}
       onToggleHistory={onToggleHistory}
+      onCreateSession={onCreateSession}
+      onEnsureRuntimeSession={onEnsureRuntimeSession}
+      workspaceStatus={workspaceStatus}
       sessionTitle={sessionTitle}
       sessionTitleRenaming={sessionTitleRenaming}
       sessionTitleNewlyRenamed={sessionTitleNewlyRenamed}
-      onRenameSessionTitle={onRenameSessionTitle}>
+      currentModelMeta={currentModelMeta}
+      onRenameSessionTitle={onRenameSessionTitle}
+      onSelectSkill={insertSkillMention}
+      onModifySkill={insertSkillModifyPrompt}
+      onCreateSkill={insertCreateSkillPrompt}
+      onSubmitFileComment={handleSubmitFileComment}
+      sessionSending={sessionSending}
+      webPreview={webPreview}
+      onCloseWebPreview={onCloseWebPreview}
+      onOpenWebPreview={onOpenWebPreview}
+      childrensBookQuickPromptRef={childrensBookQuickPromptRef}
+      beginnerGuideDownloadPaneRef={beginnerGuideDownloadPaneRef}
+      beginnerGuideSettingsPaneRef={beginnerGuideSettingsPaneRef}
+      onRefreshCredits={onRefreshCredits}
+      beginnerGuideEligible={messages.length === 0}>
       <MessagePane
         messages={messages}
         sending={sending}
@@ -110,10 +338,13 @@ const Chat = ({
         onDeleteAssistantMessage={onDeleteAssistantMessage}
         messageEndRef={messageEndRef}
         onQuickPrompt={(prompt) => {
-          setInput(prompt);
+          if (prompt && typeof prompt === 'object' && prompt.action) {
+            return onQuickPromptAction ? onQuickPromptAction(prompt.action) : Promise.resolve();
+          }
+          setInput(typeof prompt === 'string' ? prompt : '');
           inputRef.current?.focus();
+          return Promise.resolve();
         }}
-        quickPrompts={QUICK_PROMPTS}
         emptyWelcomeText={EMPTY_WELCOME_TEXT}
         formatMessageTime={formatMessageTime}
         model={model}
@@ -121,8 +352,16 @@ const Chat = ({
         formatModelDisplayName={formatModelDisplayName}
         userName={userName}
         userAvatar={userAvatar}
+        currentWorkspacePath={currentWorkspacePath}
+        runtimeSessionId={runtimeSessionId}
+        onSelectSkill={insertQuickSkillMention}
+        childrensBookQuickPromptRef={childrensBookQuickPromptRef}
       />
+      <ChatPinnedTodoPanel topicId={chatTopicId} sessionFulfilled={sessionFulfilled} />
       <Composer
+        agentId={agentId}
+        runtimeSessionId={runtimeSessionId}
+        session={session}
         inputRef={inputRef}
         input={input}
         setInput={setInput}

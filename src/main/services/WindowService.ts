@@ -3,13 +3,14 @@ import './ThemeService'
 
 import { is } from '@electron-toolkit/utils'
 import { loggerService } from '@logger'
-import { isDev, isLinux, isMac, isWin } from '@main/constant'
+import { isLinux, isMac, isWin } from '@main/constant'
 import { getFilesDir } from '@main/utils/file'
 import { IpcChannel } from '@shared/IpcChannel'
 import { app, BrowserWindow, nativeImage, nativeTheme, screen, shell } from 'electron'
 import windowStateKeeper from 'electron-window-state'
 import fs from 'node:fs'
 import path, { join } from 'path'
+import { pathToFileURL } from 'node:url'
 
 import { configManager } from './ConfigManager'
 import { contextMenu } from './ContextMenu'
@@ -177,12 +178,17 @@ export class WindowService {
       contextMenu.contextMenu(webContents)
     })
 
-    // Dangerous API
-    if (isDev) {
-      mainWindow.webContents.on('will-attach-webview', (_, webPreferences) => {
-        webPreferences.preload = join(__dirname, '../preload/index.js')
-      })
-    }
+    mainWindow.webContents.on('will-attach-webview', (_, webPreferences, params) => {
+      // Use a dedicated preload for guest webviews instead of exposing the full app bridge.
+      const guestPreloadPath = join(__dirname, '../preload/webviewEnv.js')
+      webPreferences.preload = guestPreloadPath
+      ;(webPreferences as typeof webPreferences & { preloadURL?: string }).preloadURL =
+        pathToFileURL(guestPreloadPath).toString()
+      webPreferences.additionalArguments = [
+        ...(webPreferences.additionalArguments || []),
+        `--vectcut-webview-src=${encodeURIComponent(String(params?.src || ''))}`
+      ]
+    })
   }
 
   private setupWindowEvents(mainWindow: BrowserWindow) {
@@ -751,6 +757,34 @@ export class WindowService {
       }
     } catch (error) {
       logger.error('Failed to quote to main window:', error as Error)
+    }
+  }
+
+  public sendTextToMainWindow(text: string): void {
+    try {
+      const normalizedText = String(text || '').trim()
+      logger.info('Received request to send text to main window', {
+        textLength: normalizedText.length,
+        hasMainWindow: Boolean(this.mainWindow && !this.mainWindow.isDestroyed())
+      })
+      this.showMainWindow()
+
+      const mainWindow = this.getMainWindow()
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        setTimeout(() => {
+          logger.info('Dispatching text to main window renderer', {
+            textLength: normalizedText.length,
+            webContentsId: mainWindow.webContents.id
+          })
+          mainWindow.webContents.send(IpcChannel.App_SendTextToMain, text)
+        }, 100)
+      } else {
+        logger.warn('Unable to dispatch text because main window is unavailable', {
+          textLength: normalizedText.length
+        })
+      }
+    } catch (error) {
+      logger.error('Failed to send text to main window:', error as Error)
     }
   }
 }

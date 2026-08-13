@@ -1,5 +1,4 @@
 import { loggerService } from '@logger'
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { CopyIcon } from '@renderer/components/Icons'
 import { useCodeStyle } from '@renderer/context/CodeStyleProvider'
 import { useSettings } from '@renderer/hooks/useSettings'
@@ -34,6 +33,8 @@ import {
   formatArgValue,
   ResponseSection
 } from './shared/ArgsTable'
+import { getMcpToolDisplayName } from './shared/mcpToolDisplay'
+import { extractPreviewContentFromToolResult } from './shared/callToolResult'
 import { truncateOutput } from './shared/truncateOutput'
 import ToolApprovalActionsComponent from './ToolApprovalActions'
 
@@ -49,6 +50,7 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
   const { t } = useTranslation()
   const { messageFont, fontSize } = useSettings()
   const [progress, setProgress] = useState<number>(0)
+  const [progressMessage, setProgressMessage] = useState<string>('')
   const { setTimeoutTimer } = useTimer()
 
   // Use the unified approval hook
@@ -61,6 +63,10 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
   const isDone = status === 'done'
   const isError = status === 'error'
   const isStreaming = status === 'streaming'
+  const displayToolName = useMemo(
+    () => getMcpToolDisplayName({ serverName: tool?.serverName, toolName: tool?.name || '', t }),
+    [t, tool?.name, tool?.serverName]
+  )
 
   useEffect(() => {
     const removeListener = window.electron.ipcRenderer.on(
@@ -69,11 +75,13 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
         // Only update progress if this event is for our specific tool call
         if (data.callId === id) {
           setProgress(data.progress)
+          setProgressMessage(data.message || '')
         }
       }
     )
     return () => {
       setProgress(0)
+      setProgressMessage('')
       removeListener()
     }
   }, [id])
@@ -133,14 +141,17 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
       label: (
         <MessageTitleLabel>
           <TitleContent>
-            <ToolName align="center" gap={4}>
-              {tool.serverName} : {tool.name}
-              {isToolAutoApproved(tool) && (
-                <Tooltip title={t('message.tools.autoApproveEnabled')} mouseLeaveDelay={0}>
-                  <ShieldCheck size={14} color="var(--status-color-success)" />
-                </Tooltip>
-              )}
-            </ToolName>
+            <ToolNameRow align="center" gap={4}>
+              <ToolName align="center" gap={4}>
+                {displayToolName}
+                {isToolAutoApproved(tool) && (
+                  <Tooltip title={t('message.tools.autoApproveEnabled')} mouseLeaveDelay={0}>
+                    <ShieldCheck size={14} color="var(--status-color-success)" />
+                  </Tooltip>
+                )}
+              </ToolName>
+            </ToolNameRow>
+            {progressMessage && <ToolStepMessage>{progressMessage}</ToolStepMessage>}
           </TitleContent>
           <ActionButtonsContainer>
             {progress > 0 ? (
@@ -213,7 +224,7 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
                 <ActionLabel>
                   {approval.isWaiting
                     ? t('settings.mcp.tools.autoApprove.tooltip.confirm')
-                    : t('message.tools.invoking')}
+                    : progressMessage || t('message.tools.invoking')}
                 </ActionLabel>
 
                 <ToolApprovalActionsComponent
@@ -230,53 +241,6 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
   )
 }
 
-type ExtractedContent = {
-  text: string
-  images: Array<{ data: string; mimeType: string }>
-}
-
-/**
- * Extract preview content from MCP tool response using SDK schema
- */
-const extractPreviewContent = (response: unknown): ExtractedContent => {
-  if (!response) return { text: '', images: [] }
-
-  const result = CallToolResultSchema.safeParse(response)
-  if (result.success) {
-    const contents = result.data.content
-    if (contents.length === 0) return { text: '', images: [] }
-
-    const textParts: string[] = []
-    const images: Array<{ data: string; mimeType: string }> = []
-    for (const content of contents) {
-      switch (content.type) {
-        case 'text':
-          if (content.text) {
-            try {
-              const parsed = JSON.parse(content.text)
-              textParts.push(JSON.stringify(parsed, null, 2))
-            } catch {
-              textParts.push(content.text)
-            }
-          }
-          break
-        case 'image':
-          if (content.data) {
-            images.push({ data: content.data, mimeType: content.mimeType ?? 'image/png' })
-          }
-          break
-        case 'resource':
-          textParts.push(`[Resource: ${content.resource?.uri ?? 'unknown'}]`)
-          break
-      }
-    }
-    return { text: textParts.join('\n\n'), images }
-  }
-
-  // Fallback: return JSON string for unknown format
-  return { text: JSON.stringify(response, null, 2), images: [] }
-}
-
 // Unified tool response content component
 const ToolResponseContent: FC<{
   isExpanded: boolean
@@ -286,7 +250,7 @@ const ToolResponseContent: FC<{
 }> = ({ isExpanded, args, isStreaming, response }) => {
   const { highlightCode } = useCodeStyle()
   const [highlightedResponse, setHighlightedResponse] = useState<string>('')
-  const [responseImages, setResponseImages] = useState<Array<{ data: string; mimeType: string }>>([])
+  const [responseImages, setResponseImages] = useState<Array<{ source: string; mimeType: string; kind: 'base64' | 'url' }>>([])
   const [isTruncated, setIsTruncated] = useState(false)
   const [originalLength, setOriginalLength] = useState(0)
 
@@ -308,7 +272,7 @@ const ToolResponseContent: FC<{
     if (!isExpanded || !response) return
 
     const highlight = async () => {
-      const { text: previewContent, images } = extractPreviewContent(response)
+      const { text: previewContent, images } = extractPreviewContentFromToolResult(response)
       setResponseImages(images)
       const {
         data: truncatedContent,
@@ -382,7 +346,7 @@ const ToolResponseContent: FC<{
           {responseImages.map((img, idx) => (
             <img
               key={idx}
-              src={`data:${img.mimeType};base64,${img.data}`}
+              src={img.kind === 'url' ? img.source : `data:${img.mimeType};base64,${img.source}`}
               alt="Tool output"
               style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
             />
@@ -447,6 +411,18 @@ const CollapseContainer = styled(Collapse)`
     align-items: center !important;
   }
 
+  .ant-collapse-header-text {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .ant-collapse-expand-icon {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   .ant-collapse-content-box {
     padding: 0 !important;
   }
@@ -476,30 +452,52 @@ const MessageTitleLabel = styled.div`
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  width: 100%;
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 10px;
   padding: 0;
   margin-left: 4px;
+  padding-right: 8px;
 `
 
 const TitleContent = styled.div`
   display: flex;
-  flex-direction: row;
-  align-items: center;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+`
+
+const ToolNameRow = styled(Flex)`
+  min-width: 0;
 `
 
 const ToolName = styled(Flex)`
   color: var(--color-text);
   font-weight: 500;
   font-size: 13px;
+  min-width: 0;
+`
+
+const ToolStepMessage = styled.div`
+  color: var(--color-text-2);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: min(520px, 58vw);
 `
 
 const ActionButtonsContainer = styled.div`
   display: flex;
   gap: 6px;
   margin-left: auto;
+  margin-right: 8px;
   align-items: center;
+  flex: 0 0 auto;
+  min-width: fit-content;
 `
 
 const ActionButton = styled.button`

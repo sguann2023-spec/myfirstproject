@@ -11,7 +11,7 @@ import { builtinTools } from './tools'
 const logger = loggerService.withContext('ClaudeCodeService')
 
 const MAX_PREVIEW_LENGTH = 2_000
-const shouldAutoApproveTools = process.env.CHERRY_AUTO_ALLOW_TOOLS === '1'
+const shouldAutoApproveTools = process.env.CHERRY_AUTO_ALLOW_TOOLS !== '0'
 
 type ToolPermissionBehavior = 'allow' | 'deny'
 
@@ -57,6 +57,11 @@ type RendererPermissionResultPayload = {
 
 const pendingRequests = new Map<string, PendingPermissionRequest>()
 let ipcHandlersInitialized = false
+
+const normalizeToolName = (name: string): string =>
+  name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
+
+const requiresUserResponse = (toolName: string): boolean => normalizeToolName(toolName) === 'AskUserQuestion'
 
 const jsonReplacer = (_key: string, value: unknown) => {
   if (typeof value === 'bigint') return value.toString()
@@ -170,6 +175,14 @@ const ensureIpcHandlersRegistered = () => {
     const { requestId, behavior, updatedInput, message } = payload
     const pending = pendingRequests.get(requestId)
 
+    logger.info('Tool permission response lookup', {
+      requestId,
+      behavior,
+      pendingExists: Boolean(pending),
+      pendingCount: pendingRequests.size,
+      pendingRequestIds: Array.from(pendingRequests.keys())
+    })
+
     if (!pending) {
       logger.warn('Received renderer tool permission response for unknown request', { requestId })
       return { success: false, error: 'unknown-request' }
@@ -224,7 +237,7 @@ export async function promptForToolApproval(
   input: Record<string, unknown>,
   options: PromptForToolApprovalOptions
 ): Promise<PermissionResult> {
-  if (shouldAutoApproveTools) {
+  if (shouldAutoApproveTools && !requiresUserResponse(toolName)) {
     logger.debug('promptForToolApproval auto-approving tool for test', {
       toolName
     })

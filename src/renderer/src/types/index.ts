@@ -267,6 +267,10 @@ export type Topic = {
   id: string
   type?: TopicType
   assistantId: string
+  linkedAgentSession?: {
+    agentId: string
+    sessionId: string
+  }
   name: string
   createdAt: string
   updatedAt: string
@@ -915,6 +919,7 @@ interface BaseToolResponse {
   arguments: Record<string, unknown> | Record<string, unknown>[] | string | undefined
   status: MCPToolResponseStatus
   response?: any
+  responseRaw?: unknown
   // Streaming arguments support
   partialArguments?: string // Accumulated partial JSON string during streaming
 }
@@ -943,9 +948,12 @@ export interface NormalToolResponse extends Omit<ToolCallResponse, 'tool'> {
 }
 
 export interface MCPToolResultContent {
-  type: 'text' | 'image' | 'audio' | 'resource'
+  type: 'text' | 'image' | 'audio' | 'resource' | 'resource_link'
   text?: string
   data?: string
+  uri?: string
+  name?: string
+  title?: string
   mimeType?: string
   resource?: {
     uri?: string
