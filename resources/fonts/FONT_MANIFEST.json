@@ -1,0 +1,1135 @@
+{
+  "downloaded_at": "2026-11-28T13:18:52.801Z",
+  "count": 54,
+  "total_bytes": 466742583,
+  "fonts": [
+    {
+      "family": "Roboto",
+      "slug": "roboto",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/roboto/Roboto[wdth,wght].ttf",
+      "bytes": 488584,
+      "sha256": "d7598e12c5dbef095ff8272cfc55da0250bd07fbdecbac8a530b9b277872a134",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/roboto/OFL.txt"
+    },
+    {
+      "family": "Open Sans",
+      "slug": "opensans",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/opensans/OpenSans[wdth,wght].ttf",
+      "bytes": 532636,
+      "sha256": "36643644f318a812aab2d2ed3bb98f8cf0872527f835fe9398d95fe6b9adb878",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/opensans/OFL.txt"
+    },
+    {
+      "family": "Lato",
+      "slug": "lato",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/lato/Lato-Regular.ttf",
+      "bytes": 656568,
+      "sha256": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
+      "variable": false,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/lato/OFL.txt"
+    },
+    {
+      "family": "Montserrat",
+      "slug": "montserrat",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/montserrat/Montserrat[wght].ttf",
+      "bytes": 744936,
+      "sha256": "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/montserrat/OFL.txt"
+    },
+    {
+      "family": "Poppins",
+      "slug": "poppins",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/poppins/Poppins-Regular.ttf",
+      "bytes": 160316,
+      "sha256": "7e65201e9b79159e2300267cc885e16c8dcef2424cdfa09a29bfb0980a94a7ba",
+      "variable": false,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/poppins/OFL.txt"
+    },
+    {
+      "family": "Playfair Display",
+      "slug": "playfairdisplay",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/playfairdisplay/PlayfairDisplay[wght].ttf",
+      "bytes": 300724,
+      "sha256": "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/playfairdisplay/OFL.txt"
+    },
+    {
+      "family": "Lora",
+      "slug": "lora",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/lora/Lora[wght].ttf",
+      "bytes": 212196,
+      "sha256": "822a6621ccbe8d97d20ac88c1c41f5615c9c2c202eaa75f272cd452aac6475a7",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/lora/OFL.txt"
+    },
+    {
+      "family": "Fira Code",
+      "slug": "firacode",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/firacode/FiraCode[wght].ttf",
+      "bytes": 260364,
+      "sha256": "9335b082b3c7850d98a64b584f3417f65355f3471278bb5eeb8c6c0e8657aeeb",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/firacode/OFL.txt"
+    },
+    {
+      "family": "JetBrains Mono",
+      "slug": "jetbrainsmono",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/jetbrainsmono/JetBrainsMono[wght].ttf",
+      "bytes": 187208,
+      "sha256": "48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/jetbrainsmono/OFL.txt"
+    },
+    {
+      "family": "Dancing Script",
+      "slug": "dancingscript",
+      "group": "Latin",
+      "category": "Latin",
+      "file": "google/dancingscript/DancingScript[wght].ttf",
+      "bytes": 133636,
+      "sha256": "21808625578fe8d8cd10cb684be546dca077b27cd03a53a2f1ec11dc743c924c",
+      "variable": true,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "google/dancingscript/OFL.txt"
+    },
+    {
+      "family": "Noto 黑体（简体）",
+      "slug": "noto-sans-sc",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "noto-sans-sc/NotoSansCJKsc-Regular.otf",
+      "bytes": 16437364,
+      "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "noto-sans-sc/OFL.txt"
+    },
+    {
+      "family": "Huninn 粉圆",
+      "slug": "huninn",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "huninn/Huninn-Regular.ttf",
+      "bytes": 4683972,
+      "sha256": "1bd770a5ffc0c06723b567686f8b5db5abf9ab54227f3bbc4e6fd648f4698805",
+      "variable": false,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "huninn/OFL.txt"
+    },
+    {
+      "family": "Iansui 芫荽",
+      "slug": "iansui",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "iansui/Iansui-Regular.ttf",
+      "bytes": 9420560,
+      "sha256": "6e6340d80d618a42b48ade9370c34fa37a8210750c6fbc8efe65f23716538a2b",
+      "variable": false,
+      "subsets": [
+        "latin"
+      ],
+      "license_file": "iansui/OFL.txt"
+    },
+    {
+      "family": "刘建毛草",
+      "slug": "liu-jian-mao-cao",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "liu-jian-mao-cao/LiuJianMaoCao-Regular.ttf",
+      "bytes": 4951804,
+      "sha256": "cab396b91a5b7c0b4005a35891180d06e6751f5ac261fe680aec65c1ae209033",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "liu-jian-mao-cao/OFL.txt"
+    },
+    {
+      "family": "龙藏",
+      "slug": "long-cang",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "long-cang/LongCang-Regular.ttf",
+      "bytes": 5162508,
+      "sha256": "e5bf2c3f24ef2327c6f136d8f73e2f9dfdf44896fdbeb35a9515f44777bb91bc",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "long-cang/OFL.txt"
+    },
+    {
+      "family": "马善政",
+      "slug": "ma-shan-zheng",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "ma-shan-zheng/MaShanZheng-Regular.ttf",
+      "bytes": 5857936,
+      "sha256": "6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "ma-shan-zheng/OFL.txt"
+    },
+    {
+      "family": "站酷快乐体",
+      "slug": "zcool-kuaile",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zcool-kuaile/ZCOOLKuaiLe-Regular.ttf",
+      "bytes": 1514968,
+      "sha256": "812a6fc1fe54b6d73a419245c32dfeba8aa33104d5be90d1cf6af082007cb71d",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "zcool-kuaile/OFL.txt"
+    },
+    {
+      "family": "站酷庆科黄油体",
+      "slug": "zcool-qingke-huangyou",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zcool-qingke-huangyou/ZCOOLQingKeHuangYou-Regular.ttf",
+      "bytes": 8328684,
+      "sha256": "54f0c0df4308cd74cd0f2fd3494ae054dbc4a1fd6fa7d71f4807eb4cdd8b4136",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "zcool-qingke-huangyou/OFL.txt"
+    },
+    {
+      "family": "站酷小薇体",
+      "slug": "zcool-xiaowei",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zcool-xiaowei/ZCOOLXiaoWei-Regular.ttf",
+      "bytes": 6313808,
+      "sha256": "a42b620140f493db42f741351dfbf343c0936d58588ee8004b8b2a218d997ff1",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "zcool-xiaowei/OFL.txt"
+    },
+    {
+      "family": "志莽行书",
+      "slug": "zhi-mang-xing",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zhi-mang-xing/ZhiMangXing-Regular.ttf",
+      "bytes": 4063532,
+      "sha256": "644e0cae9b40f0b10ab729a01bd32032e3973bac22be3dccae01bf6ae7fde969",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "zhi-mang-xing/OFL.txt"
+    },
+    {
+      "family": "霞鹜漫黑",
+      "slug": "lxgw-marker-gothic",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "lxgw-marker-gothic/LXGWMarkerGothic-Regular.ttf",
+      "bytes": 3621880,
+      "sha256": "04fb5eb130519fc590cdfc317f03a8892fdc2dada180332a879012a74172998a",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "lxgw-marker-gothic/OFL.txt"
+    },
+    {
+      "family": "LXGW Bright GB（简体）",
+      "slug": "lxgw-bright-gb",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "lxgw-bright-gb/LXGWBrightGB-Regular.ttf",
+      "bytes": 19769619,
+      "sha256": "983b12198dcabebab9bedf306675cc7f9d71d9b7bbb2da8ac6550696eea07e83",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "lxgw-bright-gb/OFL.txt"
+    },
+    {
+      "family": "朱雀仿宋",
+      "slug": "zhuque-fangsong",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zhuque-fangsong/ZhuqueFangsong-Regular.ttf",
+      "bytes": 8824084,
+      "sha256": "558c62730844fe54ba220146ed62f859d4e2880188d92d985f8921c6e3743bc4",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "zhuque-fangsong/OFL.txt"
+    },
+    {
+      "family": "源泉圆体",
+      "slug": "gensen-rounded",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "gensen-rounded/GenSenRounded2TC-R.otf",
+      "bytes": 16182764,
+      "sha256": "86b50c3309e232bf51e11c75dbd2f3b37f1efef7e1c02ed221e1d3387d6c38f1",
+      "variable": false,
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "license_file": "gensen-rounded/OFL.txt"
+    },
+    {
+      "family": "Terrarum Sans Bitmap",
+      "slug": "terrarum-sans-bitmap",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "terrarum-sans-bitmap/TerrarumSansBitmap.otf",
+      "bytes": 9379744,
+      "sha256": "e04e2411a26126c5461e636e28ee5fd9ee75fae231ec46723d5fc8f0d860c330",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "terrarum-sans-bitmap/OFL.txt",
+      "source_archive": "Terrarum+Sans+Bitmap_猫啃网.zip",
+      "source_entry": "Terrarum Sans Bitmap/TerrarumSansBitmap.otf",
+      "source_archive_sha256": "381695a02d2d516b4b597c06ce6b2179bb149f32fb5ddb87dfb9269c665c99f2",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 51321
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "Z工坊像素圆体 16px",
+      "slug": "zlabs-round-pixel",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zlabs-round-pixel/ZLabsRoundPix_16px_M_CN.ttf",
+      "bytes": 2037004,
+      "sha256": "55420aa3f8fc78b933c64af9071feb47e8b1442e9fb65e3da3e4dc5a743b205f",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "zlabs-round-pixel/OFL.txt",
+      "source_archive": "Z工坊像素圆体+16px_Build_20260501_猫啃网.zip",
+      "source_entry": "Z工坊像素圆体 16px_Build_20260501/ZLabsRoundPix_16px_M_CN.ttf",
+      "source_archive_sha256": "78646157dfa9e19088408303791294dbffa8dfbdb880237d910ef75d238c6219",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 7860
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "人偶仿宋16",
+      "slug": "renou-fangsong-16",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "renou-fangsong-16/RenOuFangSong-16.ttf",
+      "bytes": 4710796,
+      "sha256": "aa6192abc8fbea8e8e63422d96930922777b4c6876525c2282b55bf9c0f0c7e3",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "renou-fangsong-16/OFL.txt",
+      "source_archive": "人偶仿宋16_1.1.2_猫啃网.zip",
+      "source_entry": "人偶仿宋16_1.1.2/RenOuFangSong-16.ttf",
+      "source_archive_sha256": "c1da442243e5cc6bc7fd8cfb5503d5cd0a31db821d7265e78aa9497039ab06b3",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 14201
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "传趣体",
+      "slug": "chuanqu",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "chuanqu/ChuanQu-Regular.ttf",
+      "bytes": 4364360,
+      "sha256": "2ed7e4a53de771b2d46d86f4479d40d88d5419ec14c8986ce729cdb3fcc87be2",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "chuanqu/OFL.txt",
+      "source_archive": "传趣体0.500_猫啃网.zip",
+      "source_entry": "传趣体0.500/ChuanQu-Regular.ttf",
+      "source_archive_sha256": "f6da1c7b1552632e24b7e39d7fad7fb6b6cec78ba8dffb081dc807219b5915a4",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 17967
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "南西初夏宋",
+      "slug": "nanxi-chuxiasong",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "nanxi-chuxiasong/南西初夏宋-简繁.ttf",
+      "bytes": 3272192,
+      "sha256": "6531ef4e8401fdf80127380a429cad16ff05b6a08e2e95404b03d4954461de5c",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "nanxi-chuxiasong/OFL.txt",
+      "source_archive": "南西初夏宋_猫啃网.zip",
+      "source_entry": "南西初夏宋/南西初夏宋-简繁.ttf",
+      "source_archive_sha256": "1bbddac5ba4c6068e904807895934b29943c1cbf53b74ec88dd3a1bc9d2e08e6",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 10097
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "司源赢宋",
+      "slug": "corp-src-win-song",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "corp-src-win-song/CorpSrcWinSong-.4.ttf",
+      "bytes": 2647032,
+      "sha256": "c12c72134d907799702f0c11da95e16c58e9dcf27b63541065d42d1837aa0058",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "corp-src-win-song/OFL.txt",
+      "source_archive": "司源赢宋0.400_猫啃网.zip",
+      "source_entry": "司源赢宋0.400/CorpSrcWinSong-.4.ttf",
+      "source_archive_sha256": "94be6d4a864cf35f7497fd46142038cd7bdf4781305a09f00c2188d2ee9ba521",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 8670
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "呆萌手写体",
+      "slug": "dymon-handwriting",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "dymon-handwriting/Dymon-ShouXieTi.otf",
+      "bytes": 5480196,
+      "sha256": "18eefb92915fd34417d943486029ecaac33b706b9f65af5454b05eae510dc97e",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "dymon-handwriting/OFL.txt",
+      "source_archive": "呆萌手写体3.0_猫啃网.zip",
+      "source_entry": "呆萌手写体3.0/Dymon-ShouXieTi.otf",
+      "source_archive_sha256": "53b9c7bd1238dfd0676de3b1918eb2618601c2b3f8f128040f62a5fa06c226ad",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 10142
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "喵块体",
+      "slug": "nyan-block",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "nyan-block/NyanBlockFont-Light.otf",
+      "bytes": 5253616,
+      "sha256": "cb7d9b501ad4cf239f9d690f8541c2ac4472078422d097be77d31dc79b8511de",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "nyan-block/OFL.txt",
+      "source_archive": "喵块体_猫啃网.zip",
+      "source_entry": "喵块体/NyanBlockFont-Light.otf",
+      "source_archive_sha256": "5b5d1564ddd056aeef4bfccf4e840892157735d4faa8848d25745b17263438f1",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 12707
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "大桥和楷书体",
+      "slug": "br-wakaisho",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "br-wakaisho/BRWakaisho-Regular.ttf",
+      "bytes": 22255816,
+      "sha256": "5ea91018a4c88eb57b4e3f09f014bf4ed88cc9de40875c5ba96493da0c428887",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "br-wakaisho/OFL.txt",
+      "source_archive": "大桥和楷书体_猫啃网.zip",
+      "source_entry": "大桥和楷书体/BRWakaisho-Regular.ttf",
+      "source_archive_sha256": "31c3bbc5c045ebc826925068d0049c2d30fa322a489f81f8b3914bff795c3284",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 38995
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "寒蝉德黑体",
+      "slug": "chill-din-gothic",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "chill-din-gothic/ChillDINGothic_Regular.otf",
+      "bytes": 7427664,
+      "sha256": "4903d53a7186f628eb14d257b4f47feb6171d25030775f6624b6f355850bbb09",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "chill-din-gothic/OFL.txt",
+      "source_archive": "寒蝉德黑体_猫啃网.zip",
+      "source_entry": "寒蝉德黑体/otf/ChillDINGothic_Regular.otf",
+      "source_archive_sha256": "7aacef36a7fbfcc2882c6986dfbb1572f89127a56e9f45423c69e281a4016e2e",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 31476
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "寒蝉拙楷体",
+      "slug": "chill-zhuokai",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "chill-zhuokai/ChillZhuoKai.ttf",
+      "bytes": 26070544,
+      "sha256": "ef807f91b5239e9b1154dd773e0eb4b4253039472ede105a9b50bd44a7c54a53",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "chill-zhuokai/OFL.txt",
+      "source_archive": "寒蝉拙楷体_猫啃网.zip",
+      "source_entry": "寒蝉拙楷体/ChillZhuoKai.ttf",
+      "source_archive_sha256": "47e14937ed8d0dc45f9ad89b66b2e92b7a25ad25fce57bf2c3dc7c18ddb142ee",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 16601
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "得意黑",
+      "slug": "smiley-sans",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "smiley-sans/SmileySans-Oblique.otf",
+      "bytes": 2003884,
+      "sha256": "139b5dcbe70d6d52de85a62d148784c6af4bd161e38fdb62ba0c1e7e5065fca6",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "smiley-sans/OFL.txt",
+      "source_archive": "得意黑2.0.1_猫啃网.zip",
+      "source_entry": "得意黑2.0.0/SmileySans-Oblique.otf",
+      "source_archive_sha256": "1998ae1abf31cde25597ae6f4ed8d0a624093a94152b81fde0c4513addab7ded",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 9497
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "怪盗予告黑体",
+      "slug": "kaitou-yokoku-gothic",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "kaitou-yokoku-gothic/KaitouYokokuGothic.ttf",
+      "bytes": 21897756,
+      "sha256": "12899834d3497064f6090462030202efce484f83bfc75ee51e7a12082a80058e",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "kaitou-yokoku-gothic/OFL.txt",
+      "source_archive": "怪盗予告黑体(怪盗予告ゴシック)_猫啃网.zip",
+      "source_entry": "怪盗予告黑体(怪盗予告ゴシック)/KaitouYokokuGothic.ttf",
+      "source_archive_sha256": "1017421bd95b51f2ab57384ba6d711d388401fe898024f657e2c7cbd884ad362",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 65535
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "扇尾胄黑16",
+      "slug": "shanwei-zhouhei-16",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "shanwei-zhouhei-16/ShanWeiZhouHei-16.ttf",
+      "bytes": 3343504,
+      "sha256": "3a7e5d870c2669de0a1878d21f731d279429234b1ae1565a457bad7bf482886d",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "shanwei-zhouhei-16/OFL.txt",
+      "source_archive": "扇尾胄黑+16_1.0.0_猫啃网.zip",
+      "source_entry": "扇尾胄黑 16_1.0.0/ShanWeiZhouHei-16.ttf",
+      "source_archive_sha256": "040765d978c6e459525e9b96b764e439e96c39859c00669e7968f7452e60e284",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 14145
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "文渊圆体",
+      "slug": "wenyuan-rounded",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "wenyuan-rounded/WenYuanRoundedSC-Regular.ttf",
+      "bytes": 18670340,
+      "sha256": "8609ea189b6cedef06f842486702a8132732eb98df11f2db161b04745cdd2bca",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "wenyuan-rounded/OFL.txt",
+      "source_archive": "文渊圆体1.110_猫啃网.zip",
+      "source_entry": "文渊圆体1.110/WenYuanRoundedSC-TTF/WenYuanRoundedSC-Regular.ttf",
+      "source_archive_sha256": "2f7fb7e20327b8cd06c846b3372f6cd989ceb2862dc7b3994d68c79b904799e4",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 35197
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "柳皓升方润黑体",
+      "slug": "howsen-liu-fangrun",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "howsen-liu-fangrun/HowsenLiuFangrun-Regular.ttf",
+      "bytes": 40171652,
+      "sha256": "a20d031d10af4e2e13e69e902b308cc347d75620c9881a55a984663b4408538a",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "howsen-liu-fangrun/OFL.txt",
+      "source_archive": "柳皓升方润黑体_猫啃网.zip",
+      "source_entry": "柳皓升方润黑体/HowsenLiuFangrun-Static-TTF/HowsenLiuFangrun-Regular.ttf",
+      "source_archive_sha256": "993d8e4d1331b642bfd298d7c88ed80ed887c099902e5ee9b1c55035f28687fe",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 44731
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "檎风黑体",
+      "slug": "qyn-flavor-grotesk",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "qyn-flavor-grotesk/QynFlavorGroteskCHS-Regular.ttf",
+      "bytes": 13116320,
+      "sha256": "020426c2f81af346c1afd8c15afccf2d4e577088b585b5210bf7326991a664f7",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "qyn-flavor-grotesk/OFL.txt",
+      "source_archive": "檎风黑体2.0.0_猫啃网.zip",
+      "source_entry": "檎风黑体2.0.0/QynFlavorGrotesk-TTF-CHS/QynFlavorGroteskCHS-Regular.ttf",
+      "source_archive_sha256": "4f40a497ee3b95b0597017a931aef15bfadc38e3b4d65f836e844690b8f1b72f",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 48438
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "正格点黑16",
+      "slug": "zhengge-dianhei-16",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "zhengge-dianhei-16/ZhengGeDianHei-16.ttf",
+      "bytes": 3184736,
+      "sha256": "1b4e9e24f0d0e5ea45dcfe08bc21d4502850fcffcdc1c0db379de397de5fdc0c",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "zhengge-dianhei-16/OFL.txt",
+      "source_archive": "正格点黑16_0.0.2_猫啃网.zip",
+      "source_entry": "正格点黑16_0.0.2/ZhengGeDianHei-16.ttf",
+      "source_archive_sha256": "74a9ac516539c479cd05cc3e6aa5d8ccd2cd338160b5295d16a3a3f42f1ff321",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 11779
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "源起明体",
+      "slug": "genki-min",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "genki-min/GenKiMin2TW-R.otf",
+      "bytes": 13429640,
+      "sha256": "f5a8157a99b4403a0d5d3e1d36b0154c7e80b4f12baf728866323cacb968cbab",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "genki-min/OFL.txt",
+      "source_archive": "源起明体2.100_猫啃网.zip",
+      "source_entry": "源起明体2.100/GenKiMin2TW-otf/GenKiMin2TW-R.otf",
+      "source_archive_sha256": "2a7d7a1e9e8767d7a30530f1319e48485e2a84dc546ad84c272a6b0cfc463d74",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 37684
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "猎人峻黑体",
+      "slug": "hunter-narrow",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "hunter-narrow/HunterNarrowCN-Heavy.ttf",
+      "bytes": 2462996,
+      "sha256": "0c1c8409319b07a1217c7caf9e435585bda339b4dd2765aeb18d47554bd596e3",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "hunter-narrow/OFL.txt",
+      "source_archive": "猎人峻黑体_猫啃网.zip",
+      "source_entry": "猎人峻黑体/HunterNarrowCN-Heavy.ttf",
+      "source_archive_sha256": "01e3069ab096404e0b99321c5509ffd8fe671471159021b2a61f7de47bd90196",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 7087
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "猫啃什锦黑",
+      "slug": "maoken-assorted-sans",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "maoken-assorted-sans/MaokenAssortedSans.otf",
+      "bytes": 10778264,
+      "sha256": "75b7a94e1fb4e8c06a29862421ee492e23fdb9ff339f4e076ec6e3278930247f",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "maoken-assorted-sans/OFL.txt",
+      "source_archive": "猫啃什锦黑1.70_猫啃网.zip",
+      "source_entry": "猫啃什锦黑1.70/MaokenAssortedSans.otf",
+      "source_archive_sha256": "a660f7c13f80d34d86a2cf4925a471b5f8ec3dbf682b0e2a040a9daa7f5766f3",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 32598
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "玄宗体",
+      "slug": "xuanzong",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "xuanzong/XuanZongTi-v0.1.otf",
+      "bytes": 38607976,
+      "sha256": "f278b2b6e1d1808b757340fe7fd96afc3c65c9c6670677242fd6745e032d7539",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "xuanzong/OFL.txt",
+      "source_archive": "玄宗体_猫啃网.zip",
+      "source_entry": "玄宗体/XuanZongTi-v0.1.otf",
+      "source_archive_sha256": "6f4cfeeae982ebdafce4e7e168964cc6262145afbc098b6b5acacbe699c6b3d0",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 65535
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "秋叶圆体16",
+      "slug": "qiuye-rounded-16",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "qiuye-rounded-16/QiuYeYuanTi-16.ttf",
+      "bytes": 4299124,
+      "sha256": "0b3f941ba1224f2645e7b3c62fba6fb6950a3330224cbb7966f6e2a8b4679f7c",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "qiuye-rounded-16/OFL.txt",
+      "source_archive": "秋叶圆体+16_1.0.0_猫啃网.zip",
+      "source_entry": "秋叶圆体 16_1.0.0/QiuYeYuanTi-16.ttf",
+      "source_archive_sha256": "39c4c894053a55db92902f6b1cb13f383c1ddffed2ed90169930a0de2daad447",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 14034
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "空源黑体",
+      "slug": "kongyuan-sans",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "kongyuan-sans/Kongyuan Sans R.otf",
+      "bytes": 31012416,
+      "sha256": "f2f0bb0ad3988908f1587c90b49fcf1dbe4b6b32a84b9cace83a9d7381aa09de",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "kongyuan-sans/OFL.txt",
+      "source_archive": "空源黑体_猫啃网.zip",
+      "source_entry": "空源黑体/Kongyuan Sans R.otf",
+      "source_archive_sha256": "a081112d307e79d42f092ab31119a3c20f0f5345d19bdc03506e1a59bd8375d2",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 64597
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "精简像素体10",
+      "slug": "concise-pixel-10",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "concise-pixel-10/ConcisePixel-10-Regular.ttf",
+      "bytes": 2227020,
+      "sha256": "fde9acd080d757298ffacb9c53bf166faccc28bf4ba4c996e31880e4e6f55283",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "concise-pixel-10/OFL.txt",
+      "source_archive": "精简像素体+10_猫啃网.zip",
+      "source_entry": "精简像素体 10/ConcisePixel-10-Regular.ttf",
+      "source_archive_sha256": "0368f45d1ffae38c67aa052a563fbd116483f648ec9243416739d6e4bcd90993",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 14042
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "纳挼崩音黑",
+      "slug": "nano-tik-baz-hei",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "nano-tik-baz-hei/NanoTikBazHei-Bold.ttf",
+      "bytes": 2030708,
+      "sha256": "26701c2dc92eebc6d75a2775c53c2cd7c218161ce7d153791a3476508075aa1d",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "nano-tik-baz-hei/OFL.txt",
+      "source_archive": "纳挼崩音黑_猫啃网.zip",
+      "source_entry": "纳挼崩音黑/NanoTikBazHei-Bold.ttf",
+      "source_archive_sha256": "b1aa1e00fec8a826fa4d23efe270cfb2e320d39f8b09f65b5c8245a48f8c860d",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 8129
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "芝士奶盖乌龙宋 Lite",
+      "slug": "cheese-foam-oolong-song",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "cheese-foam-oolong-song/CheeseFoamOolongSongLite-Bold.ttf",
+      "bytes": 12200592,
+      "sha256": "235e73e56af347f249c69385748de88d532df20d188788c1c8b3c6e8a3ae5703",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "cheese-foam-oolong-song/OFL.txt",
+      "source_archive": "芝士奶盖乌龙宋0.103_猫啃网.zip",
+      "source_entry": "芝士奶盖乌龙宋0.103/CheeseFoamOolongSongLite-Bold.ttf",
+      "source_archive_sha256": "6903544c8402cf5155283c5fd197fd967dbe18518e9ad73fcd9b51fc60d26ba1",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 7977
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "荆南波波黑",
+      "slug": "jingnan-bobohei",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "jingnan-bobohei/荆南波波黑-Bold.ttf",
+      "bytes": 5342248,
+      "sha256": "2d1576a4bd6aae139cc6d5328c86a3dfc37a90f3b7546baf6ff133404c0f7d2c",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "jingnan-bobohei/OFL.txt",
+      "source_archive": "荆南波波黑1.852_猫啃网.zip",
+      "source_entry": "荆南波波黑1.852/荆南波波黑-Bold.ttf",
+      "source_archive_sha256": "3e461456e17aeb3927ed1399b42b599c5d4b48301a0d654c7c96460143039ab8",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 16460
+      },
+      "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices"
+    },
+    {
+      "family": "馆阁楷",
+      "slug": "guange-kai",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "guange-kai/GuanGeKai-Regular.ttf",
+      "bytes": 15739524,
+      "sha256": "e6d8a104c9bcc284165de2d2c2abc8f0729f23031b33ec062b6de27ce097edac",
+      "subsets": [
+        "chinese-simplified"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "guange-kai/OFL.txt",
+      "source_archive": "馆阁楷_猫啃网.zip",
+      "source_entry": "馆阁楷/GuanGeKai-v1.7.2/GuanGeKai-Regular.ttf",
+      "source_archive_sha256": "3e9fd26d14f1eef7e949fc71bd7bdc79ffbf70e1f495ec694dd5e5576dbac9ef",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 21035
+      },
+      "license_provenance": "bundled-author-license"
+    },
+    {
+      "family": "香萃积雪宋",
+      "slug": "xiangcui-jixuesong",
+      "group": "CJK",
+      "category": "CJK",
+      "file": "xiangcui-jixuesong/XIANGCUIJIXUESONG Regular.ttf",
+      "bytes": 14514268,
+      "sha256": "6de5b5727d7db92c861053ec6167bca4c17c739ecf646e4ce80f30e3b7ac76db",
+      "subsets": [
+        "chinese-simplified",
+        "latin"
+      ],
+      "variable": false,
+      "license": "SIL Open Font License 1.1",
+      "license_file": "xiangcui-jixuesong/OFL.txt",
+      "source_archive": "香萃积雪宋_猫啃网.zip",
+      "source_entry": "香萃积雪宋/XIANGCUIJIXUESONG Regular.ttf",
+      "source_archive_sha256": "b9d5ed4a996ed53b4a8819007eedae41738dc71abd243918749a19692dc6916c",
+      "coverage_check": {
+        "standard": "GB2312 level-one Han characters",
+        "tested": 3755,
+        "missing": 0,
+        "glyphs": 7250
+      },
+      "license_provenance": "bundled-author-license"
+    }
+  ],
+  "updated_at": "2026-11-28T13:57:28.303817+00:00"
+}

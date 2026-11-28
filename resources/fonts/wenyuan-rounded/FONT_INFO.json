@@ -1,0 +1,32 @@
+{
+  "family": "文渊圆体",
+  "slug": "wenyuan-rounded",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "wenyuan-rounded/WenYuanRoundedSC-Regular.ttf",
+  "bytes": 18670340,
+  "sha256": "8609ea189b6cedef06f842486702a8132732eb98df11f2db161b04745cdd2bca",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "wenyuan-rounded/OFL.txt",
+  "source_archive": "文渊圆体1.110_猫啃网.zip",
+  "source_entry": "文渊圆体1.110/WenYuanRoundedSC-TTF/WenYuanRoundedSC-Regular.ttf",
+  "source_archive_sha256": "2f7fb7e20327b8cd06c846b3372f6cd989ceb2862dc7b3994d68c79b904799e4",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 35197
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "Copyright (c) 2024-2026, Takushun Wu (https://github.com/takushun-wu/), with Reserved Font Name 'WenYuan Rounded', '文源圆体'. This font set contains glyphs from other fonts, the original authors of which own the copyright of the corresponding glyphs. For details, please refer to the license file attached to this font set.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "https://openfontlicense.org/open-font-license-official-text/",
+    "【非官方译文，以英文文本为准】本“字型软件”以《SIL开源字型授权》1.1版授权释出。本“字型软件”是以“按原样”（AS IS）提供，并不作任何明示或暗示的保证。有关使用本“字体软件”的特定语言、权限和限制，请参阅《SIL开源字型授权》。"
+  ]
+}

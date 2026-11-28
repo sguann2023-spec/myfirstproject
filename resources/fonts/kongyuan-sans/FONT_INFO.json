@@ -1,0 +1,27 @@
+{
+  "family": "空源黑体",
+  "slug": "kongyuan-sans",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "kongyuan-sans/Kongyuan Sans R.otf",
+  "bytes": 31012416,
+  "sha256": "f2f0bb0ad3988908f1587c90b49fcf1dbe4b6b32a84b9cace83a9d7381aa09de",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "kongyuan-sans/OFL.txt",
+  "source_archive": "空源黑体_猫啃网.zip",
+  "source_entry": "空源黑体/Kongyuan Sans R.otf",
+  "source_archive_sha256": "a081112d307e79d42f092ab31119a3c20f0f5345d19bdc03506e1a59bd8375d2",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 64597
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": []
+}

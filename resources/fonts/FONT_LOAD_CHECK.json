@@ -1,0 +1,332 @@
+{
+  "checked_at": "2026-11-28T13:58:53.186Z",
+  "method": "Local Chrome FontFace.load at weight 400 and Canvas sample drawing; not a full glyph-style audit",
+  "count": 54,
+  "passed": 54,
+  "fonts": [
+    {
+      "slug": "roboto",
+      "file": "google/roboto/Roboto[wdth,wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "opensans",
+      "file": "google/opensans/OpenSans[wdth,wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "lato",
+      "file": "google/lato/Lato-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "montserrat",
+      "file": "google/montserrat/Montserrat[wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "poppins",
+      "file": "google/poppins/Poppins-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "playfairdisplay",
+      "file": "google/playfairdisplay/PlayfairDisplay[wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "lora",
+      "file": "google/lora/Lora[wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "firacode",
+      "file": "google/firacode/FiraCode[wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "jetbrainsmono",
+      "file": "google/jetbrainsmono/JetBrainsMono[wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "dancingscript",
+      "file": "google/dancingscript/DancingScript[wght].ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "noto-sans-sc",
+      "file": "noto-sans-sc/NotoSansCJKsc-Regular.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "huninn",
+      "file": "huninn/Huninn-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "iansui",
+      "file": "iansui/Iansui-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "liu-jian-mao-cao",
+      "file": "liu-jian-mao-cao/LiuJianMaoCao-Regular.ttf",
+      "loaded": true,
+      "textWidth": 524.2879638671875
+    },
+    {
+      "slug": "long-cang",
+      "file": "long-cang/LongCang-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "ma-shan-zheng",
+      "file": "ma-shan-zheng/MaShanZheng-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "zcool-kuaile",
+      "file": "zcool-kuaile/ZCOOLKuaiLe-Regular.ttf",
+      "loaded": true,
+      "textWidth": 471.0399169921875
+    },
+    {
+      "slug": "zcool-qingke-huangyou",
+      "file": "zcool-qingke-huangyou/ZCOOLQingKeHuangYou-Regular.ttf",
+      "loaded": true,
+      "textWidth": 391.67987060546875
+    },
+    {
+      "slug": "zcool-xiaowei",
+      "file": "zcool-xiaowei/ZCOOLXiaoWei-Regular.ttf",
+      "loaded": true,
+      "textWidth": 524.2879638671875
+    },
+    {
+      "slug": "zhi-mang-xing",
+      "file": "zhi-mang-xing/ZhiMangXing-Regular.ttf",
+      "loaded": true,
+      "textWidth": 460.7998046875
+    },
+    {
+      "slug": "lxgw-marker-gothic",
+      "file": "lxgw-marker-gothic/LXGWMarkerGothic-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "lxgw-bright-gb",
+      "file": "lxgw-bright-gb/LXGWBrightGB-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "zhuque-fangsong",
+      "file": "zhuque-fangsong/ZhuqueFangsong-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "gensen-rounded",
+      "file": "gensen-rounded/GenSenRounded2TC-R.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "terrarum-sans-bitmap",
+      "file": "terrarum-sans-bitmap/TerrarumSansBitmap.otf",
+      "loaded": true,
+      "textWidth": 409.60076904296875
+    },
+    {
+      "slug": "zlabs-round-pixel",
+      "file": "zlabs-round-pixel/ZLabsRoundPix_16px_M_CN.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "renou-fangsong-16",
+      "file": "renou-fangsong-16/RenOuFangSong-16.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "chuanqu",
+      "file": "chuanqu/ChuanQu-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "nanxi-chuxiasong",
+      "file": "nanxi-chuxiasong/南西初夏宋-简繁.ttf",
+      "loaded": true,
+      "textWidth": 281.599853515625
+    },
+    {
+      "slug": "corp-src-win-song",
+      "file": "corp-src-win-song/CorpSrcWinSong-.4.ttf",
+      "loaded": true,
+      "textWidth": 358.39990234375
+    },
+    {
+      "slug": "dymon-handwriting",
+      "file": "dymon-handwriting/Dymon-ShouXieTi.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "nyan-block",
+      "file": "nyan-block/NyanBlockFont-Light.otf",
+      "loaded": true,
+      "textWidth": 508.689453125
+    },
+    {
+      "slug": "br-wakaisho",
+      "file": "br-wakaisho/BRWakaisho-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "chill-din-gothic",
+      "file": "chill-din-gothic/ChillDINGothic_Regular.otf",
+      "loaded": true,
+      "textWidth": 435.20001220703125
+    },
+    {
+      "slug": "chill-zhuokai",
+      "file": "chill-zhuokai/ChillZhuoKai.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "smiley-sans",
+      "file": "smiley-sans/SmileySans-Oblique.otf",
+      "loaded": true,
+      "textWidth": 409.59979248046875
+    },
+    {
+      "slug": "kaitou-yokoku-gothic",
+      "file": "kaitou-yokoku-gothic/KaitouYokokuGothic.ttf",
+      "loaded": true,
+      "textWidth": 549.85595703125
+    },
+    {
+      "slug": "shanwei-zhouhei-16",
+      "file": "shanwei-zhouhei-16/ShanWeiZhouHei-16.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "wenyuan-rounded",
+      "file": "wenyuan-rounded/WenYuanRoundedSC-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "howsen-liu-fangrun",
+      "file": "howsen-liu-fangrun/HowsenLiuFangrun-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "qyn-flavor-grotesk",
+      "file": "qyn-flavor-grotesk/QynFlavorGroteskCHS-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "zhengge-dianhei-16",
+      "file": "zhengge-dianhei-16/ZhengGeDianHei-16.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "genki-min",
+      "file": "genki-min/GenKiMin2TW-R.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "hunter-narrow",
+      "file": "hunter-narrow/HunterNarrowCN-Heavy.ttf",
+      "loaded": true,
+      "textWidth": 389.11993408203125
+    },
+    {
+      "slug": "maoken-assorted-sans",
+      "file": "maoken-assorted-sans/MaokenAssortedSans.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "xuanzong",
+      "file": "xuanzong/XuanZongTi-v0.1.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "qiuye-rounded-16",
+      "file": "qiuye-rounded-16/QiuYeYuanTi-16.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "kongyuan-sans",
+      "file": "kongyuan-sans/Kongyuan Sans R.otf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "concise-pixel-10",
+      "file": "concise-pixel-10/ConcisePixel-10-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "nano-tik-baz-hei",
+      "file": "nano-tik-baz-hei/NanoTikBazHei-Bold.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "cheese-foam-oolong-song",
+      "file": "cheese-foam-oolong-song/CheeseFoamOolongSongLite-Bold.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "jingnan-bobohei",
+      "file": "jingnan-bobohei/荆南波波黑-Bold.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "guange-kai",
+      "file": "guange-kai/GuanGeKai-Regular.ttf",
+      "loaded": true,
+      "textWidth": 512
+    },
+    {
+      "slug": "xiangcui-jixuesong",
+      "file": "xiangcui-jixuesong/XIANGCUIJIXUESONG Regular.ttf",
+      "loaded": true,
+      "textWidth": 513.8239135742188
+    }
+  ]
+}

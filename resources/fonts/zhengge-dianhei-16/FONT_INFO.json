@@ -1,0 +1,32 @@
+{
+  "family": "正格点黑16",
+  "slug": "zhengge-dianhei-16",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "zhengge-dianhei-16/ZhengGeDianHei-16.ttf",
+  "bytes": 3184736,
+  "sha256": "1b4e9e24f0d0e5ea45dcfe08bc21d4502850fcffcdc1c0db379de397de5fdc0c",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "zhengge-dianhei-16/OFL.txt",
+  "source_archive": "正格点黑16_0.0.2_猫啃网.zip",
+  "source_entry": "正格点黑16_0.0.2/ZhengGeDianHei-16.ttf",
+  "source_archive_sha256": "74a9ac516539c479cd05cc3e6aa5d8ccd2cd338160b5295d16a3a3f42f1ff321",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 11779
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright 2026 yzdnn (https://github.com/yzdnn), Copyright 2020 The DotGothic16 Project Authors (https://github.com/fontworks-fonts/DotGothic16/)",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+    "https://scripts.sil.org/OFL",
+    "本“字型软件”以《SIL开源字型授权》1.1版授权释出。查看原文请前往：https://scripts.sil.org/OFL"
+  ]
+}

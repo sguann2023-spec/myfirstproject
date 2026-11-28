@@ -1,0 +1,35 @@
+{
+  "family": "Z工坊像素圆体 16px",
+  "slug": "zlabs-round-pixel",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "zlabs-round-pixel/ZLabsRoundPix_16px_M_CN.ttf",
+  "bytes": 2037004,
+  "sha256": "55420aa3f8fc78b933c64af9071feb47e8b1442e9fb65e3da3e4dc5a743b205f",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "zlabs-round-pixel/OFL.txt",
+  "source_archive": "Z工坊像素圆体+16px_Build_20260501_猫啃网.zip",
+  "source_entry": "Z工坊像素圆体 16px_Build_20260501/ZLabsRoundPix_16px_M_CN.ttf",
+  "source_archive_sha256": "78646157dfa9e19088408303791294dbffa8dfbdb880237d910ef75d238c6219",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 7860
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright (c) 2025-2026, Astro_2539 (https://github.com/Astro-2539).",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
+    "https://openfontlicense.org/",
+    "© 2025-2026 Astro_2539. 保留字體名稱「Z工坊」「Z Labs」。",
+    "本字型檔採用OFL-1.1開源字型許可證授權。欲知詳情，請訪問：https://openfontlicense.org/。\n本字型檔所有副本均免費分發，若您通過付費途徑獲取本字型檔，請立即舉報並差評！",
+    "© 2025-2026 Astro_2539. 保留字体名称「Z工坊」「Z Labs」。",
+    "本字体软件采用OFL-1.1开源字体许可证授权。欲知详情，请访问：https://openfontlicense.org/。\n本字体所有副本均免费分发，若您通过付费途径获取本字体软件，请立即举报并差评！"
+  ]
+}

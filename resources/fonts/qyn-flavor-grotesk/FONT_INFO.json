@@ -1,0 +1,29 @@
+{
+  "family": "檎风黑体",
+  "slug": "qyn-flavor-grotesk",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "qyn-flavor-grotesk/QynFlavorGroteskCHS-Regular.ttf",
+  "bytes": 13116320,
+  "sha256": "020426c2f81af346c1afd8c15afccf2d4e577088b585b5210bf7326991a664f7",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "qyn-flavor-grotesk/OFL.txt",
+  "source_archive": "檎风黑体2.0.0_猫啃网.zip",
+  "source_entry": "檎风黑体2.0.0/QynFlavorGrotesk-TTF-CHS/QynFlavorGroteskCHS-Regular.ttf",
+  "source_archive_sha256": "4f40a497ee3b95b0597017a931aef15bfadc38e3b4d65f836e844690b8f1b72f",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 48438
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright (c) 2026, howlingFounts. Portions Copyright (c) 2015-2025, Renzhi Li (aka. Belleve Invis, belleve@typeof.net). Portions Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard), with Reserved Font Name 'Pretendard'. Portions Copyright (c) 2016 The Inter Project Authors. Portions Copyright (c) 2014-2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'. Portions Copyright 2023-2025 Tamcy (https://github.com/chiron-fonts/chiron-hei-hk). Portions Copyright (c) 2012 Google Inc. This Font Software is licensed under the SIL Open Font License, Version 1.1."
+  ]
+}

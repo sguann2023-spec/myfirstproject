@@ -1,0 +1,31 @@
+{
+  "family": "喵块体",
+  "slug": "nyan-block",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "nyan-block/NyanBlockFont-Light.otf",
+  "bytes": 5253616,
+  "sha256": "cb7d9b501ad4cf239f9d690f8541c2ac4472078422d097be77d31dc79b8511de",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "nyan-block/OFL.txt",
+  "source_archive": "喵块体_猫啃网.zip",
+  "source_entry": "喵块体/NyanBlockFont-Light.otf",
+  "source_archive_sha256": "5b5d1564ddd056aeef4bfccf4e840892157735d4faa8848d25745b17263438f1",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 12707
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "",
+    "Meowco 2026",
+    "喵可酱 2026"
+  ]
+}

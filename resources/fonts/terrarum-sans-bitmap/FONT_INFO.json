@@ -1,0 +1,31 @@
+{
+  "family": "Terrarum Sans Bitmap",
+  "slug": "terrarum-sans-bitmap",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "terrarum-sans-bitmap/TerrarumSansBitmap.otf",
+  "bytes": 9379744,
+  "sha256": "e04e2411a26126c5461e636e28ee5fd9ee75fae231ec46723d5fc8f0d860c330",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "terrarum-sans-bitmap/OFL.txt",
+  "source_archive": "Terrarum+Sans+Bitmap_猫啃网.zip",
+  "source_entry": "Terrarum Sans Bitmap/TerrarumSansBitmap.otf",
+  "source_archive_sha256": "381695a02d2d516b4b597c06ce6b2179bb149f32fb5ddb87dfb9269c665c99f2",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 51321
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright (c) 2026 CuriousTorvald (curioustorvald.com), with Reserved Font Name TERRARUM.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1.",
+    "https://openfontlicense.org/"
+  ]
+}

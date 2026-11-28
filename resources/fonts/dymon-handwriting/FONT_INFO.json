@@ -1,0 +1,33 @@
+{
+  "family": "呆萌手写体",
+  "slug": "dymon-handwriting",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "dymon-handwriting/Dymon-ShouXieTi.otf",
+  "bytes": 5480196,
+  "sha256": "18eefb92915fd34417d943486029ecaac33b706b9f65af5454b05eae510dc97e",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "dymon-handwriting/OFL.txt",
+  "source_archive": "呆萌手写体3.0_猫啃网.zip",
+  "source_entry": "呆萌手写体3.0/Dymon-ShouXieTi.otf",
+  "source_archive_sha256": "53b9c7bd1238dfd0676de3b1918eb2618601c2b3f8f128040f62a5fa06c226ad",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 10142
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright 2025 K99Xmas. All rights reserved.https://space.bilibili.com/350875102",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "https://scripts.sil.org/OFL",
+    "Copyright © 2025 K99Xmas 版权所有（https://space.bilibili.com/350875102）",
+    "本字型软件以 SIL 开源字型授权（SIL OFL）1.1 版授权。本授权全文及常见问题解答（FAQ）可在 http://scripts.sil.org/OFL 查阅。"
+  ]
+}

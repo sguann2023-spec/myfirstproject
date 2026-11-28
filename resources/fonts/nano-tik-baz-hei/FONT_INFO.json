@@ -1,0 +1,30 @@
+{
+  "family": "纳挼崩音黑",
+  "slug": "nano-tik-baz-hei",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "nano-tik-baz-hei/NanoTikBazHei-Bold.ttf",
+  "bytes": 2030708,
+  "sha256": "26701c2dc92eebc6d75a2775c53c2cd7c218161ce7d153791a3476508075aa1d",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "nano-tik-baz-hei/OFL.txt",
+  "source_archive": "纳挼崩音黑_猫啃网.zip",
+  "source_entry": "纳挼崩音黑/NanoTikBazHei-Bold.ttf",
+  "source_archive_sha256": "b1aa1e00fec8a826fa4d23efe270cfb2e320d39f8b09f65b5c8245a48f8c860d",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 8129
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "This Font Software is licensed under the SIL Open Font License，Version 1.1. This license is available with a FAQ at:http://scripts.sil.org/OFL",
+    "http://scripts.sil.org/OFL"
+  ]
+}
