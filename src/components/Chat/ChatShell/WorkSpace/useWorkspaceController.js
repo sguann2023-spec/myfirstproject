@@ -962,7 +962,7 @@ export function useWorkspaceController({
   const openFileContextMenu = React.useCallback((event, entry) => {
     event.preventDefault();
     event.stopPropagation();
-    setFileContextMenu({ ...entry, x: event.clientX, y: event.clientY });
+    setFileContextMenu({ ...entry, anchorElement: event.currentTarget, x: event.clientX, y: event.clientY });
   }, []);
 
   return {
@@ -984,4 +984,3 @@ export function useWorkspaceController({
     changeCreateWorkspaceName, handleCreateWorkspace,
   };
 }
-

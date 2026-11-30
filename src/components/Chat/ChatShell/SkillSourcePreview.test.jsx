@@ -42,10 +42,11 @@ describe('SkillSourcePreview', () => {
     const pending = deferred();
     const onLoad = vi.fn(() => pending.promise);
     const onOpenFile = vi.fn();
-    const renderTreeNodes = vi.fn((_scope, _root, treeNodes) => (
-      <button onClick={() => onOpenFile(treeNodes[0])}>{treeNodes[0].name}</button>
+    const onContextMenu = vi.fn();
+    const renderTreeNodes = vi.fn((_scope, _root, treeNodes, _depth, options) => (
+      <button onClick={() => onOpenFile(treeNodes[0])} onContextMenu={options.onContextMenu}>{treeNodes[0].name}</button>
     ));
-    await renderPreview({ onLoad, renderTreeNodes });
+    await renderPreview({ onLoad, renderTreeNodes, onContextMenu });
     expect(onLoad).toHaveBeenCalledExactlyOnceWith(preview);
     expect(container.querySelector('h1').textContent).toBe(preview.title);
     expect(container.querySelector('h1').title).toBe(preview.rootPath);
@@ -55,8 +56,9 @@ describe('SkillSourcePreview', () => {
     expect(container.textContent).not.toContain('目录为空');
     expect(renderTreeNodes).not.toHaveBeenCalled();
     await act(async () => pending.resolve(nodes));
-    expect(renderTreeNodes).toHaveBeenCalledWith('skill-source:/skills/one', '/skills/one', nodes, 0);
-    expect(renderTreeNodes.mock.calls.every((args) => args.length === 4)).toBe(true);
+    expect(renderTreeNodes).toHaveBeenCalledWith('skill-source:/skills/one', '/skills/one', nodes, 0, { onContextMenu });
+    await act(async () => container.querySelector('.chat-panel__workspace-tree button').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    expect(onContextMenu).toHaveBeenCalledOnce();
     expect(container.querySelector('.chat-panel__workspace-tree').getAttribute('aria-busy')).toBe('false');
     await act(async () => container.querySelector('.chat-panel__workspace-tree button').click());
     expect(onOpenFile).toHaveBeenCalledExactlyOnceWith(nodes[0]);
@@ -106,7 +108,7 @@ describe('SkillSourcePreview', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(renderTreeNodes).not.toHaveBeenCalled();
     await act(async () => newLoad.resolve(nodes));
-    expect(renderTreeNodes).toHaveBeenLastCalledWith('skill-source:/skills/two', '/skills/two', nodes, 0);
+    expect(renderTreeNodes).toHaveBeenLastCalledWith('skill-source:/skills/two', '/skills/two', nodes, 0, { onContextMenu: undefined });
     expect(container.querySelector('h1').textContent).toBe(nextPreview.title);
   });
 

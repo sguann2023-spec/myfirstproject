@@ -1377,7 +1377,7 @@ const ChatShell = ({
   const loadSkillSource = React.useCallback((preview) => loadSkillTree({
     id: preview.skillKey, __skillRoot: preview.rootPath
   }, { throwOnError: true }), [loadSkillTree]);
-  const renderSkillSource = (preview) => <SkillSourcePreview preview={preview} onLoad={loadSkillSource} renderTreeNodes={renderTreeNodes} />;
+  const renderSkillSource = (preview) => <SkillSourcePreview preview={preview} onLoad={loadSkillSource} renderTreeNodes={renderTreeNodes} onContextMenu={workspaceController.openFileContextMenu} />;
 
   const renderSkillMembers = () => (
     <SkillMembersSection

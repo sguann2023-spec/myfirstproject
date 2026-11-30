@@ -2654,6 +2654,8 @@
           "subtitle_recognition": "字幕識別",
           "system": "系統",
           "subtitle_template": "字幕模板",
+          "caption_template": "字幕動畫",
+          "remocn": "文字動效",
           "video_understand": "影片理解",
           "voice_conversion": "聲音轉換",
           "voice_library": "音色庫",
@@ -2889,6 +2891,17 @@
           },
           "subtitle_template": {
             "generate_smart_subtitle": "智慧字幕生成"
+          },
+          "caption_template": {
+            "list_caption_templates": "檢視範本與字型",
+            "preview_caption_template": "預覽字幕動畫",
+            "render_caption_template": "合成字幕影片"
+          },
+          "remocn": {
+            "search_components": "搜尋文字動效元件",
+            "get_component": "檢視元件用法",
+            "plan_video": "規劃文字展示影片",
+            "preview_component": "預覽文字動效"
           },
           "system": {
             "open_deeplink": "開啟跳轉連結"

@@ -9,6 +9,21 @@ import { getMcpToolDisplayName, parseMcpToolName, shouldHideSearchToolDetails } 
 
 describe('mcpToolDisplay', () => {
   it.each([
+    ['zh-cn', zhCn, '文字动效', ['搜索文字动效组件', '查看组件用法', '规划文字展示视频', '预览文字动效'], '：'],
+    ['zh-tw', zhTw, '文字動效', ['搜尋文字動效元件', '檢視元件用法', '規劃文字展示影片', '預覽文字動效'], '：'],
+    ['en-us', enUs, 'Text Motion', ['Search Motion Components', 'Read Component Usage', 'Plan Text-led Video', 'Preview Text Motion'], ': ']
+  ] as const)('localizes Remocn tools in %s', async (lng, locale, server, titles, colon) => {
+    const i18n = createInstance()
+    const language = lng.replace(/-([a-z]+)/, (_, region: string) => `-${region.toUpperCase()}`)
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    const tools = ['search_components', 'get_component', 'plan_video', 'preview_component']
+    for (const [index, tool] of tools.entries()) {
+      for (const name of [`mcp__vectcut__remocn__${tool}`, `mcp__remocn__${tool}`, `remocn:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(`${server}${colon}${titles[index]}`)
+      }
+    }
+  })
+  it.each([
     ['zh-cn', zhCn, '检测本地 Blender', '本地 Blender 渲染'],
     ['zh-tw', zhTw, '偵測本機 Blender', '本機 Blender 算圖'],
     ['en-us', enUs, 'Check Local Blender', 'Local Blender Rendering']
@@ -59,6 +74,24 @@ describe('mcpToolDisplay', () => {
       }
       expect(getMcpToolDisplayName({ serverName: 'color-grade', toolName: tool, t: i18n.t })).toBe(`${server}${colon}${title}`)
     }
+  })
+  it.each([
+    ['zh-cn', zhCn, '字幕动画', ['查看模板和字体', '预览字幕动画', '合成字幕视频'], '：'],
+    ['zh-tw', zhTw, '字幕動畫', ['檢視範本與字型', '預覽字幕動畫', '合成字幕影片'], '：'],
+    ['en-us', enUs, 'Caption Animation', ['List Templates and Fonts', 'Preview Caption Animation', 'Render Caption Video'], ': ']
+  ] as const)('localizes caption-template tools in %s without English fallback', async (lng, locale, server, titles, colon) => {
+    const i18n = createInstance()
+    const language = lng.replace(/-([a-z]+)/, (_, region: string) => `-${region.toUpperCase()}`)
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    const tools = ['list_caption_templates', 'preview_caption_template', 'render_caption_template']
+    expect(Object.keys(locale.message.tools.mcp.tools.caption_template).sort()).toEqual([...tools].sort())
+    expect(i18n.t('message.tools.mcp.servers.caption_template')).toBe(server)
+    tools.forEach((tool, index) => {
+      for (const name of [`mcp__vectcut__caption-template__${tool}`, `mcp__caption-template__${tool}`, `caption-template:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(`${server}${colon}${titles[index]}`)
+      }
+      expect(getMcpToolDisplayName({ serverName: 'caption-template', toolName: tool, t: i18n.t })).toBe(`${server}${colon}${titles[index]}`)
+    })
   })
   it.each([
     ['scrapt', 'douyin_search_fetch_music_search'],

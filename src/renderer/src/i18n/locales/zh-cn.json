@@ -2655,6 +2655,8 @@
           "subtitle_recognition": "字幕识别",
           "system": "系统",
           "subtitle_template": "字幕模板",
+          "caption_template": "字幕动画",
+          "remocn": "文字动效",
           "video": "视频",
           "video_understand": "视频理解",
           "voice_conversion": "声音转换",
@@ -2894,6 +2896,17 @@
           },
           "subtitle_template": {
             "generate_smart_subtitle": "智能字幕生成"
+          },
+          "caption_template": {
+            "list_caption_templates": "查看模板和字体",
+            "preview_caption_template": "预览字幕动画",
+            "render_caption_template": "合成字幕视频"
+          },
+          "remocn": {
+            "search_components": "搜索文字动效组件",
+            "get_component": "查看组件用法",
+            "plan_video": "规划文字展示视频",
+            "preview_component": "预览文字动效"
           },
           "video": {
             "generate_video": "生成视频",

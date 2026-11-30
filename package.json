@@ -5,7 +5,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "start": "NODE_OPTIONS=--max-old-space-size=8192 electron-vite preview",
-    "dev": "pnpm run rebuild:sqlite:electron && electron-vite",
+    "dev": "pnpm run build:caption-templates && pnpm run rebuild:sqlite:electron && electron-vite",
     "debug:vite": "electron-vite -- --inspect --sourcemap --remote-debugging-port=9222",
     "prepare:portable-git:win": "node ./util/prepare-portable-git.js",
     "prepare:portable-python:win": "node ./util/prepare-portable-python.js",
@@ -17,7 +17,9 @@
     "prepare:portable-ffprobe:mac": "node ./util/prepare-portable-ffprobe.js --target-platform darwin --target-arches x64,arm64",
     "prepare:portable-ffprobe:win": "node ./util/prepare-portable-ffprobe.js --target-platform win32 --target-arches x64",
     "build:protect-util": "node ./util/obfuscate-update-media-metadata.js",
-    "build:vite": "electron-vite build",
+    "build:caption-templates": "node ./util/build-caption-templates.mjs",
+    "typecheck:caption-templates": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --jsx react-jsx --esModuleInterop --skipLibCheck src/main/mcpServers/caption-templates/remotion/index.tsx",
+    "build:vite": "pnpm run build:caption-templates && electron-vite build",
     "build:main": "tsc -p tsconfig.main.json --noEmitOnError false || true && tsc-alias -p tsconfig.main.json && node -e \"const fs=require('fs');const path=require('path');const src=path.join(process.cwd(),'src/main/integration/nutstore/sso/lib/index.mjs');const dst=path.join(process.cwd(),'dist-main/src/main/integration/nutstore/sso/lib/index.mjs');fs.mkdirSync(path.dirname(dst),{recursive:true});fs.copyFileSync(src,dst);\"",
     "build": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --universal && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && pnpm run prepare:portable-ffprobe:win && electron-builder --config electron-builder.config.cjs --win",
     "build:mac": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --universal",
@@ -46,6 +48,7 @@
     "asar": true,
     "asarUnpack": [
       "**/*.node",
+      "node_modules/@remotion/**/*",
       "node_modules/@earendil-works/pi-codemode/**/*",
       "node_modules/quickjs-wasi/**/*"
     ],
@@ -262,6 +265,10 @@
     "@paymoapp/electron-shutdown-handler": "^1.1.2",
     "@pierre/diffs": "^1.1.19",
     "@reduxjs/toolkit": "^2.11.2",
+    "@remotion/captions": "4.0.547",
+    "@remotion/fonts": "4.0.547",
+    "@remotion/layout-utils": "4.0.547",
+    "@remotion/renderer": "4.0.547",
     "@shikijs/markdown-it": "^4.0.2",
     "@tanstack/react-query": "^5.100.6",
     "@tanstack/react-virtual": "^3.13.24",
@@ -414,6 +421,7 @@
     "remark-math": "^6.0.0",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
+    "remotion": "4.0.547",
     "remove-markdown": "^0.6.3",
     "selection-hook": "^2.0.1",
     "semver": "^7.7.4",
@@ -474,6 +482,7 @@
     "@babel/preset-react": "^7.23.3",
     "@babel/preset-typescript": "^7.28.5",
     "@electron/rebuild": "4.0.4",
+    "@remotion/bundler": "4.0.547",
     "@tailwindcss/postcss": "^4.2.4",
     "@types/adm-zip": "^0.5.8",
     "@types/better-sqlite3": "^9.6.0",
@@ -495,6 +504,9 @@
     "patch-package": "^8.0.1",
     "postcss": "^8.5.12",
     "postcss-loader": "^8.2.1",
+    "remotion-captioneer": "1.1.0",
+    "remotion-captions-kit": "1.0.0",
+    "remotion-captions-themes": "1.0.8",
     "style-loader": "^3.3.3",
     "tailwindcss": "^4.2.4",
     "tsc-alias": "^1.8.16",
@@ -508,6 +520,14 @@
   },
   "packageManager": "pnpm@10.27.0",
   "pnpm": {
+    "overrides": {
+      "remotion-captioneer>react": "$react",
+      "remotion-captioneer>react-dom": "$react-dom",
+      "remotion-captioneer>remotion": "$remotion",
+      "remotion-captioneer>@remotion/captions": "$@remotion/captions",
+      "remotion-captioneer>@remotion/player": "4.0.547",
+      "remotion-captioneer>@remotion/install-whisper-cpp": "4.0.547"
+    },
     "onlyBuiltDependencies": [
       "electron",
       "better-sqlite3"
@@ -524,7 +544,9 @@
     },
     "patchedDependencies": {
       "@libsql/client@0.17.3": "patches/@libsql__client@0.17.3.patch",
-      "app-builder-lib@26.8.1": "patches/app-builder-lib@26.8.1.patch"
+      "app-builder-lib@26.8.1": "patches/app-builder-lib@26.8.1.patch",
+      "remotion-captioneer@1.1.0": "patches/remotion-captioneer@1.1.0.patch",
+      "remotion-captions-themes@1.0.8": "patches/remotion-captions-themes@1.0.8.patch"
     }
   }
 }

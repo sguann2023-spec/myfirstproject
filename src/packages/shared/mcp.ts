@@ -144,6 +144,7 @@ export const VECTCUT_BUILTIN_MCP_SERVERS = new Set([
   'materials',
   'media-search',
   'photo-search',
+  'remocn',
   'search',
   'seed-audio',
   'skills',

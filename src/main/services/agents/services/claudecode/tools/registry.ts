@@ -7,6 +7,8 @@ import AssistantServer from '@main/mcpServers/assistant'
 import ArtifactServer from '@main/mcpServers/artifact-server'
 import AudioUnderstandServer from '@main/mcpServers/audio-understand'
 import BlenderLocalServer from '@main/mcpServers/blender-local'
+import CaptionTemplateServer from '@main/mcpServers/caption-template'
+import RemocnServer from '@main/mcpServers/remocn'
 import type BrowserServer from '@main/mcpServers/browser/server'
 import ClawServer from '@main/mcpServers/claw'
 import CutWorkflowServer from '@main/mcpServers/cut-workflow'
@@ -37,7 +39,6 @@ import SpeechGenerateServer from '@main/mcpServers/speech-generate'
 import StockSearchServer from '@main/mcpServers/stock-search'
 import StoryboardEditorServer from '@main/mcpServers/storyboard-editor'
 import SubtitleRecognitionServer from '@main/mcpServers/subtitle-recognition'
-import SubtitleTemplateServer from '@main/mcpServers/subtitle-template'
 import SystemServer from '@main/mcpServers/system'
 import VideoGenerateServer from '@main/mcpServers/video-generate'
 import VideoUnderstandServer from '@main/mcpServers/video-understand'
@@ -371,6 +372,24 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   if (hasCutDomain) {
+    mountMcpServer('caption-template', {
+      type: 'sdk',
+      name: 'caption-template',
+      instance: new CaptionTemplateServer(cwd, session.accessible_paths || []).mcpServer,
+      longRunning: true,
+      timeout: 31 * 60
+    })
+    // Rendering writes files and starts a browser, so only discovery is automatically allowed.
+    autoAllowTools.add(vt('caption-template', 'list_caption_templates'))
+    mountMcpServer('remocn', {
+      type: 'sdk', name: 'remocn', instance: new RemocnServer().mcpServer, timeout: 70
+    })
+    for (const tool of ['search_components', 'get_component', 'plan_video', 'preview_component']) {
+      autoAllowTools.add(vt('remocn', tool))
+    }
+  }
+
+  if (hasCutDomain) {
     const colorGradeServer = new ColorGradeServer(cwd)
     mountMcpServer('color-grade', {
       type: 'sdk',
@@ -556,19 +575,6 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   if (hasCutDomain) {
-    const subtitleTemplateServer = new SubtitleTemplateServer({ runtimeSessionId: session.id })
-    mountMcpServer('subtitle-template', {
-      type: 'sdk',
-      name: 'subtitle-template',
-      instance: subtitleTemplateServer.mcpServer,
-      longRunning: true,
-      timeout: 35 * 60
-    })
-    autoAllowTools.add(vt('subtitle-template', 'generate_smart_subtitle'))
-    allowMcpPattern(vp('subtitle-template'))
-  }
-
-  if (hasCutDomain) {
     const cutWorkflowServer = new CutWorkflowServer(cwd)
     mountMcpServer('cut-workflow', {
       type: 'sdk',
@@ -695,7 +701,7 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   for (const serverKey of customMcpServerKeys) {
-    if (serverKey === 'photo-search' || serverKey === 'figure-search') continue
+    if (serverKey === 'photo-search' || serverKey === 'figure-search' || serverKey === 'caption-template' || serverKey === 'remocn') continue
     allowMcpPattern(vp(serverKey === 'filesystem' ? 'filesystem-server' : serverKey))
   }
 

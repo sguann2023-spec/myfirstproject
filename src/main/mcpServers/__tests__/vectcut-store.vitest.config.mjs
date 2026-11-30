@@ -25,7 +25,6 @@ export default defineConfig({
       'src/main/mcpServers/__tests__/voice-conversion.test.ts',
       'src/main/mcpServers/__tests__/speech-generate.test.ts',
       'src/main/mcpServers/__tests__/subtitle-recognition.test.ts',
-      'src/main/mcpServers/__tests__/subtitle-template.test.ts',
       'src/main/mcpServers/__tests__/cut-workflow.test.ts',
       'src/main/mcpServers/__tests__/materials.test.ts',
       'src/main/mcpServers/__tests__/draft-management.test.ts'

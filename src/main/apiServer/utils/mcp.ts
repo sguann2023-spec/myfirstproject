@@ -38,6 +38,7 @@ export type AggregateServerInstance = {
 export type AggregateServerEntry = {
   serverId: string
   serverName: string
+  timeoutMs?: number
   createInstance: () => AggregateServerInstance | Promise<AggregateServerInstance>
 }
 const aggregateServerEntries = new Map<string, AggregateServerEntry>()
@@ -208,7 +209,7 @@ export async function getExposedMcpServersForAgent(
 
 export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcpExternalAgentId): Promise<Server> {
   const server = new Server({ name: 'vectcut', version: '0.1.0' }, { capabilities: { tools: {} } })
-  const toolMappings = new Map<string, { serverId: string; toolName: string; bridge: AggregateSdkBridge }>()
+  const toolMappings = new Map<string, { serverId: string; toolName: string; bridge: AggregateSdkBridge; timeoutMs?: number }>()
   // Keep bridges alive across relists, including concurrent discovery requests.
   const bridges = new Map<string, Promise<AggregateSdkBridge>>()
 
@@ -253,7 +254,8 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
           toolMappings.set(bridgedName, {
             serverId: entry.serverId,
             toolName: tool.name,
-            bridge
+            bridge,
+            timeoutMs: entry.timeoutMs
           })
           tools.push({
             ...tool,
@@ -279,7 +281,7 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
     tools: await listExposedTools()
   }))
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const requestedToolName = String(request.params?.name || '').trim()
     if (!requestedToolName) {
       throw new McpError(ErrorCode.InvalidRequest, 'Missing tool name')
@@ -298,7 +300,7 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
     return target.bridge.client.callTool({
       ...request.params,
       name: target.toolName
-    })
+    }, undefined, { signal: extra.signal, ...(target.timeoutMs ? { timeout: target.timeoutMs } : {}) })
   })
 
   return server

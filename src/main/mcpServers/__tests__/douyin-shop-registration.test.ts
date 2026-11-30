@@ -45,7 +45,6 @@ const stubbedModules = [
   "@main/mcpServers/stock-search",
   "@main/mcpServers/storyboard-editor",
   "@main/mcpServers/subtitle-recognition",
-  "@main/mcpServers/subtitle-template",
   "@main/mcpServers/system",
   "@main/mcpServers/user-interaction",
   "@main/mcpServers/video-generate",
@@ -87,6 +86,16 @@ describe('Douyin shop runtime registration', () => {
     expect(autoAllowTools.has('mcp__vectcut__blender-local__blender_status')).toBe(true)
     expect(autoAllowTools.has('mcp__vectcut__blender-local__blender_render')).toBe(false)
     expect(autoAllowTools.has('mcp__vectcut__blender-local__*')).toBe(false)
+    expect(options.mcpServers['caption-template']).toMatchObject({
+      type: 'sdk', name: 'caption-template', longRunning: true, timeout: 31 * 60
+    })
+    expect(result.mountedRuntimeMcpServers).toContain('caption-template')
+    expect(options.mcpServers['subtitle-template']).toBeUndefined()
+    expect(result.mountedRuntimeMcpServers).not.toContain('subtitle-template')
+    expect([...autoAllowTools].some((name) => name.startsWith('mcp__vectcut__subtitle-template__'))).toBe(false)
+    expect(autoAllowTools.has('mcp__vectcut__caption-template__list_caption_templates')).toBe(true)
+    expect(autoAllowTools.has('mcp__vectcut__caption-template__render_caption_template')).toBe(false)
+    expect(autoAllowTools.has('mcp__vectcut__caption-template__*')).toBe(false)
     expect(result.mountedRuntimeMcpServers).not.toContain('blender')
     expect([...autoAllowTools].some((name) => name.startsWith('mcp__vectcut__blender__'))).toBe(false)
     expect(result.mountedRuntimeMcpServers).toContain('douyin-shop-search')
@@ -102,11 +111,18 @@ describe('Douyin shop runtime registration', () => {
     const { initializeLocalAggregateMcpService } = await import('../../services/LocalAggregateMcpService')
     await initializeLocalAggregateMcpService()
     const entries = mocks.entries.mock.calls[0][0]
+    expect(entries.some((item: any) => item.serverId === 'subtitle-template')).toBe(false)
     const entry = entries.find((entry: any) => entry.serverId === 'douyin-shop-search')
     expect(entry.serverName).toBe('douyin-shop-search')
     expect(entries.some((item: any) => item.serverId === 'blender' || item.serverName === 'blender')).toBe(false)
     expect(entries.some((item: any) => item.serverId === 'blender-local')).toBe(false)
     expect(entries.some((entry: any) => entry.serverId === 'scrapt')).toBe(true)
+    const captionEntry = entries.find((entry: any) => entry.serverId === 'caption-template')
+    expect(captionEntry).toMatchObject({ serverName: 'caption-template', timeoutMs: 31 * 60 * 1000 })
+    const captionServer = captionEntry.createInstance()
+    const captionTools = await captionServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
+    expect(captionTools.tools).toHaveLength(3)
+    await captionServer.close()
     const server = entry.createInstance()
     const tools = await server.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
     expect(tools.tools.map((tool: any) => tool.name)).toContain('search_products')

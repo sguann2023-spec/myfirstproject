@@ -36,6 +36,8 @@ ZCode-main/
 .qoder-input-images/
 
 resources/ffmpeg
+resources/caption-templates/bundle/
+.caption-template-validation/
 resources/python/*/python/
 resources/python/darwin/
 log.txt

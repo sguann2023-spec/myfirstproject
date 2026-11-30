@@ -2,7 +2,7 @@ import React from 'react';
 import { ExternalLink, FolderOpen, RefreshCw } from 'lucide-react';
 import './WorkSpace/WorkSpace.css';
 
-const SkillSourcePreview = ({ preview, onLoad, renderTreeNodes }) => {
+const SkillSourcePreview = ({ preview, onLoad, renderTreeNodes, onContextMenu }) => {
   const rootPath = preview?.rootPath || '';
   const title = preview?.title || '技能源码';
   const [refreshVersion, setRefreshVersion] = React.useState(0);
@@ -63,7 +63,7 @@ const SkillSourcePreview = ({ preview, onLoad, renderTreeNodes }) => {
             <p className="chat-panel__members-empty" role="alert">{error}</p>
           ) : nodes.length === 0 ? (
             <p className="chat-panel__members-empty">目录为空</p>
-          ) : renderTreeNodes(`skill-source:${rootPath}`, rootPath, nodes, 0)}
+          ) : renderTreeNodes(`skill-source:${rootPath}`, rootPath, nodes, 0, { onContextMenu })}
         </div>
       </div>
     </section>

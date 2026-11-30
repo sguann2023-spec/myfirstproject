@@ -2655,6 +2655,8 @@
           "subtitle_recognition": "Subtitle Recognition",
           "system": "System",
           "subtitle_template": "Subtitle Template",
+          "caption_template": "Caption Animation",
+          "remocn": "Text Motion",
           "video": "Video",
           "video_understand": "Video Understanding",
           "voice_conversion": "Voice Conversion",
@@ -2894,6 +2896,17 @@
           },
           "subtitle_template": {
             "generate_smart_subtitle": "Generate Smart Subtitle"
+          },
+          "caption_template": {
+            "list_caption_templates": "List Templates and Fonts",
+            "preview_caption_template": "Preview Caption Animation",
+            "render_caption_template": "Render Caption Video"
+          },
+          "remocn": {
+            "search_components": "Search Motion Components",
+            "get_component": "Read Component Usage",
+            "plan_video": "Plan Text-led Video",
+            "preview_component": "Preview Text Motion"
           },
           "video": {
             "generate_video": "Generate Video",

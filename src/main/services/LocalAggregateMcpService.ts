@@ -54,7 +54,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: StockSearchServer },
       { default: StoryboardEditorServer },
       { default: SubtitleRecognitionServer },
-      { default: SubtitleTemplateServer },
       { default: SystemServer },
       { default: VideoGenerateServer },
       { default: VideoUnderstandServer },
@@ -63,7 +62,9 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: WorkspaceMemoryServer },
       { default: ClawServer },
       { default: ZhipuSearchServer },
-      { default: ColorGradeServer }
+      { default: ColorGradeServer },
+      { default: CaptionTemplateServer },
+      { default: RemocnServer }
     ] = await Promise.all([
       import('@main/mcpServers/aigc-detect'),
       import('@main/mcpServers/ai-library'),
@@ -97,7 +98,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/stock-search'),
       import('@main/mcpServers/storyboard-editor'),
       import('@main/mcpServers/subtitle-recognition'),
-      import('@main/mcpServers/subtitle-template'),
       import('@main/mcpServers/system'),
       import('@main/mcpServers/video-generate'),
       import('@main/mcpServers/video-understand'),
@@ -106,7 +106,9 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/workspaceMemory'),
       import('@main/mcpServers/claw'),
       import('@main/mcpServers/zhipu-search'),
-      import('@main/mcpServers/color-grade')
+      import('@main/mcpServers/color-grade'),
+      import('@main/mcpServers/caption-template'),
+      import('@main/mcpServers/remocn')
     ])
 
     const imageGenerateServer = new ImageGenerateServer({ external: true })
@@ -232,6 +234,18 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         createInstance: () => new ColorGradeServer(workspacePath).mcpServer
       },
       {
+        serverId: 'caption-template',
+        serverName: 'caption-template',
+        timeoutMs: 31 * 60 * 1000,
+        createInstance: () => new CaptionTemplateServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'remocn',
+        serverName: 'remocn',
+        timeoutMs: 70_000,
+        createInstance: () => new RemocnServer().mcpServer
+      },
+      {
         serverId: 'draft-management',
         serverName: 'draft-management',
         createInstance: () => new DraftManagementServer(workspacePath).mcpServer
@@ -275,11 +289,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverId: 'video-understand',
         serverName: 'video-understand',
         createInstance: () => videoUnderstandServer.createMcpServer()
-      },
-      {
-        serverId: 'subtitle-template',
-        serverName: 'subtitle-template',
-        createInstance: () => new SubtitleTemplateServer({ external: true }).mcpServer
       },
       {
         serverId: 'cut-workflow',

@@ -18,7 +18,7 @@ export default function WorkspaceFileContextMenu({ state, onClose, onAddToChat }
       x: Math.max(0, Math.min(state.x, window.innerWidth - width - 8)),
       y: Math.max(0, Math.min(state.y, window.innerHeight - height - 8)),
     });
-    menuRef.current.querySelector('button')?.focus();
+    menuRef.current.querySelector('button')?.focus({ preventScroll: true });
   }, [state]);
 
   React.useEffect(() => {
@@ -26,6 +26,11 @@ export default function WorkspaceFileContextMenu({ state, onClose, onAddToChat }
     const close = (event) => {
       if (event.type === 'keydown' && event.key !== 'Escape' && event.key !== 'Tab') return;
       if (event.type === 'mousedown' && menuRef.current?.contains(event.target)) return;
+      // Chat auto-scroll must not dismiss a menu anchored in the file tree.
+      if (event.type === 'scroll' && event.target instanceof Node && event.target !== document) {
+        if (menuRef.current?.contains(event.target)) return;
+        if (!state.anchorElement || !event.target.contains?.(state.anchorElement)) return;
+      }
       onClose();
     };
     window.addEventListener('mousedown', close);
@@ -56,7 +61,7 @@ export default function WorkspaceFileContextMenu({ state, onClose, onAddToChat }
         event.preventDefault();
         const items = Array.from(menuRef.current.querySelectorAll('button'));
         const index = items.indexOf(document.activeElement);
-        items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+        items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus({ preventScroll: true });
       }}>
       <button type="button" role="menuitem" onClick={() => run(state.onOpen)}>
         <FileText size={13} strokeWidth={2.2} />

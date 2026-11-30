@@ -1,0 +1,135 @@
+diff --git a/dist/components/Typewriter.js b/dist/components/Typewriter.js
+index f8e5c53a9ce7361f902d11a3bb1e81f61818df29..3036683045bc6c7c61b561cc390a28abaad6ed3c 100644
+--- a/dist/components/Typewriter.js
++++ b/dist/components/Typewriter.js
+@@ -2,6 +2,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+ import { AbsoluteFill, useCurrentFrame, useVideoConfig, } from "remotion";
+ import { captionBoxMaxWidth } from "./style-props.js";
+ import { getActiveSegment } from "../utils.js";
++import { timedText } from "./timed-text.js";
+ export const Typewriter = ({ captions, fontFamily = "JetBrains Mono, monospace", fontSize = 48, fontColor = "#FFFFFF", cursorColor = "#00FF88", position = "bottom", maxWidth, }) => {
+     const frame = useCurrentFrame();
+     const { fps } = useVideoConfig();
+@@ -9,14 +10,7 @@ export const Typewriter = ({ captions, fontFamily = "JetBrains Mono, monospace",
+     const segment = getActiveSegment(captions, currentTimeMs);
+     if (!segment)
+         return null;
+-    // Calculate how much of the text to show based on word progress
+-    const totalWords = segment.words.length;
+-    const segmentProgress = (currentTimeMs - segment.startMs) / (segment.endMs - segment.startMs);
+-    const wordsToShow = Math.ceil(segmentProgress * totalWords);
+-    const visibleText = segment.words
+-        .slice(0, wordsToShow)
+-        .map((w) => w.word)
+-        .join(" ");
++    const visibleText = timedText(segment, currentTimeMs);
+     const showCursor = Math.floor(frame / 15) % 2 === 0;
+     const positionStyle = {
+         top: position === "top" ? "10%" : position === "center" ? "50%" : undefined,
+diff --git a/dist/components/TypewriterErase.js b/dist/components/TypewriterErase.js
+index 7ec28870bb7c84632b68f430de91707d21444dcc..237c4a82e5cf4b86c5485e4d78c77300b8700ef3 100644
+--- a/dist/components/TypewriterErase.js
++++ b/dist/components/TypewriterErase.js
+@@ -2,6 +2,7 @@ import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
+ import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+ import { captionBoxMaxWidth } from "./style-props.js";
+ import { getActiveSegment } from "../utils.js";
++import { timedText } from "./timed-text.js";
+ export const TypewriterErase = ({ captions, fontFamily = "JetBrains Mono, monospace", fontSize = 48, fontColor = "#FFFFFF", cursorColor = "#00FF88", eraseColor = "#FF4444", position = "bottom", maxWidth, }) => {
+     const frame = useCurrentFrame();
+     const { fps } = useVideoConfig();
+@@ -9,28 +10,14 @@ export const TypewriterErase = ({ captions, fontFamily = "JetBrains Mono, monosp
+     const segment = getActiveSegment(captions, currentTimeMs);
+     if (!segment)
+         return null;
+-    const segmentProgress = (currentTimeMs - segment.startMs) / (segment.endMs - segment.startMs);
+-    // Type phase: first 60% of segment duration
+-    // Erase phase: last 40%
+-    const typeEnd = 0.6;
+-    const eraseStart = 0.7;
+-    let visibleWords;
+-    let isErasing = false;
+-    if (segmentProgress < typeEnd) {
+-        // Typing phase
+-        const wordsToShow = Math.ceil((segmentProgress / typeEnd) * segment.words.length);
+-        visibleWords = segment.words.slice(0, wordsToShow).map((w) => w.word);
+-    }
+-    else if (segmentProgress < eraseStart) {
+-        // Full display
+-        visibleWords = segment.words.map((w) => w.word);
+-    }
+-    else {
+-        // Erase phase
+-        isErasing = true;
+-        const eraseProgress = (segmentProgress - eraseStart) / (1 - eraseStart);
+-        const wordsToKeep = Math.floor((1 - eraseProgress) * segment.words.length);
+-        visibleWords = segment.words.slice(0, wordsToKeep).map((w) => w.word);
++    const lastEnd = segment.words.at(-1)?.endMs ?? segment.endMs;
++    const eraseStart = lastEnd + (segment.endMs - lastEnd) / 2;
++    const isErasing = segment.endMs > lastEnd && currentTimeMs > eraseStart;
++    let visibleText = timedText(segment, currentTimeMs);
++    if (isErasing) {
++        const chars = Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(visibleText), (item) => item.segment);
++        const progress = (currentTimeMs - eraseStart) / (segment.endMs - eraseStart);
++        visibleText = chars.slice(0, Math.ceil((1 - progress) * chars.length)).join("");
+     }
+     const showCursor = Math.floor(frame / 15) % 2 === 0;
+     const positionStyle = {
+@@ -54,7 +41,7 @@ export const TypewriterErase = ({ captions, fontFamily = "JetBrains Mono, monosp
+                     fontWeight: 500,
+                     color: isErasing ? eraseColor : fontColor,
+                     textShadow: "0 2px 8px rgba(0,0,0,0.5)",
+-                }, children: [visibleWords.join(" "), showCursor && (_jsx("span", { style: {
++                }, children: [visibleText, showCursor && (_jsx("span", { style: {
+                             color: isErasing ? eraseColor : cursorColor,
+                             fontWeight: 400,
+                             marginLeft: "2px",
+diff --git a/dist/components/WordHighlight.js b/dist/components/WordHighlight.js
+index 3570110b03b34ac1b2e9c52f37be0558f112dc95..ffdffea34ef579e3d9401690cf089afe6a0a1163 100644
+--- a/dist/components/WordHighlight.js
++++ b/dist/components/WordHighlight.js
+@@ -44,7 +44,7 @@ export const WordHighlight = ({ captions, fontFamily = "Inter, sans-serif", font
+                     const emph = emphasisVisual(word, { emphasisStyle, emphasisColor, highlightColor });
+                     const scale = (isActive
+                         ? spring({
+-                            frame,
++                            frame: frame - (word.startMs / 1000) * fps,
+                             fps,
+                             config: { damping: 10, stiffness: 200 },
+                         })
+diff --git a/dist/components/timed-text.js b/dist/components/timed-text.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd94190edef3b0c76a7335532e5e8b0b898a09ba
+--- /dev/null
++++ b/dist/components/timed-text.js
+@@ -0,0 +1,11 @@
++// Preserve input whitespace and reveal graphemes at supplied word timestamps.
++const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
++export function timedText(segment, timeMs) {
++    return segment.words.map((word) => {
++        if (timeMs < word.startMs) return "";
++        if (timeMs >= word.endMs) return word.word;
++        const chars = Array.from(graphemes.segment(word.word), (item) => item.segment);
++        const progress = (timeMs - word.startMs) / Math.max(1, word.endMs - word.startMs);
++        return chars.slice(0, Math.ceil(progress * chars.length)).join("");
++    }).join("");
++}
+diff --git a/package.json b/package.json
+index 222deb7f802888b29ab90538b06e69ab16f749d5..4614167265d07fcc66d9847a1a56e3c57e1f6f3f 100644
+--- a/package.json
++++ b/package.json
+@@ -14,6 +14,14 @@
+       "types": "./dist/node.d.ts",
+       "import": "./dist/node.js"
+     },
++    "./components": {
++      "types": "./dist/components/index.d.ts",
++      "import": "./dist/components/index.js"
++    },
++    "./presets": {
++      "types": "./dist/presets/index.d.ts",
++      "import": "./dist/presets/index.js"
++    },
+     "./package.json": "./package.json"
+   },
+   "files": [

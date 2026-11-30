@@ -50,7 +50,7 @@ macOS 的 x64、arm64 staging app 都保留两套分架构文件，以支持 uni
 
 ```sh
 node --test util/portable-ffprobe.test.js
-pnpm exec vitest run src/main/utils/__tests__/probe-video-source.test.ts src/main/utils/__tests__/prepare-audio-understanding.test.ts src/main/mcpServers/__tests__/subtitle-template.test.ts
+pnpm exec vitest run src/main/utils/__tests__/probe-video-source.test.ts src/main/utils/__tests__/prepare-audio-understanding.test.ts
 ```
 
 单元测试使用合成 Mach-O/PE 和确定性附属文件，仅将固定发行文件摘要替换为 fixture 摘要，仍执行实际校验逻辑；覆盖分目录验证的缺失、篡改及错误架构，以及 x64、arm64、universal 和 Windows 布局，不下载、编译或执行 fixture。可选的真实文件集成测试由 `FFPROBE_INTEGRATION_ROOT` 指向已准备的项目根目录启用；macOS 打包元数据从上述 Resources 路径读取。

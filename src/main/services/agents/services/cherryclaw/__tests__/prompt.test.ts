@@ -108,7 +108,7 @@ describe('PromptBuilder', () => {
     expect(result.length).toBeLessThan(2000)
   })
 
-  it('includes compact draft-first and speech-timed editing rules without tool guidance', async () => {
+  it('includes compact speech-timed editing rules without a draft-first delivery policy', async () => {
     setupFiles({})
 
     const result = await builder.buildSystemPrompt('/workspace', undefined, {})
@@ -116,12 +116,12 @@ describe('PromptBuilder', () => {
     expect(result).toContain('# Editing')
     expect(result).toContain('MUST use VectCut MCP to create/edit/export drafts')
     expect(result).not.toContain('Prefer available MCP tools')
-    expect(result).toContain('only when the user requests a finished video')
-    expect(result).toContain('otherwise prefer Jianying draft export')
+    expect(result).not.toContain('only when the user requests a finished video')
+    expect(result).not.toContain('otherwise prefer Jianying draft export')
     expect(result).toContain('use source speech and transcript timestamps as the timeline')
     expect(result).toContain('finalize the script and voiceover first')
     expect(result).toContain('actual speech timestamps and meaning, not estimated text duration')
-    expect(result).toContain('Keep intermediate work editable')
+    expect(result).toContain('Preserve source media and project state')
     expect(result.length).toBeLessThan(2000)
   })
 

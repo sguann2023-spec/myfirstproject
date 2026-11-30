@@ -70,4 +70,24 @@ describe('workspace file context menu', () => {
     render(<WorkspaceFileContextMenu state={null} onClose={vi.fn()} />);
     expect(screen.queryByRole('menu')).toBeNull();
   });
+
+  it('ignores unrelated and internal scrolling but dismisses when the file tree scrolls', () => {
+    const tree = document.createElement('div');
+    const anchorElement = document.createElement('div');
+    tree.append(anchorElement);
+    document.body.append(tree);
+    const onClose = vi.fn();
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    try {
+      render(<WorkspaceFileContextMenu state={{ ...entry(), anchorElement }} onClose={onClose} />);
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      fireEvent.scroll(container, { bubbles: false });
+      fireEvent.scroll(screen.getByRole('menu'), { bubbles: false });
+      expect(onClose).not.toHaveBeenCalled();
+      fireEvent.scroll(tree, { bubbles: false });
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally {
+      tree.remove();
+    }
+  });
 });
