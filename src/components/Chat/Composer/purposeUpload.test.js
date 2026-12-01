@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { buildAttachmentPurposeGroups, buildPurposeAttachmentReferences, normalizeAttachmentPurpose } from './attachmentPurpose';
 
 const sourceText = readFileSync(resolve(process.cwd(), 'src/components/Chat/Composer/Composer.js'), 'utf8');
 const source = ts.createSourceFile('Composer.jsx', sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
@@ -20,6 +21,87 @@ const callback = handler.initializer.arguments[0].getText(source);
 const createHandler = (queueFilesForUpload) => runInNewContext(`(${callback})`, {
   queueFilesForUpload,
   AntUpload: { LIST_IGNORE: 'ignore' },
+});
+
+const requestedPurposeExpression = find((node) => ts.isVariableDeclaration(node) && node.name.getText(source) === 'requestedPurpose').initializer.getText(source);
+const attachmentPurposeExpression = find((node) => ts.isVariableDeclaration(node) && node.name.getText(source) === 'attachmentPurpose'
+  && node.initializer?.getText(source).includes('requestedPurpose')).initializer.getText(source);
+const resolveUploadPurpose = (options = {}, state = {}) => {
+  const context = {
+    purpose: '', followActivePurpose: false, activeAttachmentPurposeGroup: '', attachmentPurposeGroups: null,
+    activeTool: '', skillExample: null, skillExampleGroups: [], normalizeAttachmentPurpose,
+    ...options, ...state,
+  };
+  context.requestedPurpose = runInNewContext(requestedPurposeExpression, context);
+  return runInNewContext(attachmentPurposeExpression, context);
+};
+const dropCallback = find((node) => ts.isVariableDeclaration(node) && node.name.getText(source) === 'handleInputDrop').initializer.arguments[0].getText(source);
+const pasteCallback = find((node) => ts.isPropertyAssignment(node) && node.name.getText(source) === 'handlePaste').initializer.getText(source);
+
+describe('drop and paste attachment purposes', () => {
+  it.each(['drop', 'paste', 'paste-files-fallback'])('%s matches the material picker in preview counts and prompt context', (entrypoint) => {
+    const files = [{ uid: 'new', name: 'new.mp4' }];
+    const queue = vi.fn();
+    const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    if (entrypoint === 'drop') {
+      event.dataTransfer = { types: ['Files'], files };
+      runInNewContext(`(${dropCallback})`, {
+        hasDraggedFiles: () => true, resetDragState: vi.fn(), queueFilesForUpload: queue,
+      })(event);
+    } else {
+      event.clipboardData = {
+        items: entrypoint === 'paste' ? [{ kind: 'file', getAsFile: () => files[0] }] : [], files,
+      };
+      expect(runInNewContext(`(${pasteCallback})`, { queueFilesForUploadRef: { current: queue } })(null, event)).toBe(true);
+    }
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(queue).toHaveBeenCalledExactlyOnceWith(files, { followActivePurpose: true });
+    const pickerQueue = vi.fn();
+    createHandler(pickerQueue)(files[0], files, 'material');
+    const purpose = resolveUploadPurpose(queue.mock.calls[0][1]);
+    expect(purpose).toBe(resolveUploadPurpose(pickerQueue.mock.calls[0][1]));
+    const addedFiles = [{ uid: 'existing', name: 'existing.mp4', purpose: 'material' }, { ...files[0], purpose }];
+    expect(buildAttachmentPurposeGroups(addedFiles).map((group) => group.count)).toEqual([0, 2]);
+    expect(buildPurposeAttachmentReferences(addedFiles, { buildReference: (file) => `#${file.name}` })).toEqual([
+      '【素材】\n以下文件用于实际制作或编辑：\n- #existing.mp4\n- #new.mp4',
+    ]);
+  });
+
+  it.each(['reference', 'material'])('follows the selected %s tab', (purpose) => {
+    expect(resolveUploadPurpose({ followActivePurpose: true }, {
+      attachmentPurposeGroups: buildAttachmentPurposeGroups([{ purpose: 'material' }]),
+      activeAttachmentPurposeGroup: `attachment-purpose:${purpose}`,
+    })).toBe(purpose);
+  });
+
+  it('uses the first populated tab when no tab is explicitly selected', () => {
+    expect(resolveUploadPurpose({ followActivePurpose: true }, {
+      attachmentPurposeGroups: buildAttachmentPurposeGroups([{ purpose: 'reference' }]),
+    })).toBe('reference');
+  });
+
+  it('defaults to material after all groups are removed even if the old reference tab is retained', () => {
+    expect(resolveUploadPurpose({ followActivePurpose: true }, {
+      activeAttachmentPurposeGroup: 'attachment-purpose:reference',
+    })).toBe('material');
+  });
+
+  it.each([{ activeTool: 'ai-video' }, { skillExample: {} }, { skillExampleGroups: [{ slotId: 'example' }] }])('keeps specialized slots unclassified: %j', (state) => {
+    expect(resolveUploadPurpose({ followActivePurpose: true }, state)).toBe('');
+  });
+
+  it('preserves explicit picker purposes and ordinary slot uploads', () => {
+    expect(resolveUploadPurpose({ purpose: 'reference' })).toBe('reference');
+    expect(resolveUploadPurpose()).toBe('');
+  });
+
+  it('leaves text-only paste to the editor', () => {
+    const queue = vi.fn();
+    const event = { clipboardData: { items: [{ kind: 'string' }], files: [] }, preventDefault: vi.fn() };
+    expect(runInNewContext(`(${pasteCallback})`, { queueFilesForUploadRef: { current: queue } })(null, event)).toBe(false);
+    expect(queue).not.toHaveBeenCalled();
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
 });
 
 describe('purpose upload batch integration', () => {

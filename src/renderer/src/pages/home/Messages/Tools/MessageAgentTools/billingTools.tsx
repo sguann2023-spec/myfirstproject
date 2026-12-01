@@ -15,8 +15,10 @@ const VIDEO_PORTRAIT_MATTE_TOOL_NAMES = [
 // group headers can mirror exactly what each child tool displays.
 export function isMediaGenerationBillingToolName(toolName?: string, serverName?: string): boolean {
   const name = String(toolName || '')
-  const server = parseMcpToolName(name).serverName || serverName
+  const parts = parseMcpToolName(name)
+  const server = parts.serverName || serverName
   return (
+    (parts.toolName === 'clone_voice' && (!server || server === 'voice-library')) ||
     server === 'scrapt' ||
     server === 'douyin-shop-search' ||
     server === 'audio-understand' ||

@@ -35,21 +35,27 @@ function setup(draft = script(), generated: any = { success: true, output: { tas
 beforeEach(() => { vi.clearAllMocks(); setup() })
 afterEach(() => vi.useRealTimers())
 describe('draft pre-render', () => {
-  it('advertises draft rendering and acceptance needs before constraints, with a separate test-draft fallback', async () => {
-    const server = new DraftRenderServer('/workspace')
+  it.each([false, true])('limits pre-render discovery to authorized draft text styles, not direct video acceptance (external=%s)', async (external) => {
+    const server = new DraftRenderServer('/workspace', { external })
     const handler = (server.mcpServer.server as any)._requestHandlers.get('tools/list')
     const { tools } = await handler({ method: 'tools/list', params: {} })
-    const tool = tools.find((item: any) => item.name === 'render_draft')
+    const tool = tools.find((item: any) => item.name === (external ? 'submit' : 'render_draft'))
     const summary = tool.description.slice(0, 240)
-    for (const keyword of ['草稿预渲染', '预渲染', '字幕验收', '动画时序', '轨道层叠', '声音效果', '声音大小', '字体效果', '转场效果', '组合画面']) {
+    for (const keyword of ['草稿样式预渲染', '字幕', '字体', '文字动画', '文字模版', '已获用户授权']) {
       expect(summary).toContain(keyword)
     }
+    expect(tool.description).toContain('Not a general video preview, sample-video production or final-video rendering tool')
+    expect(tool.description).toContain('For direct video output, inspect the actual output video instead')
+    expect(tool.description).toContain('Browsing style libraries does not authorize draft creation')
+    expect(tool.description).toContain('If the user says no drafts, do not use this tool or create temporary/test drafts')
     expect(tool.description).toContain('Prefer lightweight preview tools first')
     expect(tool.description).toContain('last resort')
     expect(tool.description).toContain('create a separate cloud test draft <=5 seconds')
+    expect(tool.description).toContain('Within that authorized draft workflow only')
     expect(tool.description).toContain('without changing the working draft')
     expect(tool.description).toContain('timeline trimming alone')
     expect(tool.description).not.toMatch(/real billed render|very time-consuming/)
+    expect(tool.description).not.toMatch(/audio effects and volume|transitions and compositing|do not abandon verification/)
     expect(fetchMock).not.toHaveBeenCalled()
   })
   it('returns only a compact cloud reference and never persists/downloads', async () => {

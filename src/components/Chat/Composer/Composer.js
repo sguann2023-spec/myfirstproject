@@ -3204,7 +3204,7 @@ const Composer = ({
         const pastedFiles = files.length > 0 ? files : fallbackFiles;
         if (pastedFiles.length === 0) return false;
         event.preventDefault();
-        queueFilesForUploadRef.current(pastedFiles);
+        queueFilesForUploadRef.current(pastedFiles, { followActivePurpose: true });
         return true;
       },
     },
@@ -4389,10 +4389,16 @@ const Composer = ({
     });
   }, []);
 
-  const queueFilesForUpload = React.useCallback(async (files = [], { purpose = '' } = {}) => {
+  const queueFilesForUpload = React.useCallback(async (files = [], { purpose = '', followActivePurpose = false } = {}) => {
     if (skillExampleLoading) return;
+    // Drag/drop and paste follow the visible purpose tab, defaulting to material.
+    const requestedPurpose = followActivePurpose
+      ? (attachmentPurposeGroups && normalizeAttachmentPurpose(
+        (activeAttachmentPurposeGroup || attachmentPurposeGroups.find((group) => group.count > 0)?.key || '').split(':')[1]
+      )) || 'material'
+      : purpose;
     const attachmentPurpose = !activeTool && !skillExample && skillExampleGroups.length === 0
-      ? normalizeAttachmentPurpose(purpose)
+      ? normalizeAttachmentPurpose(requestedPurpose)
       : '';
     const normalizedFiles = files.filter((item) => isFileLike(item));
     if (normalizedFiles.length === 0) return;
@@ -4637,7 +4643,7 @@ const Composer = ({
       syncTemplateFileReferenceNode(editor, activePendingSlotId, nextFileMeta[0]);
       pendingTemplateSlotAutoReferenceRef.current = '';
     }
-  }, [activeTool, activeUploadLimit, editor, selectedDigitalHumanMode, sessionSending, skillExample, skillExampleGroups, uploadedFileMeta, activeSkillExampleSlot, skillExampleLoading]);
+  }, [activeTool, activeUploadLimit, editor, selectedDigitalHumanMode, sessionSending, skillExample, skillExampleGroups, uploadedFileMeta, activeSkillExampleSlot, skillExampleLoading, attachmentPurposeGroups, activeAttachmentPurposeGroup]);
 
   const handleBeforeUpload = React.useCallback((file, batchFileList = [], purpose = '') => {
     const normalizedBatch = Array.isArray(batchFileList) && batchFileList.length > 0
@@ -4701,7 +4707,7 @@ const Composer = ({
     const droppedFiles = Array.from(event.dataTransfer?.files || []).filter(Boolean);
     resetDragState();
     if (droppedFiles.length === 0) return;
-    queueFilesForUpload(droppedFiles);
+    queueFilesForUpload(droppedFiles, { followActivePurpose: true });
   }, [hasDraggedFiles, queueFilesForUpload, resetDragState, sessionSending]);
 
   const collectImagePayloads = React.useCallback(async () => {

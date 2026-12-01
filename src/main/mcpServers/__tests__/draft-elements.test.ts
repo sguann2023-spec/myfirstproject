@@ -95,6 +95,22 @@ describe('DraftElementsServer', () => {
     mockStoreGet.mockImplementation((key: string) => (key === 'auth.refresh_token' ? 'refresh-token' : undefined))
   })
 
+  it('keeps text pre-render guidance inside authorized drafts and library browsing draft-free', async () => {
+    const { tools } = await listTools(createServer())
+    for (const name of ['add_text', 'add_batch_text', 'add_subtitle', 'modify_text', 'add_text_template']) {
+      const tool = tools.find((item: ListedTool) => item.name === name)
+      expect(tool.description).toContain('only within a user-authorized draft workflow')
+      expect(tool.description).toContain('For direct video output, inspect the actual output video instead')
+      expect(tool.description).toContain('If the user says no drafts, do not use draft mutation or render tools')
+      expect(tool.description).not.toContain('audio effects or volume')
+    }
+    const library = tools.find((item: ListedTool) => item.name === 'get_text_template_previews')
+    expect(library.description).toContain('Inspect the returned sprites or preview_video_url')
+    expect(library.description).toContain('no draft creation or render_draft is needed for library browsing')
+    expect(library.description).not.toContain('create a separate cloud test draft')
+    expect(mockNetFetch).not.toHaveBeenCalled()
+  })
+
   it.each(['draftId', 'draft_id'])('should suppress both element events for registered test IDs via %s', async (idKey) => {
     const saved = new Map<string, unknown>()
     mockStoreSet.mockImplementation((key, value) => saved.set(key, value))

@@ -25,7 +25,7 @@ type ExecutionExtra = {
 }
 const TOOL: Tool = {
   name: 'render_draft',
-  description: '草稿预渲染（预渲染 / preview）：用于字幕验收、动画时序、轨道层叠、声音效果、声音大小、字体效果、转场效果、组合画面的真实效果验收。Verify subtitles, animation timing, track layering, audio effects and volume, fonts, transitions and compositing. Prefer lightweight preview tools first; use render_draft as a last resort when those cannot verify the actual result. Render an existing cloud draft_id. If the working draft exceeds the limits, create a separate cloud test draft <=5 seconds reproducing the relevant layers, timing, styles and audio, then render it without changing the working draft; do not abandon verification because the working draft is too long. Use cloud-accessible HTTP(S) assets; full video/audio sources must be <=20 seconds and images <=20 MiB. Prepare eligible short source assets when needed: timeline trimming alone does not shorten the full source. No draft JSON, local output path, or MP4 download. Returns a cloud video URL and actual billing when reported.',
+  description: '草稿样式预渲染（预渲染 / preview）：仅用于已获用户授权的草稿工作流，验收草稿内字幕、字体、文字动画、文字模版的实际样式。Only use within a user-authorized draft workflow to inspect subtitle, font, text animation or text template styles in the draft. Not a general video preview, sample-video production or final-video rendering tool. For direct video output, inspect the actual output video instead; do not create a draft just to preview or validate it. Browsing style libraries does not authorize draft creation. If the user says no drafts, do not use this tool or create temporary/test drafts. Prefer lightweight preview tools first; use render_draft as a last resort when those cannot verify the draft text styles in context. Render an existing cloud draft_id. Within that authorized draft workflow only, if the working draft exceeds the limits, create a separate cloud test draft <=5 seconds reproducing the relevant text styles and layers, then render it without changing the working draft. Use cloud-accessible HTTP(S) assets; full video/audio sources must be <=20 seconds and images <=20 MiB. Prepare eligible short source assets when needed: timeline trimming alone does not shorten the full source. No draft JSON, local output path, or MP4 download. Returns a cloud video URL and actual billing when reported.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -176,7 +176,7 @@ class DraftRenderServer {
 
   private setupHandlers(mcpServer: McpServer) {
     mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: this.options.external ? [
-      { ...TOOL, name: 'submit', description: '提交草稿预渲染，立即返回准备任务 task_id；后台校验后提交真实后端。仅接受可访问的 HTTP(S) 素材，草稿 <=5 秒，完整音视频源 <=20 秒，图片 <=20 MiB。通过 task_status 查询，不等待或轮询。准备 ID 仅在当前服务实例有效，有效期一小时；拿到后端 task_id 后可直接查询。' },
+      { ...TOOL, name: 'submit', description: `${TOOL.description} 提交后立即返回准备任务 task_id；后台校验后提交真实后端。通过 task_status 查询，不等待或轮询。准备 ID 仅在当前服务实例有效，有效期一小时；拿到后端 task_id 后可直接查询。` },
       { name: 'task_status', description: '查询预渲染准备或后端任务状态；每次最多查询一次后端，不等待或轮询。查询异常返回 unknown，不代表任务失败。', inputSchema: { type: 'object', properties: { task_id: { type: 'string', minLength: 1 } }, required: ['task_id'], additionalProperties: false } }
     ] : [TOOL] }))
     mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
