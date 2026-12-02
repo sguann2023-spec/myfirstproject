@@ -36,6 +36,8 @@ vi.mock('./WorkSpace/useWorkspaceController', async () => {
       workspaceTrees: { [options.currentWorkspacePath]: [{
         name: 'docs', path: 'docs', type: 'directory', children: [{
           name: 'notes.md', path: 'docs/notes.md', type: 'file',
+        }, {
+          name: 'page.html', path: 'docs/page.html', type: 'file',
         }],
       }] },
       workspaceTreeLoading: {},
@@ -586,6 +588,22 @@ describe('ChatShell workspace integration', () => {
     expect(onOpenWebPreview).not.toHaveBeenCalled();
     expect(window.api.file.openPath).not.toHaveBeenCalled();
     expect(probe.controllerMount).toHaveBeenCalledOnce();
+  });
+
+  it('opens html files as a web preview instead of a code preview', async () => {
+    getSession.mockImplementation(async (id) => sessionResult(id, '/workspace'));
+    await render();
+    await click(previewElement().querySelector('.is-directory'));
+    const htmlNode = [...previewElement().querySelectorAll('.is-file')]
+      .find((node) => node.textContent.includes('page.html'));
+    await click(htmlNode);
+    expect(window.api.file.readExternal).not.toHaveBeenCalled();
+    expect(probe.preview.preview).toMatchObject({
+      previewType: 'web',
+      url: 'file:///workspace/docs/page.html',
+      title: 'page.html',
+      activate: true,
+    });
   });
 });
 

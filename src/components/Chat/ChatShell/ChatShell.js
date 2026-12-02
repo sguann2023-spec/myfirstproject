@@ -1061,6 +1061,20 @@ const ChatShell = ({
     if (!absolutePath) return;
 
     const normalizedFileName = String(fileName || '').trim() || getBaseName(absolutePath) || '文件预览';
+    const fileExtension = getFileExtension(normalizedFileName) || getFileExtension(absolutePath);
+    if (fileExtension === 'html' || fileExtension === 'htm') {
+      const previewSrc = createFilePreviewUrl(absolutePath);
+      if (previewSrc) {
+        openInlinePreviewPane({
+          key: `file-html-preview:${absolutePath}`,
+          url: previewSrc,
+          title: normalizedFileName,
+          previewType: 'web',
+          activate: true
+        });
+        return;
+      }
+    }
     const previewKey = `file-preview:${absolutePath}`;
     const previewTabId = `file-preview-tab:${absolutePath}`;
     const pendingPreview = {
