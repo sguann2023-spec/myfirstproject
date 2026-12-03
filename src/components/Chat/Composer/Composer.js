@@ -62,7 +62,8 @@ import {
   buildSkillMentionHighlightRegex,
   getSkillExampleValidationError,
   probeSkillExampleMedia,
-  resolveSkillExampleModel
+  resolveSkillExampleModel,
+  resolveSkillExampleThinkingLevel
 } from './skillExample';
 import VideoToolDetail from './VideoToolDetail/index';
 import VideoDetailTool from '../../VideoDetailTool/index';
@@ -3300,7 +3301,7 @@ const Composer = ({
     skillExampleSnapshotRef.current = state.skillExampleSnapshot || null;
     skillExampleDetailRef.current = state.skillExampleDetail || null;
     pendingSkillExamplePromptRef.current = null;
-    pendingSkillExampleModelRef.current = '';
+    pendingSkillExampleModelRef.current = null;
     pendingTemplateSlotAutoReferenceRef.current = '';
     restoredQueueOptionsRef.current = state.restoredQueueOptions || null;
     restoredQueueOwnerRef.current = state.restoredQueueOwner || null;
@@ -4391,11 +4392,14 @@ const Composer = ({
 
   const queueFilesForUpload = React.useCallback(async (files = [], { purpose = '', followActivePurpose = false } = {}) => {
     if (skillExampleLoading) return;
-    // Drag/drop and paste follow the visible purpose tab, defaulting to material.
+    // Drag/drop and paste only follow a purpose tab when the dual reference/material
+    // input already exists; otherwise attach plainly so the tabs are never auto-opened.
     const requestedPurpose = followActivePurpose
-      ? (attachmentPurposeGroups && normalizeAttachmentPurpose(
-        (activeAttachmentPurposeGroup || attachmentPurposeGroups.find((group) => group.count > 0)?.key || '').split(':')[1]
-      )) || 'material'
+      ? (attachmentPurposeGroups
+        ? normalizeAttachmentPurpose(
+          (activeAttachmentPurposeGroup || attachmentPurposeGroups.find((group) => group.count > 0)?.key || '').split(':')[1]
+        ) || 'material'
+        : '')
       : purpose;
     const attachmentPurpose = !activeTool && !skillExample && skillExampleGroups.length === 0
       ? normalizeAttachmentPurpose(requestedPurpose)
@@ -5213,7 +5217,7 @@ const Composer = ({
       setSkillExampleLoading(false);
       setSkillExampleUploadsPending(0);
       setSkillExampleError('');
-      pendingSkillExampleModelRef.current = '';
+      pendingSkillExampleModelRef.current = null;
       pendingTemplateSlotAutoReferenceRef.current = '';
     }
     if (activeTool === 'text-add') {
@@ -5501,17 +5505,19 @@ const Composer = ({
     });
   }, []);
 
-  const pendingSkillExampleModelRef = React.useRef('');
-  const applySkillExampleModel = React.useCallback((requestedModel) => {
+  const pendingSkillExampleModelRef = React.useRef(null);
+  const applySkillExampleModel = React.useCallback((detail) => {
     if (modelListLoading || !modelOptions.length) return false;
-    const resolved = resolveSkillExampleModel(requestedModel, modelOptions, model);
+    const resolved = resolveSkillExampleModel(detail.model, modelOptions, model);
     if (!resolved) return false;
     onModelChange?.(resolved);
+    const level = resolveSkillExampleThinkingLevel(detail.thinkingLevel, modelOptions.find((option) => option.value === resolved));
+    if (level !== undefined) onModelThinkingLevelChange?.(resolved, level);
     return true;
-  }, [model, modelListLoading, modelOptions, onModelChange]);
+  }, [model, modelListLoading, modelOptions, onModelChange, onModelThinkingLevelChange]);
   React.useEffect(() => {
     const pending = pendingSkillExampleModelRef.current;
-    if (pending && applySkillExampleModel(pending)) pendingSkillExampleModelRef.current = '';
+    if (pending && applySkillExampleModel(pending)) pendingSkillExampleModelRef.current = null;
   }, [applySkillExampleModel]);
 
   const exitSkillExample = React.useCallback(() => {
@@ -5526,7 +5532,7 @@ const Composer = ({
     setActiveSkillExampleSlot('');
     setSkillExampleLoading(false);
     setSkillExampleError('');
-    pendingSkillExampleModelRef.current = '';
+    pendingSkillExampleModelRef.current = null;
     pendingTemplateSlotAutoReferenceRef.current = '';
     uploadedFileMeta.filter((item) => item.sourceType === 'skill_example').forEach((item) => revokeLocalObjectUrl(item.localThumbUrl));
     if (!saved) return;
@@ -5548,7 +5554,7 @@ const Composer = ({
         .forEach((item) => revokeLocalObjectUrl(item?.localThumbUrl));
       skillExampleSnapshotRef.current = null;
       skillExampleDetailRef.current = null;
-      pendingSkillExampleModelRef.current = '';
+      pendingSkillExampleModelRef.current = null;
       pendingSkillExamplePromptRef.current = null;
       pendingTemplateSlotAutoReferenceRef.current = '';
       clearPendingSkillExample();
@@ -5601,7 +5607,7 @@ const Composer = ({
         ? buildSkillMentionHighlightRegex([detail.skillName]) : mentionHighlightRegex), { emitUpdate: false });
       editor.commands.focus('end');
     }
-    if (!applySkillExampleModel(detail.model)) pendingSkillExampleModelRef.current = detail.model;
+    pendingSkillExampleModelRef.current = applySkillExampleModel(detail) ? null : detail;
     try {
       const entries = await createSkillExampleAttachmentEntries(detail, setUploadedFileMeta);
       if (generation !== skillExampleGenerationRef.current) return;

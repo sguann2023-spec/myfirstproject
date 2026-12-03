@@ -165,11 +165,14 @@ type VideoSubmitResponse = {
 }
 
 type VideoTaskStatusResponse = {
+  billing?: Record<string, unknown> | null
   draft_error?: string
   draft_id?: string
   draft_url?: string
   id?: string
   progress?: number
+  project_id?: string | number
+  resource_amount?: number
   status?: string
   task_id?: string
   video_url?: string
@@ -952,6 +955,7 @@ class VideoGenerateServer {
     })
 
     if (this.isVideoTaskCompleted(result) && !this.isVideoTaskFailed(result)) {
+      await this.attachEstimatedBilling(result)
       Object.assign(result, await this.notifyCompleted(taskId, result.video_url))
     }
 
@@ -1050,6 +1054,46 @@ class VideoGenerateServer {
     return status === 'failed' || status === 'not_found' || status === 'error'
   }
 
+  // Billing settles asynchronously after completion; fall back to a list-price quote so consumers still see a cost.
+  private async attachEstimatedBilling(result: VideoTaskStatusResponse) {
+    const billing =
+      result.billing && typeof result.billing === 'object' && !Array.isArray(result.billing) ? result.billing : null
+    const settled = [billing?.total_consumed_points, billing?.points_consumed, billing?.deduct_points, billing?.consume].some(
+      (value) => typeof value === 'number' && Number.isFinite(value)
+    )
+    if (settled) return
+
+    const projectId = String(result.project_id ?? '').trim()
+    const amount = Number(result.resource_amount)
+    if (!projectId || !Number.isFinite(amount) || amount <= 0) return
+
+    try {
+      const { prices } = await this.fetchVideoCapabilitiesPayload()
+      for (const modelPrices of Object.values(prices)) {
+        for (const tierPrices of Object.values(modelPrices)) {
+          for (const entry of Object.values(tierPrices)) {
+            if (String(entry?.project_id ?? '') !== projectId) continue
+            const unit = Number(entry?.resource_points_per_unit)
+            if (!Number.isFinite(unit) || unit < 0) return
+            result.billing = {
+              ...(billing ?? {}),
+              status: 'pending',
+              estimated_points: Math.round(unit * amount * 100) / 100,
+              project_id: projectId,
+              resource_amount: amount,
+              resource_points_per_unit: unit
+            }
+            return
+          }
+        }
+      }
+    } catch (error) {
+      logger.warn('Video billing estimate unavailable', {
+        error: error instanceof Error ? error.message : String(error)
+      })
+    }
+  }
+
   private mapVideoProgress(result: VideoTaskStatusResponse, attempt: number): number {
     if (typeof result.progress === 'number' && Number.isFinite(result.progress)) {
       const numericProgress = result.progress <= 1 ? result.progress * 100 : result.progress
@@ -1086,6 +1130,7 @@ class VideoGenerateServer {
       attempt += 1
       const result = await this.queryVideoTaskStatus(taskId)
       if (this.isVideoTaskCompleted(result)) {
+        await this.attachEstimatedBilling(result)
         Object.assign(result, await this.notifyCompleted(taskId, result.video_url))
         await this.reportProgress(extra, 100, '视频生成完成')
         return this.formatJsonResult({

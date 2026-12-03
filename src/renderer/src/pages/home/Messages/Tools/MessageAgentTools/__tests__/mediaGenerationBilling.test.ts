@@ -257,6 +257,18 @@ describe('mediaGenerationBilling', () => {
     ])).toEqual({ totalConsumedPoints: 5, displayText: '≈5.00', estimated: true })
   })
 
+  it('shows pending video settlement quotes as estimates', () => {
+    const billing = {
+      status: 'pending', estimated_points: 72, project_id: '339', resource_amount: 2, resource_points_per_unit: 36
+    }
+    expect(extractMediaGenerationBillingSummary({
+      content: [{ type: 'text', text: JSON.stringify({
+        provider: 'vectcut', action: 'submit_and_wait', status: 'succeeded', billing
+      }) }]
+    })).toEqual({ totalConsumedPoints: 72, displayText: '≈72.00', estimated: true })
+    expect(extractMediaGenerationBillingSummary({ billing: { status: 'pending' } })).toBeNull()
+  })
+
   it('does not turn unknown, failed or absent quotes into consumed points', () => {
     for (const status of ['unknown', 'not_charged', 'failed', undefined]) {
       expect(extractMediaGenerationBillingSummary({ billing: { status, estimated_points: 2 } })).toBeNull()

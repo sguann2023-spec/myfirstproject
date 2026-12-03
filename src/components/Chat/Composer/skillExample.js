@@ -1,4 +1,5 @@
 import semver from 'semver';
+import { normalizeThinkingLevels } from './thinkingLevels';
 
 // Shared helpers for the skill usage-template format (example.json).
 //
@@ -145,6 +146,8 @@ export const parseSkillExample = (raw) => {
   }
   const prompt = String(inputs.prompt ?? parameters?.prompt?.default ?? '').trim();
   const model = String(inputs.model ?? parameters?.model?.default ?? '').trim();
+  // An explicitly empty input means maximum thinking, not the parameter default.
+  const thinkingLevel = String(inputs.thinking_level ?? parameters?.thinking_level?.default ?? '').trim();
   const videos = collectExampleMedia(inputs, collectMediaGroups(parameters, 'videos'), 'videos');
 
   const images = collectExampleMedia(inputs, collectMediaGroups(parameters, 'images'), 'images');
@@ -158,6 +161,7 @@ export const parseSkillExample = (raw) => {
     title: String(payload.title || displayInfo.title || '').trim(),
     prompt,
     model,
+    thinkingLevel,
     groups: [
       ...collectExampleGroups(parameters, inputs?.videos, 'videos').map((group) => ({ ...group, kind: 'video' })),
       ...collectExampleGroups(parameters, inputs?.images, 'images').map((group) => ({ ...group, kind: 'image' })),
@@ -223,6 +227,7 @@ export const buildSkillExampleApplyDetail = (example, skillName = '') => ({
   skillName: String(example?.skillName || skillName || '').trim(),
   prompt: String(example?.prompt || '').trim(),
   model: String(example?.model || '').trim(),
+  thinkingLevel: String(example?.thinkingLevel || '').trim(),
   displayInfo: isPlainObject(example?.displayInfo) ? { ...example.displayInfo } : {},
   audios: Array.isArray(example?.audios) ? example.audios : [],
   images: Array.isArray(example?.images) ? example.images : [],
@@ -321,6 +326,19 @@ export const probeSkillExampleMedia = (url, kind, timeoutMs = 15000) => new Prom
   }
   element.src = url;
 });
+
+export const resolveSkillExampleThinkingLevel = (requested, option) => {
+  const levels = normalizeThinkingLevels(option?.thinking_levels, option?.isCustom);
+  if (!levels.length) return undefined;
+  const value = String(requested ?? '').trim();
+  const exact = levels.find((level) => level === (option?.isCustom ? value : value.toLowerCase()));
+  if (exact) return exact;
+  // Match the slider's ordering, excluding disabled stops even if listed last.
+  const enabled = levels.filter((level) => ![
+    'off', 'none', 'disabled', 'false', 'no', 'nothink', 'no-think', 'no_think'
+  ].includes(level.toLowerCase()));
+  return enabled[enabled.length - 1] || levels[levels.length - 1];
+};
 
 export const resolveSkillExampleModel = (requested, options, fallback) => {
   const available = (options || []).filter((item) => item.value && !item.disabled);

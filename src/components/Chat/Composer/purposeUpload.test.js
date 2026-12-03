@@ -39,7 +39,7 @@ const dropCallback = find((node) => ts.isVariableDeclaration(node) && node.name.
 const pasteCallback = find((node) => ts.isPropertyAssignment(node) && node.name.getText(source) === 'handlePaste').initializer.getText(source);
 
 describe('drop and paste attachment purposes', () => {
-  it.each(['drop', 'paste', 'paste-files-fallback'])('%s matches the material picker in preview counts and prompt context', (entrypoint) => {
+  it.each(['drop', 'paste', 'paste-files-fallback'])('%s attaches plainly without auto-opening the dual purpose input', (entrypoint) => {
     const files = [{ uid: 'new', name: 'new.mp4' }];
     const queue = vi.fn();
     const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
@@ -56,11 +56,22 @@ describe('drop and paste attachment purposes', () => {
     }
     expect(event.preventDefault).toHaveBeenCalledOnce();
     expect(queue).toHaveBeenCalledExactlyOnceWith(files, { followActivePurpose: true });
-    const pickerQueue = vi.fn();
-    createHandler(pickerQueue)(files[0], files, 'material');
     const purpose = resolveUploadPurpose(queue.mock.calls[0][1]);
-    expect(purpose).toBe(resolveUploadPurpose(pickerQueue.mock.calls[0][1]));
-    const addedFiles = [{ uid: 'existing', name: 'existing.mp4', purpose: 'material' }, { ...files[0], purpose }];
+    expect(purpose).toBe('');
+    const addedFiles = [{ uid: 'existing', name: 'existing.mp4' }, { ...files[0], purpose }];
+    expect(buildAttachmentPurposeGroups(addedFiles)).toBeNull();
+    expect(buildPurposeAttachmentReferences(addedFiles, { buildReference: (file) => `#${file.name}` })).toEqual([
+      '#existing.mp4', '#new.mp4',
+    ]);
+  });
+
+  it.each(['drop', 'paste'])('%s keeps adding into the active tab once the dual purpose input exists', (entrypoint) => {
+    const purpose = resolveUploadPurpose({ followActivePurpose: true }, {
+      attachmentPurposeGroups: buildAttachmentPurposeGroups([{ purpose: 'material' }]),
+      activeAttachmentPurposeGroup: 'attachment-purpose:material',
+    });
+    expect(purpose).toBe('material');
+    const addedFiles = [{ uid: 'existing', name: 'existing.mp4', purpose: 'material' }, { uid: 'new', name: 'new.mp4', purpose }];
     expect(buildAttachmentPurposeGroups(addedFiles).map((group) => group.count)).toEqual([0, 2]);
     expect(buildPurposeAttachmentReferences(addedFiles, { buildReference: (file) => `#${file.name}` })).toEqual([
       '【素材】\n以下文件用于实际制作或编辑：\n- #existing.mp4\n- #new.mp4',
@@ -80,10 +91,10 @@ describe('drop and paste attachment purposes', () => {
     })).toBe('reference');
   });
 
-  it('defaults to material after all groups are removed even if the old reference tab is retained', () => {
+  it('attaches plainly after all groups are removed even if the old reference tab is retained', () => {
     expect(resolveUploadPurpose({ followActivePurpose: true }, {
       activeAttachmentPurposeGroup: 'attachment-purpose:reference',
-    })).toBe('material');
+    })).toBe('');
   });
 
   it.each([{ activeTool: 'ai-video' }, { skillExample: {} }, { skillExampleGroups: [{ slotId: 'example' }] }])('keeps specialized slots unclassified: %j', (state) => {

@@ -108,7 +108,10 @@ async function change(value) {
     input().dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
-async function open() { await click(container.querySelector('[aria-label="重命名工作空间"]')); }
+async function open() {
+  await click(container.querySelector('[aria-label="更多工作空间操作"]'));
+  await click(document.querySelector('.chat-history-list__group-menu [aria-label="重命名"]'));
+}
 beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   window.toast = { error: vi.fn() };
@@ -139,6 +142,72 @@ describe('confirmation indicators', () => {
     expect(container.querySelector('[aria-label="未读任务结果"]')).toBeNull();
     await render({ isPending: false });
     expect(container.querySelector('[aria-label="未读任务结果"]')).not.toBeNull();
+  });
+});
+
+describe('collapsed workspace status aggregation', () => {
+  const failedMessages = [{ role: 'assistant', content: '', error: { message: 'boom' } }];
+  const makeSession = (id, flags = {}) => ({
+    id, title: id, accessible_paths: ['/work/old'],
+    configuration: { selected_workspace_path: '/work/old' }, ...flags,
+  });
+  const renderSessions = async (sessions) => act(async () => root.render(<ChatHistoryList sessions={sessions} />));
+  const collapse = async () => click(container.querySelector('.chat-history-list__group-toggle'));
+  const groupStatus = () => ({
+    badge: container.querySelector('.chat-history-list__group-title .chat-history-list__confirmation-badge'),
+    unseen: container.querySelector('[aria-label="分组有未读任务结果"]'),
+    failed: container.querySelector('[aria-label="分组有失败任务"]'),
+    pending: container.querySelector('[aria-label="分组有任务进行中"]'),
+  });
+
+  it('shows one status by priority: awaiting > unseen > failed > pending', async () => {
+    const pending = makeSession('p', { isPending: true });
+    const failed = makeSession('f', { messages: failedMessages });
+    const unseen = makeSession('u', { isUnseen: true });
+    const awaiting = makeSession('a', { isPending: true, isAwaitingConfirmation: true });
+    await renderSessions([pending]);
+    await collapse();
+    expect(groupStatus().pending).not.toBeNull();
+    await renderSessions([pending, failed]);
+    expect(groupStatus().failed).not.toBeNull();
+    expect(groupStatus().pending).toBeNull();
+    await renderSessions([pending, failed, unseen]);
+    expect(groupStatus().unseen).not.toBeNull();
+    expect(groupStatus().failed).toBeNull();
+    await renderSessions([pending, failed, unseen, awaiting]);
+    expect(groupStatus().badge?.textContent).toBe('等待确认');
+    expect(groupStatus().unseen).toBeNull();
+    await renderSessions([pending, failed, unseen]);
+    expect(groupStatus().badge).toBeNull();
+    expect(groupStatus().unseen).not.toBeNull();
+  });
+
+  it('counts a failed unread task as failed, not as completed-unread', async () => {
+    await renderSessions([makeSession('f', { messages: failedMessages, isUnseen: true })]);
+    await collapse();
+    expect(groupStatus().failed).not.toBeNull();
+    expect(groupStatus().unseen).toBeNull();
+    await collapse();
+    expect(container.querySelector('[aria-label="任务失败"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="未读任务结果"]')).toBeNull();
+  });
+
+  it('ignores cancelled turns and clears failure while a retry is running', async () => {
+    const cancelled = makeSession('c', { messages: [{ role: 'assistant', error: { category: 'aborted' }, aborted: true }] });
+    const abortedFlag = makeSession('b', { messages: [{ role: 'assistant', error: { message: 'x' }, aborted: true }] });
+    await renderSessions([cancelled, abortedFlag]);
+    await collapse();
+    expect(groupStatus().failed).toBeNull();
+    await renderSessions([makeSession('f', { messages: failedMessages, isPending: true })]);
+    expect(groupStatus().failed).toBeNull();
+    expect(groupStatus().pending).not.toBeNull();
+  });
+
+  it('centers the collapsed badge through a flex title row', () => {
+    const css = fs.readFileSync(`${process.cwd()}/src/components/ChatHistoryList/ChatHistoryList.css`, 'utf8');
+    const rule = css.match(/__group-title\s*\{([^}]+)\}/)?.[1];
+    expect(rule).toContain('display: flex');
+    expect(rule).toContain('align-items: center');
   });
 });
 
@@ -210,6 +279,66 @@ describe('history render isolation', () => {
     expect(renderCounts.row).not.toHaveBeenCalled();
     await key('Enter');
     expect(rename).toHaveBeenCalledWith('/work/group-99', 'new workspace');
+  });
+});
+
+describe('workspace action menu', () => {
+  const moreButton = () => container.querySelector('[aria-label="更多工作空间操作"]');
+  const menu = () => document.querySelector('.chat-history-list__group-menu');
+  const menuItem = (label) => menu()?.querySelector(`[aria-label="${label}"]`);
+
+  afterEach(() => { delete window.api; });
+
+  it('collects rename, reveal and delete without collapsing the group', async () => {
+    await click(moreButton());
+    expect(menu()).not.toBeNull();
+    expect(menuItem('重命名')).not.toBeNull();
+    expect(menuItem('在 Finder 中打开')).not.toBeNull();
+    expect(menuItem('删除')).not.toBeNull();
+    expect(container.querySelector('.chat-history-list__group-toggle').classList.contains('is-expanded')).toBe(true);
+    expect(moreButton().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens the workspace folder through the file API and toasts on failure', async () => {
+    const openPath = vi.fn().mockResolvedValue(undefined);
+    window.api = { file: { openPath } };
+    await click(moreButton());
+    await click(menuItem('在 Finder 中打开'));
+    expect(openPath).toHaveBeenCalledExactlyOnceWith('/work/old');
+    expect(menu()).toBeNull();
+    window.api = { file: { openPath: vi.fn().mockRejectedValue(new Error('nope')) } };
+    await click(moreButton());
+    await click(menuItem('在 Finder 中打开'));
+    await act(async () => {});
+    expect(window.toast.error).toHaveBeenCalledWith('打开文件夹失败');
+  });
+
+  it('disables delete for the active workspace', async () => {
+    await act(async () => root.render(<ChatHistoryList sessions={[session]} activeSessionId="s1" onRenameWorkspace={rename} />));
+    await click(moreButton());
+    expect(menuItem('删除').disabled).toBe(true);
+    expect(menuItem('删除').title).toContain('无法删除');
+  });
+
+  it('closes on Escape and outside mousedown', async () => {
+    await click(moreButton());
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(menu()).toBeNull();
+    await click(moreButton());
+    await act(async () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+    expect(menu()).toBeNull();
+  });
+
+  it('routes rename and delete through the menu', async () => {
+    const removeWorkspace = vi.fn();
+    await act(async () => root.render(<ChatHistoryList sessions={[session]} onRenameWorkspace={rename} onDeleteWorkspace={removeWorkspace} />));
+    await click(moreButton());
+    await click(menuItem('删除'));
+    expect(removeWorkspace).toHaveBeenCalledWith('/work/old');
+    expect(menu()).toBeNull();
+    await click(moreButton());
+    await click(menuItem('重命名'));
+    expect(input().value).toBe('old');
   });
 });
 

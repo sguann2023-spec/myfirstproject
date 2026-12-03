@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, Pencil, Trash2, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
 import { isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import { compareChatSessionOrder, getChatSessionOrderTime } from '../../shared/chatSessionOrder';
 import NewChatIcon from '../../../public/new_chat.svg';
@@ -92,7 +93,7 @@ const applyManualOrder = (items, manualKeys, keyOf, fallbackCompare) => {
 const sameVisibleSession = (a, b) => (
   a.id === b.id && a.title === b.title && a.isPending === b.isPending
   && a.isCompleted === b.isCompleted && a.isAwaitingConfirmation === b.isAwaitingConfirmation
-  && a.isUnseen === b.isUnseen
+  && a.isFailed === b.isFailed && a.isUnseen === b.isUnseen
   && a.lastUserMessageAt === b.lastUserMessageAt
 );
 const sameSession = (a, b) => (
@@ -101,6 +102,18 @@ const sameSession = (a, b) => (
 );
 const sameItems = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
 
+// 失败 = 最近一条 assistant 消息带错误；用户主动取消（aborted）不算失败。
+const hasFailedAssistantTurn = (session) => {
+  const messages = Array.isArray(session?.messages) ? session.messages : [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (String(message?.role || '').toLowerCase() !== 'assistant') continue;
+    return Boolean(message?.error) && !message?.aborted
+      && String(message?.error?.category || '').toLowerCase() !== 'aborted';
+  }
+  return false;
+};
+
 const projectSession = (session) => ({
   id: session.id,
   title: session.title || '新对话',
@@ -108,11 +121,29 @@ const projectSession = (session) => ({
   isCompleted: typeof session.isCompleted === 'boolean'
     ? session.isCompleted : isChatSessionCompleted(session),
   isAwaitingConfirmation: Boolean(session.isAwaitingConfirmation),
+  isFailed: !session.isPending && hasFailedAssistantTurn(session),
   isUnseen: Boolean(session.isUnseen),
   workspacePath: getSessionWorkspacePath(session),
   lastUserMessageAt: getChatSessionOrderTime(session),
   createdAt: getChatSessionOrderTime({ lastUserMessageAt: 0, createdAt: session.createdAt }),
 });
+
+// 折叠分组只展示一个状态：待确认 > 已完成未读 > 失败 > 进行中。
+const getCollapsedGroupStatus = (sessions) => {
+  let hasUnseen = false;
+  let hasFailed = false;
+  let hasPending = false;
+  for (const session of sessions) {
+    if (session.isAwaitingConfirmation) return 'awaiting';
+    if (session.isFailed) hasFailed = true;
+    else if (session.isUnseen) hasUnseen = true;
+    if (session.isPending) hasPending = true;
+  }
+  if (hasUnseen) return 'unseen';
+  if (hasFailed) return 'failed';
+  if (hasPending) return 'pending';
+  return '';
+};
 
 const buildListModel = (sessions, previous, manualOrder) => {
   const byId = new Map();
@@ -206,7 +237,10 @@ const SessionRow = memo(function SessionRow({ session, isActive, isDragging, dnd
               aria-label="对话中"
             />
           )}
-          {!session.isAwaitingConfirmation && !session.isPending && session.isUnseen && (
+          {!session.isAwaitingConfirmation && !session.isPending && session.isFailed && (
+            <span className="chat-history-list__status-dot is-failed" aria-label="任务失败" />
+          )}
+          {!session.isAwaitingConfirmation && !session.isPending && !session.isFailed && session.isUnseen && (
             <span className="chat-history-list__status-dot is-fulfilled" aria-label="未读任务结果" />
           )}
         </span>
@@ -248,6 +282,85 @@ const SessionRow = memo(function SessionRow({ session, isActive, isDragging, dnd
   && prev.onDeleteSession === next.onDeleteSession
 ));
 
+const IS_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32';
+const OPEN_IN_FILE_MANAGER_LABEL = IS_WINDOWS ? '在文件资源管理器中打开' : '在 Finder 中打开';
+
+const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, onClose, onRename, onOpenFolder, onDelete }) => {
+  const menuRef = useRef(null);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    if (!menuRef.current) return;
+    const { width, height } = menuRef.current.getBoundingClientRect();
+    setPosition({
+      x: Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8)),
+      y: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - height - 8)),
+    });
+    menuRef.current.querySelector('button')?.focus();
+  }, [anchor]);
+  useEffect(() => {
+    const handleClose = (event) => {
+      if (event.type === 'keydown' && event.key !== 'Escape' && event.key !== 'Tab') return;
+      if (event.type === 'mousedown' && menuRef.current?.contains(event.target)) return;
+      onClose();
+    };
+    window.addEventListener('mousedown', handleClose);
+    window.addEventListener('keydown', handleClose);
+    window.addEventListener('blur', handleClose);
+    window.addEventListener('resize', handleClose);
+    window.addEventListener('scroll', handleClose, true);
+    return () => {
+      window.removeEventListener('mousedown', handleClose);
+      window.removeEventListener('keydown', handleClose);
+      window.removeEventListener('blur', handleClose);
+      window.removeEventListener('resize', handleClose);
+      window.removeEventListener('scroll', handleClose, true);
+    };
+  }, [onClose]);
+  const run = (action) => (event) => {
+    event.stopPropagation();
+    onClose();
+    action(event);
+  };
+  return createPortal(
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label="工作空间操作菜单"
+      className="chat-history-list__group-menu"
+      style={{ left: position.x, top: position.y }}
+      onKeyDown={(event) => {
+        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+        event.preventDefault();
+        const items = Array.from(menuRef.current.querySelectorAll('button:not(:disabled)'));
+        const index = items.indexOf(document.activeElement);
+        items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+      }}
+    >
+      <button type="button" role="menuitem" aria-label="重命名" onClick={run(onRename)}>
+        <Pencil size={13} strokeWidth={1.9} aria-hidden="true" />
+        <span>重命名</span>
+      </button>
+      <button type="button" role="menuitem" aria-label={OPEN_IN_FILE_MANAGER_LABEL} onClick={run(onOpenFolder)}>
+        <FolderOpen size={13} strokeWidth={1.9} aria-hidden="true" />
+        <span>{OPEN_IN_FILE_MANAGER_LABEL}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="chat-history-list__group-menu-danger"
+        aria-label="删除"
+        title={isActiveWorkspace ? '当前对话正在使用该工作空间，无法删除' : undefined}
+        disabled={isActiveWorkspace}
+        onClick={run(onDelete)}
+      >
+        <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" />
+        <span>删除</span>
+      </button>
+    </div>,
+    document.body
+  );
+};
+
 const WorkspaceGroup = memo(function WorkspaceGroup({
   entry, collapsed, activeSessionId, isActiveWorkspace, isRenameTarget,
   renameName, renameError, renaming, renameInputRef, composingRef, renameSubmittingRef,
@@ -260,10 +373,21 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
     sessionCount: entry.sessions.length, index: topIndex,
     onStart: rowDragStart, onOver: rowDragOver, onDrop: rowDragDrop, onEnd: rowDragEnd,
   };
+  const collapsedStatus = collapsed ? getCollapsedGroupStatus(entry.sessions) : '';
+  const [menuAnchor, setMenuAnchor] = useState(null);
+  const moreButtonRef = useRef(null);
+  const closeMenu = useCallback(() => setMenuAnchor(null), []);
+  const openInFileManager = useCallback(() => {
+    const openPath = window.api?.file?.openPath;
+    if (!openPath) return;
+    Promise.resolve(openPath(entry.key)).catch(() => {
+      window.toast?.error?.('打开文件夹失败');
+    });
+  }, [entry.key]);
   return (
     <div key={entry.key} className="chat-history-list__group">
       <div
-        className={`chat-history-list__item chat-history-list__group-toggle ${collapsed ? 'is-collapsed' : 'is-expanded'} ${dragKey === entry.key ? 'is-dragging' : ''}`}
+        className={`chat-history-list__item chat-history-list__group-toggle ${collapsed ? 'is-collapsed' : 'is-expanded'} ${dragKey === entry.key ? 'is-dragging' : ''} ${menuAnchor ? 'is-menu-open' : ''}`}
         draggable={!isRenameTarget}
         onDragStart={(event) => headerDnd.onStart(headerDnd, event)}
         onDragOver={(event) => headerDnd.onOver(headerDnd, event)}
@@ -318,36 +442,37 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
             </div>
           ) : (
             <div className="chat-history-list__item-title chat-history-list__group-title">
-              {entry.label}
-              {collapsed && entry.sessions.some((session) => session.isAwaitingConfirmation) ? (
+              <span className="chat-history-list__group-title-text">{entry.label}</span>
+              {collapsedStatus === 'awaiting' && (
                 <span className="chat-history-list__confirmation-badge">等待确认</span>
-              ) : collapsed && entry.sessions.some((session) => session.isUnseen) && (
+              )}
+              {collapsedStatus === 'unseen' && (
                 <span className="chat-history-list__status-dot is-fulfilled" aria-label="分组有未读任务结果" />
+              )}
+              {collapsedStatus === 'failed' && (
+                <span className="chat-history-list__status-dot is-failed" aria-label="分组有失败任务" />
+              )}
+              {collapsedStatus === 'pending' && (
+                <span className="chat-history-list__status-dot is-pending" aria-label="分组有任务进行中" />
               )}
             </div>
           )}
           <div className="chat-history-list__group-actions">
             <button
               type="button"
+              ref={moreButtonRef}
               className="chat-history-list__group-action"
-              aria-label="重命名工作空间"
-              title="重命名工作空间"
-              onClick={(event) => handleRenameWorkspace(event, entry.key)}
-            >
-              <Pencil size={14} strokeWidth={1.9} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`chat-history-list__group-action chat-history-list__group-action--danger ${isActiveWorkspace ? 'is-disabled' : ''}`.trim()}
-              aria-label="删除工作空间"
-              title={isActiveWorkspace ? '当前对话正在使用该工作空间，无法删除' : '删除工作空间'}
-              disabled={isActiveWorkspace}
+              aria-label="更多工作空间操作"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(menuAnchor)}
+              title="更多操作"
               onClick={(event) => {
                 event.stopPropagation();
-                onDeleteWorkspace && onDeleteWorkspace(entry.key);
+                if (menuAnchor) { closeMenu(); return; }
+                setMenuAnchor(moreButtonRef.current?.getBoundingClientRect() || { right: 0, bottom: 0 });
               }}
             >
-              <Trash2 size={14} strokeWidth={1.9} aria-hidden="true" />
+              <MoreHorizontal size={14} strokeWidth={1.9} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -367,6 +492,16 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
           </div>
         </div>
       </div>
+      {menuAnchor && (
+        <WorkspaceActionMenu
+          anchor={menuAnchor}
+          isActiveWorkspace={isActiveWorkspace}
+          onClose={closeMenu}
+          onRename={(event) => handleRenameWorkspace(event, entry.key)}
+          onOpenFolder={openInFileManager}
+          onDelete={() => onDeleteWorkspace && onDeleteWorkspace(entry.key)}
+        />
+      )}
       {!collapsed && entry.sessions.map((session, index) => (
         <SessionRow key={session.id} session={session} isActive={session.id === activeSessionId}
           isDragging={dragKey === session.id}

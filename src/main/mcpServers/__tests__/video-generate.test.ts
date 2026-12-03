@@ -1413,6 +1413,72 @@ describe('VideoGenerateServer', () => {
  })
 
 
+describe('video billing estimate', () => {
+  it('quotes list price when completion lands before billing settlement', async () => {
+    const server = createServer() as any
+    vi.spyOn(server, 'requestWithAuth')
+      .mockResolvedValueOnce(mockJsonResponse({ task_id: 'video-task-estimate' }))
+      .mockResolvedValueOnce(mockJsonResponse({
+        status: 'succeeded',
+        video_url: 'https://example.com/result.mp4',
+        billing: null,
+        billing_attempted: true,
+        project_id: '339',
+        resource_amount: 2
+      }))
+      .mockResolvedValueOnce(mockJsonResponse({
+        capabilities: {},
+        prices: { 'wan3.0': { standard: { '480P': { project_id: '339', resource_points_per_unit: 36 } } } }
+      }))
+
+    const result = await callTool(server, { content: [{ type: 'text', text: '少女变身狼' }] })
+
+    expect(JSON.parse(result.content[0].text).billing).toEqual({
+      status: 'pending',
+      estimated_points: 72,
+      project_id: '339',
+      resource_amount: 2,
+      resource_points_per_unit: 36
+    })
+  })
+
+  it('keeps settled billing untouched and skips the price lookup', async () => {
+    const server = createServer() as any
+    const request = vi.spyOn(server, 'requestWithAuth')
+      .mockResolvedValueOnce(mockJsonResponse({ task_id: 'video-task-settled' }))
+      .mockResolvedValueOnce(mockJsonResponse({
+        status: 'succeeded',
+        video_url: 'https://example.com/result.mp4',
+        billing: { consume: 72 },
+        project_id: '339',
+        resource_amount: 2
+      }))
+
+    const result = await callTool(server, { content: [{ type: 'text', text: '少女变身狼' }] })
+
+    expect(JSON.parse(result.content[0].text).billing).toEqual({ consume: 72 })
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('skips the estimate when the price table has no matching project', async () => {
+    const server = createServer() as any
+    vi.spyOn(server, 'requestWithAuth')
+      .mockResolvedValueOnce(mockJsonResponse({ task_id: 'video-task-unknown-price' }))
+      .mockResolvedValueOnce(mockJsonResponse({
+        status: 'succeeded',
+        video_url: 'https://example.com/result.mp4',
+        billing: null,
+        project_id: '999',
+        resource_amount: 2
+      }))
+      .mockResolvedValueOnce(mockJsonResponse({ capabilities: {}, prices: {} }))
+
+    const result = await callTool(server, { content: [{ type: 'text', text: '少女变身狼' }] })
+
+    expect(JSON.parse(result.content[0].text).billing).toBeNull()
+  })
+})
+
 describe('video-generate completion notifications', () => {
   beforeEach(() => mockVideoSend.mockReset())
   it('replays stable identity and timestamp across status and wait completion observations', async () => {

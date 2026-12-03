@@ -312,9 +312,10 @@ export function extractMediaGenerationBillingSummary(output: unknown): MediaGene
   )
 
   if (totalConsumedPoints === null) {
-    // Proxy quotes are not settled consumption. Only display them when durably queued.
+    // Proxy quotes and pending settlements are not settled consumption; show them as estimates only.
     const estimate = asFiniteNumber(billing?.estimated_points)
-    if (billing?.status !== 'queued' || estimate === null || estimate < 0) return null
+    const quoteStatus = billing?.status
+    if ((quoteStatus !== 'queued' && quoteStatus !== 'pending') || estimate === null || estimate < 0) return null
     return { totalConsumedPoints: estimate, displayText: `≈${formatConsumedPoints(estimate)}`, estimated: true }
   }
 
