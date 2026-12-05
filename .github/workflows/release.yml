@@ -39,7 +39,7 @@ jobs:
           cache: 'pnpm'
       
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --prefer-offline
+        run: node util/ci-run.cjs release-build-and-upload-mac-install-dependencies-1 pnpm install --frozen-lockfile --prefer-offline
 
       - name: Check macOS ffprobe source build toolchain
         shell: bash
@@ -54,11 +54,11 @@ jobs:
       - name: Prepare bundled ffmpeg (macOS)
         timeout-minutes: 60
         run: |
-          pnpm run prepare:portable-ffmpeg:mac
-          pnpm run prepare:portable-ffprobe:mac
+          node util/ci-run.cjs release-build-and-upload-mac-prepare-bundled-ffmpeg-macos-1 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs release-build-and-upload-mac-prepare-bundled-ffmpeg-macos-2 pnpm run prepare:portable-ffprobe:mac
           node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
           node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
-          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs release-build-and-upload-mac-prepare-bundled-ffmpeg-macos-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
         shell: bash
 
       - name: Import macOS signing certificate
@@ -81,18 +81,18 @@ jobs:
       - name: Build Mac applications (x64 + arm64)
         run: |
           rm -rf build
-          pnpm run build:vite
-          pnpm run prepare:portable-ffmpeg:mac
-          pnpm run prepare:portable-ffprobe:mac
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-1 pnpm run build:vite
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-2 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-3 pnpm run prepare:portable-ffprobe:mac
           node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
           node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
-          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
-          pnpm exec electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-4 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-5 pnpm exec electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true
         shell: bash
         env:
           CHANNEL_BRAND: ${{ matrix.channel_brand }}
           NODE_OPTIONS: --max-old-space-size=8192
-          DEBUG: electron-builder
+          DEBUG: ${{ vars.ELECTRON_BUILDER_DEBUG }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_ID_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -352,10 +352,21 @@ jobs:
             --repo "${TARGET_REPO}" \
             --clobber
 
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-release-build-and-upload-mac-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+
   # 任务 2B: Windows 构建并上传 Windows 资产到 OSS
   # 注意：保留 Job 名称以避免影响外部状态检查配置
   build-and-upload-win:
     runs-on: windows-latest
+    timeout-minutes: 180
     strategy:
       matrix:
         node-version: [22.x]
@@ -377,20 +388,20 @@ jobs:
           cache: 'pnpm'
       
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: node util/ci-run.cjs release-build-and-upload-win-install-dependencies-1 pnpm install --frozen-lockfile
 
       - name: Prepare bundled ffmpeg (Windows)
         shell: bash
         run: |
-          pnpm run prepare:portable-ffmpeg:win
-          pnpm run prepare:portable-ffprobe:win
+          node util/ci-run.cjs release-build-and-upload-win-prepare-bundled-ffmpeg-windows-1 pnpm run prepare:portable-ffmpeg:win
+          node util/ci-run.cjs release-build-and-upload-win-prepare-bundled-ffmpeg-windows-2 pnpm run prepare:portable-ffprobe:win
           node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
           node util/prepare-portable-ffprobe.js --target-platform win32 --target-arches x64 --check-only --smoke-test
-          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/win32/x64/ffprobe.exe" pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/win32/x64/ffprobe.exe" node util/ci-run.cjs release-build-and-upload-win-prepare-bundled-ffmpeg-windows-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
 
       - name: Rebuild Electron native dependencies (Windows)
         shell: bash
-        run: pnpm exec electron-builder install-app-deps
+        run: node util/ci-run.cjs release-build-and-upload-win-rebuild-electron-native-dependencies-windows-1 pnpm exec electron-builder install-app-deps
 
       - name: Validate native bindings before packaging
         shell: bash
@@ -434,10 +445,21 @@ jobs:
             Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 | Format-List
           }
 
-      - name: Build Windows application
-        run: pnpm run build:win
+      - name: Download EVSign CLI
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test util/ci-run.test.cjs util/windows-evsign.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'CI logging and signing hook tests failed' }
+          Invoke-WebRequest -Uri "https://down.evsign.cn/software/evsign-client-cli-win_v1.0.1.exe" -OutFile "SignClient.exe"
+          "EVSIGN_CLIENT_PATH=$((Resolve-Path 'SignClient.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build and sign Windows application
+        run: node util/ci-run.cjs release-build-and-upload-win-build-and-sign-windows-application-1 pnpm run build:win --publish never
         shell: bash
         env:
+          EVSIGN_REQUIRED: '1'
+          EVSIGN_LICENSE: ${{ secrets.EVSIGN_LICENSE }}
           CHANNEL_BRAND: ${{ matrix.channel_brand }}
           NODE_OPTIONS: --max-old-space-size=8192
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -447,43 +469,40 @@ jobs:
           FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
           FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
 
-      - name: Download EVSign CLI
-        shell: powershell
-        run: |
-          Invoke-WebRequest -Uri "https://down.evsign.cn/software/evsign-client-cli-win_v1.0.1.exe" -OutFile "SignClient.exe"
-
-      - name: Sign Windows installer
+      - name: Verify Windows release signatures
         shell: powershell
         env:
-          EVSIGN_LICENSE: ${{ secrets.EVSIGN_LICENSE }}
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
         run: |
-          $exe = Get-ChildItem -Path "build" -Filter "*.exe" | Select-Object -First 1
-          if (-not $exe) { throw "No Windows installer (.exe) found in build directory." }
-          .\SignClient.exe "$($exe.FullName)" -key "$env:EVSIGN_LICENSE" -sha256
-          $signExit = $LASTEXITCODE
-          Write-Host "EVSign exit code: $signExit"
-
-          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
-          Write-Host "Signature status after EVSign: $($sig.Status)"
-          if ($sig.SignerCertificate) {
-            Write-Host "Signer subject: $($sig.SignerCertificate.Subject)"
+          $ErrorActionPreference = 'Stop'
+          $prefix = if ($env:CHANNEL_BRAND -eq 'bingo') { 'BingoCut' } else { 'VectCut' }
+          $main = Get-Item -LiteralPath "build\win-unpacked\$prefix.exe"
+          $installers = @(Get-ChildItem -Path 'build' -Filter "$prefix-Setup-*-x64.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)" }
+          foreach ($file in @($main) + $installers) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+              throw "Invalid or missing timestamped signature: $($file.FullName) ($($sig.Status))"
+            }
+            Write-Host "Verified: $($file.FullName)"
+            Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+            Write-Host "Certificate expires: $($sig.SignerCertificate.NotAfter)"
+            Write-Host "Timestamp authority: $($sig.TimeStamperCertificate.Subject)"
           }
-
-          if ($sig.Status -ne 'Valid') {
-            throw "Signature verification failed immediately after EVSign: $($sig.Status), EVSign exit code: $signExit"
+          $binaries = Get-ChildItem -LiteralPath 'build\win-unpacked' -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll', '.node') }
+          $verifiedCount = 0
+          foreach ($file in $binaries) {
+            $stream = [System.IO.File]::OpenRead($file.FullName)
+            try { $isWindowsBinary = $stream.ReadByte() -eq 0x4D -and $stream.ReadByte() -eq 0x5A }
+            finally { $stream.Dispose() }
+            if (-not $isWindowsBinary) { continue }
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid bundled signature: $($file.FullName) ($($sig.Status): $($sig.StatusMessage))"
+            }
+            $verifiedCount++
           }
-
-          if ($signExit -ne 0) {
-            Write-Warning "EVSign exited with code $signExit, but Authenticode signature is valid."
-          }
-
-      - name: Verify signature
-        shell: powershell
-        run: |
-          $exe = Get-ChildItem -Path "build" -Filter "*.exe" | Select-Object -First 1
-          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
-          if ($sig.Status -ne 'Valid') { throw "Signature verification failed: $($sig.Status)" }
-          Write-Host "Signed file: $($exe.Name)"
+          Write-Host "Verified $verifiedCount bundled Windows binaries."
 
       - name: Install ossutil (Windows)
         shell: bash
@@ -553,6 +572,15 @@ jobs:
             "build/latest.yml" \
             --repo "${TARGET_REPO}" \
             --clobber
+
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-release-build-and-upload-win-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
 
   publish-github-releases-as-latest:
     runs-on: ubuntu-latest

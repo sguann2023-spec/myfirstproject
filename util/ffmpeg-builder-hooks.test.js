@@ -29,17 +29,22 @@ test('universal config exempts the intended same-arch copies of both executables
  assert.match(cfg.mac.x64ArchFiles,/ffprobe\/darwin/)
  assert.match(cfg.mac.x64ArchFiles,/resources\/ffmpeg\/darwin/)
 })
-test('electron-builder executes both tool hooks in order',async()=>{
+test('electron-builder verifies all tool hooks before signing resources',async()=>{
  const vm=require('node:vm');const calls=[];const mod={exports:{}}
  const fake={beforePack:async()=>calls.push('probe-before'),afterPack:async()=>calls.push('probe-after')}
  const fakeF={beforePack:async()=>calls.push('mpeg-before'),afterPack:async()=>calls.push('mpeg-after')}
- vm.runInNewContext(fs.readFileSync(path.join(root,'electron-builder.config.cjs'),'utf8'),{module:mod,require(name){
+ const fakeD={beforePack:async()=>calls.push('cli-before'),afterPack:async()=>calls.push('cli-after')}
+ const sign=Object.assign(async()=>{}, {signResources:async()=>calls.push('resources-sign')})
+ vm.runInNewContext(fs.readFileSync(path.join(root,'electron-builder.config.cjs'),'utf8'),{module:mod,process:{env:{EVSIGN_REQUIRED:'1',EVSIGN_LICENSE:'test',EVSIGN_CLIENT_PATH:'test'}},require(name){
   if(name==='./package.json')return require('../package.json')
   if(name==='./channel-branding/index.cjs')return require('../channel-branding/index.cjs')
   if(name==='./util/ffprobe-builder-hooks')return fake
   if(name==='./util/ffmpeg-builder-hooks')return fakeF
+  if(name==='./util/douyin-open-cli-builder-hooks')return fakeD
+  if(name==='./util/windows-evsign.cjs')return sign
+  if(name==='node:path')return path
   throw new Error(name)
  }})
- await mod.exports.beforePack({});await mod.exports.afterPack({})
- assert.deepEqual(calls,['probe-before','mpeg-before','probe-after','mpeg-after'])
+ await mod.exports.beforePack({});await mod.exports.afterPack({electronPlatformName:'win32',appOutDir:'build/win-unpacked'})
+ assert.deepEqual(calls,['probe-before','mpeg-before','cli-before','probe-after','mpeg-after','cli-after','resources-sign'])
 })

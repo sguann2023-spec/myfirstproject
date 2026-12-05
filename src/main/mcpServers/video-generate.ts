@@ -1,5 +1,6 @@
 import { notifyVideoGenerated } from './notify-video-generated'
-import { stat as fsStat } from 'node:fs/promises'
+import { stat as fsStat, writeFile as fsWriteFile, rename as fsRename, readFile as fsReadFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -13,6 +14,7 @@ import ipaddr from 'ipaddr.js'
 import { net } from 'electron'
 
 import { ossUploadService } from '@main/services/OssUploadService'
+import { getDataPath } from '@main/utils'
 
 const logger = loggerService.withContext('MCPServer:VideoGenerate')
 
@@ -32,17 +34,115 @@ const FILE_UPLOAD_FOLDER_TEMPLATE = 'agent_tmp/{uid}'
 const FILE_UPLOAD_OBJECT_KEY_PREFIX = 'vectcut_ai_video_reference_'
 const FILE_UPLOAD_SIGN_EXPIRES_SECONDS = 60 * 60
 
+// Seedance variants only generate fictional characters; they cannot preserve a real person's likeness from a reference.
+const supportsRealPersonReference = (model: string) => !/seedance/i.test(model)
+
+const VIDEO_MODEL_SAMPLES_DIR = 'video-model-samples'
+const VIDEO_MODEL_SAMPLES_CACHE_FILE = 'cache.json'
+
+type VideoModelSample = { url?: string; version?: string }
+type SampleCacheEntry = { version: string; file: string }
+
+let resolvedSampleVideos: Record<string, string> | null = null
+let resolvedSampleVersionKey = ''
+
+function samplesVersionKey(samples: Record<string, VideoModelSample>): string {
+  return Object.keys(samples)
+    .sort()
+    .map((model) => `${model}:${samples[model]?.version ?? ''}`)
+    .join('|')
+}
+
+async function readSampleCacheManifest(dir: string): Promise<Record<string, SampleCacheEntry>> {
+  try {
+    const raw = await fsReadFile(path.join(dir, VIDEO_MODEL_SAMPLES_CACHE_FILE), 'utf8')
+    const parsed = JSON.parse(raw) as Record<string, SampleCacheEntry>
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+async function downloadSampleVideo(url: string, dest: string): Promise<boolean> {
+  try {
+    const response = await net.fetch(url, { method: 'GET' })
+    if (!response.ok) return false
+    const bytes = Buffer.from(await response.arrayBuffer())
+    if (bytes.length < 1024) return false
+    const tmp = `${dest}.tmp`
+    await fsWriteFile(tmp, bytes)
+    await fsRename(tmp, dest)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Resolve backend-provided per-model sample clips to absolute local paths, downloading and
+ * caching them under userData. The cache is keyed by the backend `version`, so a sample is
+ * re-downloaded only when the backend bumps its version. Optional: failures fall back to any
+ * existing cached file, and capabilities still work without samples.
+ */
+async function resolveSampleVideos(samples: Record<string, VideoModelSample>): Promise<Record<string, string>> {
+  const entries = Object.entries(samples).filter(([, sample]) => typeof sample?.url === 'string' && sample.url.trim())
+  if (entries.length === 0) return {}
+
+  const versionKey = samplesVersionKey(samples)
+  if (resolvedSampleVideos && resolvedSampleVersionKey === versionKey) return resolvedSampleVideos
+
+  const dir = getDataPath(VIDEO_MODEL_SAMPLES_DIR)
+  const manifest = await readSampleCacheManifest(dir)
+  const result: Record<string, string> = {}
+  const nextManifest: Record<string, SampleCacheEntry> = {}
+  let changed = false
+
+  for (const [model, sample] of entries) {
+    const url = String(sample.url).trim()
+    const version = String(sample.version ?? '').trim() || url
+    const file = path.join(dir, `${model}.mp4`)
+    const cached = manifest[model]
+
+    if (cached && cached.version === version && existsSync(file)) {
+      result[model] = file
+      nextManifest[model] = cached
+      continue
+    }
+
+    if (await downloadSampleVideo(url, file)) {
+      result[model] = file
+      nextManifest[model] = { version, file }
+      changed = true
+    } else if (cached && existsSync(file)) {
+      result[model] = file
+      nextManifest[model] = cached
+    }
+  }
+
+  if (changed) {
+    try {
+      await fsWriteFile(path.join(dir, VIDEO_MODEL_SAMPLES_CACHE_FILE), JSON.stringify(nextManifest))
+    } catch {
+      // Cache manifest is best-effort; samples remain usable for this session.
+    }
+  }
+
+  resolvedSampleVideos = result
+  resolvedSampleVersionKey = versionKey
+  return result
+}
+
 const VIDEO_GENERATE_TOOL: Tool = {
   name: PRIMARY_VIDEO_TOOL_NAME,
   description:
-    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection: there is no fixed model priority. Use get_video_capabilities to confirm exact model IDs, capabilities, and prices, and choose an available model that supports the required inputs and generation settings. Price roughly tracks quality: more expensive models generally produce better results. If a previous result has quality problems, especially inaccurate lip sync or unrealistic-looking people, escalate to a higher-tier (usually more expensive) model instead of repeating the same or a cheaper one. Before submitting with a model whose estimated cost exceeds 100 points per second of generated video, ask the user to confirm the cost first. If the prompt or any input/reference involves human faces or copyright-sensitive content, NEVER use any Seedance model, including Mini, Fast, and standard variants, even if explicitly requested; use an eligible non-Seedance model instead. If no eligible model supports the request, explain the limitation rather than falling back to Seedance. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), prefer MiniMax H3 when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
+    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Build one single_select question; each candidate model is an option whose label is the model display name, whose description states its price in points per second of generated video and whether it supports real-person reference, and whose video field is that model\'s sample_video absolute path so the user can preview visual quality (oily look, character detail, natural shot feel, front-to-back consistency, lighting realism, skin texture). Only offer models that support the required inputs and generation settings. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
   inputSchema: {
     type: 'object',
     properties: {
       model: {
         type: 'string',
         description:
-          'Optional video model. There is no fixed priority order; use get_video_capabilities for exact supported model IDs, durations, and prices. Higher-priced models generally deliver better quality; if a previous result shows quality problems, especially inaccurate lip sync or unrealistic-looking people, escalate to a higher-tier model rather than retrying the same or a cheaper one. A model whose estimated cost exceeds 100 points per second of generated video requires explicit user confirmation before submission. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), prefer MiniMax H3 when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. NEVER select any Seedance variant when the prompt or any input/reference involves human faces or copyright-sensitive content, even if explicitly requested. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
+          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion tool (see generate_video) with each model\'s price, real_person_reference support, and sample_video preview, then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
       },
       resolution: {
         type: 'string',
@@ -92,7 +192,7 @@ const VIDEO_GENERATE_TOOL: Tool = {
 const VIDEO_CAPABILITIES_TOOL: Tool = {
   name: 'get_video_capabilities',
   description:
-    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Use prices (resource_points_per_unit, points per second of generated video) to gauge quality tiers: higher price generally means better quality, and quality problems such as inaccurate lip sync or unrealistic people justify escalating to a higher-priced model. Models above 100 points per second require user confirmation before generate_video submission. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
+    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: use this data to build a user-interaction AskUserQuestion picker where each option shows the model display name, its price (resource_points_per_unit, points per second of generated video), its real-person-reference support, and attaches sample_video in the option\'s video field so the user can judge oily look, character detail, natural shot feel, front-to-back consistency, lighting realism, and skin texture. Do not auto-select by price. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -205,6 +305,7 @@ type VideoModelCapability = {
   badges?: string[]
   icon?: string
   reference_supported?: boolean
+  real_person_reference?: boolean
   first_frame_extend_supported?: boolean
   first_last_frame_supported?: boolean
   multi_image_reference_supported?: boolean
@@ -220,12 +321,14 @@ type VideoModelCapability = {
 type VideoCapabilitiesResponse = {
   capabilities?: Record<string, VideoModelCapability>
   prices?: Record<string, VideoModelPrice>
+  samples?: Record<string, VideoModelSample>
   [key: string]: unknown
 }
 
 type CachedVideoCapabilities = {
   capabilities: Record<string, VideoModelCapability>
   prices: Record<string, VideoModelPrice>
+  samples: Record<string, VideoModelSample>
   expiresAt: number
 }
 
@@ -574,7 +677,7 @@ class VideoGenerateServer {
     const ratio = typeof filters.ratio === 'string' ? filters.ratio.trim() : ''
     const includePrices = typeof filters.includePrices === 'boolean' ? filters.includePrices : true
 
-    const { capabilities, prices } = await this.fetchVideoCapabilitiesPayload()
+    const { capabilities, prices, samples } = await this.fetchVideoCapabilitiesPayload()
     const availableModels = Object.keys(capabilities)
     const resolvedModelFilter = modelFilter ? this.findClosestModelMatch(modelFilter, availableModels) : null
 
@@ -582,6 +685,7 @@ class VideoGenerateServer {
       throw new McpError(ErrorCode.InvalidParams, `Unknown video model: ${modelFilter}`)
     }
 
+    const sampleVideos = await resolveSampleVideos(samples)
     const targetModels = modelFilter ? [resolvedModelFilter!.model] : availableModels
     const models = targetModels
       .map((model) =>
@@ -589,7 +693,7 @@ class VideoGenerateServer {
           tier: tier || undefined,
           ratio: ratio || undefined,
           includePrices
-        })
+        }, sampleVideos)
       )
       .filter(
         (item) =>
@@ -628,6 +732,7 @@ class VideoGenerateServer {
     this.capabilitiesCache = {
       capabilities: payload.capabilities ?? {},
       prices: payload.prices ?? {},
+      samples: payload.samples ?? {},
       expiresAt: Date.now() + VIDEO_CAPABILITIES_CACHE_TTL_MS
     }
     this.videoModelListCache = {
@@ -1179,7 +1284,8 @@ class VideoGenerateServer {
       tier?: string
       ratio?: string
       includePrices: boolean
-    }
+    },
+    sampleVideos: Record<string, string> = {}
   ) {
     const tierFilter = filters.tier?.trim()
     const ratioFilter = filters.ratio?.trim()
@@ -1215,6 +1321,11 @@ class VideoGenerateServer {
         : undefined,
       icon: typeof capability?.icon === 'string' ? capability.icon : undefined,
       reference_supported: Boolean(capability?.reference_supported),
+      real_person_reference:
+        typeof capability?.real_person_reference === 'boolean'
+          ? capability.real_person_reference
+          : supportsRealPersonReference(model),
+      ...(sampleVideos[model] ? { sample_video: sampleVideos[model] } : {}),
       first_frame_extend_supported: Boolean(capability?.first_frame_extend_supported),
       first_last_frame_supported: Boolean(capability?.first_last_frame_supported),
       multi_image_reference_supported: Boolean(capability?.multi_image_reference_supported),

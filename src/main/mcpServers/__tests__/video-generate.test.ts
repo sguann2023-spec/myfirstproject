@@ -4,12 +4,17 @@ vi.mock('@main/services/WindowService', () => ({ windowService: { getMainWindow:
 const { mockVideoSend } = vi.hoisted(() => ({ mockVideoSend: vi.fn() }))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { mockNetFetch, mockStat, mockStoreGet, mockStoreSet, mockUploadLocalFile } = vi.hoisted(() => ({
+const { mockNetFetch, mockStat, mockStoreGet, mockStoreSet, mockUploadLocalFile, mockWriteFile, mockRename, mockReadFile, mockExistsSync, mockGetDataPath } = vi.hoisted(() => ({
   mockNetFetch: vi.fn(),
   mockStat: vi.fn(),
   mockStoreGet: vi.fn(),
   mockStoreSet: vi.fn(),
-  mockUploadLocalFile: vi.fn()
+  mockUploadLocalFile: vi.fn(),
+  mockWriteFile: vi.fn(),
+  mockRename: vi.fn(),
+  mockReadFile: vi.fn(),
+  mockExistsSync: vi.fn(),
+  mockGetDataPath: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -31,7 +36,18 @@ vi.mock('electron-store', () => ({
 }))
 
 vi.mock('node:fs/promises', () => ({
-  stat: mockStat
+  stat: mockStat,
+  writeFile: mockWriteFile,
+  rename: mockRename,
+  readFile: mockReadFile
+}))
+
+vi.mock('node:fs', () => ({
+  existsSync: mockExistsSync
+}))
+
+vi.mock('@main/utils', () => ({
+  getDataPath: mockGetDataPath
 }))
 
 vi.mock('@main/services/OssUploadService', () => ({
@@ -106,6 +122,16 @@ describe('VideoGenerateServer', () => {
     mockStoreGet.mockReset()
     mockStoreSet.mockReset()
     mockUploadLocalFile.mockReset()
+    mockWriteFile.mockReset()
+    mockRename.mockReset()
+    mockReadFile.mockReset()
+    mockExistsSync.mockReset()
+    mockGetDataPath.mockReset()
+    mockWriteFile.mockResolvedValue(undefined)
+    mockRename.mockResolvedValue(undefined)
+    mockReadFile.mockRejectedValue(new Error('no cache manifest'))
+    mockExistsSync.mockReturnValue(false)
+    mockGetDataPath.mockReturnValue('/data/video-model-samples')
     mockStoreGet.mockImplementation((key: string) => (key === 'auth.refresh_token' ? 'refresh-token' : undefined))
     mockStat.mockResolvedValue({
       isFile: () => true
@@ -262,6 +288,7 @@ describe('VideoGenerateServer', () => {
           badges: ['限时优惠'],
           icon: 'https://example.com/seedance.svg',
           reference_supported: true,
+          real_person_reference: false,
           first_frame_extend_supported: true,
           first_last_frame_supported: true,
           multi_image_reference_supported: true,
@@ -309,6 +336,61 @@ describe('VideoGenerateServer', () => {
         }
       ]
     })
+  })
+
+  it('downloads sample videos by backend version and refreshes the local cache only when the version changes', async () => {
+    const sampleUrl = 'https://player.install-ai-guider.top/example/video-model-samples/wan3.0.mp4'
+    const caps = (version: string) => ({
+      capabilities: {
+        'wan3.0': {
+          display_name: 'Wan3.0',
+          resolutions: { '720p': [{ ratio: '16:9', size: '1280x720' }] }
+        }
+      },
+      prices: {},
+      samples: { 'wan3.0': { url: `${sampleUrl}?v=${version}`, version } }
+    })
+    const sampleResponse = {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => new Uint8Array(2048).buffer
+    } as Response
+    const token = () => mockJsonResponse({ access_token: 'access-token', expires_in: 3600 })
+
+    mockNetFetch
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(mockJsonResponse(caps('v1')))
+      .mockResolvedValueOnce(sampleResponse)
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(mockJsonResponse(caps('v2')))
+      .mockResolvedValueOnce(sampleResponse)
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(mockJsonResponse(caps('v2')))
+
+    // First encounter: no cache -> download and expose the cached local path.
+    const first = await callTool(createServer(), {}, 'get_video_capabilities')
+    expect(JSON.parse(first.content[0].text).models[0].sample_video).toBe('/data/video-model-samples/wan3.0.mp4')
+    expect(mockNetFetch).toHaveBeenCalledTimes(3)
+    expect(mockRename).toHaveBeenCalledWith(
+      '/data/video-model-samples/wan3.0.mp4.tmp',
+      '/data/video-model-samples/wan3.0.mp4'
+    )
+
+    // Backend bumps the version -> re-download even though a file already exists.
+    const second = await callTool(createServer(), {}, 'get_video_capabilities')
+    expect(JSON.parse(second.content[0].text).models[0].sample_video).toBe('/data/video-model-samples/wan3.0.mp4')
+    expect(mockNetFetch).toHaveBeenCalledTimes(6)
+
+    // Fresh process (module state reset) with a matching on-disk manifest -> no re-download.
+    mockReadFile.mockResolvedValue(
+      JSON.stringify({ 'wan3.0': { version: 'v2', file: '/data/video-model-samples/wan3.0.mp4' } })
+    )
+    mockExistsSync.mockReturnValue(true)
+    vi.resetModules()
+    const FreshServer = (await import('../video-generate')).default
+    const third = await callTool(new FreshServer(), {}, 'get_video_capabilities')
+    expect(JSON.parse(third.content[0].text).models[0].sample_video).toBe('/data/video-model-samples/wan3.0.mp4')
+    expect(mockNetFetch).toHaveBeenCalledTimes(8)
   })
 
   it.each([true, false])('exposes silent output support (%s) to agents while preserving the IPC field', async (supported) => {

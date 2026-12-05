@@ -59,6 +59,8 @@ export interface QuestionOption {
   id?: string
   label: string
   description?: string
+  /** Absolute local path to a short sample video previewing this option. */
+  video?: string
   input?: Omit<Question, 'options' | 'groups' | 'type' | 'question' | 'header'> & {
     type: 'text' | 'upload'
     label?: string

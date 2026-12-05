@@ -166,6 +166,23 @@ it.each([undefined, 'single_select', 'multi_select', 'text'])(
   }
 )
 
+it('renders a hover-to-play sample video thumbnail for options that provide a local video path', async () => {
+  const questions = [{
+    id: 'model', type: 'single_select', header: '模型', question: '选择视频模型',
+    options: [
+      { id: 'wan', label: 'Wan3.0', description: '36 点/秒', video: '/samples/wan3.0.mp4' },
+      { id: 'kling', label: 'Kling V3', description: '90 点/秒' }
+    ]
+  }]
+  mocks.state.toolPermissions.requests.request.input = { questions }
+  await render({ ...toolResponse, arguments: { questions } })
+  const videos = container.querySelectorAll('video.ask-user-question-option-video')
+  expect(videos).toHaveLength(1)
+  expect(videos[0].getAttribute('src')).toBe(localQuestionMedia('/samples/wan3.0.mp4')!.url)
+  expect((videos[0] as HTMLVideoElement).muted).toBe(true)
+  expect((videos[0] as HTMLVideoElement).loop).toBe(true)
+})
+
 it('covers the entire file card with the hover overlay', () => {
   const sheet = document.createElement('style')
   sheet.textContent = readFileSync(

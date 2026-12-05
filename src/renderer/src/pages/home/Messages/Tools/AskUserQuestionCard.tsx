@@ -93,13 +93,21 @@ function Navigation({ showPrevious = true, isFirst, onPrevious, rightButton }: N
 interface OptionItemProps {
   label: string
   description?: string
+  video?: string
   isSelected: boolean
   /** The form control element (Radio or Checkbox) to render */
   control: ReactNode
   onClick?: () => void
 }
 
-function OptionItem({ label, description, isSelected, control, onClick }: OptionItemProps) {
+function OptionItem({ label, description, video, isSelected, control, onClick }: OptionItemProps) {
+  const media = video ? localQuestionMedia(video) : undefined
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const [failed, setFailed] = useState(false)
+  const showVideo = media?.kind === 'video' && !failed
+  const seekPreviewFrame = (el: HTMLVideoElement) => {
+    if (el.duration > 0) el.currentTime = Math.min(0.01, el.duration / 2)
+  }
   return (
     <div
       className={cn('ask-user-question-option', isSelected ? 'ask-user-question-option--selected' : undefined)}
@@ -110,12 +118,27 @@ function OptionItem({ label, description, isSelected, control, onClick }: Option
         <div className="ask-user-question-option-label">{label}</div>
         {description && <div className="ask-user-question-option-description">{description}</div>}
       </div>
+      {showVideo && (
+        <video
+          ref={videoRef}
+          className="ask-user-question-option-video"
+          src={media.url}
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          onError={() => setFailed(true)}
+          onLoadedMetadata={(e) => seekPreviewFrame(e.currentTarget)}
+          onMouseEnter={() => { videoRef.current?.play().catch(() => {}) }}
+          onMouseLeave={() => { const el = videoRef.current; if (el) { el.pause(); seekPreviewFrame(el) } }}
+        />
+      )}
     </div>
   )
 }
 
 interface OptionsListProps {
-  options: Array<{ label: string; description?: string }>
+  options: Array<{ label: string; description?: string; video?: string }>
   selected: string[]
   hasCustomInput: boolean
   multiSelect?: boolean
@@ -136,7 +159,7 @@ function OptionsList({
   showOther = true
 }: OptionsListProps) {
   const renderOptionItem = (
-    option: { label: string; description?: string; id?: string },
+    option: { label: string; description?: string; id?: string; video?: string },
     isOther = false,
     index = 0
   ) => {
@@ -149,6 +172,7 @@ function OptionsList({
         key={value}
         label={label}
         description={isOther ? undefined : option.description}
+        video={isOther ? undefined : option.video}
         isSelected={isSelected}
         control={
           multiSelect ? (

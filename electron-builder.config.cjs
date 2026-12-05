@@ -96,6 +96,24 @@ buildConfig.afterPack = async context => {
   await ffprobeHooks.afterPack(context)
   await ffmpegHooks.afterPack(context)
   await douyinOpenCliHooks.afterPack(context)
+  if (process.env.EVSIGN_REQUIRED === '1' && context.electronPlatformName === 'win32') {
+    const path = require('node:path')
+    await require('./util/windows-evsign.cjs').signResources(path.join(context.appOutDir, 'resources'))
+  }
+}
+
+if (process.env.EVSIGN_REQUIRED === '1') {
+  if (!process.env.EVSIGN_LICENSE || !process.env.EVSIGN_CLIENT_PATH) {
+    throw new Error('Windows release requires EVSIGN_LICENSE and EVSIGN_CLIENT_PATH')
+  }
+  buildConfig.win = buildConfig.win || {}
+  buildConfig.win.signExts = ['.exe', '.dll', '.node']
+  buildConfig.win.signtoolOptions = {
+    ...buildConfig.win.signtoolOptions,
+    signingHashAlgorithms: ['sha256'],
+    sign: require('./util/windows-evsign.cjs')
+  }
+  buildConfig.forceCodeSigning = true
 }
 
 module.exports = buildConfig

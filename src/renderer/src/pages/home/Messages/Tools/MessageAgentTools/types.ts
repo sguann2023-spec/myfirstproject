@@ -386,7 +386,9 @@ export const AskUserQuestionOptionSchema = z.object({
   /** The display text for this option */
   label: z.string(),
   /** Explanation of what this option means */
-  description: z.string().optional()
+  description: z.string().optional(),
+  /** Absolute local path to a short sample video previewing this option */
+  video: z.string().optional()
 })
 
 export const AskUserQuestionItemSchema = z.object({
