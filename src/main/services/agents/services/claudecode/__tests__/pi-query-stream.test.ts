@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import sharp from 'sharp'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -193,6 +194,34 @@ describe('processPiHarnessQuery', () => {
     delete process.env.PI_TERMINAL_TIMEOUT_MS
     delete process.env.PI_IDLE_TIMEOUT_MS
   })
+
+  it('sends normalized attachments and coordinate hints while leaving upload originals intact', async () => {
+    const stream = createStreamRecorder()
+    const stub = createHarnessStub()
+    const bytes = await sharp({ create: { width: 2400, height: 1200, channels: 3, background: '#ffffff' } }).png().toBuffer()
+    const images = [{ data: bytes.toString('base64'), media_type: 'image/png' }]
+    await processPiHarnessQuery({
+      stream, sessionId: 'topic-1', agentId: 'agent-1',
+      architectureContext: { traceId: 'trace-1', topicId: 'topic-1', activeSegment, currentTurn, pendingFileChanges: new Map() } as any,
+      harness: stub.harness, prompt: 'inspect', images
+    })
+    const [prompt, options] = stub.prompt.mock.calls[0] as [string, { images: Array<{ data: string; mimeType: string }> }]
+    expect(prompt).toContain('original 2400x1200')
+    expect((await sharp(Buffer.from(options.images[0].data, 'base64')).metadata()).width).toBe(1568)
+    expect(images[0].data).toBe(bytes.toString('base64'))
+  }, 30_000)
+
+  it('fails before invoking Pi for an invalid attachment instead of sending or retrying the original', async () => {
+    const stream = createStreamRecorder()
+    const stub = createHarnessStub()
+    await processPiHarnessQuery({
+      stream, sessionId: 'topic-1', agentId: 'agent-1',
+      architectureContext: { traceId: 'trace-1', topicId: 'topic-1', activeSegment, currentTurn, pendingFileChanges: new Map() } as any,
+      harness: stub.harness, prompt: 'inspect', images: [{ data: Buffer.from('invalid').toString('base64'), media_type: 'image/png' }]
+    })
+    expect(stub.prompt).not.toHaveBeenCalled()
+    expect(stream.events.find(event => event.type === 'error')).toMatchObject({ error: { name: 'PiImageProcessingError' } })
+  }, 30_000)
 
   it.each(['stop', 'aborted', 'error'] as const)('flushes telemetry raw chunks before terminal events and unsubscribes for %s', async stopReason => {
     const stream = createStreamRecorder()

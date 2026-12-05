@@ -10,6 +10,7 @@ export async function getVoiceLibrary({
   provider,
   gender,
   language,
+  keyword,
 } = {}) {
   const params = {
     sort_type: String(sort_type),
@@ -21,6 +22,7 @@ export async function getVoiceLibrary({
   if (provider) params.provider = String(provider);
   if (gender) params.gender = String(gender);
   if (language) params.language = String(language);
+  if (keyword) params.keyword = String(keyword);
 
   const qs = new URLSearchParams(params).toString();
 
@@ -43,6 +45,15 @@ export async function getVoiceLibraryFilterOptions({
 
   const qs = new URLSearchParams(params).toString();
   return http.getJson(`${BASE_URL}/llm/tts/voice_library/filter_options?${qs}`);
+}
+
+export async function getVoiceLibraryWeeklyRecommendations() {
+  return http.getJson(`${BASE_URL}/llm/tts/voice_library/weekly_recommendations`);
+}
+
+export async function getVoiceLibraryLastWeekHot({ limit = 10 } = {}) {
+  const qs = new URLSearchParams({ limit: String(limit) }).toString();
+  return http.getJson(`${BASE_URL}/llm/tts/voice_library/last_week_hot?${qs}`);
 }
 
 export async function getVoiceFavoritesLibrary({

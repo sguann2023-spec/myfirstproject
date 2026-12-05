@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
+import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Pin, PinOff, Trash2, X } from 'lucide-react';
 import { isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import { compareChatSessionOrder, getChatSessionOrderTime } from '../../shared/chatSessionOrder';
 import NewChatIcon from '../../../public/new_chat.svg';
@@ -64,6 +64,23 @@ const loadManualOrder = () => {
 
 const saveManualOrder = (order) => {
   try { window.localStorage?.setItem(MANUAL_ORDER_STORAGE_KEY, JSON.stringify(order)); } catch { /* ignore */ }
+};
+
+const PINNED_WORKSPACES_STORAGE_KEY = 'chat-history:pinned-workspaces';
+
+// Array order is the pin order: earlier pinned workspaces come first.
+const loadPinnedWorkspaces = () => {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(PINNED_WORKSPACES_STORAGE_KEY) || '[]');
+    return Array.isArray(parsed) ? [...new Set(parsed.filter((path) => typeof path === 'string' && path))] : [];
+  } catch {
+    return [];
+  }
+};
+
+const savePinnedWorkspaces = (paths) => {
+  try { window.localStorage?.setItem(PINNED_WORKSPACES_STORAGE_KEY, JSON.stringify(paths)); } catch { /* ignore */ }
 };
 
 // Reorder list in place: move item at `from` so it lands at `insertBefore` (index in the original list).
@@ -145,7 +162,7 @@ const getCollapsedGroupStatus = (sessions) => {
   return '';
 };
 
-const buildListModel = (sessions, previous, manualOrder) => {
+const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = []) => {
   const byId = new Map();
   for (const session of sessions) {
     const projected = projectSession(session);
@@ -174,11 +191,23 @@ const buildListModel = (sessions, previous, manualOrder) => {
     (container) => container.path,
     (a, b) => compareChatSessionOrder(a.head, b.head)
   );
-  const sorted = orderedContainers.flatMap((container) => container.sessions);
+  // Ungrouped sessions stay above every workspace: rows share the group-child
+  // indentation, so a loose chat placed after a group would read as its child.
+  // Pins therefore only reorder workspace groups among themselves.
+  const pinOrder = new Map(pinnedWorkspaces.map((path, index) => [path, index]));
+  const pinnedContainers = orderedContainers
+    .filter((container) => container.path && pinOrder.has(container.path))
+    .sort((a, b) => pinOrder.get(a.path) - pinOrder.get(b.path));
+  const finalContainers = [
+    ...orderedContainers.filter((container) => !container.path),
+    ...pinnedContainers,
+    ...orderedContainers.filter((container) => container.path && !pinOrder.has(container.path))
+  ];
+  const sorted = finalContainers.flatMap((container) => container.sessions);
   if (previous && sameItems(previous.sorted, sorted)) return previous;
 
   const entries = [];
-  for (const container of orderedContainers) {
+  for (const container of finalContainers) {
     if (!container.path) {
       for (const session of container.sessions) entries.push({ type: 'session', key: session.id, session });
       continue;
@@ -285,7 +314,7 @@ const SessionRow = memo(function SessionRow({ session, isActive, isDragging, dnd
 const IS_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32';
 const OPEN_IN_FILE_MANAGER_LABEL = IS_WINDOWS ? '在文件资源管理器中打开' : '在 Finder 中打开';
 
-const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, onClose, onRename, onOpenFolder, onDelete }) => {
+const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, onClose, onRename, onOpenFolder, onTogglePin, onDelete }) => {
   const menuRef = useRef(null);
   const [position, setPosition] = useState({ x: 0, y: 0 });
   useLayoutEffect(() => {
@@ -344,6 +373,12 @@ const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, onClose, onRename, onO
         <FolderOpen size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>{OPEN_IN_FILE_MANAGER_LABEL}</span>
       </button>
+      <button type="button" role="menuitem" aria-label={isPinned ? '取消置顶' : '置顶'} onClick={run(onTogglePin)}>
+        {isPinned
+          ? <PinOff size={13} strokeWidth={1.9} aria-hidden="true" />
+          : <Pin size={13} strokeWidth={1.9} aria-hidden="true" />}
+        <span>{isPinned ? '取消置顶' : '置顶'}</span>
+      </button>
       <button
         type="button"
         role="menuitem"
@@ -362,10 +397,10 @@ const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, onClose, onRename, onO
 };
 
 const WorkspaceGroup = memo(function WorkspaceGroup({
-  entry, collapsed, activeSessionId, isActiveWorkspace, isRenameTarget,
+  entry, collapsed, activeSessionId, isActiveWorkspace, isPinned, isRenameTarget,
   renameName, renameError, renaming, renameInputRef, composingRef, renameSubmittingRef,
   setRenameName, setRenameError, saveRename, cancelRename, handleRenameWorkspace,
-  toggleGroup, onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace,
+  toggleGroup, onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace, onTogglePinWorkspace,
   dragKey, topIndex, rowDragStart, rowDragOver, rowDragDrop, rowDragEnd,
 }) {
   const headerDnd = {
@@ -397,9 +432,11 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
       >
         <div className="chat-history-list__item-top">
           <span className="chat-history-list__status-slot chat-history-list__group-icon-slot">
-              {collapsed
-                ? <Folder size={14} strokeWidth={2} className="chat-history-list__group-icon" />
-                : <FolderOpen size={14} strokeWidth={2} className="chat-history-list__group-icon" />}
+              {isPinned
+                ? <Pin size={14} strokeWidth={2} className="chat-history-list__group-icon" aria-label="已置顶工作空间" />
+                : collapsed
+                  ? <Folder size={14} strokeWidth={2} className="chat-history-list__group-icon" />
+                  : <FolderOpen size={14} strokeWidth={2} className="chat-history-list__group-icon" />}
           </span>
           {isRenameTarget ? (
             <div className="chat-history-list__rename-editor">
@@ -496,9 +533,11 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
         <WorkspaceActionMenu
           anchor={menuAnchor}
           isActiveWorkspace={isActiveWorkspace}
+          isPinned={isPinned}
           onClose={closeMenu}
           onRename={(event) => handleRenameWorkspace(event, entry.key)}
           onOpenFolder={openInFileManager}
+          onTogglePin={() => onTogglePinWorkspace && onTogglePinWorkspace(entry.key)}
           onDelete={() => onDeleteWorkspace && onDeleteWorkspace(entry.key)}
         />
       )}
@@ -516,8 +555,8 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
 });
 
 const HistoryList = memo(function HistoryList({
-  listEntries, activeWorkspacePath, activeSessionId, visible,
-  onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace, onRenameWorkspace, onReorder,
+  listEntries, activeWorkspacePath, activeSessionId, visible, pinnedWorkspaces,
+  onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace, onRenameWorkspace, onTogglePinWorkspace, onReorder,
 }) {
   const [drag, setDrag] = useState(null);
   const dragRef = useRef(null);
@@ -614,6 +653,7 @@ const HistoryList = memo(function HistoryList({
   });
 
   const [collapsedGroups, setCollapsedGroups] = useState({});
+  const pinnedSet = useMemo(() => new Set(pinnedWorkspaces), [pinnedWorkspaces]);
   const groupKeys = useMemo(
     () => listEntries.filter((entry) => entry.type === 'group').map((entry) => entry.key),
     [listEntries]
@@ -735,7 +775,8 @@ const HistoryList = memo(function HistoryList({
           ) : (
             <WorkspaceGroup key={entry.key} entry={entry} collapsed={Boolean(collapsedGroups[entry.key])}
               activeSessionId={activeWorkspacePath === entry.key ? activeSessionId : undefined}
-              isActiveWorkspace={activeWorkspacePath === entry.key} isRenameTarget={renameTarget === entry.key}
+              isActiveWorkspace={activeWorkspacePath === entry.key} isPinned={pinnedSet.has(entry.key)}
+              isRenameTarget={renameTarget === entry.key}
               renameName={renameTarget === entry.key ? renameName : ''}
               renameError={renameTarget === entry.key ? renameError : ''}
               renaming={renameTarget === entry.key && renaming}
@@ -744,6 +785,7 @@ const HistoryList = memo(function HistoryList({
               saveRename={saveRename} cancelRename={cancelRename} handleRenameWorkspace={handleRenameWorkspace}
               toggleGroup={toggleGroup} onCreateSession={onCreateSession} onSelectSession={onSelectSession}
               onDeleteSession={onDeleteSession} onDeleteWorkspace={onDeleteWorkspace}
+              onTogglePinWorkspace={onTogglePinWorkspace}
               dragKey={drag?.key ?? ''} topIndex={index}
               rowDragStart={rowDragStart} rowDragOver={rowDragOver}
               rowDragDrop={rowDragDrop} rowDragEnd={rowDragEnd} />
@@ -760,8 +802,37 @@ const ChatHistoryList = ({
 }) => {
   const cacheRef = useRef(null);
   const [manualOrder, setManualOrder] = useState(loadManualOrder);
-  const model = useMemo(() => buildListModel(sessions, cacheRef.current, manualOrder), [sessions, manualOrder]);
+  const [pinnedWorkspaces, setPinnedWorkspaces] = useState(loadPinnedWorkspaces);
+  const model = useMemo(
+    () => buildListModel(sessions, cacheRef.current, manualOrder, pinnedWorkspaces),
+    [sessions, manualOrder, pinnedWorkspaces]
+  );
   useLayoutEffect(() => { cacheRef.current = model; }, [model]);
+  useEffect(() => {
+    const handleWorkspaceRenamed = (event) => {
+      const source = normalizePath(event.detail?.source);
+      const target = normalizePath(event.detail?.target);
+      if (!source || !target || source === target) return;
+      setPinnedWorkspaces((prev) => {
+        const next = prev.map((path) => path === source || path.startsWith(`${source}/`)
+          ? target + path.slice(source.length) : path);
+        if (next.every((path, index) => path === prev[index])) return prev;
+        savePinnedWorkspaces(next);
+        return next;
+      });
+    };
+    window.addEventListener('workspace-renamed', handleWorkspaceRenamed);
+    return () => window.removeEventListener('workspace-renamed', handleWorkspaceRenamed);
+  }, []);
+  const togglePinWorkspace = useLatestCallback((workspacePath) => {
+    setPinnedWorkspaces((prev) => {
+      const next = prev.includes(workspacePath)
+        ? prev.filter((path) => path !== workspacePath)
+        : [...prev, workspacePath];
+      savePinnedWorkspaces(next);
+      return next;
+    });
+  });
   const reorderManualOrder = useCallback((updater) => {
     setManualOrder((prev) => {
       const next = updater(prev);
@@ -778,8 +849,10 @@ const ChatHistoryList = ({
   return (
     <HistoryList listEntries={model.entries} activeSessionId={activeSessionId} visible={visible}
       activeWorkspacePath={model.byId.get(activeSessionId)?.workspacePath || ''}
+      pinnedWorkspaces={pinnedWorkspaces}
       onCreateSession={createSession} onSelectSession={selectSession} onDeleteSession={deleteSession}
-      onDeleteWorkspace={deleteWorkspace} onRenameWorkspace={renameWorkspace} onReorder={reorderManualOrder} />
+      onDeleteWorkspace={deleteWorkspace} onRenameWorkspace={renameWorkspace}
+      onTogglePinWorkspace={togglePinWorkspace} onReorder={reorderManualOrder} />
   );
 };
 

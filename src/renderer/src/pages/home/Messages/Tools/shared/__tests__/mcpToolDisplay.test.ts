@@ -94,6 +94,31 @@ describe('mcpToolDisplay', () => {
     })
   })
   it.each([
+    ['zh-cn', zhCn, '抖音', ['扫码登录', '获取我的作品列表', '发布作品'], '：'],
+    ['zh-tw', zhTw, '抖音', ['掃碼登入', '取得我的作品列表', '發布作品'], '：'],
+    ['en-us', enUs, 'Douyin', ['QR Code Login', 'List My Videos', 'Publish Video'], ': ']
+  ] as const)('localizes douyin-open tools in %s', async (lng, locale, server, titles, colon) => {
+    const i18n = createInstance()
+    const language = lng.replace(/-([a-z]+)/, (_, region: string) => `-${region.toUpperCase()}`)
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    const tools = ['auth_login', 'list_my_videos', 'publish_video']
+    tools.forEach((tool, index) => {
+      for (const name of [`mcp__vectcut__douyin-open__${tool}`, `mcp__douyin-open__${tool}`, `douyin-open:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(`${server}${colon}${titles[index]}`)
+      }
+    })
+  })
+
+  it('has matching douyin-open tool coverage in each primary locale', () => {
+    const names = Object.keys(zhCn.message.tools.mcp.tools.douyin_open).sort()
+    expect(names).toHaveLength(17)
+    for (const locale of [zhCn, zhTw, enUs]) {
+      expect(Object.keys(locale.message.tools.mcp.tools.douyin_open).sort()).toEqual(names)
+      expect(locale.message.tools.mcp.servers.douyin_open).toBeTruthy()
+    }
+  })
+
+  it.each([
     ['scrapt', 'douyin_search_fetch_music_search'],
     ['search', 'web_search'],
     ['media-search', 'search_images'],

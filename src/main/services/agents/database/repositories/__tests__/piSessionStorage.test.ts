@@ -623,6 +623,24 @@ describe('SqlitePiSessionStorage', () => {
     await expect(recover()).rejects.toMatchObject({ name: 'PiHistoryLimitError' })
   })
 
+  it('restores an oversized invoke-context custom entry by projecting away its base64 images', async () => {
+    await open()
+    await settlePersistence()
+    await client.execute({
+      sql: 'INSERT INTO pi_session_entries (topic_id,sequence,entry_id,parent_entry_id,entry_type,entry_json,created_at) VALUES (?,?,?,?,?,?,?)',
+      args: ['topic-a', 0, 'invoke-context', null, 'custom', JSON.stringify({
+        type: 'custom', id: 'invoke-context', parentId: null, timestamp: new Date().toISOString(),
+        customType: 'claudecode_invoke_context',
+        data: { runtime: { prompt: 'diagnose', images: [{ data: 'A'.repeat(PI_HISTORY_LIMITS.entryBytes + 4), mediaType: 'image/png' }] } }
+      }), new Date().toISOString()]
+    })
+    database = drizzle(client, { schema })
+    const storage = await open()
+    const entry = await storage.getEntry('invoke-context') as any
+    expect(entry.data.runtime.prompt).toBe('diagnose')
+    expect(entry.data.runtime.images).toBeUndefined()
+  })
+
   it('rejects oversized UTF-8 history during initialization before reading bodies', async () => {
     await open()
     await settlePersistence()

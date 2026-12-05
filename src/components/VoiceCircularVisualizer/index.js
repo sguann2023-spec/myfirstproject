@@ -14,10 +14,14 @@ const VoiceCircularVisualizer = ({
   animationSpeed = 1,
   onAudioEnd,
   onError,
+  onPlaying,
 }) => {
   const canvasRef = React.useRef(null);
   const animationFrameRef = React.useRef(null);
   const rotationRef = React.useRef(0);
+  // Keep callbacks in a ref so identity changes never restart playback.
+  const callbacksRef = React.useRef({ onAudioEnd, onError, onPlaying });
+  callbacksRef.current = { onAudioEnd, onError, onPlaying };
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
@@ -159,7 +163,7 @@ const VoiceCircularVisualizer = ({
         analyser.connect(audioContext.destination);
         source.onended = () => {
           if (!endedByCleanup) {
-            onAudioEnd?.();
+            callbacksRef.current.onAudioEnd?.();
           }
         };
 
@@ -167,10 +171,11 @@ const VoiceCircularVisualizer = ({
         canvas.height = height;
         draw();
         source.start(0);
+        callbacksRef.current.onPlaying?.();
       } catch (error) {
         cleanup();
         if (!cancelled) {
-          onError?.(error);
+          callbacksRef.current.onError?.(error);
         }
       }
     };
@@ -190,8 +195,6 @@ const VoiceCircularVisualizer = ({
     height,
     maxDecibels,
     minDecibels,
-    onAudioEnd,
-    onError,
     smoothingTimeConstant,
     width,
   ]);

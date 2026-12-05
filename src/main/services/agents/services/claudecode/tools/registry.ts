@@ -32,6 +32,7 @@ import PhotoSearchServer from '@main/mcpServers/photo-search'
 import VideoPortraitMatteServer from '@main/mcpServers/video-portrait-matte'
 import ScraptToolServer from '@main/mcpServers/scrapt-tool'
 import DouyinShopSearchServer from '@main/mcpServers/douyin-shop-search'
+import DouyinOpenServer, { DOUYIN_OPEN_READ_ONLY_TOOLS } from '@main/mcpServers/douyin-open'
 import SeedAudioServer from '@main/mcpServers/seed-audio'
 import SocialCopywritingServer from '@main/mcpServers/social-copywriting'
 import SkillsServer from '@main/mcpServers/skills'
@@ -248,6 +249,14 @@ export async function mountRuntimeMcpServers(input: {
       timeout: 180
     })
     allowMcpPattern(vp('douyin-shop-search'))
+    mountMcpServer('douyin-open', {
+      type: 'sdk',
+      name: 'douyin-open',
+      instance: new DouyinOpenServer().mcpServer,
+      timeout: 600
+    })
+    // Writes (login, uploads, publish) require approval; only read tools are auto-allowed.
+    allowMcpTools(DOUYIN_OPEN_READ_ONLY_TOOLS.map((tool) => vt('douyin-open', tool)))
   }
 
   if (hasWorkspaceDomain) {
@@ -571,6 +580,7 @@ export async function mountRuntimeMcpServers(input: {
       timeout: 35 * 60
     })
     autoAllowTools.add(vt('video-understand', 'submit_video_detail_task'))
+    autoAllowTools.add(vt('video-understand', 'inspect_video_omni'))
     allowMcpPattern(vp('video-understand'))
   }
 

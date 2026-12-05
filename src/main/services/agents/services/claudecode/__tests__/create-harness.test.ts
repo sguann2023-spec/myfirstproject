@@ -1612,6 +1612,36 @@ describe('MCP image inspection integration', () => {
 
 
 describe('builtin Read image guidance', () => {
+  it.each(['Read', 'ReadImageAsContent'])('uses the official resizer for %s and preserves the source file', async toolName => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'pi-model-image-test-'))
+    try {
+      const bytes = await sharp({ create: { width: 2400, height: 1200, channels: 3, background: '#ffffff' } }).png().toBuffer()
+      const file = path.join(dir, 'original.png')
+      await writeFile(file, bytes)
+      const piAi = await import('@earendil-works/pi-ai')
+      const tools = buildBuiltinTools({
+        packageBridge: { agentCore, agentNode, piAi } as any,
+        invokeContext: {
+          runtime: { workspacePath: dir, model: { id: 'vision' } },
+          projection: { topicId: 'topic', piSessionId: 'session' },
+          tools: { activeToolNames: ['Read', 'ReadImageAsContent'] }
+        } as any,
+        runtimeEnvironment: { env: {} } as any,
+        interactiveUpdatedInputs: new Map()
+      })
+      const result = await tools.find(tool => tool.name === toolName)!.execute('read-image', { path: file } as never)
+      const image = result.content.find(part => part.type === 'image')!
+      expect(image.type).toBe('image')
+      if (image.type === 'image') {
+        expect((await sharp(Buffer.from(image.data, 'base64')).metadata()).width).toBe(1568)
+        expect(image.data.length).toBeLessThan(512 * 1024)
+      }
+      expect(await readFile(file)).toEqual(bytes)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 30_000)
+
   it.each([false, true])('matches the exposed image tool, available=%s', async available => {
     const piAi = await import('@earendil-works/pi-ai')
     const tools = buildBuiltinTools({

@@ -42,6 +42,28 @@
   color: var(--member-color, #da9b60);
 }
 
+.voice-detail__tags {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.voice-detail__tag {
+  flex: 0 0 auto;
+  padding: 1px 4px;
+  border: 1px solid #dddddd;
+  border-radius: 2px;
+  background: transparent;
+  font-size: 10px;
+  line-height: 1.2;
+  color: #999999;
+  white-space: nowrap;
+}
+
 .voice-detail__favorite {
   flex: 0 0 auto;
   width: 20px;
@@ -148,3 +170,4 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+

@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 import { loggerService } from '@logger'
+import { ossUploadService } from '@main/services/OssUploadService'
 import { getResourcePath } from '@main/utils'
+import { prepareVideoUnderstanding } from '@main/utils/prepare-subtitle-audio'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
@@ -31,6 +33,14 @@ const OAUTH_TOKEN_URL = 'https://mlbd8l6vgi13-demo.authing.cn/oidc/token'
 const OAUTH_CLIENT_ID = '6901dd145dafc6f1f3143938'
 const OAUTH_CLIENT_SECRET = '16a94e467e927cc09b3c8dc7ec92d420'
 const VIDEO_UNDERSTAND_MODEL = 'qwen3.8-flash'
+const OMNI_VIDEO_UNDERSTAND_MODEL = 'qwen3.8-omni-flash'
+const DEFAULT_OMNI_OBSERVATION_PROMPT = [
+  '请完整观看这段视频（含声音），逐项补充观察并给出结论和对应时间点：',
+  '1. 节奏与情绪变化；2. 口型与语音是否匹配；3. 画面穿帮或前后不一致；',
+  '4. 人物是否变形，肌肤纹理、光线质感是否真实自然，有无油腻感；',
+  '5. 动作是否符合物理规则；6. 多人物位置关系是否合理，音色与人物是否匹配；',
+  '7. 人物衣服、发型、穿戴前后是否一致。没有问题的方面简要说明即可。'
+].join('\n')
 const DEFAULT_SAMPLE_FPS = 3
 const DEFAULT_DESCRIPTION_SLICE_SECONDS = 0.3
 const MAX_IMAGES_PER_BATCH = 30
@@ -83,7 +93,7 @@ class VideoTaskQueue {
 const SUBMIT_VIDEO_DETAIL_TASK_TOOL: Tool = {
   name: 'submit_video_detail_task',
   description:
-    SOCIAL_MEDIA_SOURCE_ROUTING + 'Video understanding / 视频理解、参考视频复刻、模仿、拆解: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues. Accepts video URLs, file URLs, absolute local paths and workspace-relative paths. Prefer this tool over manually extracting frames for whole-video analysis; use prompt to specify the analysis needed. Handles frame extraction and batched visual analysis internally (at most 30 frames per batch, compressed to 480p) with qwen3.8-flash, plus basic speech recognition without sentence splitting. Videos without audio or detected speech are marked explicitly. Full visual analysis, spoken subtitles and timestamps are saved into workspace files. For videos under 10 minutes, also call audio-understand (submit_audio_understanding_task) in parallel: this tool only analyzes frames plus basic speech, while background music, sound effects and music/beat rhythm must come from audio-understand.',
+    SOCIAL_MEDIA_SOURCE_ROUTING + 'Video understanding / 视频理解、参考视频复刻、模仿、拆解: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues. Accepts video URLs, file URLs, absolute local paths and workspace-relative paths. Prefer this tool over manually extracting frames for whole-video analysis; use prompt to specify the analysis needed. Handles frame extraction and batched visual analysis internally (at most 30 frames per batch, compressed to 480p) with qwen3.8-flash, plus basic speech recognition without sentence splitting. Videos without audio or detected speech are marked explicitly. Full visual analysis, spoken subtitles and timestamps are saved into workspace files. For videos under 10 minutes, also call audio-understand (submit_audio_understanding_task) in parallel: this tool only analyzes frames plus basic speech, while background music, sound effects and music/beat rhythm must come from audio-understand. Routing to inspect_video_omni: for videos under 60 seconds, when the analysis concerns pacing/rhythm, emotion, lip-sync accuracy, visual goofs or continuity errors (穿帮), person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, or clothing/hairstyle/accessory consistency across shots, you MUST additionally call inspect_video_omni (qwen3.8-omni-flash whole-video observation) as supplementary observation; frame batches alone cannot judge these reliably. When the only concern is audiovisual sync or beat matching (卡点), this tool plus audio-understand is sufficient and inspect_video_omni is optional.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -132,6 +142,46 @@ const SUBMIT_VIDEO_DETAIL_TASK_TOOL: Tool = {
           type: 'number'
         },
         description: 'Optional frame sampling rates aligned with videoUrls/video_urls. Each item supports decimal and integer values such as 0.1 or 10.'
+      }
+    },
+    additionalProperties: true
+  }
+}
+
+const INSPECT_VIDEO_OMNI_TOOL: Tool = {
+  name: 'inspect_video_omni',
+  description:
+    'Whole-video observation with qwen3.8-omni-flash: the complete video WITH its audio track is understood directly, without frame extraction or separate speech recognition, so it can judge pacing, emotion, lip-sync accuracy, visual goofs/continuity errors (穿帮), person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, and clothing/hairstyle/accessory consistency. For videos under 60 seconds where any of these aspects matter, this tool MUST be called as supplementary observation alongside submit_video_detail_task. When the only concern is audiovisual sync or beat matching (卡点), submit_video_detail_task plus audio-understand is sufficient and this tool is optional. Video sources must be at most 120 seconds (longer videos are rejected). Remote videos are downloaded; all videos are compressed to a temporary 720p MP4 with audio before upload, leaving the original unchanged. Accepts videoUrl/video_url, url, file_path, or path (HTTP(S) URL, file URL, absolute local path, or workspace-relative path). Use prompt for specific observation instructions; without prompt a default quality-observation checklist covering the aspects above is used.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      videoUrl: {
+        type: 'string',
+        description: 'Video URL, file URL, absolute local path, or workspace-relative path.'
+      },
+      video_url: {
+        type: 'string',
+        description: 'Alias of videoUrl.'
+      },
+      url: {
+        type: 'string',
+        description: 'Alias of videoUrl.'
+      },
+      file_path: {
+        type: 'string',
+        description: 'Alias of videoUrl.'
+      },
+      path: {
+        type: 'string',
+        description: 'Alias of videoUrl.'
+      },
+      prompt: {
+        type: 'string',
+        description: 'Optional observation instructions. Defaults to a quality-observation checklist (rhythm, emotion, lip sync, continuity, deformation, realism, skin texture, lighting, physics, multi-person relations, voice matching, wardrobe consistency).'
+      },
+      question: {
+        type: 'string',
+        description: 'Alias of prompt.'
       }
     },
     additionalProperties: true
@@ -761,7 +811,7 @@ class VideoUnderstandServer {
 
   private setupHandlers(mcpServer: McpServer) {
     mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: this.external ? EXTERNAL_TOOLS : [SUBMIT_VIDEO_DETAIL_TASK_TOOL]
+      tools: this.external ? EXTERNAL_TOOLS : [SUBMIT_VIDEO_DETAIL_TASK_TOOL, INSPECT_VIDEO_OMNI_TOOL]
     }))
 
     mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
@@ -782,6 +832,8 @@ class VideoUnderstandServer {
         switch (toolName) {
           case 'submit_video_detail_task':
             return await this.submitVideoDetailTask(args as Record<string, unknown>, extra as ToolExecutionExtra)
+          case 'inspect_video_omni':
+            return await this.inspectVideoOmni(args as Record<string, unknown>, extra as ToolExecutionExtra)
           default:
             throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`)
         }
@@ -979,7 +1031,7 @@ class VideoUnderstandServer {
     return accessToken
   }
 
-  private async requestWithAuth(pathname: string, init: { body: Record<string, unknown> }): Promise<Response> {
+  private async requestWithAuth(pathname: string, init: { body: Record<string, unknown>; signal?: AbortSignal }): Promise<Response> {
     const url = new URL(`${API_HOST}${pathname}`)
 
     const doFetch = async (accessToken: string): Promise<Response> =>
@@ -989,7 +1041,8 @@ class VideoUnderstandServer {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(init.body)
+        body: JSON.stringify(init.body),
+        ...(init.signal ? { signal: init.signal } : {})
       })
 
     let token: string
@@ -1682,6 +1735,125 @@ class VideoUnderstandServer {
       }
     } finally {
       if (preparedSource?.cleanupDir) {
+        await fsPromises.rm(preparedSource.cleanupDir, { recursive: true, force: true }).catch(() => undefined)
+      }
+    }
+  }
+
+  private async uploadOmniVideo(localPath: string, signal?: AbortSignal) {
+    const prepared = await prepareVideoUnderstanding(localPath, signal)
+    try {
+      signal?.throwIfAborted()
+      const uploaded = await ossUploadService.uploadLocalFile(prepared.videoPath, {
+        bucket: 'oss-hangzhou-mp4',
+        region: 'oss-cn-hangzhou',
+        folder: 'agent_tmp/{uid}',
+        objectKeyPrefix: 'vectcut_omni_video_',
+        signExpiresSeconds: 60 * 60
+      })
+      return { submittedUrl: uploaded.signedPublicUrl, durationSeconds: prepared.durationSeconds }
+    } finally {
+      await prepared.cleanup()
+    }
+  }
+
+  private async inspectVideoOmni(args: Record<string, unknown>, extra?: ToolExecutionExtra) {
+    const sourceInput = args.videoUrl || args.video_url || args.url || args.file_path || args.path
+    if (!sourceInput || typeof sourceInput !== 'string') {
+      throw new McpError(ErrorCode.InvalidParams, "One of 'videoUrl', 'video_url', 'url', 'file_path', or 'path' is required")
+    }
+    if (sourceInput.trim().startsWith('data:')) {
+      throw new McpError(ErrorCode.InvalidParams, 'inspect_video_omni requires a URL or file path, not a data URL')
+    }
+    const prompt = String(args.prompt || args.question || '').trim() || DEFAULT_OMNI_OBSERVATION_PROMPT
+    const signal = extra?.signal
+
+    await this.reportProgress(extra, 5, '正在准备视频（压缩至 720p）')
+    const preparedSource = await this.prepareVideoSource(sourceInput, signal)
+    try {
+      const { submittedUrl, durationSeconds } = await this.uploadOmniVideo(preparedSource.localPath, signal)
+
+      await this.reportProgress(extra, 40, '正在用 qwen3.8-omni-flash 理解整段视频')
+      const response = await this.requestWithAuth(CHAT_COMPLETIONS_ENDPOINT, {
+        body: {
+          model: OMNI_VIDEO_UNDERSTAND_MODEL,
+          stream: true,
+          max_tokens: 4096,
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'video_url', video_url: { url: submittedUrl } }
+              ]
+            }
+          ]
+        },
+        signal
+      })
+
+      if (!response.ok) {
+        const body = await response.text().catch(() => '')
+        throw new Error(`Omni video understand request failed (${response.status}): ${body || 'unknown error'}`)
+      }
+
+      const completion = parseChatCompletionPayload(await response.text())
+      const answer = extractCompletionText(completion)
+      if (!answer) {
+        throw new Error('Omni video understand returned an empty response')
+      }
+
+      const billing =
+        completion.billing && typeof completion.billing === 'object' && !Array.isArray(completion.billing)
+          ? completion.billing
+          : null
+      extra?.onBilling?.(billing, 'omni_video_understand')
+
+      const sourceSummary = [{
+        original_input: preparedSource.originalInput,
+        submitted_url: submittedUrl,
+        source_kind: preparedSource.sourceKind,
+        duration_seconds: durationSeconds,
+        resolution: '720p'
+      }]
+
+      const artifact = await persistWorkspaceJsonArtifact({
+        toolName: 'video-understand',
+        taskId: `inspect-omni-${Date.now()}`,
+        payload: {
+          provider: 'vectcut',
+          action: 'inspect_video_omni',
+          mode: 'omni_video_understand',
+          request: { model: OMNI_VIDEO_UNDERSTAND_MODEL, prompt, source: submittedUrl },
+          source_summary: sourceSummary,
+          response: completion,
+          answer
+        },
+        workspaceRoot: this.workspacePath
+      })
+
+      await this.reportProgress(extra, 100, '已完成')
+
+      return this.formatJsonResult({
+        provider: 'vectcut',
+        action: 'inspect_video_omni',
+        mode: 'omni_video_understand',
+        model: OMNI_VIDEO_UNDERSTAND_MODEL,
+        prompt,
+        answer,
+        ...(billing ? { billing } : {}),
+        source_summary: sourceSummary,
+        ...(artifact
+          ? { artifact: { storage: 'workspace_file', file_path: artifact.filePath, relative_path: artifact.relativePath } }
+          : {}),
+        response_summary: {
+          id: String(completion.id || '').trim() || undefined,
+          model: String(completion.model || '').trim() || OMNI_VIDEO_UNDERSTAND_MODEL,
+          choice_count: Array.isArray(completion.choices) ? completion.choices.length : 0
+        }
+      })
+    } finally {
+      if (preparedSource.cleanupDir) {
         await fsPromises.rm(preparedSource.cleanupDir, { recursive: true, force: true }).catch(() => undefined)
       }
     }

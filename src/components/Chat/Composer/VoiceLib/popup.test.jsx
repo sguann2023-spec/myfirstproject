@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../../api/tts', () => ({
   getVoiceLibrary: vi.fn(),
   getVoiceLibraryFilterOptions: vi.fn(),
+  getVoiceLibraryWeeklyRecommendations: vi.fn(),
+  getVoiceLibraryLastWeekHot: vi.fn(),
   getVoiceFavoriteIds: vi.fn(),
   getVoiceFavoritesLibrary: vi.fn(),
   getMyVoiceLibrary: vi.fn(),
@@ -154,7 +156,7 @@ describe('VoiceLib popup layout and interactions', () => {
     ]) {
       controller = createController({ currentVoiceState: state });
       await renderLibrary();
-      expect(document.querySelector('.chat-panel__voice-library-content').style.height).toBe('242px');
+      expect(document.querySelector('.chat-panel__voice-library-content').style.height).toBe('202px');
     }
     controller = createController({ activeVoiceTab: VOICE_TAB_FAVORITES });
     await renderLibrary();
@@ -162,6 +164,45 @@ describe('VoiceLib popup layout and interactions', () => {
     vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(260);
     await act(async () => window.dispatchEvent(new Event('resize')));
     expect(document.querySelector('.chat-panel__voice-library-content').style.height).toBe('183px');
+  });
+
+  it('renders 推荐/上周热门/全部 section headers and switches to 筛选结果 when filters are active', async () => {
+    controller = createController({
+      currentVoiceState: {
+        items: [
+          { global_voice_id: 'rec-1', title: 'Rec one', featured_tag: '推荐' },
+          { global_voice_id: 'hot-1', title: 'Hot one', featured_tag: '上周热门' },
+          { global_voice_id: 'voice-1', title: 'Voice one' },
+        ],
+      },
+    });
+    await renderLibrary();
+    expect([...document.querySelectorAll('.chat-panel__voice-library-section')].map((node) => node.textContent))
+      .toEqual(['推荐', '上周热门', '全部']);
+    expect(document.querySelectorAll('.chat-panel__voice-library-row')).toHaveLength(3);
+    await click(document.querySelector('.chat-panel__voice-library-row'));
+    expect(controller.handleVoiceSelect).toHaveBeenLastCalledWith(
+      'rec-1',
+      expect.objectContaining({ global_voice_id: 'rec-1' }),
+      VOICE_TAB_ALL
+    );
+
+    controller = createController({
+      currentVoiceState: { items: [{ global_voice_id: 'voice-1', title: 'Voice one' }] },
+      voiceLibraryFilters: { gender: 'Female' },
+    });
+    await renderLibrary();
+    expect([...document.querySelectorAll('.chat-panel__voice-library-section')].map((node) => node.textContent))
+      .toEqual(['筛选结果']);
+  });
+
+  it('renders the search input below filters on the all tab only', async () => {
+    await renderLibrary();
+    const input = document.querySelector('.chat-panel__voice-library-search input');
+    expect(input.getAttribute('placeholder')).toBe('在音色库中搜索音色名称或者音色ID');
+    controller = createController({ activeVoiceTab: VOICE_TAB_FAVORITES });
+    await renderLibrary();
+    expect(document.querySelector('.chat-panel__voice-library-search')).toBeNull();
   });
 
   it('preserves tabs, keyboard picking, preview, favorites, deletion, and outside dismissal', async () => {

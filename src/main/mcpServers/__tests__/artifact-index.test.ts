@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const data = vi.hoisted(() => new Map())
 vi.mock('electron-store', () => ({ default: class { get(key: string, fallback: unknown) { return data.get(key) ?? fallback } set(key: string, value: unknown) { data.set(key, value) } } }))
-import { listArtifacts, registerArtifact } from '../../services/artifactIndex'
+import { listArtifacts, registerArtifact, remapArtifactPaths } from '../../services/artifactIndex'
 import { syncLegacyArtifacts } from '../../services/artifactLegacySync'
+import { remapWorkspacePath } from '../../services/agents/services/workspaceRename'
 describe('session artifact index', () => {
   beforeEach(() => data.clear())
   it('isolates sessions and filters types', () => {
@@ -55,5 +56,17 @@ describe('session artifact index', () => {
   it('never falls back to an active session', () => {
     expect(() => listArtifacts('')).toThrow('runtime session')
     expect(() => registerArtifact({ runtimeSessionId: '', type: 'draft', draftId: 'd' })).toThrow('runtime session')
+  })
+  it('remaps file paths and aliases inside the renamed workspace only', () => {
+    registerArtifact({ runtimeSessionId: 'a', type: 'video', url: 'https://example.com/a', filePath: '/ws/old/artifact/a.mp4', aliases: ['/ws/old/raw/a.mp4'] })
+    registerArtifact({ runtimeSessionId: 'a', type: 'document', filePath: '/ws/older/b.md' })
+    registerArtifact({ runtimeSessionId: 'b', type: 'image', filePath: '/ws/old/artifact/b.png' })
+    remapArtifactPaths('a', (value) => remapWorkspacePath(value, '/ws/old', '/ws/new'))
+    const [video, doc] = listArtifacts('a')
+    expect(video.filePath).toBe('/ws/new/artifact/a.mp4')
+    expect(video.aliases).toEqual(['/ws/new/raw/a.mp4'])
+    expect(video.url).toBe('https://example.com/a')
+    expect(doc.filePath).toBe('/ws/older/b.md')
+    expect(listArtifacts('b')[0].filePath).toBe('/ws/old/artifact/b.png')
   })
 })

@@ -24,6 +24,23 @@ export function listArtifacts(runtimeSessionId: string, type?: ArtifactType): Ar
   return items.filter(item => (!type || item.type === type)
     && !(item.type === 'draft' && item.draftId?.startsWith('pending:')))
 }
+export function remapArtifactPaths(runtimeSessionId: string, remap: (value: string) => string): void {
+  if (!runtimeSessionId?.trim()) return
+  const items = listArtifacts(runtimeSessionId)
+  let changed = false
+  for (const item of items) {
+    if (item.filePath) {
+      const next = remap(item.filePath)
+      if (next !== item.filePath) { item.filePath = next; changed = true }
+    }
+    if (item.aliases?.length) {
+      const next = item.aliases.map(remap)
+      if (next.some((value, index) => value !== item.aliases![index])) { item.aliases = next; changed = true }
+    }
+  }
+  if (changed) storage().set(key(runtimeSessionId), items)
+}
+
 export function registerArtifact(input: Omit<Artifact, 'id' | 'createdAt'> & Partial<Pick<Artifact, 'id' | 'createdAt'>>): Artifact {
   if (!artifactTypes.includes(input.type)) throw new Error('Unsupported artifact type')
   const items = listArtifacts(input.runtimeSessionId)

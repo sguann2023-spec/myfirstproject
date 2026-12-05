@@ -2661,6 +2661,7 @@
           "video_understand": "Video Understanding",
           "voice_conversion": "Voice Conversion",
           "voice_library": "Voice Library",
+          "douyin_open": "Douyin",
           "zcaceres_fetch": "Web Fetch"
         },
         "tools": {
@@ -2865,6 +2866,25 @@
             "list_voices": "List Voices",
             "get_voice_filter_options": "Get Voice Filters",
             "clone_voice": "Clone Voice"
+          },
+          "douyin_open": {
+            "auth_status": "Check Login Status",
+            "auth_login": "QR Code Login",
+            "list_my_videos": "List My Videos",
+            "get_video_details": "Get Video Details",
+            "get_video_text": "Get Video Text",
+            "search_douyin": "Search Douyin",
+            "list_video_comments": "List Video Comments",
+            "list_comment_replies": "List Comment Replies",
+            "get_my_profile": "Get My Profile",
+            "get_follower_count": "Get Follower Count",
+            "list_liked_videos": "List Liked Videos",
+            "list_favorite_videos": "List Favorite Videos",
+            "list_watch_history": "List Watch History",
+            "list_search_history": "List Search History",
+            "upload_video": "Upload Video",
+            "upload_cover_image": "Upload Cover Image",
+            "publish_video": "Publish Video"
           },
           "storyboard_editor": {
             "inspect_storyboard": "Inspect Storyboard",

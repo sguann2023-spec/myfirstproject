@@ -20,6 +20,7 @@ import type { AgentConversationSegment, AgentTurn } from '../session-architectur
 import type { ClaudeCodeHarnessAdapter, PiNestedToolEvent } from './create-harness'
 import type { SessionArchitectureContext } from './query-stream'
 import { buildInlineToolResultPayload } from './tool-result-payload'
+import { normalizeModelImageContent } from './model-images'
 
 const logger = loggerService.withContext('ClaudeCodePiQuery')
 
@@ -94,6 +95,8 @@ function isRetriablePiError(error: Error): boolean {
   const isNonRetriable =
     name === 'AbortError'
     || name === 'PiHistoryLimitError'
+    || name === 'PiImageProcessingError'
+    || normalized.includes('pi image processing:')
     || normalized.includes('pi context compaction:')
     // The harness can turn a thrown local error into a plain errorMessage.
     || normalized.includes('pi history exceeds safe reading limits')
@@ -1077,6 +1080,18 @@ export async function processPiHarnessQuery(input: {
   })
 
   try {
+    const modelContent = images?.length ? await normalizeModelImageContent(images.map(image => ({
+      type: 'image' as const, data: image.data, mimeType: image.media_type
+    })), abortSignal) : undefined
+    const modelImages = modelContent?.filter((part): part is import('@earendil-works/pi-ai').ImageContent => part.type === 'image')
+    const imageHints = modelContent?.filter(part => part.type === 'text').map(part => (part as { text: string }).text).join('\n')
+    if (modelImages?.length) {
+      logger.info('[PiImages] prompt normalized', {
+        traceId: architectureContext.traceId, sessionId, imageCount: modelImages.length,
+        originalBase64Bytes: images!.reduce((sum, image) => sum + Buffer.byteLength(image.data, 'utf8'), 0),
+        modelBase64Bytes: modelImages.reduce((sum, image) => sum + Buffer.byteLength(image.data, 'utf8'), 0)
+      })
+    }
     let result: unknown
     // Bound consecutive failures, resetting only after a successful message_end.
     // Partial output from a failed response does not reset the retry budget.
@@ -1140,12 +1155,8 @@ export async function processPiHarnessQuery(input: {
               attempt: currentAttempt
             })
           }
-          result = await runtimeBridge.harness.prompt(effectivePrompt, {
-            images: images?.map((image) => ({
-              type: 'image',
-              data: image.data,
-              mimeType: image.media_type
-            }))
+          result = await runtimeBridge.harness.prompt(imageHints ? `${effectivePrompt}\n\n${imageHints}` : effectivePrompt, {
+            images: modelImages
           })
         }
       } catch (error) {

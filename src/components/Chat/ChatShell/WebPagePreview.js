@@ -535,6 +535,7 @@ const WebPagePreview = ({
       tab.type === WEB_PREVIEW_TYPE && tab.previewKey === previewKey
     ));
     const resolvedTabId = existingTab?.id || nextTab.id;
+    if (!existingTab) shouldScrollTabsToEndRef.current = true;
     setTabs((prev) => (
       prev.some((tab) => tab.id === resolvedTabId)
         ? prev.map((tab) => (

@@ -5785,10 +5785,28 @@ const HomePage = () => {
     if (!result?.ok) throw new Error(result?.error || '重命名失败');
     const remap = (value) => typeof value === 'string' && (value === source || value.startsWith(`${source}/`))
       ? result.target + value.slice(source.length) : value;
+    // Pinned artifacts keep absolute file paths (filePath/videoUrl/imageUrl/audioUrl/cover);
+    // without remapping them the artifact panel would point at the vanished old directory.
+    const remapArtifactItem = (item) => {
+      if (!item || typeof item !== 'object') return item;
+      let changed = false;
+      const next = { ...item };
+      for (const [key, value] of Object.entries(item)) {
+        const mapped = remap(value);
+        if (mapped !== value) { next[key] = mapped; changed = true; }
+      }
+      return changed ? next : item;
+    };
+    const remapArtifacts = (items) => Array.isArray(items) ? items.map(remapArtifactItem) : items;
     setChatSessions((previous) => previous.map((session) => ({
       ...session,
       accessible_paths: session.accessible_paths?.map(remap),
-      configuration: { ...session.configuration, selected_workspace_path: remap(session.configuration?.selected_workspace_path) }
+      configuration: { ...session.configuration, selected_workspace_path: remap(session.configuration?.selected_workspace_path) },
+      pinnedDrafts: remapArtifacts(session.pinnedDrafts),
+      pinnedVideos: remapArtifacts(session.pinnedVideos),
+      pinnedImages: remapArtifacts(session.pinnedImages),
+      pinnedAudios: remapArtifacts(session.pinnedAudios),
+      pinnedDocuments: remapArtifacts(session.pinnedDocuments)
     })));
     const store = readWorkspaceStore();
     writeWorkspaceStore({ ...store, library: store.library.map(remap), recent: store.recent.map(remap),
@@ -5807,12 +5825,27 @@ const HomePage = () => {
     }
 
     const workspaceName = normalizedWorkspacePath.split('/').filter(Boolean).pop() || normalizedWorkspacePath;
-    const deleteContent = `将同时删除工作空间对应的文件夹，不可恢复，确认删除「${workspaceName}」吗？`;
+    const deleteContent = `将移除该工作空间及其对话记录（保留本地文件夹），确认删除「${workspaceName}」吗？`;
+    // Modal.confirm content is static JSX; an uncontrolled checkbox reports through this ref.
+    const deleteOptions = { deleteFolder: false };
     const confirmed = window?.modal?.confirm
       ? await new Promise((resolve) => {
           window.modal.confirm({
             title: '确认删除工作空间',
-            content: deleteContent,
+            content: (
+              <div>
+                <div>{`将移除该工作空间及其对话记录，确认删除「${workspaceName}」吗？`}</div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    aria-label="同时删除本地文件夹"
+                    defaultChecked={false}
+                    onChange={(event) => { deleteOptions.deleteFolder = event.target.checked; }}
+                  />
+                  <span>同时删除本地文件夹（不可恢复）</span>
+                </label>
+              </div>
+            ),
             okText: '删除',
             cancelText: '取消',
             centered: true,
@@ -5826,7 +5859,9 @@ const HomePage = () => {
     if (!confirmed) return;
 
     try {
-      await window.api.file.deleteExternalDir(normalizedWorkspacePath);
+      if (deleteOptions.deleteFolder) {
+        await window.api.file.deleteExternalDir(normalizedWorkspacePath);
+      }
       const workspaceStore = readWorkspaceStore();
       writeWorkspaceStore(removeWorkspacePathFromStore(workspaceStore, normalizedWorkspacePath));
       const affectedChatIds = chatSessionsRef.current

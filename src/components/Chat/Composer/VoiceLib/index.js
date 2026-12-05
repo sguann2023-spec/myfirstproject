@@ -1,6 +1,7 @@
 import React from 'react';
 import { DownOutlined } from '@ant-design/icons';
-import { Dropdown, Select, Tooltip, message } from 'antd';
+import { Dropdown, Input, Select, Tooltip, message } from 'antd';
+import { Search } from 'lucide-react';
 import VirtualList from 'rc-virtual-list';
 import {
   addVoiceFavorite,
@@ -10,6 +11,8 @@ import {
   getMyVoiceLibrary,
   getVoiceLibrary,
   getVoiceLibraryFilterOptions,
+  getVoiceLibraryLastWeekHot,
+  getVoiceLibraryWeeklyRecommendations,
   removeVoiceFavorite,
 } from '../../../../api/tts';
 import { isMemberVoiceProvider, normalizeMemberProvider } from '../../../../constants/member';
@@ -21,11 +24,13 @@ import VoiceLibIcon from '../../../../../public/voice_lib.svg';
 import VoicePlaceholderIcon from '../../../../../public/voice.svg';
 
 const VOICE_LIBRARY_LIMIT = 24;
+const VOICE_FEATURED_HOT_LIMIT = 10;
 const VOICE_LIBRARY_INITIAL_OFFSET = 0;
 const VOICE_FAVORITES_INITIAL_OFFSET = 0;
 const VOICE_MY_LIBRARY_INITIAL_OFFSET = 0;
 const VOICE_LIBRARY_LIST_HEIGHT = 290;
 const VOICE_LIBRARY_FILTER_BAR_HEIGHT = 48;
+const VOICE_LIBRARY_SEARCH_BAR_HEIGHT = 40;
 const VOICE_LIBRARY_TABS_HEIGHT = 45;
 const VOICE_LIBRARY_CONTENT_PADDING = 8;
 const VOICE_LIBRARY_STATUS_HEIGHT = 26;
@@ -39,6 +44,7 @@ const DEFAULT_VOICE_LIBRARY_FILTERS = {
   provider: undefined,
   gender: undefined,
   language: undefined,
+  keyword: undefined,
 };
 const DEFAULT_VOICE_LIBRARY_FILTER_OPTIONS = {
   providerOptions: [],
@@ -210,6 +216,27 @@ const mergeUniqueVoiceItems = (prevItems = [], nextItems = []) => {
 const createVoiceLoadRequestId = (tab, offset) =>
   `${tab}:${String(offset)}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
+const loadFeaturedVoiceItems = async () => {
+  const settled = await Promise.allSettled([
+    getVoiceLibraryWeeklyRecommendations(),
+    getVoiceLibraryLastWeekHot({ limit: VOICE_FEATURED_HOT_LIMIT }),
+  ]);
+  const featuredItems = [];
+  const seenIds = new Set();
+  const collect = (outcome, tag) => {
+    if (outcome.status !== 'fulfilled' || !outcome.value?.success || !Array.isArray(outcome.value.items)) return;
+    outcome.value.items.forEach((item) => {
+      const voiceId = normalizeVoiceId(item);
+      if (!voiceId || seenIds.has(voiceId)) return;
+      seenIds.add(voiceId);
+      featuredItems.push({ ...item, featured_tag: tag });
+    });
+  };
+  collect(settled[0], '推荐');
+  collect(settled[1], '上周热门');
+  return featuredItems;
+};
+
 const normalizeVoiceItem = (item, favorited) => ({
   ...(item || {}),
   global_voice_id: normalizeVoiceId(item),
@@ -278,6 +305,7 @@ const normalizeVoiceLibraryFilters = (filters = {}) => ({
   provider: normalizeVoiceLibraryFilterValue(filters?.provider, true),
   gender: normalizeVoiceLibraryFilterValue(filters?.gender, false),
   language: normalizeVoiceLibraryFilterValue(filters?.language, true),
+  keyword: normalizeVoiceLibraryFilterValue(filters?.keyword, false),
 });
 
 const buildVoiceLibraryFilterSignature = (filters = {}) =>
@@ -435,7 +463,8 @@ export const useVoiceLib = ({ onSelectedVoiceChange = null, lockedProvider = '',
       if (
         prev.provider === nextFilters.provider &&
         prev.gender === nextFilters.gender &&
-        prev.language === nextFilters.language
+        prev.language === nextFilters.language &&
+        prev.keyword === nextFilters.keyword
       ) {
         return prev;
       }
@@ -583,6 +612,15 @@ export const useVoiceLib = ({ onSelectedVoiceChange = null, lockedProvider = '',
     }
 
     try {
+      const shouldLoadFeatured =
+        isAllTab &&
+        !append &&
+        targetOffset === initialOffset &&
+        !allTabFilters.provider &&
+        !allTabFilters.gender &&
+        !allTabFilters.language &&
+        !allTabFilters.keyword;
+      const featuredPromise = shouldLoadFeatured ? loadFeaturedVoiceItems().catch(() => []) : null;
       const result = isFavoritesTab
         ? await getVoiceFavoritesLibrary({
             limit: VOICE_LIBRARY_LIMIT,
@@ -601,6 +639,7 @@ export const useVoiceLib = ({ onSelectedVoiceChange = null, lockedProvider = '',
               provider: allTabFilters.provider,
               gender: allTabFilters.gender,
               language: allTabFilters.language,
+              keyword: allTabFilters.keyword,
             });
 
       if (!result?.success) {
@@ -622,6 +661,16 @@ export const useVoiceLib = ({ onSelectedVoiceChange = null, lockedProvider = '',
       }
 
       let nextItems = Array.isArray(result?.items) ? result.items : [];
+      if (featuredPromise) {
+        const featuredItems = await featuredPromise;
+        if (featuredItems.length > 0) {
+          const featuredIds = new Set(featuredItems.map((item) => normalizeVoiceId(item)));
+          nextItems = [
+            ...featuredItems,
+            ...nextItems.filter((item) => !featuredIds.has(normalizeVoiceId(item))),
+          ];
+        }
+      }
       if (isFavoritesTab) {
         nextItems = nextItems.map((item) =>
           attachVoiceSourceTab(normalizeVoiceItem(item, true), VOICE_TAB_FAVORITES)
@@ -774,7 +823,13 @@ export const useVoiceLib = ({ onSelectedVoiceChange = null, lockedProvider = '',
 
     void loadFilterOptions();
     return undefined;
-  }, [activeVoiceTab, voiceLibraryFilters, voiceLibraryOpen]);
+  }, [
+    activeVoiceTab,
+    voiceLibraryFilters.provider,
+    voiceLibraryFilters.gender,
+    voiceLibraryFilters.language,
+    voiceLibraryOpen,
+  ]);
 
   const handleToggleFavorite = React.useCallback(
     async (item) => {
@@ -1076,6 +1131,15 @@ const VoiceLib = ({
     lockedProvider,
   } = controller;
   const hasLockedProvider = Boolean(String(lockedProvider || '').trim());
+  const [voiceSearchText, setVoiceSearchText] = React.useState(voiceLibraryFilters.keyword || '');
+  React.useEffect(() => {
+    const nextKeyword = voiceSearchText.trim() || undefined;
+    if ((voiceLibraryFilters.keyword || undefined) === nextKeyword) return undefined;
+    const timer = window.setTimeout(() => {
+      handleVoiceLibraryFilterChange('keyword', voiceSearchText);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [voiceSearchText, voiceLibraryFilters.keyword, handleVoiceLibraryFilterChange]);
   const [voiceLibraryContentHeight, setVoiceLibraryContentHeight] = React.useState(getVoiceLibraryContentHeight);
   React.useEffect(() => {
     if (!voiceLibraryOpen) return undefined;
@@ -1090,7 +1154,10 @@ const VoiceLib = ({
   }, [voiceLibraryOpen]);
   const voiceLibraryListHeight = Math.max(
     0,
-    voiceLibraryContentHeight - (activeVoiceTab === VOICE_TAB_ALL ? VOICE_LIBRARY_FILTER_BAR_HEIGHT : 0)
+    voiceLibraryContentHeight -
+      (activeVoiceTab === VOICE_TAB_ALL
+        ? VOICE_LIBRARY_FILTER_BAR_HEIGHT + VOICE_LIBRARY_SEARCH_BAR_HEIGHT
+        : 0)
   );
   const showVoiceLibraryStatus = currentVoiceState.items.length > 0
     && (currentVoiceState.loadingMore || !hasMoreVoiceLibraryItems);
@@ -1105,6 +1172,35 @@ const VoiceLib = ({
       : activeVoiceTab === VOICE_TAB_MY
         ? '暂无我的音色'
         : '暂无音色数据';
+
+  const voiceLibraryDisplayItems = React.useMemo(() => {
+    if (activeVoiceTab !== VOICE_TAB_ALL || hasLockedProvider) return currentVoiceState.items;
+
+    const hasActiveFilters = Boolean(
+      voiceLibraryFilters.provider || voiceLibraryFilters.gender || voiceLibraryFilters.language || voiceLibraryFilters.keyword
+    );
+    if (hasActiveFilters) {
+      return currentVoiceState.items.length > 0
+        ? [{ __voiceSectionHeader: '筛选结果' }, ...currentVoiceState.items]
+        : currentVoiceState.items;
+    }
+
+    const recommendItems = [];
+    const hotItems = [];
+    const restItems = [];
+    currentVoiceState.items.forEach((item) => {
+      if (item?.featured_tag === '推荐') recommendItems.push(item);
+      else if (item?.featured_tag === '上周热门') hotItems.push(item);
+      else restItems.push(item);
+    });
+    if (recommendItems.length === 0 && hotItems.length === 0) return currentVoiceState.items;
+
+    const displayItems = [];
+    if (recommendItems.length > 0) displayItems.push({ __voiceSectionHeader: '推荐' }, ...recommendItems);
+    if (hotItems.length > 0) displayItems.push({ __voiceSectionHeader: '上周热门' }, ...hotItems);
+    if (restItems.length > 0) displayItems.push({ __voiceSectionHeader: '全部' }, ...restItems);
+    return displayItems;
+  }, [activeVoiceTab, currentVoiceState.items, hasLockedProvider, voiceLibraryFilters]);
 
   const handleOpenChange = React.useCallback((open) => {
     handleVoiceLibraryOpenChange(open);
@@ -1148,13 +1244,22 @@ const VoiceLib = ({
         <div className="chat-panel__voice-library-content" style={{ height: `${voiceLibraryListHeight}px` }}>
           <VirtualList
             className="chat-panel__voice-library-list"
-            data={currentVoiceState.items}
+            data={voiceLibraryDisplayItems}
             height={voiceLibraryVirtualListHeight}
             itemHeight={VOICE_LIBRARY_ITEM_HEIGHT}
-            itemKey={(item, index) => getVoiceRenderKey(item, index)}
+            itemKey={(item, index) =>
+              item?.__voiceSectionHeader
+                ? `section-${item.__voiceSectionHeader}`
+                : getVoiceRenderKey(item, index)
+            }
             onScroll={handleVoiceLibraryScroll}
           >
             {(item, index) => {
+              if (item?.__voiceSectionHeader) {
+                return (
+                  <div className="chat-panel__voice-library-section">{item.__voiceSectionHeader}</div>
+                );
+              }
               const renderKey = getVoiceRenderKey(item, index);
               const selectionValue = getVoiceSelectionValue(item, index);
               return (
@@ -1214,6 +1319,26 @@ const VoiceLib = ({
 
     return (
       <div className="chat-panel__voice-library-popup">
+        {activeVoiceTab === VOICE_TAB_ALL ? (
+          <div
+            className="chat-panel__voice-library-search-bar"
+            onMouseDown={(event) => {
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            <Input
+              allowClear
+              className="chat-panel__voice-library-search"
+              prefix={<Search size={14} color="#999999" aria-hidden="true" />}
+              placeholder="在音色库中搜索音色名称或者音色ID"
+              value={voiceSearchText}
+              onChange={(event) => setVoiceSearchText(event.target.value)}
+            />
+          </div>
+        ) : null}
         {activeVoiceTab === VOICE_TAB_ALL ? (
           <div
             className="chat-panel__voice-library-filters"
@@ -1345,6 +1470,8 @@ const VoiceLib = ({
     voiceLibraryFilterOptions,
     voiceLibraryFilterOptionsLoading,
     voiceLibraryFilters,
+    voiceLibraryDisplayItems,
+    voiceSearchText,
     voiceLibraryListHeight,
     voiceLibraryVirtualListHeight,
   ]);

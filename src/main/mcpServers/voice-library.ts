@@ -12,6 +12,8 @@ import { CLONE_VOICE_TOOL, prepareCloneVoiceRequest } from './voice-clone'
 const logger = loggerService.withContext('MCPServer:VoiceLibrary')
 const API_HOST = 'https://open.vectcut.com'
 const VOICE_LIBRARY_ENDPOINT = '/llm/tts/voice_library'
+const VOICE_FAVORITES_ENDPOINT = '/llm/tts/voice_favorites/library'
+const RECOMMEND_VOICES_LIMIT = 20
 
 const FILTER_PROPERTIES = {
   provider: {
@@ -54,6 +56,14 @@ const FILTER_OPTIONS_TOOL: Tool = {
     'Fetch available provider, gender and language filters from the live VectCut voice library, including readable language names. Pass a single provider for this query.',
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   inputSchema: { type: 'object', properties: FILTER_PROPERTIES, additionalProperties: false }
+}
+
+const RECOMMEND_VOICES_TOOL: Tool = {
+  name: 'recommend_voices',
+  description:
+    'Fetch up to 20 recommended voices for TTS, merged in priority order: user favorites, last-week hot voices (with hot_rank_no and hot_call_count), then this-week recommendations. Each item includes global_voice_id, title, providers, gender, language, persona description/tags and a try_listen_url audition link. Prefer this tool over list_voices when choosing a voice: pick the single item that best matches the text and audience — language, gender and speaking pace must meet the requirements (judge pace from persona description/tags or the audition; fine-tune with speechSpeed in generate_speech) — then pass its global_voice_id as voice_id to generate_speech. Read-only; does not change the selected voice.',
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false }
 }
 
 function buildQuery(args: Record<string, unknown>, tool: Tool): URLSearchParams {
@@ -108,13 +118,16 @@ class VoiceLibraryServer {
 
   private setupHandlers() {
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: [LIST_VOICES_TOOL, FILTER_OPTIONS_TOOL, CLONE_VOICE_TOOL]
+      tools: [LIST_VOICES_TOOL, FILTER_OPTIONS_TOOL, RECOMMEND_VOICES_TOOL, CLONE_VOICE_TOOL]
     }))
     this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const toolName = request.params.name
       try {
         if (toolName === CLONE_VOICE_TOOL.name) {
           return await this.cloneVoice(request.params.arguments ?? {})
+        }
+        if (toolName === RECOMMEND_VOICES_TOOL.name) {
+          return await this.recommendVoices()
         }
         const tool = [LIST_VOICES_TOOL, FILTER_OPTIONS_TOOL].find((item) => item.name === toolName)
         if (!tool) throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`)
@@ -147,6 +160,76 @@ class VoiceLibraryServer {
         return { content: [{ type: 'text' as const, text: `Error: ${message}` }], isError: true }
       }
     })
+  }
+
+  private async fetchVoiceItems(endpoint: string): Promise<Record<string, unknown>[]> {
+    const response = await requestWithVectcutAuth(
+      this.store,
+      (forceRefresh) => agentRuntimeAuthService.ensureValidAccessToken(forceRefresh),
+      (token) => mainHttpClient.fetch(new URL(endpoint, API_HOST).toString(), {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` }
+      })
+    )
+    if (!response.ok) {
+      const body = await response.text().catch(() => '')
+      throw new Error(`Voice request failed (${response.status}): ${body || 'unknown error'}`)
+    }
+    const result = await response.json() as Record<string, unknown>
+    if (result.success === false) {
+      throw new Error(String(result.error || 'Voice request failed'))
+    }
+    if (!Array.isArray(result.items)) {
+      return []
+    }
+    return result.items.filter(
+      (item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item)
+    )
+  }
+
+  private async recommendVoices() {
+    const sources = [
+      { source: 'favorite', endpoint: `${VOICE_FAVORITES_ENDPOINT}?limit=${RECOMMEND_VOICES_LIMIT}` },
+      { source: 'last_week_hot', endpoint: `${VOICE_LIBRARY_ENDPOINT}/last_week_hot?limit=${RECOMMEND_VOICES_LIMIT}` },
+      { source: 'weekly_recommendations', endpoint: `${VOICE_LIBRARY_ENDPOINT}/weekly_recommendations` }
+    ]
+    const settled = await Promise.allSettled(sources.map(({ endpoint }) => this.fetchVoiceItems(endpoint)))
+
+    const seen = new Set<string>()
+    const items: Record<string, unknown>[] = []
+    const sourceErrors: Record<string, string> = {}
+
+    settled.forEach((outcome, index) => {
+      const { source } = sources[index]
+      if (outcome.status === 'rejected') {
+        sourceErrors[source] = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)
+        return
+      }
+      for (const item of outcome.value) {
+        if (items.length >= RECOMMEND_VOICES_LIMIT) break
+        const voiceId = String(item.global_voice_id || '').trim()
+        if (!voiceId || seen.has(voiceId)) continue
+        seen.add(voiceId)
+        items.push({ ...item, recommend_source: source })
+      }
+    })
+
+    if (items.length === 0 && Object.keys(sourceErrors).length === sources.length) {
+      throw new Error(`All recommendation sources failed: ${JSON.stringify(sourceErrors)}`)
+    }
+
+    return {
+      content: [{
+        type: 'text' as const,
+        text: JSON.stringify({
+          provider: 'vectcut',
+          action: 'recommend_voices',
+          total: items.length,
+          items,
+          ...(Object.keys(sourceErrors).length ? { source_errors: sourceErrors } : {})
+        }, null, 2)
+      }]
+    }
   }
 
   private async cloneVoice(args: Record<string, unknown>) {

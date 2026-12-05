@@ -2661,6 +2661,7 @@
           "video_understand": "视频理解",
           "voice_conversion": "声音转换",
           "voice_library": "音色库",
+          "douyin_open": "抖音",
           "zcaceres_fetch": "网页抓取"
         },
         "tools": {
@@ -2865,6 +2866,25 @@
             "list_voices": "获取音色列表",
             "get_voice_filter_options": "获取音色筛选选项",
             "clone_voice": "克隆音色"
+          },
+          "douyin_open": {
+            "auth_status": "查询登录状态",
+            "auth_login": "扫码登录",
+            "list_my_videos": "获取我的作品列表",
+            "get_video_details": "获取作品数据",
+            "get_video_text": "获取作品文案",
+            "search_douyin": "搜索抖音内容",
+            "list_video_comments": "获取作品评论",
+            "list_comment_replies": "获取评论回复",
+            "get_my_profile": "获取个人资料",
+            "get_follower_count": "获取粉丝数",
+            "list_liked_videos": "获取点赞作品",
+            "list_favorite_videos": "获取收藏作品",
+            "list_watch_history": "获取观看历史",
+            "list_search_history": "获取搜索历史",
+            "upload_video": "上传视频",
+            "upload_cover_image": "上传封面",
+            "publish_video": "发布作品"
           },
           "storyboard_editor": {
             "inspect_storyboard": "查看分镜",

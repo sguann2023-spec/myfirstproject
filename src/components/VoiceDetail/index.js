@@ -154,6 +154,7 @@ const requestVoicePriceBatch = ({ provider = '', voiceId = '', model = '' } = {}
 const VoiceDetail = ({
   title,
   description,
+  tags = '',
   provider,
   globalVoiceId,
   priceText = '',
@@ -168,6 +169,15 @@ const VoiceDetail = ({
   onToggleFavorite,
 }) => {
   const favoriteTitle = favorited ? '取消收藏' : '收藏';
+  const personaTags = React.useMemo(
+    () =>
+      String(tags || '')
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    [tags]
+  );
+  const visiblePersonaTags = personaTags.slice(0, 3);
   const normalizedProvider = React.useMemo(() => normalizeVoiceProvider(provider), [provider]);
   const normalizedVoiceId = React.useMemo(() => String(globalVoiceId || '').trim(), [globalVoiceId]);
   const normalizedPriceModel = React.useMemo(() => String(priceModel || '').trim(), [priceModel]);
@@ -286,6 +296,13 @@ const VoiceDetail = ({
         </div>
         {description ? <div className="voice-detail__description">{description}</div> : null}
       </div>
+      {visiblePersonaTags.length > 0 ? (
+        <div className="voice-detail__tags" title={personaTags.join(' · ')}>
+          {visiblePersonaTags.map((tag) => (
+            <span key={tag} className="voice-detail__tag">{tag}</span>
+          ))}
+        </div>
+      ) : null}
       {showDelete ? (
         <button
           type="button"

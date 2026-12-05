@@ -2659,6 +2659,7 @@
           "video_understand": "影片理解",
           "voice_conversion": "聲音轉換",
           "voice_library": "音色庫",
+          "douyin_open": "抖音",
           "zcaceres_fetch": "網頁抓取"
         },
         "tools": {
@@ -2860,6 +2861,25 @@
             "list_voices": "取得音色列表",
             "get_voice_filter_options": "取得音色篩選選項",
             "clone_voice": "複製音色"
+          },
+          "douyin_open": {
+            "auth_status": "查詢登入狀態",
+            "auth_login": "掃碼登入",
+            "list_my_videos": "取得我的作品列表",
+            "get_video_details": "取得作品數據",
+            "get_video_text": "取得作品文案",
+            "search_douyin": "搜尋抖音內容",
+            "list_video_comments": "取得作品評論",
+            "list_comment_replies": "取得評論回覆",
+            "get_my_profile": "取得個人資料",
+            "get_follower_count": "取得粉絲數",
+            "list_liked_videos": "取得點讚作品",
+            "list_favorite_videos": "取得收藏作品",
+            "list_watch_history": "取得觀看歷史",
+            "list_search_history": "取得搜尋歷史",
+            "upload_video": "上傳視頻",
+            "upload_cover_image": "上傳封面",
+            "publish_video": "發布作品"
           },
           "storyboard_editor": {
             "inspect_storyboard": "查看分鏡",

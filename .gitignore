@@ -36,6 +36,7 @@ ZCode-main/
 .qoder-input-images/
 
 resources/ffmpeg
+resources/douyin-open-cli
 resources/caption-templates/bundle/
 .caption-template-validation/
 resources/python/*/python/

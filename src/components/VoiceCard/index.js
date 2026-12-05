@@ -4,10 +4,13 @@ import './index.css';
 import VoiceCircularVisualizer from '../VoiceCircularVisualizer';
 import VoiceDetail from '../VoiceDetail';
 
+const PREVIEW_GRADIENT_COLORS = ['#fc88af', '#3bffaf', '#3f9dff'];
+
 const getVoiceCardCompareShape = (props = {}) => ({
   rowKey: String(props?.rowKey || '').trim(),
   globalVoiceId: String(props?.item?.global_voice_id || '').trim(),
   title: String(props?.item?.title || '').trim(),
+  personaTags: String(props?.item?.voice_persona_tags || '').trim(),
   avatarUrl: String(props?.item?.avatar_url || '').trim(),
   previewUrl: String(props?.item?.try_listen_url || '').trim(),
   provider: String(props?.item?.price_provider || props?.item?.providers || props?.item?.provider || '').trim(),
@@ -39,6 +42,21 @@ const VoiceCard = ({
 }) => {
   const title = item?.title || item?.global_voice_id || '未命名音色';
   const previewUrl = item?.try_listen_url;
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+
+  const previewEndRef = React.useRef({ onPreviewEnd, voiceId: item?.global_voice_id });
+  previewEndRef.current = { onPreviewEnd, voiceId: item?.global_voice_id };
+
+  React.useEffect(() => {
+    setPreviewLoading(Boolean(isPlaying && previewUrl));
+  }, [isPlaying, previewUrl]);
+
+  const handlePreviewPlaying = React.useCallback(() => setPreviewLoading(false), []);
+  const handlePreviewFinished = React.useCallback(() => {
+    setPreviewLoading(false);
+    const { onPreviewEnd: notifyEnd, voiceId } = previewEndRef.current;
+    notifyEnd?.(voiceId);
+  }, []);
 
   const stopPreviewEvent = (event) => {
     event.preventDefault();
@@ -52,13 +70,15 @@ const VoiceCard = ({
     onPreviewToggle?.(item);
   };
 
+  const previewActionLabel = isPlaying ? '暂停试听' : '试听';
+
   return (
     <div className={`voice-card ${isSelected ? 'voice-card--selected' : ''}`}>
       <button
         type="button"
         className="voice-card__avatar-wrap"
-        aria-label={`试听${title}`}
-        title="试听"
+        aria-label={`${previewActionLabel}${title}`}
+        title={previewActionLabel}
         disabled={!previewUrl}
         onMouseDown={stopPreviewEvent}
         onClick={handlePreviewClick}
@@ -70,13 +90,14 @@ const VoiceCard = ({
               width={40}
               height={40}
               backgroundColor="rgba(0, 0, 0, 0)"
-              gradientColors={['#fc88af', '#3bffaf', '#3f9dff']}
+              gradientColors={PREVIEW_GRADIENT_COLORS}
               barWidth={1}
               fftSize={128}
               smoothingTimeConstant={0.65}
               animationSpeed={1}
-              onAudioEnd={() => onPreviewEnd?.(item?.global_voice_id)}
-              onError={() => onPreviewEnd?.(item?.global_voice_id)}
+              onPlaying={handlePreviewPlaying}
+              onAudioEnd={handlePreviewFinished}
+              onError={handlePreviewFinished}
             />
           </div>
         ) : null}
@@ -87,12 +108,26 @@ const VoiceCard = ({
             {String(title).slice(0, 1)}
           </div>
         )}
-        <span className="voice-card__preview" aria-hidden="true">
-          <span className="voice-card__preview-icon" aria-hidden="true" />
-        </span>
+        {previewUrl ? (
+          <span
+            className={`voice-card__preview ${isPlaying ? 'voice-card__preview--active' : ''}`}
+            aria-hidden="true"
+          >
+            {isPlaying ? (
+              previewLoading ? (
+                <span className="voice-card__preview-spinner" aria-hidden="true" />
+              ) : (
+                <span className="voice-card__preview-pause" aria-hidden="true" />
+              )
+            ) : (
+              <span className="voice-card__preview-icon" aria-hidden="true" />
+            )}
+          </span>
+        ) : null}
       </button>
       <VoiceDetail
         title={title}
+        tags={item?.voice_persona_tags}
         provider={item?.price_provider || item?.providers || item?.provider}
         globalVoiceId={item?.global_voice_id}
         priceText={item?.price_text || item?.price}

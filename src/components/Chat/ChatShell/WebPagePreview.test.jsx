@@ -146,6 +146,27 @@ describe('new preview tab', () => {
     expect(container.querySelector('.chat-web-preview__address')).toBeNull();
   });
 
+  it('scrolls the tab strip to the new tab opened from a chat link', async () => {
+    const render = async (preview) => act(async () => root.render(<WebPagePreview preview={preview} />));
+    await render(initialPreview);
+    Element.prototype.scrollTo.mockClear();
+    await render({
+      key: 'chat-link:https://5minai.com/:123-abc',
+      url: 'https://5minai.com/',
+      title: '5分钟AI商学院',
+      previewType: 'web',
+      activate: true
+    });
+    expect(tabs()).toHaveLength(2);
+    expect(tabs()[1].classList.contains('is-active')).toBe(true);
+    const tabsElement = container.querySelector('.chat-web-preview__tabs');
+    expect(Element.prototype.scrollTo.mock.instances).toContain(tabsElement);
+    expect(Element.prototype.scrollTo).toHaveBeenLastCalledWith({
+      left: tabsElement.scrollWidth,
+      behavior: 'smooth'
+    });
+  });
+
   it('preserves the launcher and opens a separate artifact tab on every click', async () => {
     const render = async (preview) => act(async () => root.render(<WebPagePreview preview={preview} sessionId="A" />));
     await render(initialPreview);

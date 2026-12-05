@@ -21,6 +21,7 @@ import { BaseService } from '../BaseService'
 import { agentsTable, type InsertSessionRow, type SessionRow, sessionsTable } from '../database/schema'
 import { OrderedTaskQueue } from '../database/orderedTaskQueue'
 import { insertSessionAtFront, persistWorkspaceSessionPaths, reorderSessionRows } from '../database/repositories/servicePersistence'
+import { remapArtifactPaths } from '../../artifactIndex'
 import type { AgentModelField } from '../errors'
 import { builtinSlashCommands } from './claudecode/commands'
 import { remapWorkspacePath, validateWorkspaceRename, workspaceRenameError } from './workspaceRename'
@@ -404,6 +405,13 @@ export class SessionService extends BaseService {
           id: item.session.id,
           ...this.serializeJsonFields({ accessible_paths: item.accessible_paths, configuration: item.configuration })
         })))
+        // Session paths are already committed; a failing artifact-store write must
+        // not trigger the directory rollback below or the two would diverge.
+        try {
+          for (const row of rows) remapArtifactPaths(row.id, (value) => remapWorkspacePath(value, source, target))
+        } catch (error) {
+          logger.warn('Failed to remap artifact paths after workspace rename', { source, target, error: error as Error })
+        }
         return { source, target, sessions: affected.map(({ session, ...updates }) => ({ ...session, ...updates })) }
       } catch (error) {
         if (movedTarget) {

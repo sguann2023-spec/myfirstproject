@@ -82,14 +82,20 @@ buildConfig.mac.x64ArchFiles = priorX64ArchFiles
 // Identical, separately-addressed thin FFmpeg binaries are intentional in both
 // Mac staging apps; universal must not try to lipo same-arch copies together.
 buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/ffmpeg/darwin/{x64,arm64}/ffmpeg}`
+// Same layout for douyin-open-cli: both thin binaries live at distinct paths in
+// both staging apps; universal must not lipo them together.
+buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/douyin-open-cli/darwin/{x64,arm64}/douyin-open-cli}`
 const ffmpegHooks = require('./util/ffmpeg-builder-hooks')
+const douyinOpenCliHooks = require('./util/douyin-open-cli-builder-hooks')
 buildConfig.beforePack = async context => {
   await ffprobeHooks.beforePack(context)
   await ffmpegHooks.beforePack(context)
+  await douyinOpenCliHooks.beforePack(context)
 }
 buildConfig.afterPack = async context => {
   await ffprobeHooks.afterPack(context)
   await ffmpegHooks.afterPack(context)
+  await douyinOpenCliHooks.afterPack(context)
 }
 
 module.exports = buildConfig

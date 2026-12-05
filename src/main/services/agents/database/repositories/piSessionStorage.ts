@@ -1221,6 +1221,11 @@ export class SqlitePiSessionStorage implements SessionStorage<DurablePiSessionMe
     // boundary. Keep images without a reusable source rather than losing them.
     const source = sql`json_extract(entry_json, '$.message.details.source')`
     return sql`CASE WHEN
+      json_extract(entry_json, '$.type') = 'custom'
+      AND json_extract(entry_json, '$.customType') = 'claudecode_invoke_context'
+      AND json_type(entry_json, '$.data.runtime.images') = 'array'
+      THEN json_remove(entry_json, '$.data.runtime.images')
+      WHEN
       json_extract(entry_json, '$.message.role') = 'toolResult'
       AND json_extract(entry_json, '$.message.toolName') IN ('ReadImageAsContent', 'builtin_ReadImageAsContent', 'Read', 'builtin_Read')
       AND coalesce(json_extract(entry_json, '$.message.isError'), 0) = 0

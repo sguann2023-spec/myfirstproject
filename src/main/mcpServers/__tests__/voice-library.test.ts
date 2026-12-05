@@ -47,9 +47,9 @@ describe('VoiceLibraryServer', () => {
     const server = new VoiceLibraryServer()
     const handlers = (server.mcpServer.server as any)._requestHandlers
     const result = await handlers.get('tools/list')({ method: 'tools/list', params: {} }, {})
-    expect(result.tools.map((tool: any) => tool.name)).toEqual(['list_voices', 'get_voice_filter_options', 'clone_voice'])
-    expect(result.tools.slice(0, 2).every((tool: any) => tool.annotations.readOnlyHint)).toBe(true)
-    expect(result.tools[2].annotations).toMatchObject({ readOnlyHint: false, idempotentHint: false })
+    expect(result.tools.map((tool: any) => tool.name)).toEqual(['list_voices', 'get_voice_filter_options', 'recommend_voices', 'clone_voice'])
+    expect(result.tools.slice(0, 3).every((tool: any) => tool.annotations.readOnlyHint)).toBe(true)
+    expect(result.tools[3].annotations).toMatchObject({ readOnlyHint: false, idempotentHint: false })
   })
 
   it('queries backend defaults without storing voice selections', async () => {
@@ -170,5 +170,90 @@ describe('VoiceLibraryServer', () => {
     expect(result.isError).toBe(true)
     expect(result.content[0].text).toContain('Unknown tool')
     expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  describe('recommend_voices', () => {
+    const voiceItem = (id: string, extra: Record<string, unknown> = {}) => ({
+      global_voice_id: id,
+      title: `voice ${id}`,
+      try_listen_url: `https://example.com/${id}.mp3`,
+      ...extra
+    })
+
+    const mockSources = (responses: Record<string, unknown>) => {
+      mockFetch.mockImplementation(async (url: string) => {
+        const { pathname } = new URL(url)
+        if (pathname in responses) return jsonResponse(responses[pathname])
+        throw new Error(`Unexpected URL: ${url}`)
+      })
+    }
+
+    it('merges favorites, last-week hot and weekly recommendations with dedupe and source tags', async () => {
+      mockSources({
+        '/llm/tts/voice_favorites/library': { success: true, items: [voiceItem('gv_a'), voiceItem('gv_b')] },
+        '/llm/tts/voice_library/last_week_hot': {
+          success: true,
+          items: [voiceItem('gv_b'), voiceItem('gv_c', { hot_rank_no: 2, hot_call_count: 120 })]
+        },
+        '/llm/tts/voice_library/weekly_recommendations': { success: true, items: [voiceItem('gv_d')] }
+      })
+      const result = await callTool(new VoiceLibraryServer(), {}, 'recommend_voices')
+      expect(result.isError).not.toBe(true)
+      const payload = JSON.parse(result.content[0].text)
+      expect(payload.action).toBe('recommend_voices')
+      expect(payload.total).toBe(4)
+      expect(payload.items.map((item: any) => [item.global_voice_id, item.recommend_source])).toEqual([
+        ['gv_a', 'favorite'],
+        ['gv_b', 'favorite'],
+        ['gv_c', 'last_week_hot'],
+        ['gv_d', 'weekly_recommendations']
+      ])
+      expect(payload.items[2]).toMatchObject({ hot_rank_no: 2, hot_call_count: 120 })
+      expect(payload.items.every((item: any) => item.try_listen_url)).toBe(true)
+      expect(payload.source_errors).toBeUndefined()
+      expect(mockStoreSet).not.toHaveBeenCalled()
+      const urls = mockFetch.mock.calls.map(([url]) => new URL(url))
+      expect(urls.find((url) => url.pathname.endsWith('/voice_favorites/library'))?.searchParams.get('limit')).toBe('20')
+      expect(urls.find((url) => url.pathname.endsWith('/last_week_hot'))?.searchParams.get('limit')).toBe('20')
+    })
+
+    it('caps merged results at 20 items', async () => {
+      const favorites = Array.from({ length: 25 }, (_, index) => voiceItem(`gv_fav_${index}`))
+      mockSources({
+        '/llm/tts/voice_favorites/library': { success: true, items: favorites },
+        '/llm/tts/voice_library/last_week_hot': { success: true, items: [voiceItem('gv_hot')] },
+        '/llm/tts/voice_library/weekly_recommendations': { success: true, items: [voiceItem('gv_weekly')] }
+      })
+      const result = await callTool(new VoiceLibraryServer(), {}, 'recommend_voices')
+      const payload = JSON.parse(result.content[0].text)
+      expect(payload.total).toBe(20)
+      expect(payload.items).toHaveLength(20)
+      expect(payload.items.every((item: any) => item.recommend_source === 'favorite')).toBe(true)
+    })
+
+    it('keeps remaining sources when one fails and reports the failure', async () => {
+      mockFetch.mockImplementation(async (url: string) => {
+        const { pathname } = new URL(url)
+        if (pathname.endsWith('/voice_favorites/library')) {
+          return jsonResponse({ success: false, error: 'favorites unavailable' })
+        }
+        if (pathname.endsWith('/last_week_hot')) {
+          return jsonResponse({ success: true, items: [voiceItem('gv_hot')] })
+        }
+        return jsonResponse({ success: true, items: [] })
+      })
+      const result = await callTool(new VoiceLibraryServer(), {}, 'recommend_voices')
+      expect(result.isError).not.toBe(true)
+      const payload = JSON.parse(result.content[0].text)
+      expect(payload.items.map((item: any) => item.global_voice_id)).toEqual(['gv_hot'])
+      expect(payload.source_errors.favorite).toContain('favorites unavailable')
+    })
+
+    it('fails when every source fails', async () => {
+      mockFetch.mockRejectedValue(new Error('network unavailable'))
+      const result = await callTool(new VoiceLibraryServer(), {}, 'recommend_voices')
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('All recommendation sources failed')
+    })
   })
 })

@@ -289,11 +289,12 @@ describe('workspace action menu', () => {
 
   afterEach(() => { delete window.api; });
 
-  it('collects rename, reveal and delete without collapsing the group', async () => {
+  it('collects rename, reveal, pin and delete without collapsing the group', async () => {
     await click(moreButton());
     expect(menu()).not.toBeNull();
     expect(menuItem('重命名')).not.toBeNull();
     expect(menuItem('在 Finder 中打开')).not.toBeNull();
+    expect(menuItem('置顶')).not.toBeNull();
     expect(menuItem('删除')).not.toBeNull();
     expect(container.querySelector('.chat-history-list__group-toggle').classList.contains('is-expanded')).toBe(true);
     expect(moreButton().getAttribute('aria-expanded')).toBe('true');
@@ -789,6 +790,83 @@ describe('drag reorder', () => {
     expect(titles()).toEqual(['a', 'a2', 'a1']);
     await render([{ id: 'a0', title: 'a0', lastUserMessageAt: 2000, accessible_paths: ['/w/a'] }, ...sessions]);
     expect(titles()).toEqual(['a', 'a0', 'a2', 'a1']);
+  });
+});
+
+describe('workspace pinning', () => {
+  const PIN_KEY = 'chat-history:pinned-workspaces';
+  let mountSeq = 0;
+  const grouped = (path, ids) => ids.map((id, i) => ({
+    id, title: id, lastUserMessageAt: 1000 - i, accessible_paths: [path],
+  }));
+  const titles = () => [...container.querySelectorAll('.chat-history-list__item-title')].map((node) => node.textContent);
+  const groupHeader = (label) => [...container.querySelectorAll('.chat-history-list__group-toggle')]
+    .find((node) => node.querySelector('.chat-history-list__group-title')?.textContent === label);
+  const moreButtonOf = (label) => groupHeader(label).querySelector('[aria-label="更多工作空间操作"]');
+  const menuItem = (label) => document.querySelector(`.chat-history-list__group-menu [aria-label="${label}"]`);
+  const mount = (sessions) => {
+    const mountKey = `pin-${++mountSeq}`;
+    return act(async () => root.render(<ChatHistoryList key={mountKey} sessions={sessions} />));
+  };
+
+  beforeEach(() => { window.localStorage.removeItem(PIN_KEY); });
+  afterEach(() => { window.localStorage.removeItem(PIN_KEY); });
+
+  it('pins a workspace to the top with a pin icon and restores it after remount', async () => {
+    const sessions = [...grouped('/w/a', ['a1']), ...grouped('/w/b', ['b1'])];
+    await mount(sessions);
+    expect(titles()).toEqual(['a', 'a1', 'b', 'b1']);
+    await click(moreButtonOf('b'));
+    await click(menuItem('置顶'));
+    expect(titles()).toEqual(['b', 'b1', 'a', 'a1']);
+    expect(groupHeader('b').querySelector('[aria-label="已置顶工作空间"]')).not.toBeNull();
+    expect(groupHeader('a').querySelector('[aria-label="已置顶工作空间"]')).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(PIN_KEY))).toEqual(['/w/b']);
+    await mount(sessions);
+    expect(titles()).toEqual(['b', 'b1', 'a', 'a1']);
+    expect(groupHeader('b').querySelector('[aria-label="已置顶工作空间"]')).not.toBeNull();
+  });
+
+  it('keeps multiple pinned workspaces in pin order and unpins back to time order', async () => {
+    await mount([...grouped('/w/a', ['a1']), ...grouped('/w/b', ['b1']), ...grouped('/w/c', ['c1'])]);
+    await click(moreButtonOf('c'));
+    await click(menuItem('置顶'));
+    await click(moreButtonOf('b'));
+    await click(menuItem('置顶'));
+    expect(titles()).toEqual(['c', 'c1', 'b', 'b1', 'a', 'a1']);
+    expect(JSON.parse(window.localStorage.getItem(PIN_KEY))).toEqual(['/w/c', '/w/b']);
+    await click(moreButtonOf('c'));
+    expect(menuItem('取消置顶')).not.toBeNull();
+    await click(menuItem('取消置顶'));
+    expect(titles()).toEqual(['b', 'b1', 'a', 'a1', 'c', 'c1']);
+    expect(JSON.parse(window.localStorage.getItem(PIN_KEY))).toEqual(['/w/b']);
+  });
+
+  it('keeps ungrouped sessions above pinned workspaces so a new chat stays outside', async () => {
+    const sessions = [
+      { id: 'loose', title: 'loose', lastUserMessageAt: 500 },
+      ...grouped('/w/a', ['a1']),
+      ...grouped('/w/b', ['b1']),
+    ];
+    await mount(sessions);
+    expect(titles()).toEqual(['loose', 'a', 'a1', 'b', 'b1']);
+    await click(moreButtonOf('b'));
+    await click(menuItem('置顶'));
+    expect(titles()).toEqual(['loose', 'b', 'b1', 'a', 'a1']);
+    await mount([{ id: 'fresh', title: 'fresh', lastUserMessageAt: 0, createdAt: 2000 }, ...sessions]);
+    expect(titles()).toEqual(['fresh', 'loose', 'b', 'b1', 'a', 'a1']);
+  });
+
+  it('keeps the pin when the workspace is renamed', async () => {
+    await mount(grouped('/w/b', ['b1']));
+    await click(moreButtonOf('b'));
+    await click(menuItem('置顶'));
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('workspace-renamed', { detail: { source: '/w/b', target: '/w/renamed' } }));
+    });
+    expect(JSON.parse(window.localStorage.getItem(PIN_KEY))).toEqual(['/w/renamed']);
+    await mount(grouped('/w/renamed', ['b1']));
+    expect(groupHeader('renamed').querySelector('[aria-label="已置顶工作空间"]')).not.toBeNull();
   });
 });
 

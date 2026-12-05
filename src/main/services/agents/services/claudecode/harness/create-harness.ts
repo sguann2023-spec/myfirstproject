@@ -33,6 +33,7 @@ import { preserveMcpResult, projectMcpArtifactForContext } from './mcp-result-st
 import { ImageInspectionState } from './image-inspection-state'
 import { normalizeImageGenerationArguments } from './image-generation-action'
 import { buildImageInputGuidance, createReadImageContextProjector } from './read-image-context'
+import { createModelImageContextProjector, modelReadImageProcessor, normalizeModelImageContent } from './model-images'
 import { createContextCompactor, type ContextCompactionProgress } from './context-compaction'
 import { createTokenTelemetryCollector, type TokenTelemetryCollector } from './token-telemetry'
 import { getPromptTokenSources } from '../runtime/prompt-provenance'
@@ -606,13 +607,13 @@ async function executeReadImageAsContent(input: {
   })
 
   return {
-    content: [
+    content: await normalizeModelImageContent([
       {
         type: 'text',
         text: `Loaded image content from ${image.sourceLabel}. The next model turn can inspect this image directly.`
       },
       { type: 'image', data: image.base64, mimeType: image.mimeType }
-    ],
+    ] as Array<PiTextContent | PiImageContent>),
     details: {
       source: image.sourceLabel,
       mimeType: image.mimeType,
@@ -682,7 +683,7 @@ export function buildBuiltinTools(input: {
   const cwd = invokeContext.runtime.workspacePath
 
   const readTool = wrapPiNativeFileTool({
-    nativeTool: packageBridge.agentCore.createReadTool(),
+    nativeTool: packageBridge.agentCore.createReadTool({ imageProcessor: modelReadImageProcessor }),
     name: 'Read',
     agentNode: packageBridge.agentNode,
     cwd
@@ -1678,6 +1679,7 @@ export async function buildPiRuntimeBridge(input: {
       beginNewTurn: true,
       supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
     })
+    const projectModelImages = createModelImageContextProjector(input.signal)
     const compactionListeners = new Set<(event: ContextCompactionProgress) => void>()
     const compactor = createContextCompactor({
       core: packageBridge.agentCore, models, model, session, systemPrompt,
@@ -1708,7 +1710,7 @@ export async function buildPiRuntimeBridge(input: {
       tools: harness.getActiveTools().map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
     })
     harness.on('context', async (context: any) => {
-      const messages = await compactor.project(await projectReadImageContext(context.messages))
+      const messages = await compactor.project(await projectModelImages(await projectReadImageContext(context.messages)))
       if (compactionCompleted) {
         tokenTelemetry.observeContext(contextPayload(messages), 'post-compaction')
         compactionCompleted = false
@@ -1720,9 +1722,16 @@ export async function buildPiRuntimeBridge(input: {
       modelId: model.id, providerId: telemetryProviderId
     })
     const unsubscribeRuntimeTelemetry = harness.subscribe(runtimeTelemetryObserver.listener)
-    harness.on('tool_result', (context: any) => {
-      if (!mcpToolNames.has(context.toolName) || context.isError) return undefined
-      return projectMcpArtifactForContext(context, invokeContext.runtime.workspacePath)
+    harness.on('tool_result', async (context: any) => {
+      if (context.isError) return undefined
+      const artifact = mcpToolNames.has(context.toolName)
+        ? projectMcpArtifactForContext(context, invokeContext.runtime.workspacePath) : undefined
+      if (artifact) return artifact
+      if (!Array.isArray(context.content) || !context.content.some((part: any) => part.type === 'image')) return undefined
+      return {
+        content: await normalizeModelImageContent(context.content, input.signal),
+        details: context.details, usage: context.usage, isError: context.isError
+      }
     })
 
     harness.on('tool_call', async (context: any) => {
@@ -1768,7 +1777,9 @@ export async function buildPiRuntimeBridge(input: {
     )
     persistSessionEntry(
       session.appendCustomEntry('claudecode_invoke_context', {
-        runtime: invokeContext.runtime,
+        // Base64 payloads can push this diagnostic entry past the storage
+        // entry-size limit, which would brick session restore. Keep types only.
+        runtime: { ...invokeContext.runtime, images: invokeContext.runtime.images?.map(({ mediaType }) => ({ mediaType })) },
         skills: invokeContext.skills,
         tools: {
           activeToolNames: invokeContext.tools.activeToolNames,

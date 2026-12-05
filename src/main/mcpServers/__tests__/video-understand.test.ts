@@ -5,8 +5,9 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const storeState = new Map<string, unknown>()
-const { recognizeSpeech, closeSpeechServer } = vi.hoisted(() => ({
+const { recognizeSpeech, closeSpeechServer, mockPrepareOmniVideo, mockOmniUpload, mockOmniCleanup } = vi.hoisted(() => ({
   recognizeSpeech: vi.fn(), closeSpeechServer: vi.fn(),
+  mockPrepareOmniVideo: vi.fn(), mockOmniUpload: vi.fn(), mockOmniCleanup: vi.fn(),
 }))
 
 vi.mock('../subtitle-recognition', () => ({
@@ -15,6 +16,9 @@ vi.mock('../subtitle-recognition', () => ({
     executeDirectRequest = recognizeSpeech
   },
 }))
+
+vi.mock('@main/services/OssUploadService', () => ({ ossUploadService: { uploadLocalFile: mockOmniUpload } }))
+vi.mock('@main/utils/prepare-subtitle-audio', () => ({ prepareVideoUnderstanding: mockPrepareOmniVideo }))
 
 vi.mock('electron', () => ({
   net: {
@@ -83,7 +87,7 @@ async function listTools(server: VideoUnderstandServerInstance) {
 describe('VideoUnderstandServer external', () => {
   it('keeps internal tools and workspace constructor compatible; external rejects legacy tools', async () => {
     const internal = new VideoUnderstandServer('/workspace')
-    expect((await listTools(internal)).tools.map((tool: any) => tool.name)).toEqual(['submit_video_detail_task'])
+    expect((await listTools(internal)).tools.map((tool: any) => tool.name)).toEqual(['submit_video_detail_task', 'inspect_video_omni'])
     const external = new VideoUnderstandServer('/workspace', { external: true })
     expect((external as any).workspacePath).toBe('/workspace')
     expect((await listTools(external)).tools.map((tool: any) => tool.name)).toEqual(['submit', 'task_status'])
@@ -191,11 +195,109 @@ describe('VideoUnderstandServer', () => {
     await fs.rm(workspaceRoot, { recursive: true, force: true }).catch(() => undefined)
   })
 
-  it('should expose only the local video understand tool', async () => {
+  it('should expose the frame pipeline and omni observation tools', async () => {
     const server = createServer(workspaceRoot)
     const result = await listTools(server)
 
-    expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(['submit_video_detail_task'])
+    expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(['submit_video_detail_task', 'inspect_video_omni'])
+  })
+
+  it('uploads only the compressed video to qwen3.8-omni-flash and preserves billing and artifacts', async () => {
+    const videoPath = path.join(workspaceRoot, 'video.mp4')
+    await fs.writeFile(videoPath, 'original-video')
+    mockPrepareOmniVideo.mockResolvedValue({ videoPath: '/tmp/compressed-720p.mp4', durationSeconds: 30, cleanup: mockOmniCleanup })
+    mockOmniUpload.mockResolvedValue({ signedPublicUrl: 'https://oss.example.com/video.mp4' })
+    const { net } = await import('electron')
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ access_token: 'token', expires_in: 3600 }),
+        text: async () => JSON.stringify({ access_token: 'token', expires_in: 3600 })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        text: async () => JSON.stringify({
+          model: 'qwen3.8-omni-flash',
+          choices: [{ message: { content: '口型与语音匹配，第3秒人物手部变形。' } }],
+          billing: { total_consumed_points: 2 }
+        })
+      } as Response)
+
+    const result = await callTool(createServer(workspaceRoot), 'inspect_video_omni', {
+      path: 'video.mp4', prompt: '检查口型与人物变形'
+    })
+
+    expect(mockPrepareOmniVideo).toHaveBeenCalledWith(videoPath, undefined)
+    expect(mockOmniUpload).toHaveBeenCalledWith('/tmp/compressed-720p.mp4', expect.any(Object))
+    expect(mockOmniCleanup).toHaveBeenCalledOnce()
+    expect(await fs.readFile(videoPath, 'utf8')).toBe('original-video')
+    const body = JSON.parse(vi.mocked(net.fetch).mock.calls[1][1].body as string)
+    expect(body.model).toBe('qwen3.8-omni-flash')
+    expect(body.messages[0].content).toEqual([
+      { type: 'text', text: '检查口型与人物变形' },
+      { type: 'video_url', video_url: { url: 'https://oss.example.com/video.mp4' } }
+    ])
+    const payload = JSON.parse(result.content[0].text)
+    expect(payload).toMatchObject({
+      action: 'inspect_video_omni', mode: 'omni_video_understand', model: 'qwen3.8-omni-flash',
+      prompt: '检查口型与人物变形', answer: '口型与语音匹配，第3秒人物手部变形。',
+      billing: { total_consumed_points: 2 },
+      source_summary: [{ source_kind: 'local_video', duration_seconds: 30, resolution: '720p' }]
+    })
+    expect(JSON.parse(await fs.readFile(payload.artifact.file_path, 'utf8')).request.model).toBe('qwen3.8-omni-flash')
+  })
+
+  it('uses the default quality-observation checklist when prompt is omitted', async () => {
+    const videoPath = path.join(workspaceRoot, 'video.mp4')
+    await fs.writeFile(videoPath, 'video')
+    mockPrepareOmniVideo.mockResolvedValue({ videoPath: '/tmp/compressed-720p.mp4', durationSeconds: 30, cleanup: mockOmniCleanup })
+    mockOmniUpload.mockResolvedValue({ signedPublicUrl: 'https://oss.example.com/video.mp4' })
+    const { net } = await import('electron')
+    vi.mocked(net.fetch)
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        json: async () => ({ access_token: 'token', expires_in: 3600 }),
+        text: async () => JSON.stringify({ access_token: 'token', expires_in: 3600 })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true, status: 200,
+        text: async () => JSON.stringify({ choices: [{ message: { content: '整体自然。' } }] })
+      } as Response)
+
+    const result = await callTool(createServer(workspaceRoot), 'inspect_video_omni', { url: videoPath })
+
+    expect(result.isError).toBeUndefined()
+    const body = JSON.parse(vi.mocked(net.fetch).mock.calls[1][1].body as string)
+    expect(body.messages[0].content[0].text).toContain('口型')
+    expect(body.messages[0].content[0].text).toContain('肌肤纹理')
+    expect(body.messages[0].content[0].text).toContain('物理规则')
+  })
+
+  it('blocks overlong video before upload or model submission', async () => {
+    const videoPath = path.join(workspaceRoot, 'long.mp4')
+    await fs.writeFile(videoPath, 'video')
+    mockPrepareOmniVideo.mockRejectedValue(new Error('视频时长不能超过 2 分钟'))
+    const { net } = await import('electron')
+    const result = await callTool(createServer(workspaceRoot), 'inspect_video_omni', { url: videoPath })
+    expect(result.isError).toBe(true)
+    expect(mockOmniUpload).not.toHaveBeenCalled()
+    expect(net.fetch).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, 'data:video/mp4;base64,AAAA'])('rejects invalid source %j', async (source) => {
+    const result = await callTool(createServer(workspaceRoot), 'inspect_video_omni', { url: source })
+    expect(result.isError).toBe(true)
+    expect(mockPrepareOmniVideo).not.toHaveBeenCalled()
+  })
+
+  it('cleans the compressed copy after upload failure', async () => {
+    const videoPath = path.join(workspaceRoot, 'video.mp4')
+    await fs.writeFile(videoPath, 'video')
+    mockPrepareOmniVideo.mockResolvedValue({ videoPath: '/tmp/compressed-720p.mp4', durationSeconds: 30, cleanup: mockOmniCleanup })
+    mockOmniUpload.mockRejectedValue(new Error('upload failed'))
+    const result = await callTool(createServer(workspaceRoot), 'inspect_video_omni', { url: videoPath })
+    expect(result.isError).toBe(true)
+    expect(mockOmniCleanup).toHaveBeenCalledOnce()
   })
 
   it('should accept decimal and integer fps values', async () => {

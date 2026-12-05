@@ -39,7 +39,7 @@ const GENERATE_SPEECH_TOOL: Tool = {
       },
       voiceId: {
         type: 'string',
-        description: `Optional voice ID. Defaults to ${DEFAULT_SPEECH_VOICE_ID}.`
+        description: `Optional voice ID. Defaults to the user's selected voice, or ${DEFAULT_SPEECH_VOICE_ID}. If no voice is selected and the choice matters, call the voice-library recommend_voices tool first and pick one item's global_voice_id whose language, gender and speaking pace meet the requirements.`
       },
       voice_id: {
         type: 'string',
