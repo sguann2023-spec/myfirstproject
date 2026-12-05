@@ -35,6 +35,17 @@ const logger = loggerService.withContext('AskUserQuestionCard')
 /** Special value used to indicate "Other" option with custom input */
 const OTHER_OPTION_VALUE = '__other__'
 
+/** Option previews accept an absolute local path or an https video URL (e.g. a prior generated output). */
+function optionPreviewMedia(video?: string) {
+  if (!video) return undefined
+  const local = localQuestionMedia(video)
+  if (local) return local
+  if (/^https:\/\//i.test(video) && /\.(mp4|webm|mov|m4v|ogv)(?:[?#]|$)/i.test(video)) {
+    return { kind: 'video' as const, url: video }
+  }
+  return undefined
+}
+
 // ==================== Sub Components ====================
 
 interface CardHeaderProps {
@@ -101,9 +112,10 @@ interface OptionItemProps {
 }
 
 function OptionItem({ label, description, video, isSelected, control, onClick }: OptionItemProps) {
-  const media = video ? localQuestionMedia(video) : undefined
+  const media = optionPreviewMedia(video)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [failed, setFailed] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const showVideo = media?.kind === 'video' && !failed
   const seekPreviewFrame = (el: HTMLVideoElement) => {
     if (el.duration > 0) el.currentTime = Math.min(0.01, el.duration / 2)
@@ -131,7 +143,27 @@ function OptionItem({ label, description, video, isSelected, control, onClick }:
           onLoadedMetadata={(e) => seekPreviewFrame(e.currentTarget)}
           onMouseEnter={() => { videoRef.current?.play().catch(() => {}) }}
           onMouseLeave={() => { const el = videoRef.current; if (el) { el.pause(); seekPreviewFrame(el) } }}
+          onClick={(e) => { e.stopPropagation(); setPreviewOpen(true) }}
         />
+      )}
+      {showVideo && previewOpen && (
+        <Modal
+          open
+          centered
+          footer={null}
+          width="min(96vw, 1400px)"
+          title={label}
+          onCancel={() => setPreviewOpen(false)}
+        >
+          <video
+            className="ask-user-question-option-video-preview"
+            src={media.url}
+            controls
+            autoPlay
+            loop
+            playsInline
+          />
+        </Modal>
       )}
     </div>
   )

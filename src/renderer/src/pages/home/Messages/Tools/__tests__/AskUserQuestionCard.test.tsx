@@ -183,6 +183,42 @@ it('renders a hover-to-play sample video thumbnail for options that provide a lo
   expect((videos[0] as HTMLVideoElement).loop).toBe(true)
 })
 
+it('opens a fullscreen preview on thumbnail click without selecting the option', async () => {
+  const questions = [{
+    id: 'model', type: 'single_select', header: '模型', question: '选择视频模型',
+    options: [
+      { id: 'wan', label: 'Wan3.0', description: '36 点/秒', video: '/samples/wan3.0.mp4' }
+    ]
+  }]
+  mocks.state.toolPermissions.requests.request.input = { questions }
+  await render({ ...toolResponse, arguments: { questions } })
+  const thumb = container.querySelector('video.ask-user-question-option-video') as HTMLVideoElement
+  await act(async () => thumb.click())
+  const preview = container.querySelector('video.ask-user-question-option-video-preview') as HTMLVideoElement
+  expect(preview).toBeTruthy()
+  expect(preview.getAttribute('src')).toBe(localQuestionMedia('/samples/wan3.0.mp4')!.url)
+  expect(preview.controls).toBe(true)
+  expect(container.querySelector('.ask-user-question-option--selected')).toBeNull()
+  await act(async () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Close preview')!.click())
+  expect(container.querySelector('video.ask-user-question-option-video-preview')).toBeNull()
+})
+
+it('renders a remote https preview URL as a hover thumbnail and fullscreen preview', async () => {
+  const url = 'https://player.install-ai-guider.top/example/prior.mp4?x-oss-signature=abc'
+  const questions = [{
+    id: 'model', type: 'single_select', header: '模型', question: '选择视频模型',
+    options: [{ id: 'wan', label: 'Wan3.0', description: '36 点/秒', video: url }]
+  }]
+  mocks.state.toolPermissions.requests.request.input = { questions }
+  await render({ ...toolResponse, arguments: { questions } })
+  const thumb = container.querySelector('video.ask-user-question-option-video') as HTMLVideoElement
+  expect(thumb).toBeTruthy()
+  expect(thumb.getAttribute('src')).toBe(url)
+  await act(async () => thumb.click())
+  const preview = container.querySelector('video.ask-user-question-option-video-preview') as HTMLVideoElement
+  expect(preview.getAttribute('src')).toBe(url)
+})
+
 it('covers the entire file card with the hover overlay', () => {
   const sheet = document.createElement('style')
   sheet.textContent = readFileSync(

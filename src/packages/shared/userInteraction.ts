@@ -14,7 +14,7 @@ const fields = {
 }
 const option = { type: 'object', properties: {
   id: fields.id, label: { type: 'string' }, description: { type: 'string' },
-  video: { type: 'string', description: 'Absolute local path to a short sample video previewing this option (e.g. a per-model sample). Rendered as an inline hover-to-play thumbnail so the user can judge visual quality.' },
+  video: { type: 'string', description: 'Absolute local path or https URL of a short sample video previewing this option (e.g. a per-model sample or a prior generated output). Rendered as an inline hover-to-play thumbnail; clicking opens a large preview so the user can judge visual quality.' },
   input: { type: 'object', properties: { ...fields, type: { enum: ['text', 'upload'] }, label: { type: 'string' } }, required: ['type'] }
 }, required: ['label'] }
 export const USER_INTERACTION_SCHEMA = {
