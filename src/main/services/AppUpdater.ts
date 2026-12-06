@@ -4,16 +4,17 @@ import { generateUserAgent } from '@main/utils/systemInfo'
 import { APP_NAME, FeedUrl, UpdateConfigUrl, UpdateMirror, UpgradeChannel } from '@shared/config/constant'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { UpdateInfo } from 'builder-util-runtime'
-import { CancellationToken } from 'builder-util-runtime'
+import { CancellationError, CancellationToken } from 'builder-util-runtime'
 import { app, autoUpdater as nativeAutoUpdater, BrowserWindow, net } from 'electron'
 import type { AppUpdater as _AppUpdater, Logger, NsisUpdater, UpdateCheckResult } from 'electron-updater'
 import { autoUpdater } from 'electron-updater'
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import path from 'path'
 import semver from 'semver'
 
 import { configManager } from './ConfigManager'
 import { crashReportService } from './CrashReportService'
+import { createErrorDiagnostic, type ErrorDiagnostic } from './ErrorDiagnostics'
 import MacArchUpdateProvider from './MacArchUpdateProvider'
 
 const logger = loggerService.withContext('AppUpdater')
@@ -33,7 +34,9 @@ const BINGO_CHANNEL_SEGMENT = 'bingo'
 const MAC_CHANNEL_SUFFIX = '-mac'
 const CHANNEL_FILE_EXTENSION = '.yml'
 const WINDOWS_UPDATE_QUIT_TIMEOUT_MS = 10 * 1000
+const WINDOWS_STARTUP_CHECK_TIMEOUT_MS = 30 * 1000
 const PREPARED_WINDOWS_UPDATE_KEY = 'appUpdater.preparedWindowsUpdate'
+const FAILED_WINDOWS_UPDATE_KEY = 'appUpdater.failedWindowsUpdate'
 
 interface PreparedWindowsUpdate {
   version: string
@@ -184,6 +187,53 @@ export default class AppUpdater {
   private isDownloadInProgress = false
   private downloadedUpdateVersion: string | null = null
   private readonly preparedUpdateAtLaunch: PreparedWindowsUpdate | null
+  private lastError?: ErrorDiagnostic
+  private errorStage = 'check'
+  private readonly handledErrors = new WeakMap<object, ErrorDiagnostic>()
+
+  private handleError(error: unknown, stage = this.errorStage, context: Record<string, unknown> = {}) {
+    if (error instanceof CancellationError) return undefined
+    // electron-updater emits and rejects with the same Error instance.
+    if (error && typeof error === 'object') {
+      const existing = this.handledErrors.get(error)
+      if (existing) return existing
+    }
+    this.lastError = createErrorDiagnostic('update-error', stage, error, {
+      targetVersion: this.updateCheckResult?.updateInfo?.version ?? this.preparedUpdateAtLaunch?.version,
+      ...context
+    })
+    if (error && typeof error === 'object') this.handledErrors.set(error, this.lastError)
+    logger.error('Update failed', this.lastError)
+    this.broadcastUpdateEvent(IpcChannel.UpdateError, this.lastError)
+    return this.lastError
+  }
+
+  private consumeInstallerDiagnostic() {
+    const file = path.join(app.getPath('userData'), 'update-install-diagnostic.json')
+    try {
+      if (!existsSync(file)) return
+      const stat = lstatSync(file)
+      if (!stat.isFile() || stat.size > 32 * 1024) return
+      const receipt = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''))
+      if (typeof receipt.code !== 'string' || typeof receipt.message !== 'string') return
+      const diagnostic = this.handleError(receipt.message.slice(0, 8192), 'installer', {
+        code: receipt.code.slice(0, 100),
+        installerStage: String(receipt.stage || '').slice(0, 100),
+        installerTimestamp: String(receipt.timestamp || '').slice(0, 100),
+        preflightLogTail: String(receipt.preflightLogTail || '').slice(0, 4096)
+      })
+      if (diagnostic && this.preparedUpdateAtLaunch) {
+        configManager.set(FAILED_WINDOWS_UPDATE_KEY, {
+          version: this.preparedUpdateAtLaunch.version,
+          diagnostic
+        })
+      }
+      // Keep the receipt if durable reporting was unavailable.
+      if (diagnostic?.reportStatus === 'queued') unlinkSync(file)
+    } catch (error) {
+      logger.warn('Failed to read installer diagnostics', error as Error)
+    }
+  }
 
   private broadcastUpdateEvent(channel: string, ...args: unknown[]) {
     const windows = BrowserWindow.getAllWindows().filter((browserWindow) => !browserWindow.isDestroyed())
@@ -195,6 +245,14 @@ export default class AppUpdater {
     this.preparedUpdateAtLaunch = isWin
       ? configManager.get<PreparedWindowsUpdate | null>(PREPARED_WINDOWS_UPDATE_KEY, null)
       : null
+    if (isWin) {
+      const failed = configManager.get<{ version: string; diagnostic: ErrorDiagnostic } | null>(FAILED_WINDOWS_UPDATE_KEY, null)
+      if (failed && failed.version === this.preparedUpdateAtLaunch?.version &&
+          semver.valid(failed.version) && semver.gt(failed.version, app.getVersion())) {
+        this.lastError = failed.diagnostic
+      }
+      this.consumeInstallerDiagnostic()
+    }
     autoUpdater.logger = logger as Logger
     autoUpdater.forceDevUpdateConfig = !app.isPackaged
     // Keep auto download under our control so we can separate "check" from "download".
@@ -207,11 +265,12 @@ export default class AppUpdater {
     }
 
     autoUpdater.on('error', (error) => {
+      const stage = this.isInstallingUpdate ? 'install' : this.isDownloadInProgress ? 'download' : this.errorStage
       if (this.isInstallingUpdate) {
         this.resetInstallState()
       }
-      logger.error('update error', error)
-      this.broadcastUpdateEvent(IpcChannel.UpdateError, error)
+      this.isDownloadInProgress = false
+      this.handleError(error, stage)
     })
 
     autoUpdater.on('update-available', (releaseInfo: UpdateInfo) => {
@@ -285,10 +344,13 @@ export default class AppUpdater {
    */
   private async _fetchUpdateConfig(mirror: UpdateMirror): Promise<UpdateConfig | null> {
     const configUrl = mirror === UpdateMirror.GITCODE ? UpdateConfigUrl.GITCODE : UpdateConfigUrl.GITHUB
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), GITHUB_PROXY_CHECK_TIMEOUT_MS)
 
     try {
       logger.info(`Fetching update config from ${configUrl} (mirror: ${mirror})`)
       const response = await net.fetch(configUrl, {
+        signal: controller.signal,
         headers: {
           ...getCommonHeaders(),
           Accept: 'application/json'
@@ -305,6 +367,8 @@ export default class AppUpdater {
     } catch (error) {
       logger.error('Failed to fetch update config:', error as Error)
       return null
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
@@ -538,6 +602,7 @@ export default class AppUpdater {
 
     this._markDownloadTriggeredAt(Date.now())
     this.isDownloadInProgress = true
+    this.errorStage = 'download'
     this.broadcastUpdateEvent(IpcChannel.DownloadUpdate, updateInfo)
     logger.info('Starting update download', { version: updateInfo.version })
 
@@ -552,6 +617,7 @@ export default class AppUpdater {
     } catch (error) {
       this.isDownloadInProgress = false
       logger.error('downloadUpdate failed after check for updates', error as Error)
+      if (!this.cancellationToken.cancelled) this.handleError(error, 'download')
     }
   }
 
@@ -575,6 +641,7 @@ export default class AppUpdater {
     }
 
     this.checkForUpdatesPromise = (async () => {
+      this.errorStage = 'check'
       try {
         const selectedSource = await this._setFeedUrl()
         try {
@@ -607,6 +674,7 @@ export default class AppUpdater {
         }
       } catch (error) {
         logger.error('Failed to check for update:', error as Error)
+        this.handleError(error, 'check')
         return {
           currentVersion: app.getVersion(),
           updateInfo: null
@@ -619,7 +687,17 @@ export default class AppUpdater {
     return this.checkForUpdatesPromise
   }
 
-  public async installWindowsUpdateOnStartup(): Promise<{ installing: boolean }> {
+  public getLastError() {
+    return this.lastError
+  }
+
+  public async installWindowsUpdateOnStartup(): Promise<{ installing: boolean; error?: ErrorDiagnostic }> {
+    if (this.lastError?.stage === 'installer') {
+      // Do not repeatedly run the installer that failed on the previous launch.
+      // A newer version can still download and will be eligible on a later launch.
+      void this.checkForUpdates()
+      return { installing: false, error: this.lastError }
+    }
     if (!isWin || !app.isPackaged || !configManager.getAutoUpdate() || 'PORTABLE_EXECUTABLE_DIR' in process.env) {
       return { installing: false }
     }
@@ -632,7 +710,22 @@ export default class AppUpdater {
       return { installing: false }
     }
 
-    const result = await this.checkForUpdates(false)
+    let result: CheckForUpdatesResponse
+    let checkTimer: ReturnType<typeof setTimeout> | undefined
+    try {
+      // A delayed background check must not launch an installer after login resumes.
+      result = await Promise.race([
+        this.checkForUpdates(false),
+        new Promise<never>((_resolve, reject) => {
+          checkTimer = setTimeout(() => reject(new Error('Startup update check timed out after 30 seconds')),
+            WINDOWS_STARTUP_CHECK_TIMEOUT_MS)
+        })
+      ])
+    } catch (error) {
+      return { installing: false, error: this.handleError(error, 'startup-check') }
+    } finally {
+      if (checkTimer) clearTimeout(checkTimer)
+    }
     if (!result.updateInfo) {
       return { installing: false }
     }
@@ -651,7 +744,7 @@ export default class AppUpdater {
     } catch (error) {
       this.isDownloadInProgress = false
       logger.error('Windows startup update failed; continuing login', error as Error)
-      return { installing: false }
+      return { installing: false, error: this.handleError(error, 'startup-install') }
     }
   }
 
@@ -671,6 +764,7 @@ export default class AppUpdater {
         this.installQuitTimer = setTimeout(() => {
           logger.warn('Windows update quit timed out; forcing the old app to exit')
           crashReportService.record('update-quit-timeout')
+          this.handleError(new Error('Old application did not quit within 10 seconds'), 'quit', { code: 'UPDATE_QUIT_TIMEOUT' })
           app.exit(0)
         }, WINDOWS_UPDATE_QUIT_TIMEOUT_MS)
         this.installQuitTimer.unref()
@@ -692,13 +786,14 @@ export default class AppUpdater {
             process.env.VECTCUT_UPDATE_APP_PID = String(process.pid)
             process.env.VECTCUT_UPDATE_APP_PATH = app.getPath('exe')
             process.env.VECTCUT_UPDATE_APP_CREATED = String(created)
+            process.env.VECTCUT_UPDATE_DIAGNOSTIC_FILE = path.join(app.getPath('userData'), 'update-install-diagnostic.json')
           }
           this.autoUpdater.quitAndInstall(isSilent, true)
           resolve(this.isInstallingUpdate)
         } catch (error) {
           this.resetInstallState()
           logger.error('Failed to start quitAndInstall', error as Error)
-          this.broadcastUpdateEvent(IpcChannel.UpdateError, error)
+          this.handleError(error, 'install')
           resolve(false)
         }
       })

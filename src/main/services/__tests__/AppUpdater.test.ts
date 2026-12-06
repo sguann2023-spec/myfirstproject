@@ -1,8 +1,13 @@
 import type { UpdateInfo } from 'builder-util-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 
-vi.mock('node:fs', () => ({ existsSync: vi.fn(() => true) }))
+vi.mock('node:fs', () => ({
+  existsSync: vi.fn(() => true),
+  lstatSync: vi.fn(() => ({ isFile: () => true, size: 100 })),
+  readFileSync: vi.fn(() => '{}'),
+  unlinkSync: vi.fn()
+}))
 
 const configStore = new Map<string, unknown>()
 
@@ -38,7 +43,11 @@ vi.mock('../WindowService', () => ({
 }))
 
 vi.mock('../CrashReportService', () => ({
-  crashReportService: { record: vi.fn() }
+  crashReportService: {
+    record: vi.fn(),
+    reportDiagnosticError: vi.fn(() => ({ reportId: 'test-report', reportStatus: 'queued' }))
+  },
+  describeDiagnosticError: (error: unknown) => ({ message: error instanceof Error ? error.message : String(error) })
 }))
 
 vi.mock('@main/constant', () => ({
@@ -113,6 +122,7 @@ import { autoUpdater } from 'electron-updater'
 
 import AppUpdater from '../AppUpdater'
 import { configManager } from '../ConfigManager'
+import { crashReportService } from '../CrashReportService'
 
 describe('AppUpdater', () => {
   let appUpdater: AppUpdater
@@ -132,6 +142,19 @@ describe('AppUpdater', () => {
       'https://gh-proxy.org/',
       'https://gh.acmsz.top/'
     ])
+  })
+
+  it('reports emitted and caught errors once with readable diagnostics', () => {
+    const error = new Error('ENOSPC: disk full')
+    const onError = vi.mocked(autoUpdater.on).mock.calls.find(([name]) => name === 'error')![1] as Function
+    onError(error)
+    ;(appUpdater as any).handleError(error, 'download')
+
+    expect(crashReportService.reportDiagnosticError).toHaveBeenCalledTimes(1)
+    expect(appUpdater.getLastError()).toMatchObject({
+      code: 'UPDATE_DISK_SPACE', version: '1.0.0', reportId: 'test-report'
+    })
+    expect(appUpdater.getLastError()?.message).toContain('UPDATE_DISK_SPACE')
   })
 
   describe('_setFeedUrl', () => {
@@ -459,7 +482,7 @@ describe('AppUpdater', () => {
       })
       Object.defineProperty(testProcess, 'platform', { value: originalPlatform, configurable: true })
       vi.stubGlobal('process', testProcess)
-      for (const key of ['VECTCUT_UPDATE_APP_PID', 'VECTCUT_UPDATE_APP_PATH', 'VECTCUT_UPDATE_APP_CREATED']) {
+      for (const key of ['VECTCUT_UPDATE_APP_PID', 'VECTCUT_UPDATE_APP_PATH', 'VECTCUT_UPDATE_APP_CREATED', 'VECTCUT_UPDATE_DIAGNOSTIC_FILE']) {
         vi.stubEnv(key, undefined)
       }
     })
@@ -480,6 +503,7 @@ describe('AppUpdater', () => {
         expect(process.env.VECTCUT_UPDATE_APP_PID).toBe(String(process.pid))
         expect(process.env.VECTCUT_UPDATE_APP_PATH).toBe('/test/path/VectCut.exe')
         expect(process.env.VECTCUT_UPDATE_APP_CREATED).toBe('1700000000123')
+        expect(process.env.VECTCUT_UPDATE_DIAGNOSTIC_FILE).toMatch(/update-install-diagnostic\.json$/)
       })
       appUpdater.quitAndInstall()
       vi.runAllTimers()
@@ -613,12 +637,54 @@ describe('AppUpdater', () => {
         finishDownload = resolve
       }))
       const pending = appUpdater.installWindowsUpdateOnStartup()
-      await Promise.resolve()
+      await vi.waitFor(() => expect(finishDownload).toBeTypeOf('function'))
       expect(install).not.toHaveBeenCalled()
       finishDownload(['installer.exe'])
       expect(await pending).toEqual({ installing: true })
       expect(appUpdater.checkForUpdates).toHaveBeenCalledWith(false)
       expect(install).toHaveBeenCalledOnce()
+    })
+
+    it('consumes installer diagnostics once and avoids an automatic failing-install loop', async () => {
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+      vi.mocked(readFileSync).mockReturnValueOnce(JSON.stringify({
+        code: 'VECTCUT_UPDATE_COPY_FAILED', stage: 'copy', message: 'File copy failed',
+        preflightLogTail: 'PID=123 blocked'
+      }))
+      configStore.set('appUpdater.preparedWindowsUpdate', { version: '1.1.0', installerPath: 'installer.exe' })
+      const updater = new AppUpdater()
+      const check = vi.spyOn(updater, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null })
+      expect(await updater.installWindowsUpdateOnStartup()).toMatchObject({
+        installing: false,
+        error: { code: 'VECTCUT_UPDATE_COPY_FAILED', stage: 'installer' }
+      })
+      expect(check).toHaveBeenCalled()
+      expect(unlinkSync).toHaveBeenCalledOnce()
+      expect(crashReportService.reportDiagnosticError).toHaveBeenCalledWith('update-error',
+        expect.objectContaining({ preflightLogTail: 'PID=123 blocked' }))
+      const nextLaunch = new AppUpdater()
+      vi.spyOn(nextLaunch, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null })
+      expect(await nextLaunch.installWindowsUpdateOnStartup()).toMatchObject({
+        installing: false, error: { code: 'VECTCUT_UPDATE_COPY_FAILED' }
+      })
+      expect(crashReportService.reportDiagnosticError).toHaveBeenCalledTimes(1)
+    })
+
+    it('continues login when the startup update check never finishes', async () => {
+      vi.useFakeTimers()
+      try {
+        Object.defineProperty(process, 'platform', { value: 'win32' })
+        vi.mocked(configManager.getAutoUpdate).mockReturnValue(true)
+        configStore.set('appUpdater.preparedWindowsUpdate', { version: '1.1.0', installerPath: 'installer.exe' })
+        const updater = new AppUpdater()
+        vi.spyOn(updater, 'checkForUpdates').mockImplementation(() => new Promise(() => {}))
+        const pending = updater.installWindowsUpdateOnStartup()
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(await pending).toMatchObject({ installing: false, error: { stage: 'startup-check' } })
+        expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('should continue login without installing when download fails', async () => {
@@ -631,7 +697,10 @@ describe('AppUpdater', () => {
         updateInfo: { version: '1.1.0' } as UpdateInfo
       })
       vi.mocked(autoUpdater.downloadUpdate).mockRejectedValueOnce(new Error('Checksum mismatch'))
-      expect(await appUpdater.installWindowsUpdateOnStartup()).toEqual({ installing: false })
+      expect(await appUpdater.installWindowsUpdateOnStartup()).toMatchObject({
+        installing: false,
+        error: { code: 'UPDATE_NETWORK_OR_PACKAGE', stage: 'startup-install' }
+      })
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
     })
 

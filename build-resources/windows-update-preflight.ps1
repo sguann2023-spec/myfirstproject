@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'windows-update-diagnostic.ps1')
 function Write-PreflightLog([string]$Message) {
   Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value "$([DateTime]::UtcNow.ToString('o')) $Message"
 }
@@ -165,6 +166,7 @@ try {
 } catch {
   $message = $_.Exception.Message
   try { Write-PreflightLog "FAILURE $message" } catch { }
+  Write-UpdateDiagnostic 'VECTCUT_UPDATE_PREFLIGHT_FAILED' $message 'preflight' $LogPath
   Write-Output "$message Log: $LogPath"
   exit 1
 }

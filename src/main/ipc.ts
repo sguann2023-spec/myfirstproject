@@ -62,6 +62,7 @@ import { localMcpAgentService } from './services/LocalMcpAgentService'
 import { localBlenderService } from './services/LocalBlenderService'
 import { feedbackMailService } from './services/FeedbackMailService'
 import { crashReportService } from './services/CrashReportService'
+import { createErrorDiagnostic } from './services/ErrorDiagnostics'
 import { fileStorage as fileManager } from './services/FileStorage'
 import FileService from './services/FileSystemService'
 import { lanTransferClientService } from './services/lanTransfer'
@@ -1181,6 +1182,20 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   ipcMain.handle(IpcChannel.App_ResetData, () => backupManager.resetData())
 
   // check for update
+  ipcMain.handle('app:report-login-init-error', (event, payload: unknown) => {
+    if (event.sender !== mainWindow.webContents) throw new Error('Diagnostics are only available in the main window')
+    const input = payload as { stage?: unknown; message?: unknown; stack?: unknown }
+    if (!input || typeof input.message !== 'string' || typeof input.stage !== 'string') {
+      throw new Error('Invalid login diagnostic payload')
+    }
+    const error = new Error(input.message.slice(0, 8192))
+    if (typeof input.stack === 'string') error.stack = input.stack.slice(0, 8192)
+    return createErrorDiagnostic('login-pre-init-error', input.stage.slice(0, 100), error)
+  })
+  ipcMain.handle('app:get-update-error', (event) => {
+    if (event.sender !== mainWindow.webContents) throw new Error('Diagnostics are only available in the main window')
+    return appUpdater.getLastError()
+  })
   ipcMain.handle('app:install-windows-update-on-startup', async (event) => {
     if (event.sender !== mainWindow.webContents) throw new Error('Startup update is only available in the main window')
     return await appUpdater.installWindowsUpdateOnStartup()

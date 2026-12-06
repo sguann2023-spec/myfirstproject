@@ -52,6 +52,7 @@ type SessionReport = {
   exitCode?: number
   hasIncident: boolean
   hasCrash?: boolean
+  diagnosticKind?: 'update-error' | 'login-pre-init-error'
   droppedEvents: number
   environment: Record<string, unknown> & { version: string; platform: string }
   events: DiagnosticEvent[]
@@ -69,6 +70,7 @@ function isCrashEvent(kind: string, details: Record<string, unknown>): boolean {
 }
 
 function crashClassification(report: SessionReport, dumps: DumpFile[]): string | undefined {
+  if (report.diagnosticKind) return report.diagnosticKind
   // Older reports used hasIncident for ordinary JS errors too; do not use it for delivery.
   if (report.hasCrash === true || report.events.some((event) =>
     event && event.details && isCrashEvent(event.kind, event.details))) return 'process-crash'
@@ -106,6 +108,40 @@ export class CrashReportService {
   private directory = ''
   private current?: SessionReport
   private sending = false
+  private sendRequested = false
+  private diagnosticReports = new Map<string, { reportId: string; timestamp: number }>()
+
+  public reportDiagnosticError(
+    kind: 'update-error' | 'login-pre-init-error',
+    details: Record<string, unknown>
+  ): { reportId?: string; reportStatus: 'queued' | 'unavailable' } {
+    if (!this.current) return { reportStatus: 'unavailable' }
+    const key = `${kind}:${details.code}:${details.stage}:${details.message}`
+    const previous = this.diagnosticReports.get(key)
+    if (previous && Date.now() - previous.timestamp < 10 * 60_000) {
+      return { reportId: previous.reportId, reportStatus: 'queued' }
+    }
+    // Bound mail volume, including failures with continually changing messages.
+    if (this.diagnosticReports.size >= 20) return { reportStatus: 'unavailable' }
+    try {
+      this.record(kind, details, true)
+      const report: SessionReport = {
+        ...this.current,
+        reportId: randomUUID(),
+        endedAt: new Date().toISOString(),
+        diagnosticKind: kind,
+        hasCrash: false,
+        events: [...this.current.events]
+      }
+      this.persistReport(report)
+      this.diagnosticReports.set(key, { reportId: report.reportId, timestamp: Date.now() })
+      void this.sendPendingReports()
+      return { reportId: report.reportId, reportStatus: 'queued' }
+    } catch (error) {
+      logger.warn('Failed to queue error diagnostics', error as Error)
+      return { reportStatus: 'unavailable' }
+    }
+  }
 
   public start(options: StartOptions): void {
     if (this.current) return
@@ -205,11 +241,15 @@ export class CrashReportService {
 
   private persistCurrent(): void {
     if (!this.current) return
-    const file = path.join(this.directory, `${this.current.reportId}.json`)
+    this.persistReport(this.current)
+  }
+
+  private persistReport(report: SessionReport): void {
+    const file = path.join(this.directory, `${report.reportId}.json`)
     const temporary = `${file}.tmp`
     const fd = fs.openSync(temporary, 'w', 0o600)
     try {
-      fs.writeFileSync(fd, JSON.stringify(this.current))
+      fs.writeFileSync(fd, JSON.stringify(report))
       fs.fsyncSync(fd)
     } finally {
       fs.closeSync(fd)
@@ -218,7 +258,11 @@ export class CrashReportService {
   }
 
   public async sendPendingReports(): Promise<void> {
-    if (!this.current || !this.options || this.sending) return
+    if (!this.current || !this.options) return
+    if (this.sending) {
+      this.sendRequested = true
+      return
+    }
     if (!feedbackMailService.isConfigured()) {
       logger.info('Crash report delivery deferred: feedback SMTP is not configured')
       return
@@ -228,15 +272,16 @@ export class CrashReportService {
       const reports = await this.readPreviousReports()
       const dumps = await this.findDumps(this.options.dumpsPath)
       // Session start boundaries also include dumps written shortly after process exit.
-      const boundaries = [...reports.map((report) => Date.parse(report.startedAt)), Date.parse(this.current.startedAt)]
+      const boundaries = [...reports.filter((report) => !report.diagnosticKind).map((report) => Date.parse(report.startedAt)), Date.parse(this.current.startedAt)]
         .sort((a, b) => a - b)
       let attempts = 0
       for (const report of reports) {
         const marker = path.join(this.directory, `${report.reportId}.attempted`)
         if (fs.existsSync(marker)) continue
         const start = Date.parse(report.startedAt)
-        const end = boundaries.find((time) => time > start) ?? Date.parse(this.current.startedAt)
-        const matchingDumps = dumps.filter((dump) => dump.mtimeMs >= start && dump.mtimeMs < end)
+        const end = report.diagnosticKind ? Date.parse(report.endedAt!) + 1 :
+          boundaries.find((time) => time > start) ?? Date.parse(this.current.startedAt)
+        const matchingDumps = report.diagnosticKind ? [] : dumps.filter((dump) => dump.mtimeMs >= start && dump.mtimeMs < end)
         const classification = crashClassification(report, matchingDumps)
         if (!classification) continue
         if (attempts >= 3) break
@@ -250,6 +295,7 @@ export class CrashReportService {
               reportId: report.reportId,
               version: report.environment.version,
               platform: report.environment.platform,
+              category: report.diagnosticKind ? 'Error Report' : 'Crash Report',
               summary: JSON.stringify({
                 reportId: report.reportId,
                 classification,
@@ -257,7 +303,8 @@ export class CrashReportService {
                 endedAt: report.endedAt ?? null,
                 environment: report.environment,
                 dumpCount: matchingDumps.length,
-                note: 'Includes raw memory dumps when available. See report.json for missing or omitted attachments.'
+                note: report.diagnosticKind ? 'Recoverable error diagnostics; no memory dumps attached.' :
+                  'Includes raw memory dumps when available. See report.json for missing or omitted attachments.'
               }, null, 2),
               archive
             })
@@ -265,7 +312,7 @@ export class CrashReportService {
           } catch (error) {
             logger.warn('Crash report send failed; marked attempted and will not retry', {
               reportId: report.reportId,
-              error: error instanceof Error ? error.message : String(error)
+              error: describeDiagnosticError(error).message
             })
           }
         } catch (error) {
@@ -277,6 +324,10 @@ export class CrashReportService {
       logger.warn('Failed to scan pending crash reports', error as Error)
     } finally {
       this.sending = false
+      if (this.sendRequested) {
+        this.sendRequested = false
+        void this.sendPendingReports()
+      }
     }
   }
 
@@ -411,7 +462,7 @@ export class CrashReportService {
               const time = Date.parse(String(item.timestamp).replace(' ', 'T'))
               if (!(time >= start && time < end)) continue
               lastLogTime = Math.max(lastLogTime, time)
-              if (!['MainEntry', 'WindowService', 'AppUpdater', 'PowerMonitorService', 'CrashReportService'].includes(item.module)) continue
+              if (!['MainEntry', 'WindowService', 'AppUpdater', 'LoginPage', 'PowerMonitorService', 'CrashReportService'].includes(item.module)) continue
               lines.push({ time, text: JSON.stringify({
                 timestamp: item.timestamp, level: item.level, module: item.module,
                 message: redactDiagnosticText(String(item.message)).slice(0, 8192)

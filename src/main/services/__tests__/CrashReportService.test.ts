@@ -62,6 +62,29 @@ describe('CrashReportService', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
+  it('queues recoverable errors immediately, deduplicates them and never attaches dumps', async () => {
+    const service = nextSession()
+    const dump = addDump()
+    mocks.configured.mockReturnValue(false)
+    const details = { code: 'UPDATE_FAILED', stage: 'download', message: 'Bearer private-token' }
+    const first = service.reportDiagnosticError('update-error', details)
+    expect(service.reportDiagnosticError('update-error', details)).toEqual(first)
+    expect(first.reportStatus).toBe('queued')
+    expect(reports().filter((report) => report.diagnosticKind)).toHaveLength(1)
+    mocks.configured.mockReturnValue(true)
+    await service.sendPendingReports()
+
+    expect(mocks.send).toHaveBeenCalledTimes(1)
+    expect(mocks.send.mock.calls[0][0]).toMatchObject({ category: 'Error Report', reportId: first.reportId })
+    const report = JSON.parse(archive().readAsText('report.json'))
+    expect(report.classification).toBe('update-error')
+    expect(report.attachments).toEqual([])
+    expect(JSON.stringify(report)).not.toContain('private-token')
+    fs.unlinkSync(dump)
+    await nextSession().sendPendingReports()
+    expect(mocks.send).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps a bounded process-memory history in the crash report', async () => {
     const previous = nextSession()
     for (let index = 0; index < 125; index++) {

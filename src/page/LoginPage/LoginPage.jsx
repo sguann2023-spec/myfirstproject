@@ -26,6 +26,7 @@ const APP_CHECK_FOR_UPDATE_CHANNEL = 'app:check-for-update';
 const IMAGE_REFRESH_CAPABILITIES_CHANNEL = 'image:refresh-capabilities';
 let loginPreInitPromise = null;
 let loginPreInitCachedError = '';
+let loginPreInitCachedDiagnostic = null;
 
 // --- Authing 配置常量 ---
 const AUTHING_CONFIG = {
@@ -298,6 +299,37 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
     const [viewState, setViewState] = useState('login');
     const [isLoginPreInitLoading, setIsLoginPreInitLoading] = useState(true);
     const [loginPreInitError, setLoginPreInitError] = useState('');
+    const [loginDiagnostic, setLoginDiagnostic] = useState(null);
+    const [updateDiagnostic, setUpdateDiagnostic] = useState(null);
+    const [preInitAttempt, setPreInitAttempt] = useState(0);
+
+    const showDiagnostic = (diagnostic) => {
+        Modal.info({
+            title: language === 'en' ? 'Error details and recovery' : '错误详情与修复方法',
+            width: 560,
+            content: <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '55vh', overflowY: 'auto', userSelect: 'text' }}>
+                <Typography.Paragraph copyable={{ text: diagnostic.message }} style={{ whiteSpace: 'pre-wrap' }}>
+                    {diagnostic.message}
+                </Typography.Paragraph>
+            </div>,
+            okText: language === 'en' ? 'Close' : '关闭'
+        });
+    };
+
+    const retryLoginPreInit = () => {
+        if (['install', 'quit'].includes(loginDiagnostic?.stage)) {
+            void ipcRenderer.invoke('app:relaunch-app').catch((error) => logger.warn('Unable to restart app', error));
+            return;
+        }
+        if (isLoginPreInitLoading) return;
+        loginPreInitPromise = null;
+        loginPreInitCachedError = '';
+        loginPreInitCachedDiagnostic = null;
+        setLoginPreInitError('');
+        setLoginDiagnostic(null);
+        setIsLoginPreInitLoading(true);
+        setPreInitAttempt((attempt) => attempt + 1);
+    };
     // 展示用的用户名（初始从持久化里读一次）
     const [displayName, setDisplayName] = useState(() => electronStore.get('user')?.name || '');
     // 展示的用户头像
@@ -346,6 +378,31 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
     };
 
     useEffect(() => {
+        const handleUpdateError = (_event, diagnostic) => {
+            if (diagnostic?.message) setUpdateDiagnostic(diagnostic);
+            if (['install', 'quit', 'startup-install'].includes(diagnostic?.stage)) {
+                const pending = loginPreInitPromise;
+                void pending?.then((result) => {
+                    if (active && result?.installing && loginPreInitPromise === pending) {
+                        setLoginDiagnostic(diagnostic);
+                        setLoginPreInitError(diagnostic.message);
+                        setIsLoginPreInitLoading(false);
+                    }
+                });
+            }
+        };
+        ipcRenderer.on('update-error', handleUpdateError);
+        let active = true;
+        void ipcRenderer.invoke('app:get-update-error').then((diagnostic) => {
+            if (active && diagnostic?.message) setUpdateDiagnostic(diagnostic);
+        }).catch((error) => logger.debug('Unable to read previous update diagnostic', error));
+        return () => {
+            active = false;
+            ipcRenderer.removeListener('update-error', handleUpdateError);
+        };
+    }, []);
+
+    useEffect(() => {
         let isMounted = true;
 
         const runLoginPreInit = async () => {
@@ -355,6 +412,7 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
 
             if (!loginPreInitPromise) {
                 loginPreInitPromise = (async () => {
+                    let stage = 'login-services';
                     const ensureReduxStoreReady = async () => {
                         try {
                             if (!window.store || typeof window.store.getState !== 'function' || typeof window.store.dispatch !== 'function') {
@@ -407,12 +465,14 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
 
                     try {
                         await ensureLoginServicesReady(ipcRenderer);
+                        stage = 'register-ipc';
                         await ipcRenderer.invoke('app:register-extended-ipc');
                         refreshImageCapabilitiesInBackground();
                         await ensureReduxStoreReady();
                         if (isWindows) {
                             try {
                                 const result = await ipcRenderer.invoke('app:install-windows-update-on-startup');
+                                if (isMounted && result?.error) setUpdateDiagnostic(result.error);
                                 if (result?.installing) {
                                     return { installing: true };
                                 }
@@ -423,14 +483,31 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
                             triggerBackgroundUpdateCheck();
                         }
                         if (typeof onPrepareHomeRuntime === 'function') {
+                            stage = 'home-runtime';
                             await onPrepareHomeRuntime();
                         }
+                        stage = 'agent-services';
                         await initializeAgentServicesWithRetry();
+                        stage = 'builtin-skills';
                         await ipcRenderer.invoke('app:bootstrap-builtin-skills');
                         loginPreInitCachedError = '';
+                        loginPreInitCachedDiagnostic = null;
                     } catch (error) {
                         logger.error('login pre-init failed:', error);
-                        loginPreInitCachedError = error?.message || 'login pre-init failed';
+                        try {
+                            loginPreInitCachedDiagnostic = await ipcRenderer.invoke('app:report-login-init-error', {
+                                stage,
+                                message: String(error?.message || error || 'login pre-init failed'),
+                                stack: error?.stack
+                            });
+                        } catch (reportError) {
+                            logger.warn('Unable to report login initialization error', reportError);
+                            loginPreInitCachedDiagnostic = {
+                                code: 'LOGIN_INIT_FAILED',
+                                message: `登录服务初始化失败。请检查网络后重新初始化；仍失败时退出并重启应用。\n错误编号: LOGIN_INIT_FAILED\n阶段: ${stage}\n时间: ${new Date().toISOString()}\n自动上报暂不可用，请截图联系支持。`
+                            };
+                        }
+                        loginPreInitCachedError = loginPreInitCachedDiagnostic.message;
                     }
                 })();
             }
@@ -442,6 +519,7 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
 
             if (loginPreInitCachedError) {
                 setLoginPreInitError(loginPreInitCachedError);
+                setLoginDiagnostic(loginPreInitCachedDiagnostic);
             } else {
                 setLoginPreInitError('');
             }
@@ -453,7 +531,7 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
         return () => {
             isMounted = false;
         };
-    }, [onPrepareHomeRuntime, isWindows]);
+    }, [onPrepareHomeRuntime, isWindows, preInitAttempt]);
     
     // --- Authing 登录逻辑 ---
     // 打开 Authing Guard 的封装
@@ -673,9 +751,19 @@ const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLangu
                 )}
 
                 {loginPreInitError ? (
-                    <Text style={{ display: 'block', marginTop: 8, color: '#FF4D4F' }}>
-                        {loginPreInitError}
-                    </Text>
+                    <div style={{ margin: '8px 20px', textAlign: 'center', WebkitAppRegion: 'no-drag' }}>
+                        <Text type="danger">{language === 'en' ? 'Startup failed' : '启动失败，请查看修复方法'} ({loginDiagnostic?.code})</Text>
+                        <div>
+                            <Button type="link" onClick={() => showDiagnostic(loginDiagnostic)}>{language === 'en' ? 'Details' : '查看修复方法'}</Button>
+                            <Button size="small" onClick={retryLoginPreInit}>{['install', 'quit'].includes(loginDiagnostic?.stage) ? (language === 'en' ? 'Restart' : '重启应用') : (language === 'en' ? 'Retry' : '重新初始化')}</Button>
+                        </div>
+                    </div>
+                ) : null}
+                {updateDiagnostic && !loginPreInitError ? (
+                    <div style={{ margin: '8px 20px', textAlign: 'center', WebkitAppRegion: 'no-drag' }}>
+                        <Text type="warning">{language === 'en' ? 'Update failed; login is still available' : '更新未完成，可继续登录'} ({updateDiagnostic.code})</Text>
+                        <Button type="link" onClick={() => showDiagnostic(updateDiagnostic)}>{language === 'en' ? 'Details' : '查看修复方法'}</Button>
+                    </div>
                 ) : null}
             </>
         );

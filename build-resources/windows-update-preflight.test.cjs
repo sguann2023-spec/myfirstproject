@@ -2,14 +2,18 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { createRequire } = require('node:module')
 const nsis = fs.readFileSync(path.join(__dirname, 'installer.nsh'), 'utf8')
 const ps = fs.readFileSync(path.join(__dirname, 'windows-update-preflight.ps1'), 'utf8')
-const templates = path.join(__dirname, '../node_modules/.pnpm')
+const diagnostic = fs.readFileSync(path.join(__dirname, 'windows-update-diagnostic.ps1'), 'utf8')
+const integration = fs.readFileSync(path.join(__dirname, 'windows-update-preflight.integration.ps1'), 'utf8')
+const patch = fs.readFileSync(path.join(__dirname, '../patches/app-builder-lib@26.8.1.patch'), 'utf8')
 // pnpm applies patchedDependencies into a *_patch_hash=* directory; require it
 // so the contract below fails loudly when the patch stops being applied.
-const builder = fs.readdirSync(templates).find(n => n.startsWith('app-builder-lib@') && n.includes('_patch_hash='))
-if (!builder) throw new Error('app-builder-lib patch is not applied (no _patch_hash directory)')
-const readTemplate = name => fs.readFileSync(path.join(templates, builder, 'node_modules/app-builder-lib/templates/nsis', name), 'utf8')
+const builderRequire = createRequire(require.resolve('electron-builder/package.json'))
+const builder = fs.realpathSync(path.dirname(builderRequire.resolve('app-builder-lib/package.json')))
+if (!builder.includes('_patch_hash=')) throw new Error('app-builder-lib patch is not applied (no _patch_hash directory)')
+const readTemplate = name => fs.readFileSync(path.join(builder, 'templates/nsis', name), 'utf8')
 
 test('preflight matches installed builder registry resolution and uninstall scopes', () => {
   const util = readTemplate('include/installUtil.nsh')
@@ -75,8 +79,10 @@ test('file copy uses per-file robocopy and update uninstall keeps install root',
   assert.match(extract, /\$\{elseif\} \$R0 < 8\s+Goto DoneExtract7za/)
   // Degrade to stock behavior when robocopy itself cannot be launched.
   assert.match(extract, /robocopy unavailable, falling back to CopyFiles[\s\S]*CopyFiles \/SILENT "\$PLUGINSDIR\\7z-out\\\*" \$OUTDIR/)
-  // Original retry loop and user-facing failure handling stay intact.
-  assert.match(extract, /LoopExtract7za:[\s\S]*MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)"[\s\S]*RetryExtract7za:/)
+  // Custom failure handling is opt-in; other builder consumers keep stock UI.
+  assert.match(extract, /LoopExtract7za:[\s\S]*!ifmacrodef customFileCopyFailed\s+!insertmacro customFileCopyFailed\s+!else\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)"[\s\S]*RetryExtract7za:/)
+  assert.match(extract, /\$\{orif\} \$R0 == "error"\s+\$\{orif\} \$R0 == "timeout"/)
+  assert.match(patch, /\+\s+!insertmacro customFileCopyFailed/)
 
   const uninstaller = readTemplate('uninstaller.nsh')
   // Updates purge the contents via robocopy /MIR but must keep the install root.
@@ -87,4 +93,66 @@ test('file copy uses per-file robocopy and update uninstall keeps install root',
   assert.match(uninstaller, /\$\{else\}\s+# Remove all files[\s\S]*RMDir \/r \$INSTDIR/)
   // The stock root removal must not run unconditionally anymore.
   assert.doesNotMatch(uninstaller, /SetOutPath \$TEMP\s+RMDir \/r \$INSTDIR/)
+})
+
+test('copy failure shows a numbered version-specific repair guide and retries safely', () => {
+  const copy = nsis.slice(nsis.indexOf('!macro customFileCopyFailed'), nsis.indexOf('!ifndef BUILD_UNINSTALLER'))
+  assert.match(copy, /\[VECTCUT_UPDATE_COPY_FAILED\].*\$\{VERSION\}/)
+  for (const instruction of ['完整安装包', '管理员', '原目录', '修复']) assert.ok(copy.includes(instruction))
+  assert.match(copy, /-Code "VECTCUT_UPDATE_COPY_FAILED" -Stage "copy" -LogPath "\$TEMP\\vectcut-update-preflight-\$0.log" -Message "Update \$\{VERSION\}/)
+  assert.match(copy, /\/SD IDCANCEL IDCANCEL AbortExtract7za IDRETRY RetryExtract7za/)
+  // Preserve the caller's registers and leave both ExecToStack values balanced.
+  assert.match(copy, /Push \$0\s+Push \$1[\s\S]*Pop \$0\s+Pop \$1\s+Pop \$1\s+Pop \$0/)
+})
+
+test('diagnostic JSON uses the environment destination, escaped fields and UTC timestamp', () => {
+  assert.match(diagnostic, /\$destination = \$env:VECTCUT_UPDATE_DIAGNOSTIC_FILE/)
+  assert.match(diagnostic, /IsNullOrWhiteSpace\(\$destination\)\) \{ return \}/)
+  assert.match(diagnostic, /code = \$Code\s+message = \$Message\s+stage = \$Stage\s+timestamp = \[DateTime\]::UtcNow.ToString\('o'\)/)
+  assert.match(diagnostic, /ConvertTo-Json -Compress/)
+  assert.match(diagnostic, /CreateDirectory\(\$parent\)/)
+  assert.match(diagnostic, /WriteAllText\(\$destination, \$json, \(New-Object System.Text.UTF8Encoding\(\$false\)\)\)/)
+  assert.match(diagnostic, /catch \{[\s\S]*Write-Warning/)
+  assert.doesNotMatch(diagnostic, /\bthrow\b|\bexit 1\b/)
+  assert.match(nsis, /File "\/oname=\$PLUGINSDIR\\windows-update-diagnostic.ps1" "\$\{WINDOWS_UPDATE_DIAGNOSTIC_SCRIPT\}"/)
+})
+
+test('preflight exceptions and execution failures both record diagnostics before cancellation', () => {
+  assert.match(ps, /\. \(Join-Path \$PSScriptRoot 'windows-update-diagnostic.ps1'\)/)
+  assert.match(ps, /catch \{\s+\$message = \$_\.Exception.Message\s+try \{ Write-PreflightLog "FAILURE \$message" \} catch \{ \}\s+Write-UpdateDiagnostic 'VECTCUT_UPDATE_PREFLIGHT_FAILED' \$message 'preflight' \$LogPath[\s\S]*exit 1/)
+  assert.match(nsis, /\$\{If\} \$2 == "error"\s+\$\{OrIf\} \$2 == "timeout"[\s\S]*-Code "VECTCUT_UPDATE_PREFLIGHT_FAILED" -Stage "preflight"/)
+  assert.match(nsis, /\[VECTCUT_UPDATE_PREFLIGHT_FAILED\].*\$\{VERSION\}/)
+  assert.match(integration, /ConvertFrom-Json/)
+  assert.match(integration, /Missing locked-file diagnostic detail/)
+  assert.match(integration, /Diagnostic write failure was not best-effort/)
+})
+
+test('only final installation success clears diagnostics before builder relaunch', () => {
+  const install = nsis.slice(nsis.indexOf('!macro customInstall\n'))
+  assert.match(install, /VCRedistMissing:[\s\S]*Abort\s+VCRedistDone:[\s\S]*-Clear`/)
+  assert.equal((nsis.match(/-Clear`/g) || []).length, 1)
+  assert.doesNotMatch(nsis.slice(0, nsis.indexOf('!macro customInstall\n')), /-Clear/)
+  assert.doesNotMatch(ps, /Clear-UpdateDiagnostic|\[IO.File\]::Delete|-Clear/)
+  const section = readTemplate('installSection.nsh')
+  assert.ok(section.indexOf('!insertmacro installApplicationFiles') < section.indexOf('!insertmacro customInstall'))
+  assert.ok(section.indexOf('!insertmacro customInstall') < section.indexOf('!macro doStartApp'))
+  assert.match(diagnostic, /function Clear-UpdateDiagnostic[\s\S]*\[IO.File\]::Delete\(\$destination\)[\s\S]*Cannot clear update diagnostic/)
+  assert.match(diagnostic, /if \(\$Clear\) \{ Clear-UpdateDiagnostic \}\s+elseif \(\$Code\)/)
+  assert.match(integration, /Preflight success cleared copy failure/)
+  assert.match(integration, /Final success did not clear diagnostic/)
+})
+
+test('preflight log tail has bounded reads and output and redacts before final truncation', () => {
+  assert.match(diagnostic, /preflightLogTail = Get-PreflightLogTail \$LogPath/)
+  assert.match(diagnostic, /Min\(16384, \$stream.Length\)/)
+  assert.match(diagnostic, /Seek\(\$offset, 'Begin'\)/)
+  assert.match(diagnostic, /if \(\$offset -gt 0\).*\$text -replace/)
+  assert.match(diagnostic, /Select-Object -Last 40/)
+  for (const marker of ['PATH', 'URL', 'EMAIL', 'SECRET']) {
+    assert.ok(diagnostic.includes(`[REDACTED_${marker}]`))
+    assert.ok(diagnostic.indexOf(`[REDACTED_${marker}]`) < diagnostic.indexOf('$text.Substring'))
+  }
+  assert.match(diagnostic, /if \(\$text.Length -gt 4096\).*Substring\(\$text.Length - 4096\)/)
+  assert.match(diagnostic, /catch \{ return '' \} finally.*\$stream.Dispose\(\)/)
+  assert.match(integration, /Log tail was not bounded and redacted/)
 })

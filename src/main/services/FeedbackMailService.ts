@@ -34,6 +34,7 @@ export type FeedbackMailPayload = {
 
 export type CrashMailPayload = {
   reportId: string
+  category?: 'Crash Report' | 'Error Report'
   version: string
   platform: string
   summary: string
@@ -70,7 +71,7 @@ class FeedbackMailService {
         from: `"VectCut Diagnostics" <${SMTP_USER}>`,
         to: FEEDBACK_TO,
         messageId: `<crash-${payload.reportId}@vectcut.local>`,
-        subject: `[Crash Report][${payload.version}][${payload.platform}][${payload.reportId}]`,
+        subject: `[${payload.category || 'Crash Report'}][${payload.version}][${payload.platform}][${payload.reportId}]`,
         text: payload.summary,
         attachments: [{
           filename: `crash-${payload.reportId}.zip`,
