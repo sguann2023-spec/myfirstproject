@@ -188,6 +188,7 @@ test('builder removes legacy and new ffprobe mappings but preserves unrelated fi
   const result = { exports: {} }
   vm.runInNewContext(fs.readFileSync(configPath, 'utf8'), {
     module: result,
+    process: { env: {} },
     require: id => id === './package.json' ? pkg : require(path.resolve(path.dirname(configPath), id))
   }, { filename: configPath })
   const config = result.exports
