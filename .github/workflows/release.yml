@@ -453,7 +453,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           node --test util/ci-run.test.cjs util/windows-evsign.test.cjs
           if ($LASTEXITCODE -ne 0) { throw 'CI logging and signing hook tests failed' }
-          Invoke-WebRequest -Uri "https://down.evsign.cn/software/evsign-client-cli-win_v1.0.1.exe" -OutFile "SignClient.exe"
+          Invoke-WebRequest -Uri "https://mc.evsign.cn/evsign-client-cli-windows-latest" -OutFile "SignClient.exe"
           "EVSIGN_CLIENT_PATH=$((Resolve-Path 'SignClient.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build and sign Windows application
@@ -491,20 +491,7 @@ jobs:
             Write-Host "Certificate expires: $($sig.SignerCertificate.NotAfter)"
             Write-Host "Timestamp authority: $($sig.TimeStamperCertificate.Subject)"
           }
-          $binaries = Get-ChildItem -LiteralPath 'build\win-unpacked' -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.dll', '.node') }
-          $verifiedCount = 0
-          foreach ($file in $binaries) {
-            $stream = [System.IO.File]::OpenRead($file.FullName)
-            try { $isWindowsBinary = $stream.ReadByte() -eq 0x4D -and $stream.ReadByte() -eq 0x5A }
-            finally { $stream.Dispose() }
-            if (-not $isWindowsBinary) { continue }
-            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
-            if ($sig.Status -ne 'Valid') {
-              throw "Invalid bundled signature: $($file.FullName) ($($sig.Status): $($sig.StatusMessage))"
-            }
-            $verifiedCount++
-          }
-          Write-Host "Verified $verifiedCount bundled Windows binaries."
+          & ./util/audit-windows-signatures.ps1 -Directory 'build\win-unpacked'
 
       - name: Install ossutil (Windows)
         shell: bash

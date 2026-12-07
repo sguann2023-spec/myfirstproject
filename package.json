@@ -162,7 +162,7 @@
         "**/*",
         "!**/node_modules/{*,@*/*}/{darwin,linux,android,ios,freebsd}/**/*",
         "!**/node_modules/{*,@*/*}/vendor/{darwin,linux,android,ios,freebsd}/**/*",
-        "!**/node_modules/{*,@*/*}/vendor/audio-capture/{arm64-darwin,arm64-linux,arm64-win32}/**/*"
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/audio-capture/**/*"
       ],
       "extraResources": [
         {

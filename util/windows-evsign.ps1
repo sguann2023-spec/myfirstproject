@@ -18,8 +18,14 @@ if (-not $isWindowsBinary) {
 
 $sig = Get-AuthenticodeSignature -LiteralPath $file
 if ($sig.Status -eq 'Valid') {
+  if ($env:EVSIGN_REQUIRE_TIMESTAMP -eq '1' -and -not $sig.TimeStamperCertificate) {
+    throw "Missing timestamp on required application signature: $file"
+  }
   Write-Host "[evsign-detail] Preserving valid signature: $file ($($sig.SignerCertificate.Subject))"
   exit 0
+}
+if ($sig.Status -ne 'NotSigned') {
+  throw "Refusing to overwrite an invalid signature: $file ($($sig.Status): $($sig.StatusMessage))"
 }
 
 Write-Host "EVSign signing: $file"

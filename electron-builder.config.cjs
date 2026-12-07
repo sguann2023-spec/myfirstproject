@@ -107,7 +107,7 @@ if (process.env.EVSIGN_REQUIRED === '1') {
     throw new Error('Windows release requires EVSIGN_LICENSE and EVSIGN_CLIENT_PATH')
   }
   buildConfig.win = buildConfig.win || {}
-  buildConfig.win.signExts = ['.exe', '.dll', '.node']
+  buildConfig.win.signExts = ['.exe']
   buildConfig.win.signtoolOptions = {
     ...buildConfig.win.signtoolOptions,
     signingHashAlgorithms: ['sha256'],
