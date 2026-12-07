@@ -158,6 +158,12 @@
       ],
       "artifactName": "VectCut-Setup-${version}-${arch}.exe",
       "executableName": "VectCut",
+      "files": [
+        "**/*",
+        "!**/node_modules/{*,@*/*}/{darwin,linux,android,ios,freebsd}/**/*",
+        "!**/node_modules/{*,@*/*}/vendor/{darwin,linux,android,ios,freebsd}/**/*",
+        "!**/node_modules/{*,@*/*}/vendor/audio-capture/{arm64-darwin,arm64-linux,arm64-win32}/**/*"
+      ],
       "extraResources": [
         {
           "from": "locales",

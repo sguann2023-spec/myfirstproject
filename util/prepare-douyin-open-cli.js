@@ -63,28 +63,39 @@ function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true })
 }
 
-function download(url, destination, redirects = 0) {
-  if (redirects > 8 || new URL(url).protocol !== 'https:') return Promise.reject(new Error('Unsafe douyin-open-cli download redirect'))
-  return new Promise((resolve, reject) => {
-    const request = https.get(url, (response) => {
-      if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-        response.resume()
-        download(new URL(response.headers.location, url).href, destination, redirects + 1).then(resolve).catch(reject)
-        return
-      }
-      if (response.statusCode !== 200) {
-        response.resume()
-        reject(new Error(`Download failed with status ${response.statusCode}: ${url}`))
-        return
-      }
-      const file = fs.createWriteStream(destination)
-      response.pipe(file)
-      file.on('finish', () => file.close(resolve))
-      file.on('error', (error) => file.close(() => reject(error)))
+async function download(url, destination, redirects = 0, retries = 3) {
+  if (redirects > 8 || new URL(url).protocol !== 'https:') {
+    throw new Error('Unsafe douyin-open-cli download redirect')
+  }
+  try {
+    await new Promise((resolve, reject) => {
+      const request = https.get(url, (response) => {
+        if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
+          response.resume()
+          download(new URL(response.headers.location, url).href, destination, redirects + 1).then(resolve).catch(reject)
+          return
+        }
+        if (response.statusCode !== 200) {
+          response.resume()
+          reject(new Error(`Download failed with status ${response.statusCode}: ${url}`))
+          return
+        }
+        const file = fs.createWriteStream(destination)
+        response.pipe(file)
+        file.on('finish', () => file.close(resolve))
+        file.on('error', (error) => file.close(() => reject(error)))
+      })
+      request.setTimeout(120000, () => request.destroy(new Error('douyin-open-cli download timed out')))
+      request.on('error', reject)
     })
-    request.setTimeout(120000, () => request.destroy(new Error('douyin-open-cli download timed out')))
-    request.on('error', reject)
-  })
+  } catch (error) {
+    if (retries > 0) {
+      console.warn(`[prepare-douyin-open-cli] Download failed, retrying (${retries} left): ${error.message}`)
+      await new Promise(resolve => setTimeout(resolve, 5000))
+      return download(url, destination, redirects, retries - 1)
+    }
+    throw error
+  }
 }
 
 function run(command, args, options = {}) {

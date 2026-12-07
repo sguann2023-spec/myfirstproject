@@ -48,25 +48,35 @@ function verifyDirectory(dir, platform, arch, sidecarDir = dir) {
   }
 }
 
-async function download(url, destination, redirects = 0) {
+async function download(url, destination, redirects = 0, retries = 3) {
   if (redirects > 8 || new URL(url).protocol !== 'https:') throw new Error('Unsafe download redirect')
-  await new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: { 'User-Agent': 'VectCut-portable-ffprobe', Accept: 'application/octet-stream' } }, (response) => {
-      if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
-        response.resume()
-        download(new URL(response.headers.location, url).href, destination, redirects + 1).then(resolve, reject)
-        return
-      }
-      if (response.statusCode !== 200) {
-        response.resume()
-        reject(new Error(`Download HTTP ${response.statusCode}: ${url}`))
-        return
-      }
-      pipeline(response, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 })).then(resolve, reject)
+  try {
+    await new Promise((resolve, reject) => {
+      const request = https.get(url, { headers: { 'User-Agent': 'VectCut-portable-ffprobe', Accept: 'application/octet-stream' } }, (response) => {
+        if ([301, 302, 303, 307, 308].includes(response.statusCode) && response.headers.location) {
+          response.resume()
+          download(new URL(response.headers.location, url).href, destination, redirects + 1).then(resolve, reject)
+          return
+        }
+        if (response.statusCode !== 200) {
+          response.resume()
+          reject(new Error(`Download HTTP ${response.statusCode}: ${url}`))
+          return
+        }
+        pipeline(response, fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 })).then(resolve, reject)
+      })
+      request.setTimeout(60000, () => request.destroy(new Error(`Download timed out: ${url}`)))
+      request.on('error', reject)
     })
-    request.setTimeout(60000, () => request.destroy(new Error(`Download timed out: ${url}`)))
-    request.on('error', reject)
-  })
+  } catch (error) {
+    if (retries > 0) {
+      console.warn(`[prepare-portable-ffprobe] Download failed, retrying (${retries} left): ${error.message}`)
+      if (fs.existsSync(destination)) fs.rmSync(destination, { force: true })
+      await new Promise(resolve => setTimeout(resolve, 5000))
+      return download(url, destination, redirects, retries - 1)
+    }
+    throw error
+  }
 }
 
 function smokeTest(root, platform, arch) {

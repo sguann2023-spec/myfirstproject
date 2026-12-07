@@ -42,6 +42,7 @@ jobs:
     timeout-minutes: 180
     needs: vars
     strategy:
+      fail-fast: false
       matrix:
         node-version: [22.x]
         channel_brand: [default, bingo]
@@ -610,6 +611,7 @@ jobs:
     runs-on: windows-latest
     needs: vars
     strategy:
+      fail-fast: false
       matrix:
         node-version: [22.x]
         channel_brand: [default, bingo]
