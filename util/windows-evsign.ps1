@@ -29,6 +29,8 @@ if ($sig.Status -ne 'NotSigned') {
 }
 
 Write-Host "EVSign signing: $file"
+$clientOutput = New-Object 'System.Collections.Generic.List[string]'
+$signExit = $null
 $previousErrorActionPreference = $ErrorActionPreference
 try {
   # Windows PowerShell wraps native stderr in ErrorRecords. Capture it without
@@ -36,6 +38,7 @@ try {
   $ErrorActionPreference = 'Continue'
   & $env:EVSIGN_CLIENT_PATH $file -key $env:EVSIGN_LICENSE -sha256 2>&1 | ForEach-Object {
     $line = "$_".Replace($env:EVSIGN_LICENSE, '***')
+    $clientOutput.Add($line)
     Write-Host "[evsign-detail] $line"
   }
   $signExit = $LASTEXITCODE
@@ -45,7 +48,14 @@ try {
 $sig = Get-AuthenticodeSignature -LiteralPath $file
 Write-Host "[evsign-detail] Signature status: $($sig.Status); EVSign exit code: $signExit"
 if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
-  throw "Invalid or missing timestamped signature: $file ($($sig.Status): $($sig.StatusMessage))"
+  Write-Host "[evsign-error] Target: $file; client exit code: $signExit; Authenticode status: $($sig.Status)"
+  if ($clientOutput.Count -eq 0) {
+    Write-Host '[evsign-error] The signing client produced no output.'
+  } else {
+    # Failure diagnostics must not be hidden by the CI noise filter.
+    $clientOutput | Select-Object -Last 30 | ForEach-Object { Write-Host "[evsign-error] $_" }
+  }
+  throw "EVSign did not produce a valid timestamped signature: $file (client exit: $signExit; status: $($sig.Status)). See [evsign-error] client output above."
 }
 Write-Host "[evsign-detail] Signer: $($sig.SignerCertificate.Subject)"
 Write-Host "[evsign-detail] Certificate validity: $($sig.SignerCertificate.NotBefore) - $($sig.SignerCertificate.NotAfter)"

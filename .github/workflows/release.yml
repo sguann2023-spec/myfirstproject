@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [22.x]
-        channel_brand: [default, bingo]
+        channel_brand: [default]
 
     steps:
       - uses: actions/checkout@v4
@@ -372,7 +372,7 @@ jobs:
       fail-fast: false
       matrix:
         node-version: [22.x]
-        channel_brand: [default, bingo]
+        channel_brand: [default]
 
     steps:
       - uses: actions/checkout@v4
@@ -562,6 +562,17 @@ jobs:
             --repo "${TARGET_REPO}" \
             --clobber
 
+      - name: Upload Windows executable for signing review
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signing-review-release-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: |
+            build/win-unpacked/VectCut.exe
+            build/win-unpacked/BingoCut.exe
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload CI logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -588,7 +599,7 @@ jobs:
           set -euo pipefail
           VERSION_TAG="v$(node -p "require('./package.json').version")"
 
-          for TARGET_REPO in sun-guannan/CapCutMaker sun-guannan/CapCutMakerBingo; do
+          for TARGET_REPO in sun-guannan/CapCutMaker; do
             echo "Publishing ${VERSION_TAG} in ${TARGET_REPO}..."
             gh auth status
             gh repo view "${TARGET_REPO}" >/dev/null

@@ -17,6 +17,8 @@ test('filters only known repetitive lines and keeps warnings and validation', ()
   for (const line of [
     'Warning: large chunks', 'ERR_PNPM_INSTALL_FAILED', 'Verified: VectCut.exe',
     'EVSign signing: VectCut.exe', 'Signature verification failed',
+    '[evsign-error] Target: BingoCut.exe; client exit code: 1; Authenticode status: NotSigned',
+    '[evsign-error] First signature requires approval',
     '[vite:reporter] dynamic import will not move module into another chunk'
   ]) assert.equal(isNoise(line), false, line)
   assert.equal(redact('license=123456 token=abcdef', { EVSIGN_LICENSE: '123456', GH_TOKEN: 'abcdef' }), 'license=*** token=***')
