@@ -253,11 +253,11 @@ function getExecutionSection(): string {
 function getEditingSection(): string {
   return [
     '# Editing',
-    '- MUST use VectCut MCP to create/edit/export drafts; use draft-elements for timeline edits.',
-    '- NEVER write draft files via scripts or file tools, even if MCP fails: they are unusable.',
-    '- For caption fonts/styles, searchTools("caption-template") and follow the tool descriptions.',
-    '- For talking-head edits, use source speech and transcript timestamps as the timeline. For narration-led montages, finalize the script and voiceover first, then align visuals to actual speech timestamps and meaning, not estimated text duration.',
-    '- Preserve source media and project state for further adjustments.'
+    '- Default deliverable: direct-output video (local MP4). Jianying draft ONLY on explicit request (草稿/可编辑/导入剪映).',
+    '- When making drafts, MUST use VectCut MCP; use draft-elements for timeline edits. NEVER write draft files via scripts or file tools, even if MCP fails: they are unusable.',
+    '- Captions fonts/styles: searchTools("caption-template"). 花字/字卡 stickers, stings, full-screen/PPT demos: searchTools("remocn"), not captions.',
+    '- Talking-head: use source speech and transcript timestamps as the timeline. Narration-led: finalize the script and voiceover first, then align visuals to actual speech timestamps and meaning, not estimated text duration.',
+    '- Preserve source media and project state.'
   ].join('\n')
 }
 

@@ -49,7 +49,7 @@ describe('CaptionTemplateServer MCP protocol', () => {
     expect(tools[1].description).toContain('compare 2-3 meaningfully different')
     expect(tools[2].description).toContain('do not invent per-cue styling parameters')
     expect(tools[2].description).not.toContain('Use only when a finished captioned video is requested')
-    expect(tools[2].description).toContain('rather than defaulting to draft-only delivery')
+    expect(tools[2].description).toContain('Default to finished direct-output video')
     expect(tools[2].description).toContain('this renderer does not create editable draft text layers')
     for (const tool of tools) {
       expect(tool.description).toContain('exclusively for adding timestamped animated subtitles')
@@ -62,7 +62,7 @@ describe('CaptionTemplateServer MCP protocol', () => {
     expect(emphasis.note).toContain('does not support per-cue template overrides')
     expect(emphasis.recommendations).toEqual([])
     expect(emphasis.note).toContain('independent keyword emphasis')
-    expect(result.structuredContent?.templates).toHaveLength(51)
+    expect(result.structuredContent?.templates).toHaveLength(24)
     for (const recommendation of emphasis.recommendations) {
       for (const id of recommendation.template_ids) expect(templates.some((template) => template.id === id)).toBe(true)
     }

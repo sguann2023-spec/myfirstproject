@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -10,11 +11,11 @@ import { loadCaptionFonts, publicCaptionFont } from './caption-templates/fonts'
 import type { RenderResult } from './caption-templates/runtime'
 
 const emphasisTextGuidance = 'This service is for timestamped speech captions, not a complete Jianying decorative text-template library. Emphasis within these presets remains part of the spoken transcript, not an independent keyword sticker or title scene. For independent keyword emphasis, GIF-like text stickers or full-screen effect demonstrations, use remocn.search_components and remocn.get_component. One render call applies one template/font style to all supplied cues and does not support per-cue template overrides.'
-const captionRoleGuidance = 'ROLE BOUNDARY: caption-template is exclusively for adding timestamped animated subtitles to a person\'s speech. Always use caption-template for speech-synchronized caption animation; never implement it through Remocn or a scripted substitute. Use actual transcript timestamps for production; plain text/estimated timing is for previews or explicit estimates, not verified speech alignment. Remocn is a separate GIF-like motion-graphic/text-sticker system for independent keyword emphasis and full-screen animated demonstrations, not an alternative speech-caption renderer.'
+const captionRoleGuidance = 'ROLE BOUNDARY: caption-template is exclusively for adding timestamped animated subtitles to a person\'s speech. Always use caption-template for speech-synchronized caption animation; never implement it through Remocn or a scripted substitute. Use actual transcript timestamps for production; plain text/estimated timing is for previews or explicit estimates, not verified speech alignment. Remocn is a separate GIF-like motion-graphic/text-sticker system for independent keyword emphasis and full-screen animated demonstrations, not an alternative speech-caption renderer. text-animation is a separate direct-output renderer for STATIC captions plus intro/outro/loop title effects with no word-level timing; it is not an alternative for speech-synchronized caption animation — keep 逐字/语音同步字幕动画 requests here. CLOSED PRESET CATALOG: only the fixed preset ids returned by list_caption_templates exist; this renderer cannot create or imitate a new caption animation effect from a reference GIF/video. For a reference clip, match the closest returned preset family and state it is an approximation — never promise a custom replica. Jianying built-in decorative text/花字 presets belong to draft-elements (get_text_template_previews / add_text_template).'
 
-const captionDesignGuidance = captionRoleGuidance + ' Be proactive with speech-caption typography and animation: explore returned fonts and animation families instead of always choosing the default white sans-serif/basic preset. Match the subtitle treatment to the spoken content: energetic pop/bounce for lively speech, word highlights or pills for spoken key terms and numbers, restrained styles for explanations/tutorials, handwriting for playful/personal speech, and cinematic styles for narration. Vary purposefully, not randomly; respect user/brand choices, CJK coverage and readability, and do not force variety into a uniform brief. Make suitable design choices without asking the user to art-direct every detail. Select only returned IDs and supported style fields. Each render call uses one template/font style for its supplied captions; do not invent per-cue styling parameters. Choose finished video, editable draft or both to suit the task rather than defaulting to draft-only delivery. Honor explicit output requirements; use draft text tools when editable text layers are required.'
+const captionDesignGuidance = captionRoleGuidance + ' Be proactive with speech-caption typography and animation: explore returned fonts and animation families instead of always choosing the default white sans-serif/basic preset. Match the subtitle treatment to the spoken content: energetic pop/bounce for lively speech, word highlights or pills for spoken key terms and numbers, restrained styles for explanations/tutorials, handwriting for playful/personal speech, and cinematic styles for narration. Vary purposefully, not randomly; respect user/brand choices, CJK coverage and readability, and do not force variety into a uniform brief. Make suitable design choices without asking the user to art-direct every detail. Select only returned IDs and supported style fields. Each render call uses one template/font style for its supplied captions; do not invent per-cue styling parameters. Default to finished direct-output video; create an editable Jianying draft only on explicit user request. Honor explicit output requirements; use draft text tools when editable text layers are required.'
   + ' ' + emphasisTextGuidance
-  + ' Do not use caption presets as independent text stickers, product presentations or PPT-style full-screen scenes. Discover Remocn for those roles; it provides component docs and live preview links, not rendered video.'
+  + ' Do not use caption presets as independent text stickers, product presentations or PPT-style full-screen scenes. Discover Remocn for those roles; it is fully offline and provides component docs, registry source and local 3×3 JPG preview sheets, not rendered video.'
   + ' Baseline layout and word-scale anchoring are managed by the local renderer after font loading, not by the agent. Use these MCP tools for supported caption presets; do not replace them with per-word raster images aligned by ink bounds or claim a scripted substitute was rendered by this MCP. Deliberate bounce/rotation and kinetic layouts may move words away from the baseline as part of their animation.'
   + ' Up to two preview/render jobs run concurrently per process; further jobs queue automatically and can be cancelled. Queue time counts toward the request timeout. Use unique output paths and await the MCP result; do not bypass the renderer because another task is running.'
 
@@ -27,7 +28,7 @@ const tools: Tool[] = [
   },
   {
     name: 'preview_caption_template', title: 'Preview Caption Animation',
-    description: 'Preview direct-output caption animation as a short local MP4 and PNG poster using the same renderer as render_caption_template; no editable Jianying draft is created. Select style.font_id from list_caption_templates and reuse it for final rendering. For editable draft font glyphs use draft-elements.get_font_previews; for draft layout/color/border/shadow use draft-elements.get_text_style_preview. Draft font names and size units are not interchangeable with this renderer. Returns a video file link and an embedded poster. Requires local Chrome/Chromium and the bundled Remotion templates; no upload or transcription. When the brief leaves styling open, compare 2-3 meaningfully different font/animation pairings on representative text before choosing; avoid exhaustive previews. Check CJK glyphs, contrast, wrapping and motion readability, then reuse the selected settings. ' + captionRoleGuidance,
+    description: 'Preview a caption template instantly as a prebuilt 3×3 JPG contact sheet (9 sampled frames with time labels, offline, no Chrome); pass live_render:true to render a short motion MP4 + PNG poster with the same renderer as render_caption_template instead. No editable Jianying draft is created. Select style.font_id from list_caption_templates and reuse it for final rendering. For editable draft font glyphs use draft-elements.get_font_previews; for draft layout/color/border/shadow use draft-elements.get_text_style_preview. Draft font names and size units are not interchangeable with this renderer. Returns a sheet image link, or a video file link and embedded poster when live_render:true. Live render requires local Chrome/Chromium and the bundled Remotion templates; no upload or transcription. When the brief leaves styling open, compare 2-3 meaningfully different font/animation pairings on representative text before choosing; avoid exhaustive previews. Check CJK glyphs, contrast, wrapping and motion readability, then reuse the selected settings. ' + captionRoleGuidance,
     inputSchema: z.toJSONSchema(previewSchema, { target: 'draft-7' }) as Tool['inputSchema'],
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
   },
@@ -57,10 +58,16 @@ export default class CaptionTemplateServer {
           listSchema.parse(args)
           const { getResourcePath } = await import('@main/utils')
           const fonts = await loadCaptionFonts(path.join(getResourcePath(), 'fonts'))
+          const previewsDir = path.join(getResourcePath(), 'caption-templates', 'previews')
+          const previewPath = (id: string) => {
+            const file = path.join(previewsDir, `${id}.jpg`)
+            return fsSync.existsSync(file) ? file : null
+          }
           const data = {
-            templates: TEMPLATES,
+            templates: TEMPLATES.map((template) => ({ ...template, preview_image_path: previewPath(template.id) })),
             template_count: TEMPLATES.length,
-            catalog_note: '51 source-backed presets: 5 existing, 11 Captions Kit, 12 Captions Themes, 23 Captioneer. Some share an animation family; presets are not 51 independent motion engines. Omit style fields to retain preset colors and placement; specified fields override only that field.',
+            preview_image_note: 'preview_image_path is a prebuilt 3×3 JPG contact sheet (9 sampled frames with time labels, one sheet per template), served instantly offline by preview_caption_template. Pass live_render:true to that tool for a motion MP4 preview.',
+            catalog_note: '24 deduped presets, one per motion family: 6 builtin, 8 Captions Kit, 2 Captions Themes, 8 Captioneer. Color/size variants of the same motion were removed; use style overrides for palette changes. Omit style fields to retain preset colors and placement; specified fields override only that field.',
             emphasis_text: {
               note: emphasisTextGuidance,
               recommendations: [],
@@ -82,6 +89,24 @@ export default class CaptionTemplateServer {
         const preview = request.params.name === 'preview_caption_template'
         if (!preview && request.params.name !== 'render_caption_template') throw new Error(`Unknown tool: ${request.params.name}`)
         const input = preview ? previewSchema.parse(args) : renderSchema.parse(args)
+        if (preview && !('live_render' in input && input.live_render)) {
+          const { getResourcePath } = await import('@main/utils')
+          const imagePath = path.join(getResourcePath(), 'caption-templates', 'previews', `${input.template_id}.jpg`)
+          if (fsSync.existsSync(imagePath)) {
+            const data = {
+              template_id: input.template_id,
+              preview_image_path: imagePath,
+              note: '3×3 JPG contact sheet (9 sampled frames with time labels). Instant and offline; motion phases are readable from the frame sequence. Pass live_render:true for a motion MP4 + poster preview.'
+            }
+            return {
+              content: [
+                { type: 'text', text: JSON.stringify(data) },
+                { type: 'resource_link', uri: pathToFileURL(imagePath).href, name: path.basename(imagePath), mimeType: 'image/jpeg', description: 'Prebuilt 3×3 contact sheet (9 frames)' }
+              ],
+              structuredContent: data
+            }
+          }
+        }
         if (!preview) {
           const render = renderSchema.parse(args)
           if ([render.captions, render.srt_path, render.text].filter((value) => value !== undefined).length !== 1) throw new Error('Provide exactly one of captions, srt_path or text')

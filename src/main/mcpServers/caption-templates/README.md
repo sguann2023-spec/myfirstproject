@@ -63,18 +63,18 @@
 
 字幕来源三选一：`captions`、`srt_path`、`text`。`text` 可搭配 `start_ms/end_ms`，省略时覆盖视频全长。全部时间均为视频绝对毫秒；字幕不允许重叠，逐字时间必须位于所属字幕区间内。完整文本和 words 必须一致，允许 words 省略词间空白，由原文本补回。
 
-## 51 项固定预设
+## 24 项固定预设（按动画家族去重）
 
-目录版本 `2.0.0`，完整 ID、中文名、动画家族、来源和默认样式由列表接口返回，定义位于 `catalog.ts`。
+目录版本 `2.0.0`，完整 ID、中文名、动画家族、来源和默认样式由列表接口返回，定义位于 `catalog.ts`。同一动画家族只保留一个代表预设，配色/字号变体已删除，需要不同配色时用 `style` 覆盖。
 
 | 来源 | 数量 | ID 示例 | 固定版本 |
 | --- | --- | --- | --- |
-| 原有实现 | 5 | `word-highlight`、`popping-word`、`moving-pill`、`karaoke`、`basic` | 本地目录版本 |
-| Remotion Captions Kit | 11 | `kit-KaraokeFill`、`kit-KineticSlam`、`kit-NeonGlow` | `1.0.0` |
-| Remotion Captions Themes | 12 | `themes-kinetic-01`、`themes-beast` | `1.0.8` |
-| Remotion Captioneer | 23 | `captioneer-tiktok`、`captioneer-tutorial-typewriter`、`captioneer-cinematic-gold` | `1.1.0` |
+| 原有实现 | 6 | `word-highlight`、`popping-word`、`moving-pill`、`karaoke`、`basic`、`sticker-explosion` | 本地目录版本 |
+| Remotion Captions Kit | 8 | `kit-HighlightBox`、`kit-KineticSlam`、`kit-NeonGlow` | `1.0.0` |
+| Remotion Captions Themes | 2 | `themes-kinetic-01`、`themes-soft-ai` | `1.0.8` |
+| Remotion Captioneer | 8 | `captioneer-music-wave`、`captioneer-tutorial-typewriter`、`captioneer-documentary` | `1.1.0` |
 
-这是 51 项有来源的预设，不是 51 种独立动画引擎。部分预设共享动画家族，主要区别是配色、字号和布局。动态主次排版按文字长度和位置等规则选择强调，不做语义理解。
+这是 24 项有来源的预设，每项对应一个独立动画家族。动态主次排版按文字长度和位置等规则选择强调，不做语义理解。
 
 省略 `style` 时保留预设默认样式；只传 `style.font_id` 不会重置预设颜色、位置或字号。用户显式提供的每个字段才覆盖对应默认值。`captioneer-tutorial-erase` 只在最后一个词结束后的字幕静默余量中擦除，没有余量时不提前擦掉正在说的文字。
 

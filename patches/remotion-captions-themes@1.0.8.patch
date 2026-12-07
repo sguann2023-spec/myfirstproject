@@ -17,7 +17,16 @@ diff --git a/src/themes/beast.tsx b/src/themes/beast.tsx
 index e229526c4777c08b2534046091112fe293544dca..683dedc50e862c4032a51132ed32d864f1febf34 100644
 --- a/src/themes/beast.tsx
 +++ b/src/themes/beast.tsx
-@@ -59,7 +59,7 @@ export const BeastTheme: React.FC<InternalThemeProps> = ({
+@@ -5,6 +5,8 @@
+ export const BeastTheme: React.FC<InternalThemeProps> = ({
+   data,
+   fontSize,
++  primaryColor,
++  secondaryColor,
+ }) => {
+   const frame = useCurrentFrame();
+   const { fps, width } = useVideoConfig();
+@@ -59,7 +61,7 @@ export const BeastTheme: React.FC<InternalThemeProps> = ({
          });
  
          // Official MrBeast colors: white base, yellow active

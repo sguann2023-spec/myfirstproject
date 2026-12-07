@@ -34,7 +34,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
     else if (workspace) console.log(`Caption smoke outputs: ${workspace}`)
   })
   it.each(['word-highlight', 'popping-word', 'moving-pill', 'karaoke', 'basic'])('renders %s preview with Chinese text and a PNG poster', async (template) => {
-    const result = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: template, text: '\u4f60\u597d\uff0c\u8fd9\u662f\u5b57\u5e55\u3002', width: 360, height: 640, duration_seconds: 2, style: { font_size: 36 } } }, undefined, { timeout: 180_000 }) as CallToolResult
+    const result = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: template, text: '\u4f60\u597d\uff0c\u8fd9\u662f\u5b57\u5e55\u3002', width: 360, height: 640, duration_seconds: 2, live_render: true, style: { font_size: 36 } } }, undefined, { timeout: 180_000 }) as CallToolResult
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
     const data = result.structuredContent as { output_path: string; poster_path: string }
     expect((await fs.stat(data.output_path)).size).toBeGreaterThan(1000)
@@ -54,7 +54,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
     const results = await Promise.all(['popping-word', 'moving-pill', 'captioneer-tutorial-typewriter'].map((template) =>
       client.callTool({ name: 'preview_caption_template', arguments: {
         template_id: template, text: '并行字幕测试', width: 360, height: 640, duration_seconds: 2,
-        style: { font_size: 36 }
+        live_render: true, style: { font_size: 36 }
       } }, undefined, { timeout: 180_000 }) as Promise<CallToolResult>
     ))
     const outputs = []
@@ -110,7 +110,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
   it.each(['popping-word', 'karaoke', 'kit-PopIn'])('renders %s English baseline regression through MCP with Playfair Display', async (template) => {
     const result = await client.callTool({ name: 'preview_caption_template', arguments: {
       template_id: template, text: 'Caption Style Test gyp 中文', width: 960, height: 360,
-      duration_seconds: 2, style: { font_id: 'playfairdisplay', font_size: 62 }
+      duration_seconds: 2, live_render: true, style: { font_id: 'playfairdisplay', font_size: 62 }
     } }, undefined, { timeout: 180_000 }) as CallToolResult
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
     expect(result.structuredContent?.font_id).toBe('playfairdisplay')
@@ -123,7 +123,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
     for (const id of ['poppins', 'roboto']) {
       const result = await client.callTool({ name: 'preview_caption_template', arguments: {
         template_id: 'basic', text: '\u4f60\u597d Caption', width: 640, height: 360, duration_seconds: 2,
-        style: { font_id: id, font_size: 48 }
+        live_render: true, style: { font_id: id, font_size: 48 }
       } }, undefined, { timeout: 180_000 }) as CallToolResult
       expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
       expect(result.structuredContent?.font_id).toBe(id)
@@ -131,7 +131,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
       posters.push(await sharp(String(result.structuredContent?.poster_path)).removeAlpha().raw().toBuffer())
     }
     expect(posters[0].equals(posters[1])).toBe(false)
-    const unknown = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: 'basic', style: { font_id: 'missing-font' } } }) as CallToolResult
+    const unknown = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: 'basic', live_render: true, style: { font_id: 'missing-font' } } }) as CallToolResult
     expect(unknown.isError).toBe(true)
     expect(JSON.stringify(unknown.content)).toContain('Unknown font_id')
   })

@@ -51,27 +51,28 @@ export type SetLocalMcpAgentRegistrationResult =
       error: string
     }
 
+// remocn 是只读离线目录，默认对外部 agent 开放；其余 server 仍按需手动勾选。
 export const DEFAULT_LOCAL_MCP_EXPOSURE_CONFIG: LocalMcpExposureConfig = {
   agents: {
     workbuddy: {
-      enabled: false,
-      serverIds: []
+      enabled: true,
+      serverIds: ['remocn']
     },
     claude_code: {
-      enabled: false,
-      serverIds: []
+      enabled: true,
+      serverIds: ['remocn']
     },
     cursor: {
-      enabled: false,
-      serverIds: []
+      enabled: true,
+      serverIds: ['remocn']
     },
     codex_cli: {
-      enabled: false,
-      serverIds: []
+      enabled: true,
+      serverIds: ['remocn']
     },
     opencode: {
-      enabled: false,
-      serverIds: []
+      enabled: true,
+      serverIds: ['remocn']
     }
   }
 }

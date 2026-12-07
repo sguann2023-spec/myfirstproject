@@ -1,0 +1,2310 @@
+{
+  "note": "Cached plan_video recipes per archetype/variant; offline plan_video picks closest totalFrames to durationSeconds*30.",
+  "plans": [
+    {
+      "archetype": "product-demo",
+      "requestedDuration": 12,
+      "variant": "Short",
+      "defaultDuration": "~45s standard (1356f @30fps)",
+      "totalFrames": 540,
+      "beats": [
+        {
+          "name": "Hook",
+          "components": [
+            "kinetic-center-build",
+            "blur-out-up",
+            "per-word-crossfade",
+            "tracking-in",
+            "staggered-fade-up",
+            "shader-mesh-gradient",
+            "shader-warp"
+          ],
+          "buildNew": [],
+          "startFrame": 0,
+          "endFrame": 147,
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "shader-mesh-gradient",
+              "embedUrl": "https://remocn.dev/embed/shader-mesh-gradient",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-mesh-gradient.md"
+            },
+            {
+              "name": "shader-warp",
+              "embedUrl": "https://remocn.dev/embed/shader-warp",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-warp.md"
+            }
+          ]
+        },
+        {
+          "name": "Product reveal",
+          "components": [
+            "terminal-simulator",
+            "glass-code-block",
+            "chat-gpt",
+            "claude-chat",
+            "claude-code",
+            "v0",
+            "opencode",
+            "cursor",
+            "simulated-cursor"
+          ],
+          "buildNew": [],
+          "startFrame": 147,
+          "endFrame": 281,
+          "preview": {
+            "name": "terminal-simulator",
+            "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+            "durationInFrames": 480,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "glass-code-block",
+              "embedUrl": "https://remocn.dev/embed/glass-code-block",
+              "docs": "https://remocn.dev/docs/ui-blocks/glass-code-block.md"
+            },
+            {
+              "name": "chat-gpt",
+              "embedUrl": "https://remocn.dev/embed/chat-gpt",
+              "docs": "https://remocn.dev/docs/ai/chat-gpt.md"
+            },
+            {
+              "name": "claude-chat",
+              "embedUrl": "https://remocn.dev/embed/claude-chat",
+              "docs": "https://remocn.dev/docs/ai/claude-chat.md"
+            },
+            {
+              "name": "claude-code",
+              "embedUrl": "https://remocn.dev/embed/claude-code",
+              "docs": "https://remocn.dev/docs/ai/claude-code.md"
+            },
+            {
+              "name": "v0",
+              "embedUrl": "https://remocn.dev/embed/v0",
+              "docs": "https://remocn.dev/docs/ai/v0.md"
+            },
+            {
+              "name": "opencode",
+              "embedUrl": "https://remocn.dev/embed/opencode",
+              "docs": "https://remocn.dev/docs/ai/opencode.md"
+            },
+            {
+              "name": "cursor",
+              "embedUrl": "https://remocn.dev/embed/cursor",
+              "docs": "https://remocn.dev/docs/ui/components/cursor.md"
+            },
+            {
+              "name": "simulated-cursor",
+              "embedUrl": "https://remocn.dev/embed/simulated-cursor",
+              "docs": "https://remocn.dev/docs/effects/simulated-cursor.md"
+            }
+          ]
+        },
+        {
+          "name": "Positioning",
+          "components": [
+            "per-character-rise",
+            "focus-blur-resolve",
+            "kinetic-center-build",
+            "logo-enter"
+          ],
+          "buildNew": [],
+          "startFrame": 281,
+          "endFrame": 388,
+          "preview": {
+            "name": "per-character-rise",
+            "embedUrl": "https://remocn.dev/embed/per-character-rise",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-character-rise",
+              "embedUrl": "https://remocn.dev/embed/per-character-rise",
+              "docs": "https://remocn.dev/docs/typography/per-character-rise.md"
+            },
+            {
+              "name": "focus-blur-resolve",
+              "embedUrl": "https://remocn.dev/embed/focus-blur-resolve",
+              "docs": "https://remocn.dev/docs/typography/focus-blur-resolve.md"
+            },
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "logo-enter",
+              "embedUrl": "https://remocn.dev/embed/logo-enter",
+              "docs": "https://remocn.dev/docs/social/logo-enter.md"
+            }
+          ]
+        },
+        {
+          "name": "CTA",
+          "components": [
+            "per-word-crossfade",
+            "kinetic-center-build",
+            "terminal-simulator",
+            "spring-scale-in",
+            "logo-enter",
+            "confetti"
+          ],
+          "buildNew": [],
+          "startFrame": 388,
+          "endFrame": 540,
+          "preview": {
+            "name": "per-word-crossfade",
+            "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "logo-enter",
+              "embedUrl": "https://remocn.dev/embed/logo-enter",
+              "docs": "https://remocn.dev/docs/social/logo-enter.md"
+            },
+            {
+              "name": "confetti",
+              "embedUrl": "https://remocn.dev/embed/confetti",
+              "docs": "https://remocn.dev/docs/effects/confetti.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "product-demo",
+      "requestedDuration": 45,
+      "variant": "Standard",
+      "defaultDuration": "~45s standard (1356f @30fps)",
+      "totalFrames": 1356,
+      "beats": [
+        {
+          "name": "Hook",
+          "components": [
+            "kinetic-center-build",
+            "blur-out-up",
+            "per-word-crossfade",
+            "tracking-in",
+            "staggered-fade-up",
+            "shader-mesh-gradient",
+            "shader-warp"
+          ],
+          "buildNew": [],
+          "startFrame": 0,
+          "endFrame": 165,
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "shader-mesh-gradient",
+              "embedUrl": "https://remocn.dev/embed/shader-mesh-gradient",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-mesh-gradient.md"
+            },
+            {
+              "name": "shader-warp",
+              "embedUrl": "https://remocn.dev/embed/shader-warp",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-warp.md"
+            }
+          ]
+        },
+        {
+          "name": "Positioning",
+          "components": [
+            "per-character-rise",
+            "focus-blur-resolve",
+            "kinetic-center-build",
+            "logo-enter"
+          ],
+          "buildNew": [],
+          "startFrame": 165,
+          "endFrame": 285,
+          "preview": {
+            "name": "per-character-rise",
+            "embedUrl": "https://remocn.dev/embed/per-character-rise",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-character-rise",
+              "embedUrl": "https://remocn.dev/embed/per-character-rise",
+              "docs": "https://remocn.dev/docs/typography/per-character-rise.md"
+            },
+            {
+              "name": "focus-blur-resolve",
+              "embedUrl": "https://remocn.dev/embed/focus-blur-resolve",
+              "docs": "https://remocn.dev/docs/typography/focus-blur-resolve.md"
+            },
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "logo-enter",
+              "embedUrl": "https://remocn.dev/embed/logo-enter",
+              "docs": "https://remocn.dev/docs/social/logo-enter.md"
+            }
+          ]
+        },
+        {
+          "name": "Product reveal",
+          "components": [
+            "terminal-simulator",
+            "glass-code-block",
+            "chat-gpt",
+            "claude-chat",
+            "claude-code",
+            "v0",
+            "opencode",
+            "cursor",
+            "simulated-cursor"
+          ],
+          "buildNew": [],
+          "startFrame": 285,
+          "endFrame": 435,
+          "preview": {
+            "name": "terminal-simulator",
+            "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+            "durationInFrames": 480,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "glass-code-block",
+              "embedUrl": "https://remocn.dev/embed/glass-code-block",
+              "docs": "https://remocn.dev/docs/ui-blocks/glass-code-block.md"
+            },
+            {
+              "name": "chat-gpt",
+              "embedUrl": "https://remocn.dev/embed/chat-gpt",
+              "docs": "https://remocn.dev/docs/ai/chat-gpt.md"
+            },
+            {
+              "name": "claude-chat",
+              "embedUrl": "https://remocn.dev/embed/claude-chat",
+              "docs": "https://remocn.dev/docs/ai/claude-chat.md"
+            },
+            {
+              "name": "claude-code",
+              "embedUrl": "https://remocn.dev/embed/claude-code",
+              "docs": "https://remocn.dev/docs/ai/claude-code.md"
+            },
+            {
+              "name": "v0",
+              "embedUrl": "https://remocn.dev/embed/v0",
+              "docs": "https://remocn.dev/docs/ai/v0.md"
+            },
+            {
+              "name": "opencode",
+              "embedUrl": "https://remocn.dev/embed/opencode",
+              "docs": "https://remocn.dev/docs/ai/opencode.md"
+            },
+            {
+              "name": "cursor",
+              "embedUrl": "https://remocn.dev/embed/cursor",
+              "docs": "https://remocn.dev/docs/ui/components/cursor.md"
+            },
+            {
+              "name": "simulated-cursor",
+              "embedUrl": "https://remocn.dev/embed/simulated-cursor",
+              "docs": "https://remocn.dev/docs/effects/simulated-cursor.md"
+            }
+          ]
+        },
+        {
+          "name": "Features",
+          "components": [
+            "check-list",
+            "animated-bar-chart",
+            "animated-line-chart",
+            "per-word-crossfade",
+            "marker-highlight",
+            "inline-highlight"
+          ],
+          "buildNew": [],
+          "startFrame": 435,
+          "endFrame": 885,
+          "preview": {
+            "name": "check-list",
+            "embedUrl": "https://remocn.dev/embed/check-list",
+            "durationInFrames": 720,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "check-list",
+              "embedUrl": "https://remocn.dev/embed/check-list",
+              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
+            },
+            {
+              "name": "animated-bar-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
+            },
+            {
+              "name": "animated-line-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-line-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-line-chart.md"
+            },
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "marker-highlight",
+              "embedUrl": "https://remocn.dev/embed/marker-highlight",
+              "docs": "https://remocn.dev/docs/typography/marker-highlight.md"
+            },
+            {
+              "name": "inline-highlight",
+              "embedUrl": "https://remocn.dev/embed/inline-highlight",
+              "docs": "https://remocn.dev/docs/typography/inline-highlight.md"
+            }
+          ]
+        },
+        {
+          "name": "Proof",
+          "components": [
+            "rolling-number",
+            "number-wheel",
+            "slot-machine-roll",
+            "animated-bar-chart",
+            "github-stars",
+            "x-followers-overview"
+          ],
+          "buildNew": [],
+          "startFrame": 885,
+          "endFrame": 1185,
+          "preview": {
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
+            "durationInFrames": 300,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "number-wheel",
+              "embedUrl": "https://remocn.dev/embed/number-wheel",
+              "docs": "https://remocn.dev/docs/typography/number-wheel.md"
+            },
+            {
+              "name": "slot-machine-roll",
+              "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+              "docs": "https://remocn.dev/docs/typography/slot-machine-roll.md"
+            },
+            {
+              "name": "animated-bar-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
+            },
+            {
+              "name": "github-stars",
+              "embedUrl": "https://remocn.dev/embed/github-stars",
+              "docs": "https://remocn.dev/docs/social/github-stars.md"
+            },
+            {
+              "name": "x-followers-overview",
+              "embedUrl": "https://remocn.dev/embed/x-followers-overview",
+              "docs": "https://remocn.dev/docs/social/x-followers-overview.md"
+            }
+          ]
+        },
+        {
+          "name": "CTA",
+          "components": [
+            "per-word-crossfade",
+            "kinetic-center-build",
+            "terminal-simulator",
+            "spring-scale-in",
+            "logo-enter",
+            "confetti"
+          ],
+          "buildNew": [],
+          "startFrame": 1185,
+          "endFrame": 1356,
+          "preview": {
+            "name": "per-word-crossfade",
+            "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "logo-enter",
+              "embedUrl": "https://remocn.dev/embed/logo-enter",
+              "docs": "https://remocn.dev/docs/social/logo-enter.md"
+            },
+            {
+              "name": "confetti",
+              "embedUrl": "https://remocn.dev/embed/confetti",
+              "docs": "https://remocn.dev/docs/effects/confetti.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "changelog",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~9s (270f @30fps, scales with item count N)",
+      "totalFrames": 270,
+      "beats": [
+        {
+          "name": "Version badge",
+          "startFrame": 0,
+          "endFrame": 60,
+          "what": "version chip slides into the top-left, date right; \"What's new\" builds via `tracking-in`",
+          "components": [
+            "tracking-in",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [
+            "version-badge"
+          ],
+          "preview": {
+            "name": "tracking-in",
+            "embedUrl": "https://remocn.dev/embed/tracking-in",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        },
+        {
+          "name": "Change list",
+          "startFrame": 60,
+          "endFrame": 160,
+          "what": "N rows, each a category tag (Added/Fixed/Changed) + text; staggered in, ~9f apart",
+          "components": [
+            "staggered-fade-up",
+            "spring-scale-in"
+          ],
+          "buildNew": [
+            "change-list",
+            "category-tag"
+          ],
+          "preview": {
+            "name": "staggered-fade-up",
+            "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            }
+          ]
+        },
+        {
+          "name": "Footer / CTA",
+          "startFrame": 160,
+          "endFrame": 270,
+          "what": "small version chip, link/CTA fades in, optional release-progress indicator",
+          "components": [
+            "soft-blur-in",
+            "micro-scale-fade"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "soft-blur-in",
+            "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "soft-blur-in",
+              "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+              "docs": "https://remocn.dev/docs/typography/soft-blur-in.md"
+            },
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "feature-announcement",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~12s (360f @30fps)",
+      "totalFrames": 360,
+      "beats": [
+        {
+          "name": "Kicker",
+          "startFrame": 0,
+          "endFrame": 90,
+          "what": "Small \"Introducing\" label slides down and holds; `tracking-in` keeps letterforms tight; no motion after entrance",
+          "components": [
+            "short-slide-down",
+            "tracking-in",
+            "shader-grain-gradient"
+          ],
+          "buildNew": [
+            "kicker-eyebrow"
+          ],
+          "preview": {
+            "name": "short-slide-down",
+            "embedUrl": "https://remocn.dev/embed/short-slide-down",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "short-slide-down",
+              "embedUrl": "https://remocn.dev/embed/short-slide-down",
+              "docs": "https://remocn.dev/docs/typography/short-slide-down.md"
+            },
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "shader-grain-gradient",
+              "embedUrl": "https://remocn.dev/embed/shader-grain-gradient",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-grain-gradient.md"
+            }
+          ]
+        },
+        {
+          "name": "Feature name",
+          "startFrame": 90,
+          "endFrame": 240,
+          "what": "The feature name bursts in per-character from below; a scale pulse (1.0→1.04→1.0) lands as the last character settles",
+          "components": [
+            "per-character-rise",
+            "spring-scale-in"
+          ],
+          "buildNew": [
+            "feature-name"
+          ],
+          "preview": {
+            "name": "per-character-rise",
+            "embedUrl": "https://remocn.dev/embed/per-character-rise",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-character-rise",
+              "embedUrl": "https://remocn.dev/embed/per-character-rise",
+              "docs": "https://remocn.dev/docs/typography/per-character-rise.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            }
+          ]
+        },
+        {
+          "name": "Payoff",
+          "startFrame": 240,
+          "endFrame": 360,
+          "what": "A single benefit line builds line by line; one key word receives a growing accent bar via `inline-highlight`; the whole scene exits via `scale-down-fade`",
+          "components": [
+            "line-by-line-slide",
+            "inline-highlight",
+            "scale-down-fade"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "line-by-line-slide",
+            "embedUrl": "https://remocn.dev/embed/line-by-line-slide",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "line-by-line-slide",
+              "embedUrl": "https://remocn.dev/embed/line-by-line-slide",
+              "docs": "https://remocn.dev/docs/typography/line-by-line-slide.md"
+            },
+            {
+              "name": "inline-highlight",
+              "embedUrl": "https://remocn.dev/embed/inline-highlight",
+              "docs": "https://remocn.dev/docs/typography/inline-highlight.md"
+            },
+            {
+              "name": "scale-down-fade",
+              "embedUrl": "https://remocn.dev/embed/scale-down-fade",
+              "docs": "https://remocn.dev/docs/typography/scale-down-fade.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "oss-showcase",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~13s (390f @30fps, scales with contributor count N)",
+      "totalFrames": 390,
+      "beats": [
+        {
+          "name": "RepoTitle",
+          "startFrame": 0,
+          "endFrame": 90,
+          "what": "`owner/repo` name large centered via `per-character-rise` (stagger 2f/char); one-line tagline `soft-blur-in` at 12f delay; scene exits via `micro-scale-fade`",
+          "components": [
+            "per-character-rise",
+            "soft-blur-in",
+            "micro-scale-fade",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "per-character-rise",
+            "embedUrl": "https://remocn.dev/embed/per-character-rise",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-character-rise",
+              "embedUrl": "https://remocn.dev/embed/per-character-rise",
+              "docs": "https://remocn.dev/docs/typography/per-character-rise.md"
+            },
+            {
+              "name": "soft-blur-in",
+              "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+              "docs": "https://remocn.dev/docs/typography/soft-blur-in.md"
+            },
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        },
+        {
+          "name": "StarsTraction",
+          "startFrame": 90,
+          "endFrame": 195,
+          "what": "`github-stars` entrance: star icon `spring-scale-in`, count rolls up to value; forks and issues `rolling-number` cascade 8f apart; `shimmer-sweep` sweeps the star count at peak",
+          "components": [
+            "github-stars",
+            "rolling-number",
+            "shimmer-sweep",
+            "spring-scale-in"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "github-stars",
+            "embedUrl": "https://remocn.dev/embed/github-stars",
+            "durationInFrames": 240,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "github-stars",
+              "embedUrl": "https://remocn.dev/embed/github-stars",
+              "docs": "https://remocn.dev/docs/social/github-stars.md"
+            },
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "shimmer-sweep",
+              "embedUrl": "https://remocn.dev/embed/shimmer-sweep",
+              "docs": "https://remocn.dev/docs/typography/shimmer-sweep.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            }
+          ]
+        },
+        {
+          "name": "Contributors",
+          "startFrame": 195,
+          "endFrame": 285,
+          "what": "`contributors-grid` (build new) waves in avatar tiles staggered by index; \"N contributors\" heading via `rolling-number`",
+          "components": [
+            "rolling-number"
+          ],
+          "buildNew": [
+            "contributors-grid"
+          ],
+          "preview": {
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
+            "durationInFrames": 300,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            }
+          ]
+        },
+        {
+          "name": "InstallLine",
+          "startFrame": 285,
+          "endFrame": 360,
+          "what": "`terminal-simulator` types install command char by char; output line enters via `staggered-fade-up`; green checkmark `spring-scale-in`",
+          "components": [
+            "terminal-simulator",
+            "staggered-fade-up",
+            "spring-scale-in"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "terminal-simulator",
+            "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+            "durationInFrames": 480,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            }
+          ]
+        },
+        {
+          "name": "CTA",
+          "startFrame": 360,
+          "endFrame": 390,
+          "what": "\"Star it on GitHub\" text `tracking-in`; repo URL and button `micro-scale-fade`",
+          "components": [
+            "tracking-in",
+            "micro-scale-fade",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [
+            "cta-scene"
+          ],
+          "preview": {
+            "name": "tracking-in",
+            "embedUrl": "https://remocn.dev/embed/tracking-in",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "cli-tool-demo",
+      "requestedDuration": 12,
+      "variant": "Short (~18s / 540f)",
+      "defaultDuration": "~45s (1350f @30fps, short ~18s/540f)",
+      "totalFrames": 540,
+      "beats": [
+        {
+          "name": "Hook",
+          "startFrame": 0,
+          "endFrame": 90,
+          "what": "Value line builds word by word; one accent word lands; generous whitespace",
+          "components": [
+            "kinetic-center-build",
+            "inline-highlight",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "inline-highlight",
+              "embedUrl": "https://remocn.dev/embed/inline-highlight",
+              "docs": "https://remocn.dev/docs/typography/inline-highlight.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        },
+        {
+          "name": "Terminal run",
+          "startFrame": 90,
+          "endFrame": 360,
+          "what": "Terminal types the command char by char; output lines appear as instant step-function steps (~6f apart); final `✓ Done` line highlighted",
+          "components": [
+            "terminal-simulator",
+            "staggered-fade-up",
+            "rolling-number",
+            "marker-highlight"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "terminal-simulator",
+            "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+            "durationInFrames": 480,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "marker-highlight",
+              "embedUrl": "https://remocn.dev/embed/marker-highlight",
+              "docs": "https://remocn.dev/docs/typography/marker-highlight.md"
+            }
+          ]
+        },
+        {
+          "name": "Result",
+          "startFrame": 360,
+          "endFrame": 480,
+          "what": "Success callout — a metric, file count, or elapsed time — lands with the accent; plain dark hold if no visual artifact",
+          "components": [
+            "check-list",
+            "spring-scale-in",
+            "typewriter",
+            "soft-blur-in"
+          ],
+          "buildNew": [
+            "browser-frame"
+          ],
+          "preview": {
+            "name": "check-list",
+            "embedUrl": "https://remocn.dev/embed/check-list",
+            "durationInFrames": 720,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "check-list",
+              "embedUrl": "https://remocn.dev/embed/check-list",
+              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "typewriter",
+              "embedUrl": "https://remocn.dev/embed/typewriter",
+              "docs": "https://remocn.dev/docs/typography/typewriter.md"
+            },
+            {
+              "name": "soft-blur-in",
+              "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+              "docs": "https://remocn.dev/docs/typography/soft-blur-in.md"
+            }
+          ]
+        },
+        {
+          "name": "Sign-off",
+          "startFrame": 480,
+          "endFrame": 540,
+          "what": "Logo cluster on calm dark hold",
+          "components": [
+            "logo-enter",
+            "micro-scale-fade"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "logo-enter",
+            "embedUrl": "https://remocn.dev/embed/logo-enter",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "logo-enter",
+              "embedUrl": "https://remocn.dev/embed/logo-enter",
+              "docs": "https://remocn.dev/docs/social/logo-enter.md"
+            },
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "cli-tool-demo",
+      "requestedDuration": 45,
+      "variant": "Standard (~45s / 1350f)",
+      "defaultDuration": "~45s (1350f @30fps, short ~18s/540f)",
+      "totalFrames": 1350,
+      "beats": [
+        {
+          "name": "Hook",
+          "startFrame": 0,
+          "endFrame": 150,
+          "what": "Problem statement or bold positioning line — kinetic word-by-word build, one accent",
+          "components": [
+            "kinetic-center-build",
+            "inline-highlight",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "inline-highlight",
+              "embedUrl": "https://remocn.dev/embed/inline-highlight",
+              "docs": "https://remocn.dev/docs/typography/inline-highlight.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        },
+        {
+          "name": "Agent chat",
+          "startFrame": 150,
+          "endFrame": 420,
+          "what": "Prompt typed in the matching agent surface; cursor blinks; response or task list begins streaming",
+          "components": [
+            "claude-code",
+            "opencode",
+            "v0",
+            "chat-gpt",
+            "claude-chat",
+            "cursor"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "claude-code",
+            "embedUrl": "https://remocn.dev/embed/claude-code",
+            "durationInFrames": 320,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "claude-code",
+              "embedUrl": "https://remocn.dev/embed/claude-code",
+              "docs": "https://remocn.dev/docs/ai/claude-code.md"
+            },
+            {
+              "name": "opencode",
+              "embedUrl": "https://remocn.dev/embed/opencode",
+              "docs": "https://remocn.dev/docs/ai/opencode.md"
+            },
+            {
+              "name": "v0",
+              "embedUrl": "https://remocn.dev/embed/v0",
+              "docs": "https://remocn.dev/docs/ai/v0.md"
+            },
+            {
+              "name": "chat-gpt",
+              "embedUrl": "https://remocn.dev/embed/chat-gpt",
+              "docs": "https://remocn.dev/docs/ai/chat-gpt.md"
+            },
+            {
+              "name": "claude-chat",
+              "embedUrl": "https://remocn.dev/embed/claude-chat",
+              "docs": "https://remocn.dev/docs/ai/claude-chat.md"
+            },
+            {
+              "name": "cursor",
+              "embedUrl": "https://remocn.dev/embed/cursor",
+              "docs": "https://remocn.dev/docs/ui/components/cursor.md"
+            }
+          ]
+        },
+        {
+          "name": "Terminal run",
+          "startFrame": 420,
+          "endFrame": 900,
+          "what": "Command types in; progress output scrolls as instant step-function steps; numbers (file count, elapsed ms) tick up; final success line highlighted in green",
+          "components": [
+            "terminal-simulator",
+            "staggered-fade-up",
+            "rolling-number",
+            "marker-highlight"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "terminal-simulator",
+            "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+            "durationInFrames": 480,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "terminal-simulator",
+              "embedUrl": "https://remocn.dev/embed/terminal-simulator",
+              "docs": "https://remocn.dev/docs/ui-blocks/terminal-simulator.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "marker-highlight",
+              "embedUrl": "https://remocn.dev/embed/marker-highlight",
+              "docs": "https://remocn.dev/docs/typography/marker-highlight.md"
+            }
+          ]
+        },
+        {
+          "name": "Value line",
+          "startFrame": 900,
+          "endFrame": 1050,
+          "what": "Outcome statement — \"All finished\" / \"Don't get blocked by your machine\" style; per-word swap or kinetic build; accent on the key phrase",
+          "components": [
+            "per-word-crossfade",
+            "kinetic-center-build",
+            "inline-highlight"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "per-word-crossfade",
+            "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "inline-highlight",
+              "embedUrl": "https://remocn.dev/embed/inline-highlight",
+              "docs": "https://remocn.dev/docs/typography/inline-highlight.md"
+            }
+          ]
+        },
+        {
+          "name": "Result reveal",
+          "startFrame": 1050,
+          "endFrame": 1260,
+          "what": "Pipeline steps completing OR result artifact visible; plain dark hold if result needs no visual",
+          "components": [
+            "check-list",
+            "spring-scale-in",
+            "typewriter",
+            "soft-blur-in"
+          ],
+          "buildNew": [
+            "browser-frame"
+          ],
+          "preview": {
+            "name": "check-list",
+            "embedUrl": "https://remocn.dev/embed/check-list",
+            "durationInFrames": 720,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "check-list",
+              "embedUrl": "https://remocn.dev/embed/check-list",
+              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "typewriter",
+              "embedUrl": "https://remocn.dev/embed/typewriter",
+              "docs": "https://remocn.dev/docs/typography/typewriter.md"
+            },
+            {
+              "name": "soft-blur-in",
+              "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+              "docs": "https://remocn.dev/docs/typography/soft-blur-in.md"
+            }
+          ]
+        },
+        {
+          "name": "Sign-off",
+          "startFrame": 1260,
+          "endFrame": 1350,
+          "what": "Logo cluster fades in on dark hold",
+          "components": [
+            "logo-enter",
+            "micro-scale-fade"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "logo-enter",
+            "embedUrl": "https://remocn.dev/embed/logo-enter",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "logo-enter",
+              "embedUrl": "https://remocn.dev/embed/logo-enter",
+              "docs": "https://remocn.dev/docs/social/logo-enter.md"
+            },
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "testimonial-reel",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~14s (430f @30fps for N=3, scales with quote count)",
+      "totalFrames": 435,
+      "beats": [
+        {
+          "name": "Intro",
+          "startFrame": 0,
+          "endFrame": 60,
+          "what": "Section title \"What teams say\" builds via `tracking-in`; thin horizontal divider enters via `mask-reveal-up` (left → right, 20f)",
+          "components": [
+            "tracking-in",
+            "mask-reveal-up",
+            "shader-grain-gradient"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "tracking-in",
+            "embedUrl": "https://remocn.dev/embed/tracking-in",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "mask-reveal-up",
+              "embedUrl": "https://remocn.dev/embed/mask-reveal-up",
+              "docs": "https://remocn.dev/docs/typography/mask-reveal-up.md"
+            },
+            {
+              "name": "shader-grain-gradient",
+              "embedUrl": "https://remocn.dev/embed/shader-grain-gradient",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-grain-gradient.md"
+            }
+          ]
+        },
+        {
+          "name": "Quote 1",
+          "startFrame": 60,
+          "endFrame": 165,
+          "what": "`testimonial-card` springs up (translateY 40→0, `spring({damping:18,mass:0.9})`); quote text arrives via `per-word-crossfade` (4f/word stagger); avatar + author/role enter via `staggered-fade-up` (2 elements, 6f stagger); 2 peek cards behind at scale 0.94 / opacity 0.5",
+          "components": [
+            "per-word-crossfade",
+            "staggered-fade-up",
+            "short-slide-right",
+            "blur-out-up"
+          ],
+          "buildNew": [
+            "testimonial-card"
+          ],
+          "preview": {
+            "name": "per-word-crossfade",
+            "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "short-slide-right",
+              "embedUrl": "https://remocn.dev/embed/short-slide-right",
+              "docs": "https://remocn.dev/docs/typography/short-slide-right.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            }
+          ]
+        },
+        {
+          "name": "Quote 2",
+          "startFrame": 150,
+          "endFrame": 255,
+          "what": "`fade()` transition (15f overlap); author-line enters via `short-slide-right`; peek stack shifts depth",
+          "components": [
+            "per-word-crossfade",
+            "staggered-fade-up",
+            "short-slide-right",
+            "blur-out-up"
+          ],
+          "buildNew": [
+            "testimonial-card"
+          ],
+          "preview": {
+            "name": "per-word-crossfade",
+            "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "short-slide-right",
+              "embedUrl": "https://remocn.dev/embed/short-slide-right",
+              "docs": "https://remocn.dev/docs/typography/short-slide-right.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            }
+          ]
+        },
+        {
+          "name": "Quote N",
+          "startFrame": 240,
+          "endFrame": 355,
+          "what": "Last quote holds +10f longer; peek cards resolve to full opacity as the stack empties; `blur-out-up` exits the card stack on the way out",
+          "components": [
+            "per-word-crossfade",
+            "staggered-fade-up",
+            "short-slide-right",
+            "blur-out-up"
+          ],
+          "buildNew": [
+            "testimonial-card"
+          ],
+          "preview": {
+            "name": "per-word-crossfade",
+            "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "per-word-crossfade",
+              "embedUrl": "https://remocn.dev/embed/per-word-crossfade",
+              "docs": "https://remocn.dev/docs/typography/per-word-crossfade.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "short-slide-right",
+              "embedUrl": "https://remocn.dev/embed/short-slide-right",
+              "docs": "https://remocn.dev/docs/typography/short-slide-right.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            }
+          ]
+        },
+        {
+          "name": "Aggregate close",
+          "startFrame": 345,
+          "endFrame": 435,
+          "what": "`spring-scale-in` enters the metric block; `rolling-number` counts to the aggregate figure; tagline \"Join X+ [phrase]\" arrives via `staggered-fade-up`; optional `x-followers-overview` or `github-stars` anchors the number in a recognizable social surface",
+          "components": [
+            "spring-scale-in",
+            "rolling-number",
+            "staggered-fade-up",
+            "x-followers-overview",
+            "github-stars"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "spring-scale-in",
+            "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "x-followers-overview",
+              "embedUrl": "https://remocn.dev/embed/x-followers-overview",
+              "docs": "https://remocn.dev/docs/social/x-followers-overview.md"
+            },
+            {
+              "name": "github-stars",
+              "embedUrl": "https://remocn.dev/embed/github-stars",
+              "docs": "https://remocn.dev/docs/social/github-stars.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "year-in-review",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~20s (600f @30fps, N=4)",
+      "totalFrames": 660,
+      "beats": [
+        {
+          "name": "IntroTitle",
+          "startFrame": 0,
+          "endFrame": 90,
+          "what": "year kicker builds glyph-by-glyph via `kinetic-center-build` (per-glyph spring, damping 14, stagger 2f); \"Year in review\" subtitle enters via `soft-blur-in` (blur 12→0px, 24f); full beat exits via `blur-out-up`",
+          "components": [
+            "kinetic-center-build",
+            "soft-blur-in",
+            "blur-out-up",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "soft-blur-in",
+              "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+              "docs": "https://remocn.dev/docs/typography/soft-blur-in.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        },
+        {
+          "name": "StatBeat #1",
+          "startFrame": 90,
+          "endFrame": 210,
+          "what": "`rolling-number` counts 0→target over 45f ease-out; label enters via `staggered-fade-up` (stagger 24f); number pulses `spring-scale-in` 1.0→1.06→1.0 (damping 8) at roll end; aligned left",
+          "components": [
+            "rolling-number",
+            "number-wheel",
+            "slot-machine-roll",
+            "staggered-fade-up",
+            "spring-scale-in",
+            "blur-out-up",
+            "animated-bar-chart",
+            "animated-line-chart"
+          ],
+          "buildNew": [
+            "stat-beat"
+          ],
+          "preview": {
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
+            "durationInFrames": 300,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "number-wheel",
+              "embedUrl": "https://remocn.dev/embed/number-wheel",
+              "docs": "https://remocn.dev/docs/typography/number-wheel.md"
+            },
+            {
+              "name": "slot-machine-roll",
+              "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+              "docs": "https://remocn.dev/docs/typography/slot-machine-roll.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "animated-bar-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
+            },
+            {
+              "name": "animated-line-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-line-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-line-chart.md"
+            }
+          ]
+        },
+        {
+          "name": "StatBeat #2",
+          "startFrame": 210,
+          "endFrame": 330,
+          "what": "same structure, aligned right; label stagger tightens to 16f",
+          "components": [
+            "rolling-number",
+            "number-wheel",
+            "slot-machine-roll",
+            "staggered-fade-up",
+            "spring-scale-in",
+            "blur-out-up",
+            "animated-bar-chart",
+            "animated-line-chart"
+          ],
+          "buildNew": [
+            "stat-beat"
+          ],
+          "preview": {
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
+            "durationInFrames": 300,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "number-wheel",
+              "embedUrl": "https://remocn.dev/embed/number-wheel",
+              "docs": "https://remocn.dev/docs/typography/number-wheel.md"
+            },
+            {
+              "name": "slot-machine-roll",
+              "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+              "docs": "https://remocn.dev/docs/typography/slot-machine-roll.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "animated-bar-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
+            },
+            {
+              "name": "animated-line-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-line-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-line-chart.md"
+            }
+          ]
+        },
+        {
+          "name": "StatBeat #3",
+          "startFrame": 330,
+          "endFrame": 450,
+          "what": "aligned left; label stagger 16f; optional `animated-line-chart` trend line below the number",
+          "components": [
+            "rolling-number",
+            "number-wheel",
+            "slot-machine-roll",
+            "staggered-fade-up",
+            "spring-scale-in",
+            "blur-out-up",
+            "animated-bar-chart",
+            "animated-line-chart"
+          ],
+          "buildNew": [
+            "stat-beat"
+          ],
+          "preview": {
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
+            "durationInFrames": 300,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "number-wheel",
+              "embedUrl": "https://remocn.dev/embed/number-wheel",
+              "docs": "https://remocn.dev/docs/typography/number-wheel.md"
+            },
+            {
+              "name": "slot-machine-roll",
+              "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+              "docs": "https://remocn.dev/docs/typography/slot-machine-roll.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "animated-bar-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
+            },
+            {
+              "name": "animated-line-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-line-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-line-chart.md"
+            }
+          ]
+        },
+        {
+          "name": "StatBeat #4",
+          "startFrame": 450,
+          "endFrame": 570,
+          "what": "aligned right; label stagger 10f; one `confetti` burst fires at roll end (accent only, finale stat)",
+          "components": [
+            "rolling-number",
+            "number-wheel",
+            "slot-machine-roll",
+            "staggered-fade-up",
+            "spring-scale-in",
+            "blur-out-up",
+            "animated-bar-chart",
+            "animated-line-chart",
+            "confetti"
+          ],
+          "buildNew": [
+            "stat-beat"
+          ],
+          "preview": {
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
+            "durationInFrames": 300,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "rolling-number",
+              "embedUrl": "https://remocn.dev/embed/rolling-number",
+              "docs": "https://remocn.dev/docs/typography/rolling-number.md"
+            },
+            {
+              "name": "number-wheel",
+              "embedUrl": "https://remocn.dev/embed/number-wheel",
+              "docs": "https://remocn.dev/docs/typography/number-wheel.md"
+            },
+            {
+              "name": "slot-machine-roll",
+              "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+              "docs": "https://remocn.dev/docs/typography/slot-machine-roll.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "animated-bar-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
+            },
+            {
+              "name": "animated-line-chart",
+              "embedUrl": "https://remocn.dev/embed/animated-line-chart",
+              "docs": "https://remocn.dev/docs/ui-blocks/animated-line-chart.md"
+            },
+            {
+              "name": "confetti",
+              "embedUrl": "https://remocn.dev/embed/confetti",
+              "docs": "https://remocn.dev/docs/effects/confetti.md"
+            }
+          ]
+        },
+        {
+          "name": "RecapWall",
+          "startFrame": 570,
+          "endFrame": 660,
+          "what": "all N stats enter via `staggered-fade-up` (stagger 8f) into a 2×⌈N/2⌉ grid; accent stat pulses `micro-scale-fade`; CTA line enters via `tracking-in` (letter-spacing 0.3em→0)",
+          "components": [
+            "staggered-fade-up",
+            "micro-scale-fade",
+            "tracking-in",
+            "shader-dot-orbit"
+          ],
+          "buildNew": [
+            "stat-recap"
+          ],
+          "preview": {
+            "name": "staggered-fade-up",
+            "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            },
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            },
+            {
+              "name": "shader-dot-orbit",
+              "embedUrl": "https://remocn.dev/embed/shader-dot-orbit",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-dot-orbit.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "pricing-reveal",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~12s (360f @30fps)",
+      "totalFrames": 360,
+      "beats": [
+        {
+          "name": "Lead",
+          "startFrame": 0,
+          "endFrame": 55,
+          "what": "\"Simple pricing\" headline resolves; a kicker line fades up beneath it",
+          "components": [
+            "soft-blur-in",
+            "staggered-fade-up",
+            "shader-grain-gradient"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "soft-blur-in",
+            "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "soft-blur-in",
+              "embedUrl": "https://remocn.dev/embed/soft-blur-in",
+              "docs": "https://remocn.dev/docs/typography/soft-blur-in.md"
+            },
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            },
+            {
+              "name": "shader-grain-gradient",
+              "embedUrl": "https://remocn.dev/embed/shader-grain-gradient",
+              "docs": "https://remocn.dev/docs/shaders/components/shader-grain-gradient.md"
+            }
+          ]
+        },
+        {
+          "name": "ColumnsEnter",
+          "startFrame": 55,
+          "endFrame": 150,
+          "what": "Three tier cards rise from below with a left-to-right stagger",
+          "components": [
+            "staggered-fade-up"
+          ],
+          "buildNew": [
+            "pricing-column"
+          ],
+          "preview": {
+            "name": "staggered-fade-up",
+            "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "staggered-fade-up",
+              "embedUrl": "https://remocn.dev/embed/staggered-fade-up",
+              "docs": "https://remocn.dev/docs/typography/staggered-fade-up.md"
+            }
+          ]
+        },
+        {
+          "name": "RecommendFocus",
+          "startFrame": 150,
+          "endFrame": 250,
+          "what": "Recommended column lifts and scales up; flanking columns dim; feature checks draw in; \"Popular\" badge springs in",
+          "components": [
+            "micro-scale-fade",
+            "spring-scale-in",
+            "check-list"
+          ],
+          "buildNew": [
+            "plan-table"
+          ],
+          "preview": {
+            "name": "micro-scale-fade",
+            "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "micro-scale-fade",
+              "embedUrl": "https://remocn.dev/embed/micro-scale-fade",
+              "docs": "https://remocn.dev/docs/typography/micro-scale-fade.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "check-list",
+              "embedUrl": "https://remocn.dev/embed/check-list",
+              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
+            }
+          ]
+        },
+        {
+          "name": "PriceLand",
+          "startFrame": 250,
+          "endFrame": 320,
+          "what": "Recommended price rolls in with `$` prefix and lands; `/mo` gets a brief inline highlight",
+          "components": [
+            "slot-machine-roll",
+            "inline-highlight"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "slot-machine-roll",
+            "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "slot-machine-roll",
+              "embedUrl": "https://remocn.dev/embed/slot-machine-roll",
+              "docs": "https://remocn.dev/docs/typography/slot-machine-roll.md"
+            },
+            {
+              "name": "inline-highlight",
+              "embedUrl": "https://remocn.dev/embed/inline-highlight",
+              "docs": "https://remocn.dev/docs/typography/inline-highlight.md"
+            }
+          ]
+        },
+        {
+          "name": "CTA",
+          "startFrame": 320,
+          "endFrame": 360,
+          "what": "CTA headline builds word by word; button springs in and takes a single shimmer sweep",
+          "components": [
+            "kinetic-center-build",
+            "spring-scale-in",
+            "shimmer-sweep"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "spring-scale-in",
+              "embedUrl": "https://remocn.dev/embed/spring-scale-in",
+              "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
+            },
+            {
+              "name": "shimmer-sweep",
+              "embedUrl": "https://remocn.dev/embed/shimmer-sweep",
+              "docs": "https://remocn.dev/docs/typography/shimmer-sweep.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "archetype": "logo-bumper",
+      "requestedDuration": 12,
+      "variant": null,
+      "defaultDuration": "~4.5s (135f @30fps, ±15f with wordmark length)",
+      "totalFrames": 135,
+      "beats": [
+        {
+          "name": "Wordmark build",
+          "startFrame": 0,
+          "endFrame": 60,
+          "what": "brand name assembles — word by word or character by character, reads as \"O → Open → OpenAI\"",
+          "components": [
+            "kinetic-center-build",
+            "per-character-rise",
+            "tracking-in"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "kinetic-center-build",
+            "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+            "durationInFrames": 120,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "kinetic-center-build",
+              "embedUrl": "https://remocn.dev/embed/kinetic-center-build",
+              "docs": "https://remocn.dev/docs/typography/kinetic-center-build.md"
+            },
+            {
+              "name": "per-character-rise",
+              "embedUrl": "https://remocn.dev/embed/per-character-rise",
+              "docs": "https://remocn.dev/docs/typography/per-character-rise.md"
+            },
+            {
+              "name": "tracking-in",
+              "embedUrl": "https://remocn.dev/embed/tracking-in",
+              "docs": "https://remocn.dev/docs/typography/tracking-in.md"
+            }
+          ]
+        },
+        {
+          "name": "Mark reveal",
+          "startFrame": 45,
+          "endFrame": 105,
+          "what": "the brand mark draws, scales, or assembles in, overlapping the wordmark tail; settles at full opacity",
+          "components": [],
+          "buildNew": [
+            "logo-sting"
+          ],
+          "preview": null,
+          "options": []
+        },
+        {
+          "name": "Hold",
+          "startFrame": 90,
+          "endFrame": 135,
+          "what": "complete lockup holds static — 30–45f of no motion for clean editor trim",
+          "components": [
+            "blur-out-up",
+            "backdrop"
+          ],
+          "buildNew": [],
+          "preview": {
+            "name": "blur-out-up",
+            "embedUrl": "https://remocn.dev/embed/blur-out-up",
+            "durationInFrames": 180,
+            "fps": 60,
+            "width": 1280,
+            "height": 720
+          },
+          "options": [
+            {
+              "name": "blur-out-up",
+              "embedUrl": "https://remocn.dev/embed/blur-out-up",
+              "docs": "https://remocn.dev/docs/typography/blur-out-up.md"
+            },
+            {
+              "name": "backdrop",
+              "embedUrl": "https://remocn.dev/embed/backdrop",
+              "docs": "https://remocn.dev/docs/layout/backdrop.md"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

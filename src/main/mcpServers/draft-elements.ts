@@ -68,9 +68,11 @@ const ENDPOINTS = {
   get_combo_animation_types: '/cut_jianying/get_combo_animation_types'
 } as const
 
+const DRAFT_DELIVERY_POLICY = 'DRAFT DELIVERY POLICY: the default deliverable is direct-output video (local MP4 rendering, e.g. caption-template for speech captions, remocn for independent text effects). Create a NEW Jianying draft ONLY when the user explicitly asks for one (草稿/剪映草稿/可编辑文本/导入剪映继续编辑); an ambiguous "make a video" request is not draft authorization, and browsing style libraries never authorizes draft creation. Once a draft workflow is explicitly authorized, operate normally within it.'
+
 const toolWithArgs = (name: string, description: string, properties: Record<string, object>, required: string[] = []): Tool => ({
   name,
-  description,
+  description: /^(add_|modify_|remove_)/.test(name) ? `${DRAFT_DELIVERY_POLICY} ${description}` : description,
   inputSchema: {
     type: 'object',
     properties,
@@ -98,6 +100,8 @@ const TEXT_STROKE_SHADOW_GUIDANCE = 'MANDATORY STROKE-OR-SHADOW RULE FOR add_tex
 const TEXT_PREVIEW_GUIDANCE = 'HIGH-PRIORITY PREVIEW BEFORE ADDING OR MODIFYING TEXT: Before calling add_text, add_batch_text, add_subtitle, or modify_text, always check the visual effect first with get_text_style_preview (position/size/color/border/shadow snapshot) or get_font_previews (real font glyph previews) — at least one of them — and inspect the returned PNG before applying the text. Previewing first is the default workflow step for every text add or modification and carries very high priority; skip it only when the user explicitly asks to skip previews. Preview with the same text, font, font_size, colors, text_styles and position you plan to submit; for batch text, preview the shared style plus any item whose style differs. When the text uses text_styles keyword runs, preview those runs with get_text_style_preview (it accepts the same text_styles shape). When choosing a font, including from the recommended font list, confirm its glyphs with get_font_previews first.'
 
 const TEXT_ANIMATION_PREVIEW_GUIDANCE = 'HIGH-PRIORITY ANIMATION PREVIEW BEFORE CHOOSING TEXT ANIMATIONS: When the text will use intro_animation, outro_animation, or loop_animation, always preview the actual motion first with get_text_intro_animation_previews, get_text_outro_animation_previews, or get_text_loop_animation_previews (preview each animation kind you plan to set) and inspect the returned 3x3 frame contact-sheet PNGs before picking animation names. Previewing motion is the default workflow step and carries very high priority; skip it only when the user explicitly asks to skip previews. The name-only lists get_text_intro_types, get_text_outro_types, and get_text_loop_anim_types are not a substitute for visual previews; never choose an animation from name/metadata alone.'
+
+const DRAFT_ONLY_CATALOG_GUIDANCE = 'DRAFT-ONLY CATALOG: these Jianying font names, animation names and text-template ids apply only to editable draft text layers rendered through the draft pipeline. Direct-output MP4 (直出视频) uses a separate catalog: caption-template presets with bundled fonts (style.font_id) for speech captions, remocn for independent 花字/字卡/full-screen effects. Never interchange identifiers between the draft and direct-output pipelines.'
 
 const TEXT_VERIFICATION_GUIDANCE = DRAFT_STYLE_SCOPE_GUIDANCE + ' Verification is recommended for pixel position offsets transform_x_px/transform_y_px beyond -2000 or 2000, or guessed generic font names such as 系统, 思源, 鸿蒙/HarmonyOS Sans, Source Han, or system default fonts. For these checks and ordinary in-range font sizes, prefer lightweight previews first; use render_draft (预渲染 / Pre-render) only when they cannot verify subtitle, font, text animation or text template styles in the draft. Do not use it for general video, audio, transition or sample-video acceptance. This fallback does not waive mandatory pre-rendering for out-of-range font sizes within an authorized draft workflow. Within that workflow only, if the working draft exceeds render limits, or verification must happen before modifying it, create a separate cloud test draft <=5 seconds that reproduces the relevant text styles and layers, then render that test draft without changing the working draft. Use cloud-accessible assets with full video/audio sources <=20 seconds and images <=20 MiB; trimming a long source on the timeline alone does not satisfy the source limit.'
 
@@ -368,7 +372,7 @@ const TOOLS: Tool[] = [
   ),
   toolWithArgs(
     'add_text_template',
-    'Add a JianYing text template (文字模版) effect into a VectCut draft. Use this to quickly create styled titles, 花字, or card-style text within an authorized draft workflow; when the user asks to 使用剪映文字模版 in a draft, prefer this tool over hand-assembling styles. Before adding a template, check its look with get_text_template_previews first (browse the sprite previews, note orientation and texts_count, and pass the chosen id as template_id). ' + TEXT_VERIFICATION_GUIDANCE,
+    'Add a JianYing text template (文字模版) effect into a VectCut draft. Use this to quickly create styled titles, 花字, or card-style text within an authorized draft workflow; when the user asks to 使用剪映文字模版 in a draft, prefer this tool over hand-assembling styles. Before adding a template, check its look with get_text_template_previews first (browse the sprite previews, note orientation and texts_count, and pass the chosen id as template_id). ' + TEXT_VERIFICATION_GUIDANCE + ' ' + DRAFT_ONLY_CATALOG_GUIDANCE,
     {
       template_id: { type: 'string', description: 'Required text template id from get_text_template_previews.' },
       texts: { type: 'array', items: { type: 'string' }, description: 'Optional text array for the template slots; length should match the template texts_count.' },
@@ -403,7 +407,7 @@ const TOOLS: Tool[] = [
   ),
   toolWithArgs(
     'get_text_intro_animation_previews',
-    'Browse available text intro animations with visual previews. Each returned image is one animation preview_url from the backend and is already a 3x3 frame contact sheet. Do not stitch previews together. Returns inline PNG image content and saves each same PNG to the workspace when possible. Treat each rendered preview image as the source of truth for animation motion and timing; do not choose an intro_animation from name/metadata alone. Use q for keyword search and page to turn pages. Use the animation name as intro_animation in add_text/modify_text.',
+    'Browse available text intro animations with visual previews. Each returned image is one animation preview_url from the backend and is already a 3x3 frame contact sheet. Do not stitch previews together. Returns inline PNG image content and saves each same PNG to the workspace when possible. Treat each rendered preview image as the source of truth for animation motion and timing; do not choose an intro_animation from name/metadata alone. Use q for keyword search and page to turn pages. Use the animation name as intro_animation in add_text/modify_text. ' + DRAFT_ONLY_CATALOG_GUIDANCE,
     {
       page: { type: 'integer', description: 'Optional 1-based page index. Default 1.' },
       page_size: { type: 'integer', description: 'Optional page size (1-4). Default 4. Hard-capped at 4 because each item is already a 3x3 preview image.' },
@@ -413,7 +417,7 @@ const TOOLS: Tool[] = [
   ),
   toolWithArgs(
     'get_text_outro_animation_previews',
-    'Browse available text outro animations with visual previews. Each returned image is one animation preview_url from the backend and is already a 3x3 frame contact sheet. Do not stitch previews together. Returns inline PNG image content and saves each same PNG to the workspace when possible. Treat each rendered preview image as the source of truth for animation motion and timing; do not choose an outro_animation from name/metadata alone. Use q for keyword search and page to turn pages. Use the animation name as outro_animation in add_text/modify_text.',
+    'Browse available text outro animations with visual previews. Each returned image is one animation preview_url from the backend and is already a 3x3 frame contact sheet. Do not stitch previews together. Returns inline PNG image content and saves each same PNG to the workspace when possible. Treat each rendered preview image as the source of truth for animation motion and timing; do not choose an outro_animation from name/metadata alone. Use q for keyword search and page to turn pages. Use the animation name as outro_animation in add_text/modify_text. ' + DRAFT_ONLY_CATALOG_GUIDANCE,
     {
       page: { type: 'integer', description: 'Optional 1-based page index. Default 1.' },
       page_size: { type: 'integer', description: 'Optional page size (1-4). Default 4. Hard-capped at 4 because each item is already a 3x3 preview image.' },
@@ -423,7 +427,7 @@ const TOOLS: Tool[] = [
   ),
   toolWithArgs(
     'get_text_loop_animation_previews',
-    'Browse available text loop animations with visual previews. Each returned image is one animation preview_url from the backend and is already a 3x3 frame contact sheet. Do not stitch previews together. Returns inline PNG image content and saves each same PNG to the workspace when possible. Treat each rendered preview image as the source of truth for animation motion and timing; do not choose a loop_animation from name/metadata alone. Use q for keyword search and page to turn pages. Use the animation name as loop_animation in add_text/modify_text.',
+    'Browse available text loop animations with visual previews. Each returned image is one animation preview_url from the backend and is already a 3x3 frame contact sheet. Do not stitch previews together. Returns inline PNG image content and saves each same PNG to the workspace when possible. Treat each rendered preview image as the source of truth for animation motion and timing; do not choose a loop_animation from name/metadata alone. Use q for keyword search and page to turn pages. Use the animation name as loop_animation in add_text/modify_text. ' + DRAFT_ONLY_CATALOG_GUIDANCE,
     {
       page: { type: 'integer', description: 'Optional 1-based page index. Default 1.' },
       page_size: { type: 'integer', description: 'Optional page size (1-4). Default 4. Hard-capped at 4 because each item is already a 3x3 preview image.' },
@@ -1232,7 +1236,7 @@ const TOOLS: Tool[] = [
   ),
   toolWithArgs(
     'get_text_template_previews',
-    'Browse the text template library (文字模版) with visual sprite previews. Each returned image is one template\'s preview sprite from the backend; treat the sprite as the source of truth for the template look and do not pick a template by id alone. Each item reports text_template_id, orientation (portrait for vertical 竖屏, landscape for horizontal 横屏) and texts_count (how many text slots the template holds); preview_video_url links an animated mp4 preview of the same template. Filter by orientation to match the intended video aspect ratio. Use text_template_id when applying a text template effect in an authorized draft workflow (see add_text_template). Supports page and page_size (1-8, default 8; each item returns one inline sprite image). Inspect the returned sprites or preview_video_url to view library styles; no draft creation or render_draft is needed for library browsing. For direct video output, inspect the actual output video instead; do not create a draft just to preview or validate it.',
+    'Browse the text template library (文字模版) with visual sprite previews. Each returned image is one template\'s preview sprite from the backend; treat the sprite as the source of truth for the template look and do not pick a template by id alone. Each item reports text_template_id, orientation (portrait for vertical 竖屏, landscape for horizontal 横屏) and texts_count (how many text slots the template holds); preview_video_url links an animated mp4 preview of the same template. Filter by orientation to match the intended video aspect ratio. Use text_template_id when applying a text template effect in an authorized draft workflow (see add_text_template). Supports page and page_size (1-8, default 8; each item returns one inline sprite image). Inspect the returned sprites or preview_video_url to view library styles; no draft creation or render_draft is needed for library browsing. For direct video output, inspect the actual output video instead; do not create a draft just to preview or validate it. ' + DRAFT_ONLY_CATALOG_GUIDANCE,
     {
       page: { type: 'integer', description: 'Optional 1-based page index. Default 1.' },
       page_size: { type: 'integer', description: 'Optional page size (1-8). Default 8. Hard-capped at 8 inline sprite images per call.' },

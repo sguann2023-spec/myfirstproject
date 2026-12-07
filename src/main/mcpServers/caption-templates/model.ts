@@ -52,6 +52,7 @@ export const previewSchema = z.object({
   width: z.number().int().min(240).max(1920).default(720),
   height: z.number().int().min(240).max(1920).default(1280),
   duration_seconds: z.number().finite().min(2).max(10).default(4),
+  live_render: z.boolean().default(false),
   style: styleSchema.optional()
 }).strict()
 export const renderSchema = z.object({

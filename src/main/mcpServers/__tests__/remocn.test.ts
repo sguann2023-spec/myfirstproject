@@ -1,96 +1,179 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), token: vi.fn(), get: vi.fn() }))
-vi.mock('electron', () => ({ net: { fetch: mocks.fetch } }))
-vi.mock('../vectcut-store', () => ({ getVectcutStore: () => ({ get: mocks.get }) }))
-vi.mock('../../services/agents/services/AgentRuntimeAuthService', () => ({ agentRuntimeAuthService: { ensureValidAccessToken: mocks.token } }))
+vi.mock('@main/utils', () => ({ getResourcePath: () => path.join(process.cwd(), 'resources'), toAsarUnpackedPath: (value: string) => value }))
 vi.mock('@main/services/CacheService', () => ({ CacheService: {} }))
 vi.mock('@main/services/MCPService', () => ({ default: {} }))
 vi.mock('@main/services/LoggerService', () => ({ loggerService: { withContext: () => ({ debug() {}, warn() {} }) } }))
 vi.mock('@main/services/ReduxService', () => ({ reduxService: {} }))
 vi.mock('@types', () => ({ DEFAULT_LOCAL_MCP_EXPOSURE_CONFIG: {}, LOCAL_MCP_EXTERNAL_AGENT_IDS: [] }))
-import RemocnServer, { REMOCN_MCP_URL } from '../remocn'
+import RemocnServer from '../remocn'
 import { createExposedAggregateMcpServerForAgent, setAggregateServerEntries } from '../../apiServer/utils/mcp'
 
-describe('Remocn authenticated relay', () => {
+const resources = path.join(process.cwd(), 'resources', 'remocn')
+const catalog = JSON.parse(fs.readFileSync(path.join(resources, 'catalog.json'), 'utf8')).components as { name: string }[]
+const bundledNames = new Set((JSON.parse(fs.readFileSync(path.join(resources, 'index.json'), 'utf8')).components as { name: string }[]).map((c) => c.name))
+const unbundledName = catalog.find((c) => !bundledNames.has(c.name))!.name
+
+describe('Remocn offline service', () => {
   let client: Client
   let server: RemocnServer
-  const remoteResult = { content: [{ type: 'text', text: 'Component preview URL' }], structuredContent: { previewUrl: 'https://remocn.dev/docs/typography/extrude-pop' } }
+  let fetchSpy: ReturnType<typeof vi.fn>
   beforeEach(async () => {
-    mocks.fetch.mockReset()
-    mocks.token.mockReset().mockResolvedValue('fixture-token')
-    mocks.get.mockReset()
-    mocks.fetch.mockImplementation(async (_url, init) => {
-      if (init.method === 'DELETE') return new Response(null, { status: 200 })
-      const request = JSON.parse(init.body)
-      if (request.id === undefined) return new Response(null, { status: 202 })
-      const result = request.method === 'initialize'
-        ? { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'remocn', version: '1' } }
-        : remoteResult
-      return new Response(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }), {
-        headers: { 'content-type': 'application/json', 'mcp-session-id': 'fixture-session' }
-      })
-    })
+    fetchSpy = vi.fn(() => { throw new Error('network disabled in offline test') })
+    vi.stubGlobal('fetch', fetchSpy)
     server = new RemocnServer()
     client = new Client({ name: 'test', version: '1' })
     const [local, remote] = InMemoryTransport.createLinkedPair()
     await server.mcpServer.connect(remote)
     await client.connect(local)
   })
-  afterEach(async () => { await client.close(); await server.mcpServer.close() })
-  it('discovers only four read-only tools without network or login', async () => {
+  afterEach(async () => {
+    vi.unstubAllGlobals()
+    await client.close()
+    await server.mcpServer.close()
+  })
+  it('discovers only four read-only tools without network', async () => {
     const { tools } = await client.listTools()
     expect(tools.map((tool) => tool.name)).toEqual(['search_components', 'get_component', 'plan_video', 'preview_component'])
     expect(tools.every((tool) => tool.annotations?.readOnlyHint && tool.inputSchema.additionalProperties === false)).toBe(true)
     expect(tools[0].description).toContain('PPT-style')
+    expect(tools[0].description).toContain('花字/字卡')
+    expect(tools[0].description).toContain('keyword emphasis')
+    expect(tools[1].description).toContain('Materialize the source files verbatim')
     expect(tools[3].description).toContain('no local MP4')
     for (const tool of tools) {
       expect(tool.description).toContain('independent GIF-like motion graphics')
       expect(tool.description).toContain('must not transcribe the speaker')
       expect(tool.description).toContain('Always use caption-template for speech-synchronized caption animation')
+      expect(tool.description).toContain('BUNDLED-FIRST reuse')
+      expect(tool.description).toContain('NEVER reimplement or approximate the effect animation yourself')
+      expect(tool.description).toContain('Fully offline')
     }
-    expect(mocks.fetch).not.toHaveBeenCalled()
-    expect(mocks.token).not.toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
-  it('forwards replacement props, authenticates only the fixed relay and cleans up the session', async () => {
-    const result = await client.callTool({ name: 'preview_component', arguments: { name: 'extrude-pop', props: { letter: '巨划算', faceColor: '#fff' } } })
-    expect(result).toMatchObject(remoteResult)
-    for (const [url, init] of mocks.fetch.mock.calls) {
-      expect(url).toBe(REMOCN_MCP_URL)
-      expect(init.headers.get('Authorization')).toBe('Bearer fixture-token')
-      expect(init.redirect).toBe('error')
+  it('searches the bundled catalog offline and attaches local previews', async () => {
+    const result = await client.callTool({ name: 'search_components', arguments: { query: 'logo end card', limit: 5 } })
+    expect(result.isError).not.toBe(true)
+    const structured = result.structuredContent as { results: { name: string, bundled: boolean, docs: string, install: string, local_preview_image_path?: string, local_source_path?: string }[] }
+    expect(structured.results.length).toBeGreaterThan(0)
+    expect(structured.results.some((r) => r.bundled && r.local_preview_image_path)).toBe(true)
+    for (const r of structured.results.filter((x) => x.bundled)) {
+      expect(fs.existsSync(r.local_preview_image_path!)).toBe(true)
+      expect(fs.existsSync(r.local_source_path!)).toBe(true)
+      expect(r.docs.endsWith('.md.gz')).toBe(true)
+      expect(r.install).toContain('no install needed')
     }
-    const call = mocks.fetch.mock.calls.map(([, init]) => init.body && JSON.parse(init.body)).find((request) => request?.method === 'tools/call')
-    expect(call.params.arguments.props.letter).toBe('巨划算')
-    expect(mocks.fetch.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(true)
+    expect((result.content as { type: string, text: string }[])[0].text).toContain('Local offline preview')
+    const content = result.content as { type: string, text?: string, mimeType?: string, data?: string }[]
+    const images = content.filter((c) => c.type === 'image')
+    const bundledCount = new Set(structured.results.filter((r) => r.bundled).map((r) => r.name)).size
+    expect(images.length).toBe(bundledCount)
+    expect(images.length).toBeGreaterThan(0)
+    expect(images.every((i) => i.mimeType === 'image/jpeg' && Buffer.from(i.data!, 'base64').length > 1000)).toBe(true)
+    for (const r of structured.results.filter((x) => x.bundled)) {
+      expect(content.some((c) => c.type === 'text' && c.text!.includes(`Preview of \`${r.name}\``))).toBe(true)
+    }
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
-  it('rejects unknown tools and invalid arguments before connecting', async () => {
+  it('supports query groups, vibe and maxLength filters', async () => {
+    const grouped = await client.callTool({ name: 'search_components', arguments: { queries: ['countdown number', 'wipe transition'], limit: 2 } })
+    const groups = (grouped.structuredContent as { groups: { query: string, results: unknown[] }[] }).groups
+    expect(groups).toHaveLength(2)
+    expect(groups.every((g) => g.results.length > 0 && g.results.length <= 2)).toBe(true)
+    const filtered = await client.callTool({ name: 'search_components', arguments: { query: 'gradient shader', vibe: 'clean', maxLength: 150, limit: 10 } })
+    const results = (filtered.structuredContent as { results: { vibe: string, length: number }[] }).results
+    expect(results.every((r) => r.vibe === 'clean' && r.length <= 150)).toBe(true)
+  })
+  it('ranks bundled components first and ships font-cycle offline', async () => {
+    const result = await client.callTool({ name: 'search_components', arguments: { query: 'font switch', limit: 5 } })
+    const results = (result.structuredContent as { results: { name: string, bundled: boolean }[] }).results
+    expect(results[0].bundled).toBe(true)
+    const fontCycle = results.find((r) => r.name === 'font-cycle')
+    expect(fontCycle?.bundled).toBe(true)
+    const detail = await client.callTool({ name: 'get_component', arguments: { name: 'font-cycle' } })
+    const structured = detail.structuredContent as { bundled: boolean, source_path: string, missing_dependencies: string[] }
+    expect(structured.bundled).toBe(true)
+    expect(fs.existsSync(structured.source_path)).toBe(true)
+    expect(structured.missing_dependencies).toEqual([])
+  })
+  it('returns bundled docs, source, dependency closure and reuse protocol for get_component', async () => {
+    const result = await client.callTool({ name: 'get_component', arguments: { name: 'inline-highlight' } })
+    expect(result.isError).not.toBe(true)
+    const text = (result.content as { type: string, text: string }[]).find((c) => c.type === 'text')!.text
+    expect(text).toContain('Inline Highlight')
+    expect(text).toContain('Registry source (gzip JSON)')
+    expect(text).toContain('REUSE PROTOCOL')
+    expect(text).toContain('VERBATIM')
+    expect(text).toContain('Dependency sources to materialize as well')
+    const structured = result.structuredContent as { bundled: boolean, source_path: string, local_preview_image_path: string, dependency_sources: { name: string, source_path: string }[], npm_dependencies: string[], missing_dependencies: string[] }
+    expect(structured.bundled).toBe(true)
+    expect(fs.existsSync(structured.source_path)).toBe(true)
+    expect(structured.dependency_sources.map((d) => d.name)).toEqual(expect.arrayContaining(['frame-rate', 'timeline']))
+    for (const d of structured.dependency_sources) expect(fs.existsSync(d.source_path)).toBe(true)
+    expect(structured.npm_dependencies).toContain('remotion')
+    expect(structured.missing_dependencies).toEqual([])
+    expect((result.content as { type: string }[]).some((c) => c.type === 'resource_link')).toBe(true)
+  })
+  it('serves library dependency sources by name without a preview sheet', async () => {
+    const result = await client.callTool({ name: 'get_component', arguments: { name: 'frame-rate' } })
+    expect(result.isError).not.toBe(true)
+    const structured = result.structuredContent as { bundled: boolean, source_path: string, local_preview_image_path: string | null }
+    expect(structured.bundled).toBe(true)
+    expect(fs.existsSync(structured.source_path)).toBe(true)
+    expect(structured.local_preview_image_path).toBeNull()
+    const text = (result.content as { type: string, text: string }[]).find((c) => c.type === 'text')!.text
+    expect(text).toContain('library source only')
+    expect(text).toContain('REUSE PROTOCOL')
+    const preview = await client.callTool({ name: 'preview_component', arguments: { name: 'frame-rate' } })
+    expect(preview.isError).toBe(true)
+  })
+  it('degrades to catalog metadata for unbundled components and forbids hand-writing', async () => {
+    const result = await client.callTool({ name: 'get_component', arguments: { name: unbundledName } })
+    expect(result.isError).not.toBe(true)
+    const text = (result.content as { type: string, text: string }[]).find((c) => c.type === 'text')!.text
+    expect(text).toContain('NOT in the offline bundle')
+    expect(text).toContain('Do NOT hand-write or approximate this effect')
+    expect((result.structuredContent as { bundled: boolean }).bundled).toBe(false)
+  })
+  it('previews bundled components offline and discloses unreflected props', async () => {
+    const plain = await client.callTool({ name: 'preview_component', arguments: { name: 'inline-highlight' } })
+    expect(plain.isError).not.toBe(true)
+    const link = (plain.content as { type: string, uri?: string, mimeType?: string }[]).find((c) => c.type === 'resource_link')!
+    expect(link.mimeType).toBe('image/jpeg')
+    expect(fs.existsSync(new URL(link.uri!).pathname)).toBe(true)
+    expect((plain.structuredContent as { props_reflected: boolean }).props_reflected).toBe(false)
+    const withProps = await client.callTool({ name: 'preview_component', arguments: { name: 'inline-highlight', props: { sentence: '巨划算' } } })
+    expect((withProps.content as { type: string, text: string }[])[0].text).toContain('NOT reflected')
+    const missing = await client.callTool({ name: 'preview_component', arguments: { name: unbundledName } })
+    expect(missing.isError).toBe(true)
+  })
+  it('plans from cached recipes with archetype and duration variant selection', async () => {
+    const forced = await client.callTool({ name: 'plan_video', arguments: { brief: 'launch video for our CLI', archetype: 'product-demo', durationSeconds: 18 } })
+    expect(forced.isError).not.toBe(true)
+    const plan = forced.structuredContent as { kind: string, archetype: string, variant: string, totalFrames: number, beats: unknown[], offline: boolean }
+    expect(plan.kind).toBe('plan')
+    expect(plan.archetype).toBe('product-demo')
+    expect(plan.variant).toContain('Short')
+    expect(plan.totalFrames).toBe(540)
+    expect(plan.beats.length).toBeGreaterThan(0)
+    expect(plan.offline).toBe(true)
+    expect(JSON.stringify(plan.beats)).not.toContain('https://')
+    const auto = await client.callTool({ name: 'plan_video', arguments: { brief: 'demo of our terminal cli tool' } })
+    expect((auto.structuredContent as { archetype: string }).archetype).toBe('cli-tool-demo')
+  })
+  it('rejects unknown tools and invalid arguments', async () => {
     for (const args of [
       { name: 'render_video', arguments: {} },
       { name: 'search_components', arguments: { query: 'title', limit: 51 } },
       { name: 'plan_video', arguments: { brief: 'launch', durationSeconds: 601 } },
-      { name: 'get_component', arguments: { name: 'extrude-pop', endpoint: 'https://bad.example' } }
+      { name: 'get_component', arguments: { name: 'inline-highlight', endpoint: 'https://bad.example' } }
     ]) expect((await client.callTool(args)).isError).toBe(true)
-    expect(mocks.fetch).not.toHaveBeenCalled()
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
-  it('uses stored API key if login refresh is unavailable', async () => {
-    mocks.token.mockRejectedValue(new Error('not logged in'))
-    mocks.get.mockImplementation((key) => key === 'auth.vectcut_api_key' ? 'fixture-api-key' : undefined)
-    expect((await client.callTool({ name: 'get_component', arguments: { name: 'extrude-pop' } })).isError).not.toBe(true)
-    expect(mocks.fetch.mock.calls[0][1].headers.get('Authorization')).toBe('Bearer fixture-api-key')
-  })
-  it('does not expose credentials or raw relay errors', async () => {
-    mocks.fetch.mockRejectedValue(new Error('fixture-token upstream failure'))
-    const result = await client.callTool({ name: 'get_component', arguments: { name: 'extrude-pop' } })
-    expect(result.isError).toBe(true)
-    expect(JSON.stringify(result)).not.toContain('fixture-token')
-  })
-  it('rejects oversized responses', async () => {
-    mocks.fetch.mockResolvedValue(new Response('{}', { headers: { 'content-length': String(9 * 1024 * 1024), 'content-type': 'application/json' } }))
-    expect((await client.callTool({ name: 'get_component', arguments: { name: 'extrude-pop' } })).isError).toBe(true)
-  })
-  it('exposes and forwards Remocn tools through the external aggregate bridge', async () => {
+  it('exposes Remocn tools through the external aggregate bridge offline', async () => {
     setAggregateServerEntries([{ serverId: 'remocn', serverName: 'remocn', timeoutMs: 70_000, createInstance: () => new RemocnServer().mcpServer }])
     const aggregate = await createExposedAggregateMcpServerForAgent('codex' as never)
     const aggregateClient = new Client({ name: 'aggregate-test', version: '1' })
@@ -101,8 +184,9 @@ describe('Remocn authenticated relay', () => {
       const { tools } = await aggregateClient.listTools()
       expect(tools).toHaveLength(4)
       expect(tools.map((tool) => tool.name)).toContain('mcp__vectcut__remocnGetComponent')
-      expect(mocks.fetch).not.toHaveBeenCalled()
-      expect(await aggregateClient.callTool({ name: 'mcp__vectcut__remocnGetComponent', arguments: { name: 'extrude-pop' } })).toMatchObject(remoteResult)
+      const result = await aggregateClient.callTool({ name: 'mcp__vectcut__remocnGetComponent', arguments: { name: 'inline-highlight' } })
+      expect(result.isError).not.toBe(true)
+      expect(fetchSpy).not.toHaveBeenCalled()
     } finally {
       await aggregateClient.close()
       await aggregate.close()

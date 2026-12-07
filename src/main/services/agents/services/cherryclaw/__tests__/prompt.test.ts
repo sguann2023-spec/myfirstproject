@@ -114,7 +114,9 @@ describe('PromptBuilder', () => {
     const result = await builder.buildSystemPrompt('/workspace', undefined, {})
 
     expect(result).toContain('# Editing')
-    expect(result).toContain('MUST use VectCut MCP to create/edit/export drafts')
+    expect(result).toContain('Default deliverable: direct-output video')
+    expect(result).toContain('Jianying draft ONLY on explicit request')
+    expect(result).toContain('MUST use VectCut MCP')
     expect(result).not.toContain('Prefer available MCP tools')
     expect(result).not.toContain('only when the user requests a finished video')
     expect(result).not.toContain('otherwise prefer Jianying draft export')
@@ -133,11 +135,11 @@ describe('PromptBuilder', () => {
 
     const result = await builder.buildSystemPrompt('/workspace', undefined, guidance)
 
-    expect(result).toContain('MUST use VectCut MCP to create/edit/export drafts')
+    expect(result).toContain('MUST use VectCut MCP')
     expect(result).toContain('use draft-elements for timeline edits')
     expect(result).toContain('NEVER write draft files via scripts or file tools, even if MCP fails: they are unusable')
     const editing = result.split('# Editing\n')[1].split('\n\n# Environment')[0]
-    expect(editing.length).toBeLessThan(650)
+    expect(editing.length).toBeLessThan(700)
   })
 
   it('loads capped workspace instruction files instead of Soul memory files', async () => {

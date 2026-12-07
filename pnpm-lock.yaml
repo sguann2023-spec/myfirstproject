@@ -23,7 +23,7 @@ patchedDependencies:
     hash: 75daf8f9b1b8cf115e7d968d2bdb98f032eedc2043f2a34d5f2ac29f12df0fd7
     path: patches/remotion-captioneer@1.1.0.patch
   remotion-captions-themes@1.0.8:
-    hash: 366c8abdfb4217413294e8473e9c9f52ef6014f0aeb34dae06f35c453c2afc97
+    hash: 47ae58d28cc8ceb7eb09d1a5cbae8ee224612a348afba8e3d7c341fb0610c529
     path: patches/remotion-captions-themes@1.0.8.patch
 
 importers:
@@ -101,7 +101,7 @@ importers:
         version: 5.6.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@ant-design/v5-patch-for-react-19':
         specifier: ^1.0.3
-        version: 1.0.3(antd@5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        version: 1.0.3(antd@5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.2.81
         version: 0.2.81(zod@4.4.3)
@@ -341,10 +341,10 @@ importers:
         version: 6.2.6(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       antd:
         specifier: ^5.27.0
-        version: 5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        version: 5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       antd-img-crop:
         specifier: ^4.30.0
-        version: 4.30.0(antd@5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+        version: 4.30.0(antd@5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       archiver:
         specifier: ^7.0.1
         version: 7.0.1
@@ -835,9 +835,30 @@ importers:
       '@electron/rebuild':
         specifier: 4.0.4
         version: 4.0.4
+      '@fontsource/inter':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@fontsource/manrope':
+        specifier: ^5.3.2
+        version: 5.3.2
+      '@fontsource/roboto-mono':
+        specifier: ^5.3.1
+        version: 5.3.1
+      '@paper-design/shaders-react':
+        specifier: ^0.0.84
+        version: 0.0.84(@types/react@19.2.14)(react@19.2.6)
       '@remotion/bundler':
         specifier: 4.0.547
         version: 4.0.547(@swc/core@1.15.33)(lightningcss@1.32.0)(postcss@8.5.14)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(webpack-cli@5.1.4)
+      '@remotion/google-fonts':
+        specifier: 4.0.547
+        version: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@remotion/paths':
+        specifier: ^4.0.548
+        version: 4.0.548(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@remotion/transitions':
+        specifier: 4.0.547
+        version: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@tailwindcss/postcss':
         specifier: ^4.2.4
         version: 4.3.0
@@ -871,6 +892,12 @@ importers:
       css-loader:
         specifier: ^6.8.1
         version: 6.11.0(@rspack/core@2.3.0)(webpack@5.106.2)
+      culori:
+        specifier: ^4.0.2
+        version: 4.0.2
+      date-fns:
+        specifier: ^4.4.0
+        version: 4.4.0
       drizzle-kit:
         specifier: ^0.31.10
         version: 0.31.10
@@ -909,7 +936,7 @@ importers:
         version: 1.0.0(@remotion/captions@4.0.547)(react@19.2.6)(remotion@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6))
       remotion-captions-themes:
         specifier: 1.0.8
-        version: 1.0.8(patch_hash=366c8abdfb4217413294e8473e9c9f52ef6014f0aeb34dae06f35c453c2afc97)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(remotion@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6))
+        version: 1.0.8(patch_hash=47ae58d28cc8ceb7eb09d1a5cbae8ee224612a348afba8e3d7c341fb0610c529)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(remotion@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6))
       style-loader:
         specifier: ^3.3.3
         version: 3.3.4(webpack@5.106.2)
@@ -3033,6 +3060,15 @@ packages:
   '@floating-ui/utils@0.2.11':
     resolution: {integrity: sha512-RiB/yIh78pcIxl6lLMG0CgBXAZ2Y0eVHqMPYugu+9U0AeT6YBeiJpf7lbdJNIugFP5SIjwNRgo4DhR1Qxi26Gg==}
 
+  '@fontsource/inter@5.3.1':
+    resolution: {integrity: sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==}
+
+  '@fontsource/manrope@5.3.2':
+    resolution: {integrity: sha512-XoKwTV3pk08nYlKOwqAIbKeqVUvAy5pmnZU2QzV4L7Jg1V9oyhGeXK23/+OeW80BEdmssChwp+uw1Tl2FGtJDQ==}
+
+  '@fontsource/roboto-mono@5.3.1':
+    resolution: {integrity: sha512-yjxz2b7hK2UgC+cL2GTslEH5lQwSiG9kjryGvUek1lySCq/3Z04k4CqDeho0CAEo/v9zGDXK7HFZ/F3tt47HsA==}
+
   '@google/genai@1.52.0':
     resolution: {integrity: sha512-gwSvbpiN/17O9TbsqSsE/OzZcpv5Fo4RQjdngGgogtuB9RsyJ8ZHhX5KjHj1bp5N9snN2eK8LDGXSaWW2hof8Q==}
     engines: {node: '>=20.0.0'}
@@ -3782,6 +3818,18 @@ packages:
   '@opeoginni/github-copilot-openai-compatible@1.0.0':
     resolution: {integrity: sha512-Ml4GvqA0k3dqfOHZHXxY+g/jt8sj+r5Hi6831BEgUAnHm8ibZvVyPDgaxANeVuDGb3+MSa6sgeVVBuHPcTZfgw==}
 
+  '@paper-design/shaders-react@0.0.84':
+    resolution: {integrity: sha512-Lq7OsitcVnDpZAFzZN3SPWYI9vfuQFsj9o7vmHPWDOLOmiwTFYyGOx7+yngc9+M2zjohn5nNME/SVdbXLIxVrw==}
+    peerDependencies:
+      '@types/react': ^18 || ^19
+      react: ^18 || ^19
+    peerDependenciesMeta:
+      '@types/react':
+        optional: true
+
+  '@paper-design/shaders@0.0.84':
+    resolution: {integrity: sha512-Ujcxv+nMB6Mvp7Ew3fRWU/QtEXSxR4KOZTKrgMkVV7Q66EEuDlhpFasbMcmIs9Qd2mzfnIGDxpYCTS0Q1gdQxA==}
+
   '@paymoapp/electron-shutdown-handler@1.1.3':
     resolution: {integrity: sha512-DfsuC7d1F07oNzzCcarSi0oNRd6NI9elCa3Ge1iWwqttJRJC/kuBbbYEalf6tSeCEK8D6Q+5reabkkexBKjB/w==}
 
@@ -3969,6 +4017,9 @@ packages:
   '@remotion/fonts@4.0.547':
     resolution: {integrity: sha512-tGZbQXCxCV7EpsflNR0S4bsoKr70qY6V0khLY6JosTVtVAeDq5Zn0ACvgqAmo9A5o+qVLTTgxrmo2b5h7Vulqw==}
 
+  '@remotion/google-fonts@4.0.547':
+    resolution: {integrity: sha512-G4GDg2903D8H270dFWKRnGVNaM3nXH3MxH9aKcZnY89kQN9xTWicIdFBjXCp84ishhzuXtd9VP1pqmw1/Q1S+A==}
+
   '@remotion/install-whisper-cpp@4.0.547':
     resolution: {integrity: sha512-gx1WjsUUEvB82HymT1QxIX7mczEsoWd9lhfu540jZnZBrOj8a0Zzimo9U4L1DzXYQNwLQ66H60+iCM8BFRyLDg==}
 
@@ -3990,11 +4041,20 @@ packages:
       react: '>=16.8.0'
       react-dom: '>=16.8.0'
 
+  '@remotion/motion-blur@4.0.547':
+    resolution: {integrity: sha512-HEH03+jepFWvmAChznx7SadJ0cS5/Cw4uTG81G/OuT+pKMfGPs9CBNuzDYGMyi9SmT/6CVyM6A3Xy5izvkoPxw==}
+    peerDependencies:
+      react: '>=16.8.0'
+      react-dom: '>=16.8.0'
+
   '@remotion/openai-whisper@4.0.547':
     resolution: {integrity: sha512-nlN2CwG4GxEZAeubx2t3A84uCX4H5OVyDOMqFIphRhm8aGncAvvU1eR/i/BWpGKMhqHqeFPjY9Qbytv9rewKAg==}
 
   '@remotion/paths@4.0.547':
     resolution: {integrity: sha512-wfdvhIWOFYWDwL+3DawhtBbRoaRWChDFny5RRpkMp5d82/wxaCUz03jmclHm3hYitbQ6sDyQbOy037JRJytvSg==}
+
+  '@remotion/paths@4.0.548':
+    resolution: {integrity: sha512-+3mUKwcT4uNrz/jWMQi2y7w6A0/R8MGXOPUYaxuaNFV3gqofbi5SlJGJzvCYqCd27Ikb+R+cvRguCuwvtkwVbg==}
 
   '@remotion/player@4.0.547':
     resolution: {integrity: sha512-dxhkEPKmLONqa+4JMZPRqu04tchuWsIn475FzEzDsCFrP7qexx9URy3e4RMDCCWfgb9BPza3uvNf/7PL2CmrGw==}
@@ -4010,6 +4070,12 @@ packages:
 
   '@remotion/sdk@4.0.547':
     resolution: {integrity: sha512-ZweDLpPyFpL7uywAMBQaue8UXmLpx4uYLD4v6WBLImDTY9qaBt2EUL5VTePdEZd6gKnUa/GCmw4c1AdE6MLxlg==}
+    peerDependencies:
+      react: '>=16.8.0'
+      react-dom: '>=16.8.0'
+
+  '@remotion/shapes@4.0.547':
+    resolution: {integrity: sha512-C/bwkFMjtM5iIJ+JAdrqZuWKEl7L5+R28d0Bb/kE3VntFuq6cR5LRn27Oki80gYywde1nal1ODlwo24uIqrTwA==}
     peerDependencies:
       react: '>=16.8.0'
       react-dom: '>=16.8.0'
@@ -4038,6 +4104,12 @@ packages:
 
   '@remotion/timeline-utils@4.0.547':
     resolution: {integrity: sha512-nVvvHaHap94apT6Q0FFdzfdr+0uStsAWe6/CRs0x8q2y5RPB9eBiYyrUZYsEbdSICeZoamVeoK1jdpuyCIwyHA==}
+
+  '@remotion/transitions@4.0.547':
+    resolution: {integrity: sha512-NZdFS+6HyihcU3+xMUxjp3SGDq13/+/Kq59xjg8ey8fII0c7FgXg9tiZ3/qXWrHCMeOG/muyPdXhBPOefJkmgA==}
+    peerDependencies:
+      react: '>=16.8.0'
+      react-dom: '>=16.8.0'
 
   '@remotion/web-renderer@4.0.547':
     resolution: {integrity: sha512-IJq24tzI2UQXTs7V9I6iUit694KU41j8rKcp6nhcXClVOPMHwOQwYnEuAWpQemaNgxuBh3OyeTDk0ooYblrB/Q==}
@@ -6655,6 +6727,10 @@ packages:
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
 
+  culori@4.0.2:
+    resolution: {integrity: sha512-1+BhOB8ahCn4O0cep0Sh2l9KCOfOdY+BXJnKMHFFzDEouSr/el18QwXEMRlOj9UY5nCeA8UN3a/82rUWRBeyBw==}
+    engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
+
   custom-media-element@1.4.6:
     resolution: {integrity: sha512-/HRYqJOa1ob5ik4q7FIJVYxTJCFs/FL3+cQPAJjUf2uiqrDEzbTgB315gQ2rG8oK3w094W9m5tcB8S5Qah+caA==}
 
@@ -6831,6 +6907,9 @@ packages:
   data-urls@5.0.0:
     resolution: {integrity: sha512-ZYP5VBHshaDAiVZxjbRVcFJpc+4xGgT0bK3vzy1HLN8jTO975HEbuYzZJcHoQEY5K1a0z8YayJkyVETa08eNTg==}
     engines: {node: '>=18'}
+
+  date-fns@4.4.0:
+    resolution: {integrity: sha512-+1UMbeh68lH1SegH83CGWwpb6OHHbpSgr3+s5Eww5M4CAgswBpoWS0AjTOfEJ33HiYKz1hdj/KTFprzXHmq/6w==}
 
   dayjs@1.11.20:
     resolution: {integrity: sha512-YbwwqR/uYpeoP4pu043q+LTDLFBLApUP6VxRihdfNTqu4ubqMlGDLd6ErXhEgsyvY0K6nCs7nggYumAN+9uEuQ==}
@@ -10668,6 +10747,12 @@ packages:
       react: '>=16.8.0'
       react-dom: '>=16.8.0'
 
+  remotion@4.0.548:
+    resolution: {integrity: sha512-m2nLnpo8cr/L74og353dJfGwhKW/eopo3b36fJFQ3GEJztnMFxa3CwOP++zJxx8KsfEnp0HOb7Jivxwx66iC0g==}
+    peerDependencies:
+      react: '>=16.8.0'
+      react-dom: '>=16.8.0'
+
   remove-markdown@0.6.3:
     resolution: {integrity: sha512-Qvp2p0Q1irE7AaJO7QemJe04HdObHylJrG+q4hszvPlYp7q4EvfINpEIaIEFdB+3XTDp1h6fiyT60ae00gmRow==}
 
@@ -12467,9 +12552,9 @@ snapshots:
       resize-observer-polyfill: 1.5.1
       throttle-debounce: 5.0.2
 
-  '@ant-design/v5-patch-for-react-19@1.0.3(antd@5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+  '@ant-design/v5-patch-for-react-19@1.0.3(antd@5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
     dependencies:
-      antd: 5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      antd: 5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
 
@@ -14957,6 +15042,12 @@ snapshots:
 
   '@floating-ui/utils@0.2.11': {}
 
+  '@fontsource/inter@5.3.1': {}
+
+  '@fontsource/manrope@5.3.2': {}
+
+  '@fontsource/roboto-mono@5.3.1': {}
+
   '@google/genai@1.52.0(@modelcontextprotocol/sdk@1.27.1(zod@4.4.3))':
     dependencies:
       google-auth-library: 10.6.2
@@ -15729,6 +15820,15 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
+  '@paper-design/shaders-react@0.0.84(@types/react@19.2.14)(react@19.2.6)':
+    dependencies:
+      '@paper-design/shaders': 0.0.84
+      react: 19.2.6
+    optionalDependencies:
+      '@types/react': 19.2.14
+
+  '@paper-design/shaders@0.0.84': {}
+
   '@paymoapp/electron-shutdown-handler@1.1.3':
     dependencies:
       node-addon-api: 5.1.0
@@ -15963,6 +16063,13 @@ snapshots:
       - react
       - react-dom
 
+  '@remotion/google-fonts@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+    dependencies:
+      remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+    transitivePeerDependencies:
+      - react
+      - react-dom
+
   '@remotion/install-whisper-cpp@4.0.547':
     dependencies:
       '@remotion/captions': 4.0.547
@@ -15991,6 +16098,12 @@ snapshots:
       remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       zod: 4.6.7
 
+  '@remotion/motion-blur@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+    dependencies:
+      react: 19.2.6
+      react-dom: 19.2.6(react@19.2.6)
+      remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+
   '@remotion/openai-whisper@4.0.547':
     dependencies:
       '@remotion/captions': 4.0.547
@@ -15999,6 +16112,13 @@ snapshots:
   '@remotion/paths@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
     dependencies:
       remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+    transitivePeerDependencies:
+      - react
+      - react-dom
+
+  '@remotion/paths@4.0.548(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+    dependencies:
+      remotion: 4.0.548(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
     transitivePeerDependencies:
       - react
       - react-dom
@@ -16035,6 +16155,13 @@ snapshots:
     dependencies:
       '@remotion/player': 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       '@remotion/studio-shared': 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      react: 19.2.6
+      react-dom: 19.2.6(react@19.2.6)
+      remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+
+  '@remotion/shapes@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+    dependencies:
+      '@remotion/paths': 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
       remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -16093,6 +16220,15 @@ snapshots:
     transitivePeerDependencies:
       - react
       - react-dom
+
+  '@remotion/transitions@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
+    dependencies:
+      '@remotion/motion-blur': 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@remotion/paths': 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      '@remotion/shapes': 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      react: 19.2.6
+      react-dom: 19.2.6(react@19.2.6)
+      remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
 
   '@remotion/web-renderer@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)':
     dependencies:
@@ -18214,15 +18350,15 @@ snapshots:
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
 
-  antd-img-crop@4.30.0(antd@5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+  antd-img-crop@4.30.0(antd@5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6))(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
-      antd: 5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      antd: 5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
       react-easy-crop: 5.5.7(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       tslib: 2.8.1
 
-  antd@5.29.3(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+  antd@5.29.3(date-fns@4.4.0)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
       '@ant-design/colors': 7.2.1
       '@ant-design/cssinjs': 1.24.0(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -18254,7 +18390,7 @@ snapshots:
       rc-motion: 2.9.5(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       rc-notification: 5.6.4(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       rc-pagination: 5.1.0(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
-      rc-picker: 4.11.3(dayjs@1.11.20)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      rc-picker: 4.11.3(date-fns@4.4.0)(dayjs@1.11.20)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       rc-progress: 4.0.0(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       rc-rate: 2.13.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       rc-resize-observer: 1.4.3(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -19188,6 +19324,8 @@ snapshots:
 
   csstype@3.2.3: {}
 
+  culori@4.0.2: {}
+
   custom-media-element@1.4.6: {}
 
   cytoscape-cose-bilkent@4.1.0(cytoscape@3.33.3):
@@ -19415,6 +19553,8 @@ snapshots:
     dependencies:
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
+
+  date-fns@4.4.0: {}
 
   dayjs@1.11.20: {}
 
@@ -23301,7 +23441,7 @@ snapshots:
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
 
-  rc-picker@4.11.3(dayjs@1.11.20)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+  rc-picker@4.11.3(date-fns@4.4.0)(dayjs@1.11.20)(luxon@3.7.2)(moment@2.30.1)(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
       '@babel/runtime': 7.29.2
       '@rc-component/trigger': 2.3.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
@@ -23312,6 +23452,7 @@ snapshots:
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
     optionalDependencies:
+      date-fns: 4.4.0
       dayjs: 1.11.20
       luxon: 3.7.2
       moment: 2.30.1
@@ -23920,13 +24061,18 @@ snapshots:
       react: 19.2.6
       remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
 
-  remotion-captions-themes@1.0.8(patch_hash=366c8abdfb4217413294e8473e9c9f52ef6014f0aeb34dae06f35c453c2afc97)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(remotion@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)):
+  remotion-captions-themes@1.0.8(patch_hash=47ae58d28cc8ceb7eb09d1a5cbae8ee224612a348afba8e3d7c341fb0610c529)(react-dom@19.2.6(react@19.2.6))(react@19.2.6)(remotion@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)):
     dependencies:
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)
       remotion: 4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
 
   remotion@4.0.547(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
+    dependencies:
+      react: 19.2.6
+      react-dom: 19.2.6(react@19.2.6)
+
+  remotion@4.0.548(react-dom@19.2.6(react@19.2.6))(react@19.2.6):
     dependencies:
       react: 19.2.6
       react-dom: 19.2.6(react@19.2.6)

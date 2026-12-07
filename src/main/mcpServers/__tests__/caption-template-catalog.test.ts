@@ -16,13 +16,16 @@ describe('Source-backed caption catalog', () => {
     const registry = await readFile(path.join(directory, 'remotion-captions-themes/src/registry.ts'), 'utf8')
     themeNames = Array.from(registry.matchAll(/^\s*(?:"([^"]+)"|(\w+)):\s*\w+,?\s*$/gm), (match) => match[1] || match[2])
   })
-  it('matches all three installed upstream registries without invented presets', () => {
-    expect(Object.keys(PRESETS).sort()).toEqual([...KIT_PRESETS].sort())
-    expect(Object.keys(presets).sort()).toEqual([...CAPTIONEER_PRESETS].sort())
-    // Exclude 'podcast' from Themes as it is known to have bugs and is hidden from the catalog.
-    expect(themeNames.filter((name) => name !== 'podcast').sort()).toEqual([...THEME_PRESETS].sort())
-    expect(TEMPLATES).toHaveLength(51)
-    expect(new Set(TEMPLATE_IDS).size).toBe(51)
+  it('is a deduped subset of the installed upstream registries, one preset per motion family', () => {
+    const kitKeys = Object.keys(PRESETS)
+    for (const preset of KIT_PRESETS) expect(kitKeys).toContain(preset)
+    const captioneerKeys = Object.keys(presets)
+    for (const preset of CAPTIONEER_PRESETS) expect(captioneerKeys).toContain(preset)
+    for (const preset of THEME_PRESETS) expect(themeNames).toContain(preset)
+    const families = TEMPLATES.map((template) => template.animation_family)
+    expect(new Set(families).size).toBe(families.length)
+    expect(TEMPLATES).toHaveLength(24)
+    expect(new Set(TEMPLATE_IDS).size).toBe(24)
     expect(TEMPLATES.map((template) => template.id)).toEqual(TEMPLATE_IDS)
     expect(TEMPLATES.filter((template) => template.provider !== 'builtin').every((template) => template.license === 'MIT' && template.source && template.upstream_version)).toBe(true)
   })
@@ -32,8 +35,8 @@ describe('Source-backed caption catalog', () => {
       expect(template.animation_family).toBe(upstream.style)
       expect(template.default_style).toEqual({ color: upstream.fontColor, highlight_color: upstream.highlightColor, font_size: upstream.fontSize, position: upstream.position })
     }
-    const input = previewSchema.parse({ template_id: 'captioneer-cinematic-gold', style: { font_id: 'huninn' } })
-    expect(resolveCaptionStyle(input.template_id, input.style)).toMatchObject({ font_id: 'huninn', highlight_color: '#D4AF37', font_size: 56 })
+    const input = previewSchema.parse({ template_id: 'captioneer-documentary', style: { font_id: 'huninn' } })
+    expect(resolveCaptionStyle(input.template_id, input.style)).toMatchObject({ font_id: 'huninn', highlight_color: '#D4AF37', font_size: 52 })
   })
   it.each(TEMPLATE_IDS)('accepts %s in both MCP schemas and applies only explicit style overrides', (id) => {
     expect(previewSchema.parse({ template_id: id }).template_id).toBe(id)

@@ -77,7 +77,7 @@ export const ProviderPage: React.FC<{ page: CaptionPage; props: RenderProps; fon
     /> : null}
     {family === 'themes' ? <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <CaptionTheme data={themeData} theme={template.preset} primaryColor={props.style.color} secondaryColor={props.style.highlight_color}
-        fontSize={['pop', 'karaoke'].includes(template.preset) ? fontSize : fontSize * 1080 / props.width} />
+        fontSize={fontSize * 1080 / props.width} />
     </div> : null}
     {props.templateId === 'captioneer-tutorial-typewriter' ? <TutorialTypewriter
       page={page} style={props.style} fontFamily={fontFamily} fontSize={fontSize}

@@ -39,7 +39,11 @@ const LOADING_TIPS = [
   '命中缓存可以大幅降低tokens成本，所以对话过程不要轻易切换模型',
   '剧情广告类型的视频复刻，最好先让他复刻好开头的AI剧情再做后面的混剪',
   'AI剧情钩子视频，可以先让vectcut复刻开头，没问题再继续',
-  'vectcut现在可以生成背景音乐'
+  'vectcut现在可以生成背景音乐',
+  'vectcut现在支持700多种文字动画，跟他说换个文字动画试一试',
+  '想要可编辑的草稿？直接跟vectcut说生成一个剪映草稿并导出',
+  'vectcut会自动选择你收藏的音色进行配音',
+  '现在生成AI视频的时候，vectcut会弹出不同模型的预览对比'
 ] as const
 
 const LoadingTip: React.FC = () => {
