@@ -22,6 +22,23 @@ try {
   $env:VECTCUT_UPDATE_APP_PID = [string]$owned.Id
   $env:VECTCUT_UPDATE_APP_PATH = $exe
   $env:VECTCUT_UPDATE_DIAGNOSTIC_FILE = Join-Path $workspace 'diagnostics\update.json'
+  # Import exactly as preflight does, with no arguments and a live caller LogPath.
+  & {
+    $LogPath = Join-Path $workspace 'import.log'
+    $Code = 'caller-code'
+    $Message = 'caller-message'
+    $Stage = 'caller-stage'
+    $Clear = $true
+    . (Join-Path $PSScriptRoot 'windows-update-diagnostic.ps1')
+    if ($LogPath -ne (Join-Path $workspace 'import.log') -or $Code -ne 'caller-code' -or
+        $Message -ne 'caller-message' -or $Stage -ne 'caller-stage' -or !$Clear) {
+      throw 'Diagnostic import overwrote caller parameters'
+    }
+    Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value 'BEGIN import regression'
+    if ([IO.File]::ReadAllText($LogPath) -notmatch 'BEGIN import regression') { throw 'Imported preflight logging failed' }
+    if (Test-Path -LiteralPath $env:VECTCUT_UPDATE_DIAGNOSTIC_FILE) { throw 'Diagnostic import executed standalone writer' }
+    if (!(Get-Command Write-UpdateDiagnostic -CommandType Function -ErrorAction Stop)) { throw 'Diagnostic helpers not imported' }
+  }
   $createdMilliseconds = ([DateTimeOffset]$owned.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
   # A reused PID / wrong creation identity must fail before any termination.
   $env:VECTCUT_UPDATE_APP_CREATED = [string]($createdMilliseconds - 10000)

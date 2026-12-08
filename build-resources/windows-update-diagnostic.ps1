@@ -1,4 +1,13 @@
-param([string]$Code, [string]$Message, [string]$Stage, [string]$LogPath, [switch]$Clear)
+param(
+  [Alias('Code')][string]$DiagnosticCode,
+  [Alias('Message')][string]$DiagnosticMessage,
+  [Alias('Stage')][string]$DiagnosticStage,
+  [Alias('LogPath')][string]$DiagnosticLogPath,
+  [Alias('Clear')][switch]$DiagnosticClear
+)
+
+# Dot-sourcing binds these parameters in the caller's scope. Keep entrypoint
+# names separate so importing helpers cannot erase the preflight's LogPath.
 
 function Get-PreflightLogTail([string]$LogPath) {
   if ([string]::IsNullOrWhiteSpace($LogPath)) { return '' }
@@ -52,5 +61,5 @@ function Write-UpdateDiagnostic([string]$Code, [string]$Message, [string]$Stage,
   }
 }
 
-if ($Clear) { Clear-UpdateDiagnostic }
-elseif ($Code) { Write-UpdateDiagnostic $Code $Message $Stage $LogPath }
+if ($DiagnosticClear) { Clear-UpdateDiagnostic }
+elseif ($DiagnosticCode) { Write-UpdateDiagnostic $DiagnosticCode $DiagnosticMessage $DiagnosticStage $DiagnosticLogPath }

@@ -117,6 +117,19 @@ test('diagnostic JSON uses the environment destination, escaped fields and UTC t
   assert.match(nsis, /File "\/oname=\$PLUGINSDIR\\windows-update-diagnostic.ps1" "\$\{WINDOWS_UPDATE_DIAGNOSTIC_SCRIPT\}"/)
 })
 
+test('diagnostic import preserves preflight parameters while keeping installer CLI compatible', () => {
+  const entrypoint = diagnostic.slice(0, diagnostic.indexOf('function Get-PreflightLogTail'))
+  for (const name of ['Code', 'Message', 'Stage', 'LogPath', 'Clear']) {
+    assert.ok(entrypoint.includes(`[Alias('${name}')]`))
+    assert.match(entrypoint, new RegExp(`\\$Diagnostic${name}\\b`))
+    assert.doesNotMatch(entrypoint, new RegExp(`\\$(?:${name})\\b`))
+  }
+  assert.match(diagnostic, /Write-UpdateDiagnostic \$DiagnosticCode \$DiagnosticMessage \$DiagnosticStage \$DiagnosticLogPath/)
+  assert.match(integration, /Diagnostic import overwrote caller parameters/)
+  assert.match(integration, /Add-Content -LiteralPath \$LogPath.*BEGIN import regression/)
+  assert.match(integration, /Diagnostic import executed standalone writer/)
+})
+
 test('preflight exceptions and execution failures both record diagnostics before cancellation', () => {
   assert.match(ps, /\. \(Join-Path \$PSScriptRoot 'windows-update-diagnostic.ps1'\)/)
   assert.match(ps, /catch \{\s+\$message = \$_\.Exception.Message\s+try \{ Write-PreflightLog "FAILURE \$message" \} catch \{ \}\s+Write-UpdateDiagnostic 'VECTCUT_UPDATE_PREFLIGHT_FAILED' \$message 'preflight' \$LogPath[\s\S]*exit 1/)
@@ -137,7 +150,7 @@ test('only final installation success clears diagnostics before builder relaunch
   assert.ok(section.indexOf('!insertmacro installApplicationFiles') < section.indexOf('!insertmacro customInstall'))
   assert.ok(section.indexOf('!insertmacro customInstall') < section.indexOf('!macro doStartApp'))
   assert.match(diagnostic, /function Clear-UpdateDiagnostic[\s\S]*\[IO.File\]::Delete\(\$destination\)[\s\S]*Cannot clear update diagnostic/)
-  assert.match(diagnostic, /if \(\$Clear\) \{ Clear-UpdateDiagnostic \}\s+elseif \(\$Code\)/)
+  assert.match(diagnostic, /if \(\$DiagnosticClear\) \{ Clear-UpdateDiagnostic \}\s+elseif \(\$DiagnosticCode\)/)
   assert.match(integration, /Preflight success cleared copy failure/)
   assert.match(integration, /Final success did not clear diagnostic/)
 })
