@@ -51,7 +51,7 @@ const AboutSettings: FC = () => {
       dispatch(setUpdateState({ checking: true, manualCheck: true }))
 
       try {
-        await window.api.checkForUpdate()
+        await window.api.checkForUpdate(true)
       } catch (error) {
         dispatch(setUpdateState({ manualCheck: false }))
         window.toast.error(t('settings.about.updateError'))

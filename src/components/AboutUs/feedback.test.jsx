@@ -90,6 +90,18 @@ describe('feedback submission', () => {
   });
   const submit = () => document.querySelector('.about-feedback-actions button');
 
+  it('marks update button requests as manual, including a retry after failure', async () => {
+    window.api.checkForUpdate = vi.fn()
+      .mockRejectedValueOnce(new Error('Update failed'))
+      .mockResolvedValue({ updateInfo: null });
+    const updateButton = container.querySelector('.about-update-button');
+
+    await act(async () => updateButton.click());
+    expect(updateButton.disabled).toBe(false);
+    await act(async () => updateButton.click());
+    expect(window.api.checkForUpdate.mock.calls).toEqual([[true], [true]]);
+  });
+
   it.each(['zh-CN', 'zh-TW', 'en-US'])('shows a friendly localized error in %s and preserves input', async (language) => {
     await act(async () => i18n.changeLanguage(language));
     await act(async () => submit().click());

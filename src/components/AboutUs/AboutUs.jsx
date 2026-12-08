@@ -162,7 +162,7 @@ const AboutUs = () => {
 
       setIsChecking(true);
       setStatusText('正在检查更新...');
-      const result = await appBridge?.checkForUpdate?.();
+      const result = await appBridge?.checkForUpdate?.(true);
       if (!result?.updateInfo) {
         setIsChecking(false);
         setIsDownloaded(false);

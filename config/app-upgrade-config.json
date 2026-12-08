@@ -1,11 +1,11 @@
 {
-  "lastUpdated": "2026-12-07T04:03:26Z",
+  "lastUpdated": "2026-12-07T16:04:19Z",
   "githubProxyPrefixes": [
     "https://gh.acmsz.top/",
     "https://gh.monlor.com/",
-    "https://gh-proxy.at9.net/",
+    "https://ghproxy.monkeyray.net/",
     "https://cdn.akaere.online/",
-    "https://ghproxy.monkeyray.net/"
+    "https://gh-proxy.at9.net/"
   ],
   "versions": {}
 }

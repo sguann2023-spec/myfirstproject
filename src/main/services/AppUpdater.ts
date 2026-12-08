@@ -181,6 +181,7 @@ export default class AppUpdater {
   private cancellationToken: CancellationToken = new CancellationToken()
   private updateCheckResult: UpdateCheckResult | null = null
   private checkForUpdatesPromise: Promise<CheckForUpdatesResponse> | null = null
+  private manualCheckRequested = false
   private isInstallingUpdate = false
   private installQuitTimer: ReturnType<typeof setTimeout> | null = null
   private installQuitListener: (() => void) | null = null
@@ -575,16 +576,16 @@ export default class AppUpdater {
     configManager.set(LAST_DOWNLOAD_TRIGGERED_AT_CONFIG_KEY, timestamp)
   }
 
-  private _canTriggerDownloadNow() {
+  private _canTriggerDownloadNow(manual = false) {
     if (this.isDownloadInProgress) {
       return false
     }
 
     const now = Date.now()
-    return now - this._getLastDownloadTriggeredAt() >= DOWNLOAD_THROTTLE_WINDOW_MS
+    return manual || now - this._getLastDownloadTriggeredAt() >= DOWNLOAD_THROTTLE_WINDOW_MS
   }
 
-  private async _downloadAvailableUpdate(updateInfo: UpdateInfo) {
+  private async _downloadAvailableUpdate(updateInfo: UpdateInfo, manual = false) {
     if (this.downloadedUpdateVersion === updateInfo.version) {
       logger.info('Skipping download because the update is already downloaded in this session', {
         version: updateInfo.version
@@ -592,7 +593,7 @@ export default class AppUpdater {
       return
     }
 
-    if (!this._canTriggerDownloadNow()) {
+    if (!this._canTriggerDownloadNow(manual)) {
       logger.info('Skipping update download because the hourly download limit is active', {
         version: updateInfo.version,
         lastTriggeredAt: this._getLastDownloadTriggeredAt()
@@ -627,13 +628,16 @@ export default class AppUpdater {
     this.isDownloadInProgress = false
   }
 
-  public async checkForUpdates(downloadAutomatically = true): Promise<CheckForUpdatesResponse> {
+  public async checkForUpdates(downloadAutomatically = true, manual = false): Promise<CheckForUpdatesResponse> {
     if (isWin && 'PORTABLE_EXECUTABLE_DIR' in process.env) {
       return {
         currentVersion: app.getVersion(),
         updateInfo: null
       }
     }
+
+    // A manual check joining background work must retain its download/retry intent.
+    if (manual) this.manualCheckRequested = true
 
     if (this.checkForUpdatesPromise) {
       logger.info('Reusing in-flight update check request')
@@ -664,8 +668,9 @@ export default class AppUpdater {
           `update check result: ${this.updateCheckResult?.isUpdateAvailable}, channel: ${this.autoUpdater.channel}, currentVersion: ${this.autoUpdater.currentVersion}`
         )
 
-        if (downloadAutomatically && this.updateCheckResult?.isUpdateAvailable && configManager.getAutoUpdate()) {
-          void this._downloadAvailableUpdate(this.updateCheckResult.updateInfo)
+        if (this.updateCheckResult?.isUpdateAvailable &&
+            (this.manualCheckRequested || (downloadAutomatically && configManager.getAutoUpdate()))) {
+          void this._downloadAvailableUpdate(this.updateCheckResult.updateInfo, this.manualCheckRequested)
         }
 
         return {
@@ -681,6 +686,7 @@ export default class AppUpdater {
         }
       } finally {
         this.checkForUpdatesPromise = null
+        this.manualCheckRequested = false
       }
     })()
 

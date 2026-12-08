@@ -470,6 +470,66 @@ describe('AppUpdater', () => {
 
       expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
     })
+
+    it('should retry a failed download immediately for a manual check but throttle background retries', async () => {
+      vi.spyOn(appUpdater as any, '_setFeedUrl').mockResolvedValue({ name: 'legacy-oss' })
+      vi.mocked(configManager.getAutoUpdate).mockReturnValue(true)
+      vi.mocked(autoUpdater.checkForUpdates).mockResolvedValue({
+        isUpdateAvailable: true,
+        updateInfo: { version: '1.1.0' }
+      } as any)
+      vi.mocked(autoUpdater.downloadUpdate)
+        .mockRejectedValueOnce(new Error('Download failed'))
+        .mockResolvedValue([] as any)
+
+      await appUpdater.checkForUpdates()
+      await appUpdater.checkForUpdates()
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+
+      await appUpdater.checkForUpdates(true, true)
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3)
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2)
+
+      await appUpdater.checkForUpdates()
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2)
+    })
+
+    it('should honor manual download intent when joining an in-flight background check', async () => {
+      vi.spyOn(appUpdater as any, '_setFeedUrl').mockResolvedValue({ name: 'legacy-oss' })
+      configStore.set('appUpdater.lastDownloadTriggeredAt', Date.now())
+      let resolveCheck!: (value: any) => void
+      vi.mocked(autoUpdater.checkForUpdates).mockImplementation(() => new Promise((resolve) => {
+        resolveCheck = resolve
+      }) as any)
+      vi.mocked(autoUpdater.downloadUpdate).mockResolvedValue([] as any)
+
+      const background = appUpdater.checkForUpdates(false)
+      await Promise.resolve()
+      const manual = appUpdater.checkForUpdates(true, true)
+      resolveCheck({ isUpdateAvailable: true, updateInfo: { version: '1.1.0' } })
+      await Promise.all([background, manual])
+
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(1)
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+    })
+
+    it('should not start duplicate downloads for manual checks while a download is in progress', async () => {
+      vi.spyOn(appUpdater as any, '_setFeedUrl').mockResolvedValue({ name: 'legacy-oss' })
+      vi.mocked(autoUpdater.checkForUpdates).mockResolvedValue({
+        isUpdateAvailable: true,
+        updateInfo: { version: '1.1.0' }
+      } as any)
+      let resolveDownload!: (files: string[]) => void
+      vi.mocked(autoUpdater.downloadUpdate).mockImplementation(() => new Promise((resolve) => {
+        resolveDownload = resolve
+      }))
+
+      await appUpdater.checkForUpdates(true, true)
+      await appUpdater.checkForUpdates(true, true)
+      expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(2)
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+      resolveDownload([])
+    })
   })
 
   describe('quitAndInstall', () => {

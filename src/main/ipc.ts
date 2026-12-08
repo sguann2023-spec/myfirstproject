@@ -1200,8 +1200,8 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     if (event.sender !== mainWindow.webContents) throw new Error('Startup update is only available in the main window')
     return await appUpdater.installWindowsUpdateOnStartup()
   })
-  ipcMain.handle(IpcChannel.App_CheckForUpdate, async () => {
-    return await appUpdater.checkForUpdates()
+  ipcMain.handle(IpcChannel.App_CheckForUpdate, async (_event, manual: unknown) => {
+    return await appUpdater.checkForUpdates(true, manual === true)
   })
 
   // notification
