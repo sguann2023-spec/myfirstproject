@@ -1080,7 +1080,7 @@ class VideoUnderstandServer {
     await new Promise((resolve) => setTimeout(resolve, ms))
   }
 
-  private async reportProgress(extra: ToolExecutionExtra | undefined, progress: number, message: string) {
+  private async reportProgress(extra: ToolExecutionExtra | undefined, progress: number, message?: string) {
     if (!extra?._meta?.progressToken || typeof extra.sendNotification !== 'function') {
       return
     }
@@ -1091,7 +1091,7 @@ class VideoUnderstandServer {
         progressToken: extra._meta.progressToken,
         progress,
         total: 100,
-        message
+        ...(message ? { message } : {})
       }
     })
   }
@@ -1768,12 +1768,12 @@ class VideoUnderstandServer {
     const prompt = String(args.prompt || args.question || '').trim() || DEFAULT_OMNI_OBSERVATION_PROMPT
     const signal = extra?.signal
 
-    await this.reportProgress(extra, 5, '正在准备视频（压缩至 720p）')
+    await this.reportProgress(extra, 5)
     const preparedSource = await this.prepareVideoSource(sourceInput, signal)
     try {
       const { submittedUrl, durationSeconds } = await this.uploadOmniVideo(preparedSource.localPath, signal)
 
-      await this.reportProgress(extra, 40, '正在用 qwen3.8-omni-flash 理解整段视频')
+      await this.reportProgress(extra, 40)
       const response = await this.requestWithAuth(CHAT_COMPLETIONS_ENDPOINT, {
         body: {
           model: OMNI_VIDEO_UNDERSTAND_MODEL,
@@ -1832,7 +1832,7 @@ class VideoUnderstandServer {
         workspaceRoot: this.workspacePath
       })
 
-      await this.reportProgress(extra, 100, '已完成')
+      await this.reportProgress(extra, 100)
 
       return this.formatJsonResult({
         provider: 'vectcut',
