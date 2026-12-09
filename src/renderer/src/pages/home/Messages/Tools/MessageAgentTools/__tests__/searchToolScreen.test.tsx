@@ -94,7 +94,8 @@ describe('search cards never expose details', () => {
     const html = renderToStaticMarkup(<MessageAgentTools toolResponse={result} />)
     assertHidden(html)
     expect(html).toContain('Web Search: Web Search PRO')
-    expect(html).toContain('≈2.00')
+    expect(html).toContain('2.00')
+    expect(html).not.toContain('≈')
     expect(html).toContain('预估消耗')
   })
 

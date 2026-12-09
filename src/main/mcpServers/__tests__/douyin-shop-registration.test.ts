@@ -89,6 +89,17 @@ describe('Douyin shop runtime registration', () => {
     expect(options.mcpServers['caption-template']).toMatchObject({
       type: 'sdk', name: 'caption-template', longRunning: true, timeout: 31 * 60
     })
+    expect(options.mcpServers['local-video-project']).toMatchObject({
+      type: 'sdk', name: 'local-video-project', longRunning: true, timeout: 6 * 60
+    })
+    expect(result.mountedRuntimeMcpServers).toContain('local-video-project')
+    expect(autoAllowTools.has('mcp__vectcut__local-video-project__*')).toBe(false)
+    const projectServer = options.mcpServers['local-video-project'].instance
+    const projectTools = await projectServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
+    expect(projectTools.tools.map((tool: any) => tool.name)).toEqual([
+      'render_local_video_project', 'compare_local_video_reference', 'export_local_video_otio'
+    ])
+    await projectServer.close()
     expect(result.mountedRuntimeMcpServers).toContain('caption-template')
     expect(options.mcpServers['subtitle-template']).toBeUndefined()
     expect(result.mountedRuntimeMcpServers).not.toContain('subtitle-template')
@@ -132,6 +143,12 @@ describe('Douyin shop runtime registration', () => {
     expect(douyinOpenTools.tools.map((tool: any) => tool.name)).toContain('publish_video')
     await douyinOpenServer.close()
     const captionEntry = entries.find((entry: any) => entry.serverId === 'caption-template')
+    const projectEntry = entries.find((entry: any) => entry.serverId === 'local-video-project')
+    expect(projectEntry).toMatchObject({ serverName: 'local-video-project', timeoutMs: 6 * 60 * 1000 })
+    const projectServer = projectEntry.createInstance()
+    const projectTools = await projectServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
+    expect(projectTools.tools).toHaveLength(3)
+    await projectServer.close()
     expect(captionEntry).toMatchObject({ serverName: 'caption-template', timeoutMs: 31 * 60 * 1000 })
     const captionServer = captionEntry.createInstance()
     const captionTools = await captionServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})

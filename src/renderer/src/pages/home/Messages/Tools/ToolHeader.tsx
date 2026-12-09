@@ -60,6 +60,7 @@ export const getAgentToolIcon = (toolName: string): ReactNode => {
       return <Bot size={14} />
     case AgentToolsType.Bash:
     case AgentToolsType.BashOutput:
+    case AgentToolsType.Codemode:
       return <Terminal size={14} />
     case AgentToolsType.Search:
       return <Search size={14} />

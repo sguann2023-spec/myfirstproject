@@ -41,10 +41,11 @@ test('electron-builder verifies all tool hooks before signing resources',async()
   if(name==='./util/ffprobe-builder-hooks')return fake
   if(name==='./util/ffmpeg-builder-hooks')return fakeF
   if(name==='./util/douyin-open-cli-builder-hooks')return fakeD
+  if(name==='./util/remotion-builder-hooks')return {beforePack:async()=>calls.push('remotion-before'),afterPack:async()=>calls.push('remotion-after')}
   if(name==='./util/windows-evsign.cjs')return sign
   if(name==='node:path')return path
   throw new Error(name)
  }})
  await mod.exports.beforePack({});await mod.exports.afterPack({electronPlatformName:'win32',appOutDir:'build/win-unpacked'})
- assert.deepEqual(calls,['probe-before','mpeg-before','cli-before','probe-after','mpeg-after','cli-after','resources-sign'])
+ assert.deepEqual(calls,['remotion-before','probe-before','mpeg-before','cli-before','remotion-after','probe-after','mpeg-after','cli-after','resources-sign'])
 })

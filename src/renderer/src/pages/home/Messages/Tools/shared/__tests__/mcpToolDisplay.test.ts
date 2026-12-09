@@ -1,13 +1,67 @@
 import { createInstance } from 'i18next'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import enUs from '../../../../../../i18n/locales/en-us.json'
 import zhCn from '../../../../../../i18n/locales/zh-cn.json'
 import zhTw from '../../../../../../i18n/locales/zh-tw.json'
+import { createMissingKeyHandler } from '../../../../../../i18n/missingKeyHandler'
 
 import { getMcpToolDisplayName, parseMcpToolName, shouldHideSearchToolDetails } from '../mcpToolDisplay'
 
 describe('mcpToolDisplay', () => {
+  it.each([
+    ['zh-CN', zhCn, '视频理解：视频理解'],
+    ['zh-TW', zhTw, '影片理解：影片理解'],
+    ['en-US', enUs, 'Video Understanding: Video Understanding']
+  ] as const)('localizes current and historical video-understand tools without missing keys in %s', async (language, locale, title) => {
+    const missing = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, saveMissing: true,
+      missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
+    for (const tool of ['inspect_video_omni', 'submit_video_detail_task']) {
+      for (const name of [`mcp__vectcut__video-understand__${tool}`, `mcp__video-understand__${tool}`, `video-understand:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(title)
+      }
+    }
+    expect(missing).not.toHaveBeenCalled()
+  })
+
+  it('keeps unknown tool fallbacks while reporting each missing MCP key only once during streaming', async () => {
+    const log = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en-US', fallbackLng: false, saveMissing: true,
+      missingKeyHandler: createMissingKeyHandler(log), resources: {} })
+    for (let index = 0; index < 100; index += 1) {
+      expect(getMcpToolDisplayName({ serverName: 'custom-tools', toolName: 'unknown_tool', t: i18n.t }))
+        .toBe('Custom Tools: Unknown Tool')
+    }
+    expect(log.mock.calls).toEqual([
+      ['Missing key: message.tools.mcp.servers.custom_tools'],
+      ['Missing key: message.tools.mcp.tools.custom_tools.unknown_tool']
+    ])
+    i18n.t('unrelated.missing')
+    i18n.t('unrelated.missing')
+    expect(log.mock.calls.slice(2)).toEqual([
+      ['Missing key: unrelated.missing'], ['Missing key: unrelated.missing']
+    ])
+  })
+
+  it('separates missing MCP diagnostics by language and namespace and bounds retained keys', () => {
+    const log = vi.fn()
+    const missing = createMissingKeyHandler(log)
+    const key = 'message.tools.mcp.tools.custom.first'
+    missing(['en-US'], 'translation', key)
+    missing(['en-US'], 'translation', key)
+    missing(['zh-CN'], 'translation', key)
+    missing(['en-US'], 'other', key)
+    expect(log).toHaveBeenCalledTimes(3)
+    for (let index = 0; index < 512; index += 1) {
+      missing(['en-US'], 'translation', `message.tools.mcp.tools.custom.tool_${index}`)
+    }
+    missing(['en-US'], 'translation', key)
+    expect(log).toHaveBeenCalledTimes(516)
+  })
+
   it.each([
     ['zh-cn', zhCn, '文字动效', ['搜索文字动效组件', '查看组件用法', '规划文字展示视频', '预览文字动效'], '：'],
     ['zh-tw', zhTw, '文字動效', ['搜尋文字動效元件', '檢視元件用法', '規劃文字展示影片', '預覽文字動效'], '：'],

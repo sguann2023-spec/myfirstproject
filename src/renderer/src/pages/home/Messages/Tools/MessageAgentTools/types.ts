@@ -8,6 +8,7 @@ export enum AgentToolsType {
   Task = 'Task',
   TaskOutput = 'TaskOutput',
   Bash = 'Bash',
+  Codemode = 'codemode',
   Search = 'Search',
   Glob = 'Glob',
   TodoWrite = 'TodoWrite',
@@ -22,7 +23,8 @@ export enum AgentToolsType {
   NotebookEdit = 'NotebookEdit',
   ExitPlanMode = 'ExitPlanMode',
   AskUserQuestion = 'AskUserQuestion',
-  ToolSearch = 'ToolSearch'
+  ToolSearch = 'ToolSearch',
+  ToolDescribe = 'ToolDescribe'
 }
 
 export type TextOutput = {
@@ -34,6 +36,10 @@ export type ImageOutput = {
   type: 'image'
   data: string
   mimeType?: string
+}
+
+export interface CodemodeToolInput {
+  code: string
 }
 
 // Read 工具的类型定义
@@ -508,6 +514,7 @@ export type ToolInput =
   | TaskToolInput
   | TaskOutputToolInput
   | BashToolInput
+  | CodemodeToolInput
   | BashOutputToolInput
   | EditToolInput
   | MultiEditToolInput
@@ -554,6 +561,7 @@ export interface ToolInputMap {
   [AgentToolsType.Task]: TaskToolInput
   [AgentToolsType.TaskOutput]: TaskOutputToolInput
   [AgentToolsType.Bash]: BashToolInput
+  [AgentToolsType.Codemode]: CodemodeToolInput
   [AgentToolsType.Search]: SearchToolInput
   [AgentToolsType.Glob]: GlobToolInput
   [AgentToolsType.TodoWrite]: TodoWriteToolInput
@@ -576,6 +584,7 @@ export interface ToolOutputMap {
   [AgentToolsType.Task]: TaskToolOutput
   [AgentToolsType.TaskOutput]: TaskOutputToolOutput
   [AgentToolsType.Bash]: BashToolOutput
+  [AgentToolsType.Codemode]: unknown
   [AgentToolsType.Search]: SearchToolOutput
   [AgentToolsType.Glob]: GlobToolOutput
   [AgentToolsType.TodoWrite]: TodoWriteToolOutput

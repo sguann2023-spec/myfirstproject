@@ -241,7 +241,7 @@ describe('mediaGenerationBilling', () => {
       ])
     ).toBeNull()
   })
-  it('shows queued proxy estimates distinctly, including nested structuredContent', () => {
+  it('shows queued proxy estimates without an approximation prefix, including nested structuredContent', () => {
     const billing = { status: 'queued', estimated_points: 2, project_id: 48 }
     for (const output of [
       { billing },
@@ -249,12 +249,12 @@ describe('mediaGenerationBilling', () => {
       { responseRaw: { structuredContent: { billing } } }
     ]) {
       expect(extractMediaGenerationBillingSummary(output)).toEqual({
-        totalConsumedPoints: 2, displayText: '≈2.00', estimated: true
+        totalConsumedPoints: 2, displayText: '2.00', estimated: true
       })
     }
     expect(sumMediaGenerationBillingSummaries([
       { billing }, { billing: { total_consumed_points: 3 } }
-    ])).toEqual({ totalConsumedPoints: 5, displayText: '≈5.00', estimated: true })
+    ])).toEqual({ totalConsumedPoints: 5, displayText: '5.00', estimated: true })
   })
 
   it('shows pending video settlement quotes as estimates', () => {
@@ -265,7 +265,7 @@ describe('mediaGenerationBilling', () => {
       content: [{ type: 'text', text: JSON.stringify({
         provider: 'vectcut', action: 'submit_and_wait', status: 'succeeded', billing
       }) }]
-    })).toEqual({ totalConsumedPoints: 72, displayText: '≈72.00', estimated: true })
+    })).toEqual({ totalConsumedPoints: 72, displayText: '72.00', estimated: true })
     expect(extractMediaGenerationBillingSummary({ billing: { status: 'pending' } })).toBeNull()
   })
 

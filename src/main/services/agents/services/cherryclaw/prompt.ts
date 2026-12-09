@@ -246,6 +246,7 @@ function getExecutionSection(): string {
   return [
     '# Execution',
     '- Inspect relevant state before changing it, keep changes scoped, and diagnose failures before retrying.',
+    '- Script fonts: python "$VECTCUT_FONT_HELPER" --list; use manifest IDs and bundled_font.load_font/safe_variation_axes from $VECTCUT_FONTS_DIR. Do not download fonts or call raw PIL get_variation_axes for probing.',
     '- Require explicit user intent for publishing, deletion, shared-state changes, or actions outside the workspace.'
   ].join('\n')
 }

@@ -242,31 +242,14 @@ class ClaudeCodeService implements AgentServiceInterface {
     persistenceHooks?: AgentPersistenceHooks
   ): Promise<AgentStream> {
     const resolvedInvocationIds = invocationIds ?? allocateAgentInvocationIds()
-    const invokeStartedAt = performance.now()
-    const timingContext = { traceId: resolvedInvocationIds.traceId, sessionId: session.id }
-    logger.info('[FirstTextTiming]', { ...timingContext, stage: 'invoke-start', atEpochMs: Date.now() })
     const throwIfCancelled = () => {
       if (abortController.signal.aborted) throw new DOMException('Request was aborted', 'AbortError')
     }
-    const startupStep = async <T>(stage: string, operation: () => Promise<T>): Promise<T> => {
+    const startupStep = async <T>(operation: () => Promise<T>): Promise<T> => {
       throwIfCancelled()
-      const startedAt = performance.now()
-      const timer = setTimeout(() => logger.warn('Pre-harness startup stage still pending', {
-        ...timingContext, stage,
-        elapsedMs: Math.round(performance.now() - startedAt), cancelled: abortController.signal.aborted
-      }), 3000)
-      try {
-        const result = await operation()
-        throwIfCancelled()
-        logger.info('[FirstTextTiming]', {
-          ...timingContext, stage: `startup.${stage}`, atEpochMs: Date.now(),
-          elapsedMs: Math.round(performance.now() - startedAt),
-          sinceInvokeMs: Math.round(performance.now() - invokeStartedAt)
-        })
-        return result
-      } finally {
-        clearTimeout(timer)
-      }
+      const result = await operation()
+      throwIfCancelled()
+      return result
     }
     throwIfCancelled()
     const aiStream = new ClaudeCodeStream()
@@ -276,7 +259,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       throw new Error('No accessible paths defined for the agent session')
     }
 
-    const agent = await startupStep('agent_lookup', () => agentService.getAgent(session.agent_id))
+    const agent = await startupStep(() => agentService.getAgent(session.agent_id))
     const agentConfig = agent?.configuration
     const autonomousEnabled = agentConfig?.soul_enabled === true || agentConfig?.scheduler_enabled === true
     const builtinRole = (session.configuration as Record<string, unknown> | undefined)?.builtin_role as
@@ -360,7 +343,7 @@ class ClaudeCodeService implements AgentServiceInterface {
 
     let runtimeEnvironment: ClaudeRuntimeEnvironment
     try {
-      runtimeEnvironment = await startupStep('runtime_environment', () => buildClaudeRuntimeEnvironment({
+      runtimeEnvironment = await startupStep(() => buildClaudeRuntimeEnvironment({
         session,
         modelOverride,
         thinkingLevel: thinkingOptions?.thinkingLevel,
@@ -427,7 +410,7 @@ class ClaudeCodeService implements AgentServiceInterface {
 
     // Provision built-in agent workspace (copy skills/plugins to working directory)
     if (builtinRole && cwd && !isProvisioned(cwd)) {
-      const agentConfig = await startupStep('provision_workspace', () => provisionBuiltinAgent(cwd, builtinRole))
+      const agentConfig = await startupStep(() => provisionBuiltinAgent(cwd, builtinRole))
       if (agentConfig?.instructions && !session.instructions) {
         session = { ...session, instructions: agentConfig.instructions }
       }
@@ -442,7 +425,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       composedPrompt,
       clawSystemPrompt,
       assistantSystemPrompt
-    } = await startupStep('invocation_prompt', () => buildInvocationPromptState({
+    } = await startupStep(() => buildInvocationPromptState({
       session,
       cwd,
       sdkPrompt,
@@ -566,7 +549,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       options.additionalDirectories = additionalDirectories
     }
 
-    const { mountedRuntimeMcpServers } = await startupStep('mount_mcp_servers', () => mountRuntimeMcpServers({
+    const { mountedRuntimeMcpServers } = await startupStep(() => mountRuntimeMcpServers({
       options,
       session,
       apiConfig,
@@ -605,7 +588,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       referencedArtifactsCount: promptEnvelope.promptView.referencedArtifacts?.length ?? 0
     })
 
-    const invokeContext = await startupStep('invoke_context', () => buildClaudeCodeInvokeContext({
+    const invokeContext = await startupStep(() => buildClaudeCodeInvokeContext({
       thinkingLevel: thinkingOptions?.thinkingLevel,
       traceId,
       prompt,
@@ -636,10 +619,6 @@ class ClaudeCodeService implements AgentServiceInterface {
     }))
 
     throwIfCancelled()
-    logger.info('[FirstTextTiming]', {
-      ...timingContext, stage: 'pre-harness-ready', atEpochMs: Date.now(),
-      sinceInvokeMs: Math.round(performance.now() - invokeStartedAt)
-    })
     const piHarness = await createClaudeCodeHarness({
       signal: abortController.signal,
       invokeContext,

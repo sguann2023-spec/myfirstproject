@@ -11,6 +11,21 @@ import './MessageContent.css';
 import { shouldSuppressCancelledTurnError } from '../../../../shared/chatError';
 import { toMediaSrc } from '../../../../shared/mediaSrc.js';
 import { formatProcessedDuration } from '@shared/processedDuration';
+import { loggerService } from '@logger';
+
+const processingLogger = loggerService.withContext('ChatProcessingTrace');
+const useProcessingTrace = ({ enabled, phase, message, isLoading, storeStatus, fallbackStatus }) => {
+  const id = message?.id;
+  const status = message?.status;
+  const createdAt = message?.createdAt;
+  React.useEffect(() => {
+    if (!enabled) return;
+    processingLogger.info('[ChatProcessingTrace] render-state', {
+      phase, messageId: id, status, createdAt, isLoading, storeStatus, fallbackStatus,
+      atEpochMs: Date.now()
+    });
+  }, [enabled, phase, id, status, createdAt, isLoading, storeStatus, fallbackStatus]);
+};
 
 const isCancelledTurn = (message) => Boolean(message?.aborted)
   || ['cancelled', 'aborted', 'interrupted'].includes(String(message?.status || '').toLowerCase());
@@ -74,6 +89,8 @@ const buildAssistantMessageStatus = ({ message, isLoading, entities, blockIds })
   if (visibleTurnError(message)) return 'error';
   if (isCancelledTurn(message) || message?.status === 'paused') return 'paused';
   if (['error', 'failed'].includes(message?.status)) return 'error';
+  // A finalized turn must not be reopened by stale blocks or session loading.
+  if (message?.status === 'success') return 'success';
   if (isLoading) return 'processing';
   // History can contain an in-flight snapshot after a crash. Without a live
   // stream, it is interrupted, not evidence of successful completion.
@@ -217,6 +234,9 @@ const LiveAssistantMessageContent = ({ fallbackMessage, storeAssistantMessageId,
     && fallbackAssistantStatus !== 'processing'
     && hasActiveStoreBlock
   );
+  const hasStaleStoreStatus = !isLoading
+    && fallbackAssistantStatus !== 'processing'
+    && ['pending', 'processing', 'streaming', 'searching', 'running'].includes(storeMessage?.status);
 
   React.useEffect(() => {
     const fallbackBlocks = fallbackAssistantState.blockIds
@@ -239,9 +259,11 @@ const LiveAssistantMessageContent = ({ fallbackMessage, storeAssistantMessageId,
   const resolvedMessage = storeMessage
     ? {
       ...storeMessage,
+      // Stream setup happens after preparation; keep timing from the original submit.
+      createdAt: String(fallbackMessage?.createdAt || storeMessage.createdAt || fallbackAssistantCreatedAt),
       status: isCancelledTurn(fallbackMessage) || isCancelledTurn(storeMessage)
         ? 'success'
-        : isLoading || shouldUseTerminalFallback
+        : isLoading || shouldUseTerminalFallback || hasStaleStoreStatus
         ? fallbackAssistantStatus
         : (storeMessage?.status || fallbackAssistantStatus),
       blocks: shouldUseTerminalFallback ? fallbackAssistantState.blockIds : storeMessage?.blocks,
@@ -254,7 +276,6 @@ const LiveAssistantMessageContent = ({ fallbackMessage, storeAssistantMessageId,
       role: 'assistant',
       assistantId: '',
       topicId: '',
-      createdAt: fallbackAssistantCreatedAt,
       status: fallbackAssistantStatus,
       blocks: fallbackAssistantState.blockIds,
       error: visibleTurnError(fallbackMessage) || null,
@@ -263,6 +284,10 @@ const LiveAssistantMessageContent = ({ fallbackMessage, storeAssistantMessageId,
       updatedAt: fallbackMessage?.updatedAt ? String(fallbackMessage.updatedAt) : undefined,
       retryStatusText: fallbackMessage?.retryStatusText || ''
     };
+  useProcessingTrace({
+    enabled: true, phase: 'live', message: resolvedMessage, isLoading,
+    storeStatus: storeMessage?.status, fallbackStatus: fallbackAssistantStatus
+  });
   const blocks = React.useMemo(() => {
     const resolvedBlockIds = Array.isArray(resolvedMessage?.blocks) ? resolvedMessage.blocks : [];
     const cancelled = isCancelledTurn(fallbackMessage) || isCancelledTurn(storeMessage);
@@ -311,18 +336,6 @@ const MessageContent = ({ message, isLoading = false }) => {
   const storeAssistantMessageId = String(message?.storeAssistantMessageId || '').trim();
   const canUseLiveRendererStore = isAssistant && Boolean(storeAssistantMessageId);
 
-  if (canUseLiveRendererStore) {
-    return (
-      <Provider store={appStore}>
-        <LiveAssistantMessageContent
-          fallbackMessage={message}
-          storeAssistantMessageId={storeAssistantMessageId}
-          isLoading={isLoading}
-        />
-      </Provider>
-    );
-  }
-
   const assistantState = React.useMemo(
     () => buildAssistantBlockState({ message, isLoading }),
     [message, isLoading]
@@ -351,15 +364,31 @@ const MessageContent = ({ message, isLoading = false }) => {
     aborted: isCancelledTurn(message),
     retryStatusText: message?.retryStatusText || ''
   }), [assistantCreatedAt, assistantStatus, message?.id, assistantState.blockIds, message?.retryStatusText, message?.aborted, message?.status]);
+  useProcessingTrace({
+    enabled: isAssistant && !canUseLiveRendererStore, phase: 'snapshot',
+    message: assistantMessage, isLoading, fallbackStatus: message?.status
+  });
 
   React.useEffect(() => {
-    if (!isAssistant || message?.presentationMembers) return;
+    if (!isAssistant || canUseLiveRendererStore || message?.presentationMembers) return;
     const assistantBlocks = assistantState.blockIds
       .map((id) => assistantState.entities[id])
       .filter(Boolean);
     if (assistantBlocks.length === 0) return;
     appStore.dispatch(upsertManyBlocks(assistantBlocks));
-  }, [isAssistant, assistantState]);
+  }, [isAssistant, canUseLiveRendererStore, assistantState]);
+
+  if (canUseLiveRendererStore) {
+    return (
+      <Provider store={appStore}>
+        <LiveAssistantMessageContent
+          fallbackMessage={message}
+          storeAssistantMessageId={storeAssistantMessageId}
+          isLoading={isLoading}
+        />
+      </Provider>
+    );
+  }
 
   if (!isAssistant) {
     const imageAttachments = Array.isArray(message?.imageAttachments)

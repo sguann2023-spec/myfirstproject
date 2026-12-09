@@ -1,5 +1,6 @@
 import { parse as parsePartialJson } from 'partial-json'
 
+import { toMediaSrc } from '../../../../../../../shared/mediaSrc'
 import { extractTextPreviewFromToolResult } from '../shared/callToolResult'
 
 export type MediaGenerationToolProps = {
@@ -139,13 +140,9 @@ export function parseOutput(output: unknown): Record<string, unknown> | null {
 
 export function buildPreviewSrc(source?: string): string | undefined {
   if (!source) return undefined
-  if (/^(https?:|data:|file:)/i.test(source)) return source
-  if (!source.startsWith('/')) return undefined
-  try {
-    return new URL(`file://${source}`).toString()
-  } catch {
-    return `file://${source}`
-  }
+  const src = toMediaSrc(source)
+  // Keep relative paths unsupported, but normalize absolute paths on both platforms.
+  return /^(https?:|data:|blob:|file:)/i.test(src) ? src : undefined
 }
 
 export function getMediaGenerationVariant(toolName?: string): MediaGenerationVariant | null {

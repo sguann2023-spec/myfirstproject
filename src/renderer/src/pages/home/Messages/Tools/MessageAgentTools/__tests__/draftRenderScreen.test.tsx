@@ -274,7 +274,8 @@ describe('pre-render collapsed screen billing', () => {
     shop.metadata!.rawMcpToolResponse!.tool.serverName = 'douyin-shop-search'
     const html = renderToStaticMarkup(<ToolBlockGroup blocks={[shop, searchBlock('scrapt', billedSearchRaw(2))]} />)
     expect(html).toContain('联网搜索 · 2 次')
-    expect(html).toContain('预估消耗（含排队计费） ≈4.00 点')
+    expect(html).toContain('预估消耗（含排队计费） 4.00 点')
+    expect(html).not.toContain('≈')
     expect(html.match(/tool-header-billing-badge/g)).toHaveLength(1)
   })
 

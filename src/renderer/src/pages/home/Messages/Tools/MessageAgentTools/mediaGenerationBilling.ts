@@ -316,7 +316,7 @@ export function extractMediaGenerationBillingSummary(output: unknown): MediaGene
     const estimate = asFiniteNumber(billing?.estimated_points)
     const quoteStatus = billing?.status
     if ((quoteStatus !== 'queued' && quoteStatus !== 'pending') || estimate === null || estimate < 0) return null
-    return { totalConsumedPoints: estimate, displayText: `≈${formatConsumedPoints(estimate)}`, estimated: true }
+    return { totalConsumedPoints: estimate, displayText: formatConsumedPoints(estimate), estimated: true }
   }
 
   return {
@@ -341,7 +341,7 @@ export function sumMediaGenerationBillingSummaries(outputs: unknown[]): MediaGen
   if (!found) return null
   return {
     totalConsumedPoints: total,
-    displayText: `${estimated ? '≈' : ''}${formatConsumedPoints(total)}`,
+    displayText: formatConsumedPoints(total),
     ...(estimated ? { estimated: true } : {})
   }
 }

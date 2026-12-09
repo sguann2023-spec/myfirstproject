@@ -2598,6 +2598,7 @@
       "invoking": "呼叫中",
       "labels": {
         "bash": "執行命令",
+        "codemode": "程式碼執行",
         "edit": "編輯",
         "exitPlanMode": "退出計畫模式",
         "glob": "檔案匹配",
@@ -2611,6 +2612,8 @@
         "task": "任務",
         "todoWrite": "待辦寫入",
         "tool": "工具",
+        "toolSearch": "搜尋工具",
+        "toolDescribe": "查看工具詳情",
         "webFetch": "網頁擷取",
         "webSearch": "網頁搜尋",
         "write": "寫入"
@@ -2640,6 +2643,7 @@
           "aigc_detect": "AI 鑑別",
           "image": "圖像",
           "image_understand": "圖片理解",
+          "image_ocr": "本機文字辨識",
           "koubo_template": "口播模板",
           "video_portrait_matte": "視訊人像去背",
           "photo_search": "照片搜尋",
@@ -2781,9 +2785,24 @@
           },
           "ffmpeg_media": {
             "capture_frame_at_timestamp": "依時間點截幀",
+            "capture_frames_at_timestamps": "批次依時間點截幀",
+            "detect_silence": "偵測靜音區間",
+            "probe_media": "探測媒體資訊",
+            "create_video_proxy": "產生影片代理",
             "extract_audio_from_video": "從影片提取音訊",
             "get_media_duration": "取得媒體時長",
             "trim_media_segment": "裁剪媒體片段"
+          },
+          "image_ocr": {
+            "recognize_image": "辨識圖片文字"
+          },
+          "image_contact_sheet": {
+            "create_image_contact_sheet": "產生圖片聯繫表"
+          },
+          "local_video_project": {
+            "render_local_video_project": "算繪本機影片工程",
+            "compare_local_video_reference": "產生參考影片對照",
+            "export_local_video_otio": "匯出 OTIO 工程"
           },
           "file_upload": {
             "upload_file_to_oss": "上傳檔案"
@@ -2927,6 +2946,7 @@
             "open_deeplink": "開啟跳轉連結"
           },
           "video_understand": {
+            "inspect_video_omni": "影片理解",
             "submit_video_detail_task": "影片理解"
           },
           "voice_conversion": {

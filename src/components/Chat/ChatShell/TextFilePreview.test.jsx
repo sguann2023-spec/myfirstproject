@@ -1,5 +1,6 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { message } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TextFilePreview from './TextFilePreview';
 
@@ -26,7 +27,34 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('File preview folder action', () => {
+  it('reveals the current file and keeps refresh available', async () => {
+    const showInFolder = vi.fn().mockResolvedValue(undefined);
+    const onRefresh = vi.fn();
+    vi.stubGlobal('api', { file: { showInFolder } });
+    await render(preview, { onRefresh });
+    await act(async () => container.querySelector('[aria-label="在文件夹中显示"]').click());
+    expect(showInFolder).toHaveBeenCalledWith(preview.path);
+    await act(async () => container.querySelector('[aria-label="刷新预览"]').click());
+    expect(onRefresh).toHaveBeenCalledWith({ fileName: preview.name, filePath: preview.path });
+  });
+
+  it('disables the folder action when no file path is available', async () => {
+    await render({ ...preview, path: '' });
+    expect(container.querySelector('[aria-label="在文件夹中显示"]').disabled).toBe(true);
+  });
+
+  it('reports a failure to reveal the file', async () => {
+    vi.stubGlobal('api', { file: { showInFolder: vi.fn().mockRejectedValue(new Error('missing file')) } });
+    const error = vi.spyOn(message, 'error').mockImplementation(() => {});
+    await render();
+    await act(async () => container.querySelector('[aria-label="在文件夹中显示"]').click());
+    expect(error).toHaveBeenCalledWith('无法在文件夹中显示，请检查文件是否存在');
+  });
 });
 
 describe('Markdown file preview', () => {

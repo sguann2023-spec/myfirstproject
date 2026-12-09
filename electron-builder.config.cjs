@@ -87,12 +87,15 @@ buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/ff
 buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/douyin-open-cli/darwin/{x64,arm64}/douyin-open-cli}`
 const ffmpegHooks = require('./util/ffmpeg-builder-hooks')
 const douyinOpenCliHooks = require('./util/douyin-open-cli-builder-hooks')
+const remotionHooks = require('./util/remotion-builder-hooks')
 buildConfig.beforePack = async context => {
+  await remotionHooks.beforePack(context)
   await ffprobeHooks.beforePack(context)
   await ffmpegHooks.beforePack(context)
   await douyinOpenCliHooks.beforePack(context)
 }
 buildConfig.afterPack = async context => {
+  await remotionHooks.afterPack(context)
   await ffprobeHooks.afterPack(context)
   await ffmpegHooks.afterPack(context)
   await douyinOpenCliHooks.afterPack(context)

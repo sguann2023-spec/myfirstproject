@@ -1478,9 +1478,6 @@ const formatCreditsCount = (value) => {
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const getPerfTimestamp = () =>
-  (typeof globalThis?.performance?.now === 'function' ? globalThis.performance.now() : Date.now());
-
 const syncLegacyUserMessageToRendererStore = ({
   topicId,
   assistantId,
@@ -1514,44 +1511,6 @@ const syncLegacyUserMessageToRendererStore = ({
 
   appStore.dispatch(newMessagesActions.addMessage({ topicId, message: rendererMessage }));
   appStore.dispatch(upsertManyBlocks(blocks));
-};
-
-const summarizeBlocksForPerf = (blocks) => {
-  const list = Array.isArray(blocks) ? blocks : [];
-  const summary = {
-    blockCount: list.length,
-    textBlocks: 0,
-    reasoningBlocks: 0,
-    toolBlocks: 0,
-    otherBlocks: 0
-  };
-
-  list.forEach((block) => {
-    const type = String(block?.type || '');
-    if (type.startsWith('tool-')) {
-      summary.toolBlocks += 1;
-      return;
-    }
-    if (type === 'reasoning') {
-      summary.reasoningBlocks += 1;
-      return;
-    }
-    if (type === 'text') {
-      summary.textBlocks += 1;
-      return;
-    }
-    summary.otherBlocks += 1;
-  });
-
-  return summary;
-};
-
-const summarizeSnapshotForPerf = (snapshot) => {
-  const content = String(snapshot?.content || '');
-  return {
-    contentLength: content.length,
-    ...summarizeBlocksForPerf(snapshot?.blocks)
-  };
 };
 
 const parseJwtPayload = (token) => {
@@ -2748,7 +2707,6 @@ const HomePage = () => {
     });
   };
 
-  const chatPerfByRequestIdRef = useRef(new Map());
   const chatSnapshotThrottleByRequestIdRef = useRef(new Map());
   const chatEnsuringAgentSessionByChatIdRef = useRef(new Map());
   const chatHistoryHydratingRef = useRef(new Set());
@@ -3894,9 +3852,12 @@ const HomePage = () => {
       return next;
     });
   };
-  const setChatSessionInFlight = (chatId, inFlight) => {
+  const setChatSessionInFlight = (chatId, inFlight, reason = '') => {
     const id = String(chatId || '').trim();
     if (!id) return;
+    logger.info('[ChatProcessingTrace] session-in-flight', {
+      chatId: id, inFlight: Boolean(inFlight), reason, atEpochMs: Date.now()
+    });
     setChatSessionInFlightMap((prev) => {
       const nextValue = Boolean(inFlight);
       if (prev[id] === nextValue) return prev;
@@ -4511,6 +4472,18 @@ const HomePage = () => {
         return;
       }
       const pending = requestId ? chatPendingByRequestIdRef.current.get(requestId) : undefined;
+      if (['started', 'stream-finished', 'complete', 'error', 'cancelled'].includes(payload?.type)) {
+        const storeMessage = pending?.storeAssistantMessageId
+          ? appStore.getState().messages.entities[pending.storeAssistantMessageId] : null;
+        logger.info('[ChatProcessingTrace] stream-boundary', {
+          requestId, sessionId: agentSessionId, type: payload.type,
+          hasPending: Boolean(pending), completing: Boolean(pending?.completing),
+          chatId: pending?.chatId || chatIdByAgentSessionIdRef.current.get(agentSessionId),
+          messageId: pending?.assistantMessageId, storeMessageId: pending?.storeAssistantMessageId,
+          storeStatus: storeMessage?.status, storeCreatedAt: storeMessage?.createdAt,
+          atEpochMs: Date.now()
+        });
+      }
       if (!pending) {
         const payloadType = String(payload?.type || '');
         const chunkType = String(payload?.chunk?.type || '');
@@ -4573,14 +4546,9 @@ const HomePage = () => {
         return;
       }
       const { chatId, assistantMessageId, streamController, storeAssistantMessageId } = pending;
-      const perfEntry = requestId ? chatPerfByRequestIdRef.current.get(requestId) : null;
       const throttleKey = requestId || `${chatId}:${assistantMessageId}`;
       const useRendererStoreStreaming = Boolean(storeAssistantMessageId);
       if (payload.type === 'started') {
-        if (perfEntry && !perfEntry.startedAt) {
-          perfEntry.startedAt = Date.now();
-          perfEntry.startedPerfAt = getPerfTimestamp();
-        }
         setChatSessionSending(chatId, true, 'chunk.started');
         setChatSessionInFlight(chatId, true, 'chunk.started');
         setChatSending(true);
@@ -4589,10 +4557,7 @@ const HomePage = () => {
       const applySnapshot = (error = null) => {
         const snapshot = getAssistantSnapshotFromStore(storeAssistantMessageId || '');
         if (!snapshot) return;
-        const snapshotSummary = summarizeSnapshotForPerf(snapshot);
-        let computeDurationMs = 0;
         setChatSessions((prev) => {
-          const computeStart = getPerfTimestamp();
           const updated = prev.map((item) => {
             if (item.id !== chatId) return item;
             return {
@@ -4636,15 +4601,8 @@ const HomePage = () => {
             };
           });
           const sorted = sortChatSessions(updated);
-          computeDurationMs = Math.round((getPerfTimestamp() - computeStart) * 100) / 100;
           return sorted;
         });
-        if (perfEntry) {
-          perfEntry.snapshotCount += 1;
-          perfEntry.maxContentLength = Math.max(perfEntry.maxContentLength, snapshotSummary.contentLength);
-          perfEntry.maxBlockCount = Math.max(perfEntry.maxBlockCount, snapshotSummary.blockCount);
-          perfEntry.maxSnapshotComputeMs = Math.max(perfEntry.maxSnapshotComputeMs, computeDurationMs);
-        }
       };
       const clearScheduledSnapshot = () => {
         const scheduled = chatSnapshotThrottleByRequestIdRef.current.get(throttleKey);
@@ -4709,40 +4667,15 @@ const HomePage = () => {
           return;
         }
 
-        if (perfEntry && !perfEntry.firstNonemptyTextAt && chunkType === 'text-delta'
-          && typeof payload?.chunk?.text === 'string' && payload.chunk.text.length > 0) {
-          perfEntry.firstNonemptyTextAt = Date.now();
-          logger.info('[FirstTextTiming]', {
-            stage: 'renderer-first-text-received', requestId, traceId: requestId,
-            sessionId: payload.sessionId, atEpochMs: perfEntry.firstNonemptyTextAt,
-            sinceSubmitMs: Math.round(getPerfTimestamp() - perfEntry.createdPerfAt),
-            textLength: payload.chunk.text.length
-          });
-        }
-        const chunkStart = getPerfTimestamp();
         streamController?.pushChunk(payload.chunk || {});
-        const pushChunkDurationMs = Math.round((getPerfTimestamp() - chunkStart) * 100) / 100;
         const isVisibleAssistantTextChunk = chunkType === 'text-start' || chunkType === 'text-delta';
         if (isVisibleAssistantTextChunk) {
           updateChatAssistantMessage(chatId, assistantMessageId, {
             retryStatusText: ''
           });
         }
-        if (perfEntry) {
-          perfEntry.chunkCount += 1;
-          perfEntry.totalPushChunkMs += pushChunkDurationMs;
-          perfEntry.maxPushChunkMs = Math.max(perfEntry.maxPushChunkMs, pushChunkDurationMs);
-          perfEntry.lastChunkType = chunkType;
-          if (!perfEntry.firstChunkAt) {
-            perfEntry.firstChunkAt = Date.now();
-            perfEntry.firstChunkPerfAt = getPerfTimestamp();
-          }
-        }
-        if (isVisibleAssistantTextChunk && !perfEntry?.firstVisibleTextAt) {
-          if (perfEntry) {
-            perfEntry.firstVisibleTextAt = Date.now();
-            perfEntry.firstVisibleTextPerfAt = getPerfTimestamp();
-          }
+        if (isVisibleAssistantTextChunk && !pending.hasReceivedVisibleText) {
+          pending.hasReceivedVisibleText = true;
           setChatSessionSending(chatId, false, `chunk.${chunkType}`);
           setChatSending(false);
         }
@@ -4779,12 +4712,6 @@ const HomePage = () => {
           setChatSessionFulfilled(chatId, false, 'chunk.error.aborted');
           recordTaskFinished(chatId, 'cancelled', requestId);
           setChatSending(false);
-          if (requestId) {
-            const completedPerf = chatPerfByRequestIdRef.current.get(requestId);
-            if (completedPerf) {
-              chatPerfByRequestIdRef.current.delete(requestId);
-            }
-          }
           if (agentSessionId) {
             chatHistoryHydrateSettledRef.current.delete(`${chatId}:${agentSessionId}`);
             void hydratePersistedChatSessionFromHistory({
@@ -4815,12 +4742,6 @@ const HomePage = () => {
         setChatSessionFulfilled(chatId, false, 'chunk.error');
         recordTaskFinished(chatId, 'error', requestId);
         setChatSending(false);
-        if (requestId) {
-          const completedPerf = chatPerfByRequestIdRef.current.get(requestId);
-          if (completedPerf) {
-            chatPerfByRequestIdRef.current.delete(requestId);
-          }
-        }
         // 发生流失败时，不再触发 hydratePersistedChatSessionFromHistory，
         // 避免异步拉取到未包含 error 字段的历史消息覆盖本地已展示的错误状态，
         // 导致错误信息在 UI 上一闪而过。
@@ -4841,12 +4762,6 @@ const HomePage = () => {
         setChatSessionFulfilled(chatId, false, 'chunk.cancelled');
         recordTaskFinished(chatId, 'cancelled', requestId);
         setChatSending(false);
-        if (requestId) {
-          const completedPerf = chatPerfByRequestIdRef.current.get(requestId);
-          if (completedPerf) {
-            chatPerfByRequestIdRef.current.delete(requestId);
-          }
-        }
         if (agentSessionId) {
           chatHistoryHydrateSettledRef.current.delete(`${chatId}:${agentSessionId}`);
           void hydratePersistedChatSessionFromHistory({
@@ -4861,6 +4776,11 @@ const HomePage = () => {
       if (payload.type === 'complete') {
         clearScheduledSnapshot();
         void completeAfterDrain(pending, () => {
+          logger.info('[ChatProcessingTrace] renderer-drained', {
+            requestId, chatId, assistantMessageId, storeAssistantMessageId,
+            ownsPending: chatPendingByRequestIdRef.current.get(requestId) === pending,
+            atEpochMs: Date.now()
+          });
           // A cancellation/error may have already retired this request while draining.
           if (chatPendingByRequestIdRef.current.get(requestId) !== pending) return;
           // Cancel any delayed snapshot first so a stale processing snapshot cannot
@@ -4903,6 +4823,7 @@ const HomePage = () => {
                         return {
                           ...message,
                           storeAssistantMessageId: null,
+                          status: 'success',
                           content: finalizedContent || message.content || '',
                           blocks: finalizedBlocks.length > 0 ? finalizedBlocks : normalizedMessageBlocks,
                           tokenTelemetry: finalSnapshot?.tokenTelemetry
@@ -4951,12 +4872,6 @@ const HomePage = () => {
           setChatSessionFulfilled(chatId, true, 'chunk.complete');
           recordTaskFinished(chatId, 'success', requestId);
           if (activeChatIdRef.current === chatId) setChatSending(false);
-          if (requestId) {
-            const completedPerf = chatPerfByRequestIdRef.current.get(requestId);
-            if (completedPerf) {
-              chatPerfByRequestIdRef.current.delete(requestId);
-            }
-          }
           finishQueuedRequest(requestId, 'complete');
         }).catch((error) => logger.error('[HomePage] stream completion failed', error));
       }
@@ -7154,34 +7069,8 @@ const HomePage = () => {
         agentSessionId,
         assistantMessageId,
         storeAssistantMessageId: streamController.assistantMessageId,
-        streamController
-      });
-      chatPerfByRequestIdRef.current.set(requestId, {
-        requestId,
-        chatId: targetSessionId,
-        agentSessionId,
-        assistantMessageId,
-        createdAt: Date.now(),
-        createdPerfAt: getPerfTimestamp(),
-        startedAt: null,
-        startedPerfAt: null,
-        firstChunkAt: null,
-        firstChunkPerfAt: null,
-        firstVisibleTextAt: null,
-        firstVisibleTextPerfAt: null,
-        firstNonemptyTextAt: null,
-        chunkCount: 0,
-        snapshotCount: 0,
-        totalPushChunkMs: 0,
-        maxPushChunkMs: 0,
-        maxSnapshotComputeMs: 0,
-        maxContentLength: 0,
-        maxBlockCount: 0,
-        lastChunkType: ''
-      });
-      logger.info('[FirstTextTiming]', {
-        stage: 'renderer-submit', requestId, traceId: requestId,
-        sessionId: agentSessionId, atEpochMs: Date.now()
+        streamController,
+        hasReceivedVisibleText: false
       });
       const result = await window.electronAPI.cherryChatStream.createMessage({
         sessionId: agentSessionId,
@@ -7204,26 +7093,6 @@ const HomePage = () => {
       finishQueuedRequest(requestId, String(error?.code || '').toUpperCase() === 'ABORTED' || error?.name === 'AbortError' ? 'aborted' : 'error');
       logger.error('Chat send failed', normalizedError?.detail || error?.message || String(error));
       chatPendingByRequestIdRef.current.delete(requestId);
-      const failedPerf = chatPerfByRequestIdRef.current.get(requestId);
-      if (failedPerf) {
-        const totalDurationMs = failedPerf.createdPerfAt
-          ? Math.round((getPerfTimestamp() - failedPerf.createdPerfAt) * 100) / 100
-          : null;
-        logger.warn('[HomePage][Perf] request failed before completion', {
-          requestId,
-          chatId: targetSessionId,
-          sessionId: failedPerf.agentSessionId || '',
-          totalDurationMs,
-          chunkCount: failedPerf.chunkCount,
-          snapshotCount: failedPerf.snapshotCount,
-          maxContentLength: failedPerf.maxContentLength,
-          maxBlockCount: failedPerf.maxBlockCount,
-          maxPushChunkMs: failedPerf.maxPushChunkMs,
-          maxSnapshotComputeMs: failedPerf.maxSnapshotComputeMs,
-          lastChunkType: failedPerf.lastChunkType
-        });
-        chatPerfByRequestIdRef.current.delete(requestId);
-      }
       setChatWorkspaceStatus(targetSessionId, '');
       setChatSessionSending(targetSessionId, false, 'send-catch');
       setChatSessionInFlight(targetSessionId, false, 'send-catch');

@@ -39,7 +39,7 @@ vi.mock('@renderer/store/messageBlock', () => ({
   upsertManyBlocks: (payload) => ({ payload }),
   messageBlocksSelectors: { selectEntities: (state) => state.messageBlocks.entities },
 }));
-vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn() }) } }));
+vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), info: vi.fn() }) } }));
 vi.mock('antd', () => ({ Image: () => null }));
 vi.mock('./Markdown/Markdown', () => ({ default: () => null }));
 vi.mock('@renderer/components/ErrorBoundary', () => ({ ErrorBoundary: ({ children }) => children }));
@@ -106,6 +106,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.useRealTimers();
 });
 
 it('renders history snapshots before the passive Redux hydration effect', async () => {
@@ -129,6 +130,84 @@ it('uses live Redux blocks ahead of stale fallback snapshots', async () => {
   await act(async () => root.render(<Probe value={value} />));
   expect(firstLayouts).toEqual(['Latest reply']);
   expect(container.textContent).toBe('Latest reply');
+});
+
+it.each(['epoch', 'iso'])('preserves the %s submit time when preparation switches to live streaming', async (format) => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  const submittedAt = Date.parse('2026-12-08T17:04:29.697Z');
+  vi.setSystemTime(submittedAt);
+  const value = { id: 'reply', role: 'assistant', content: '', blocks: [],
+    createdAt: format === 'epoch' ? submittedAt : new Date(submittedAt).toISOString() };
+  const elapsed = () => container.querySelector('.message-processing-status')?.textContent;
+  await act(async () => root.render(<MessageContent message={value} isLoading />));
+  await act(async () => vi.advanceTimersByTime(4000));
+  expect(elapsed()).toBe('已处理 4秒');
+
+  await act(async () => vi.advanceTimersByTime(3000));
+  store.state = {
+    messageBlocks: { entities: { live: { ...block('live', 'First reply'), status: 'streaming' } } },
+    messages: { entities: { liveMessage: {
+      id: 'liveMessage', role: 'assistant', status: 'processing', blocks: ['live'],
+      createdAt: new Date().toISOString(),
+    } } },
+  };
+  const liveValue = { ...value, storeAssistantMessageId: 'liveMessage' };
+  await act(async () => root.render(<MessageContent message={liveValue} isLoading />));
+  expect(elapsed()).toBe('已处理 7秒');
+  expect(container.textContent).toContain('First reply');
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(elapsed()).toBe('已处理 8秒');
+  await act(async () => root.render(<MessageContent message={{ ...value,
+    blocks: [block('history', 'First reply')], status: 'success',
+  }} />));
+  expect(elapsed()).toBeUndefined();
+  expect(container.textContent).toBe('First reply');
+});
+
+it.each(['pending', 'processing', 'searching'])('stops timing after loading ends despite a stale %s Redux message', async (status) => {
+  const createdAt = new Date().toISOString();
+  store.state = {
+    messageBlocks: { entities: { live: block('live', 'Complete reply') } },
+    messages: { entities: { liveMessage: {
+      id: 'liveMessage', role: 'assistant', status, blocks: ['live'], createdAt,
+    } } },
+  };
+  const value = { ...message('reply', [block('live', 'Old snapshot')]), createdAt,
+    storeAssistantMessageId: 'liveMessage' };
+  await act(async () => root.render(<MessageContent message={value} isLoading />));
+  expect(container.textContent).toContain('已处理');
+  await act(async () => root.render(<MessageContent message={value} />));
+  expect(container.textContent).toBe('Complete reply');
+});
+
+it.each([false, true])('does not restart timing for a successful history message when loading is %s', async (isLoading) => {
+  await act(async () => root.render(<MessageContent message={{
+    ...message('reply', [{ ...block('history', 'Complete reply'), status: 'streaming' }]),
+    status: 'success',
+    createdAt: new Date().toISOString(),
+  }} isLoading={isLoading} />));
+  expect(container.textContent).toBe('Complete reply');
+});
+
+it('keeps the final reply visible when detaching the live renderer and hydrating history', async () => {
+  const createdAt = new Date().toISOString();
+  store.state = {
+    messageBlocks: { entities: { live: block('live', 'Complete reply') } },
+    messages: { entities: { liveMessage: {
+      id: 'liveMessage', role: 'assistant', status: 'processing', blocks: ['live'], createdAt,
+    } } },
+  };
+  const value = { ...message('reply', [block('live', 'Complete reply')]), createdAt,
+    storeAssistantMessageId: 'liveMessage' };
+  await act(async () => root.render(<MessageContent message={value} isLoading />));
+  await act(async () => root.render(<MessageContent message={{ ...value,
+    storeAssistantMessageId: null, status: 'success',
+  }} />));
+  expect(container.textContent).toBe('Complete reply');
+  await act(async () => root.render(<MessageContent message={{ ...value,
+    storeAssistantMessageId: null, status: 'success', blocks: [block('history', 'Complete reply')],
+  }} />));
+  expect(container.textContent).toBe('Complete reply');
 });
 
 it('replaces active Redux blocks with a terminal persisted snapshot', async () => {

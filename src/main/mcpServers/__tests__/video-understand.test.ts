@@ -66,13 +66,13 @@ function createServer(workspaceRoot?: string) {
   return new VideoUnderstandServer(workspaceRoot)
 }
 
-async function callTool(server: VideoUnderstandServerInstance, toolName: string, args: Record<string, unknown>) {
+async function callTool(server: VideoUnderstandServerInstance, toolName: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const handlers = (server.mcpServer.server as any)._requestHandlers
   const callToolHandler = handlers?.get('tools/call')
   if (!callToolHandler) {
     throw new Error('No tools/call handler registered')
   }
-  return callToolHandler({ method: 'tools/call', params: { name: toolName, arguments: args } }, {})
+  return callToolHandler({ method: 'tools/call', params: { name: toolName, arguments: args } }, extra)
 }
 
 async function listTools(server: VideoUnderstandServerInstance) {
@@ -202,7 +202,7 @@ describe('VideoUnderstandServer', () => {
     expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(['submit_video_detail_task', 'inspect_video_omni'])
   })
 
-  it('uploads only the compressed video to qwen3.8-omni-flash and preserves billing and artifacts', async () => {
+  it('uploads only the compressed video to gemini-3.8-flash with 24 fps and preserves billing and artifacts', async () => {
     const videoPath = path.join(workspaceRoot, 'video.mp4')
     await fs.writeFile(videoPath, 'original-video')
     mockPrepareOmniVideo.mockResolvedValue({ videoPath: '/tmp/compressed-720p.mp4', durationSeconds: 30, cleanup: mockOmniCleanup })
@@ -217,7 +217,7 @@ describe('VideoUnderstandServer', () => {
       .mockResolvedValueOnce({
         ok: true, status: 200,
         text: async () => JSON.stringify({
-          model: 'qwen3.8-omni-flash',
+          model: 'gemini-3.8-flash',
           choices: [{ message: { content: '口型与语音匹配，第3秒人物手部变形。' } }],
           billing: { total_consumed_points: 2 }
         })
@@ -232,19 +232,21 @@ describe('VideoUnderstandServer', () => {
     expect(mockOmniCleanup).toHaveBeenCalledOnce()
     expect(await fs.readFile(videoPath, 'utf8')).toBe('original-video')
     const body = JSON.parse(vi.mocked(net.fetch).mock.calls[1][1].body as string)
-    expect(body.model).toBe('qwen3.8-omni-flash')
+    expect(body.model).toBe('gemini-3.8-flash')
     expect(body.messages[0].content).toEqual([
       { type: 'text', text: '检查口型与人物变形' },
-      { type: 'video_url', video_url: { url: 'https://oss.example.com/video.mp4' } }
+      { type: 'video_url', video_url: { url: 'https://oss.example.com/video.mp4' }, videoMetadata: { fps: 24 } }
     ])
     const payload = JSON.parse(result.content[0].text)
     expect(payload).toMatchObject({
-      action: 'inspect_video_omni', mode: 'omni_video_understand', model: 'qwen3.8-omni-flash',
+      action: 'inspect_video_omni', mode: 'omni_video_understand', model: 'gemini-3.8-flash',
       prompt: '检查口型与人物变形', answer: '口型与语音匹配，第3秒人物手部变形。',
       billing: { total_consumed_points: 2 },
       source_summary: [{ source_kind: 'local_video', duration_seconds: 30, resolution: '720p' }]
     })
-    expect(JSON.parse(await fs.readFile(payload.artifact.file_path, 'utf8')).request.model).toBe('qwen3.8-omni-flash')
+    expect(JSON.parse(await fs.readFile(payload.artifact.file_path, 'utf8')).request).toMatchObject({
+      model: 'gemini-3.8-flash', videoMetadata: { fps: 24 }
+    })
   })
 
   it('uses the default quality-observation checklist when prompt is omitted', async () => {
@@ -463,6 +465,93 @@ describe('VideoUnderstandServer', () => {
     expect(fullArtifact.videos[99].analysis.details).toContain('video-100.mp4')
     const fullIndex = await fs.readFile(summaryPayload.result_files[0].file_path, 'utf8')
     expect(fullIndex).toContain('- 摘要：video-100.mp4')
+  })
+
+  const successfulVideo = (videoIndex: number, source: string) => ({
+    videoIndex, originalInput: source, absolutePath: null, sourceKind: 'remote_video', fps: 3,
+    durationSeconds: 12, totalFrames: 36, totalBatches: 1,
+    analysis: { title: 'title', summary: 'summary', details: 'details' },
+    billing: { total_consumed_points: 1, complete: true }, missingRanges: [], batches: [],
+  })
+
+  it('persists successful videos in input order after all settle and reports safe indexed failures', async () => {
+    const server = createServer(workspaceRoot)
+    const onBilling = vi.fn()
+    const sendNotification = vi.fn()
+    let finish!: () => void
+    vi.spyOn(server as any, 'analyzeSingleVideo').mockImplementation(async (options: any) => {
+      options.onBilling({ total_consumed_points: options.videoIndex === 1 ? 0.5 : 1 }, 'asr')
+      if (options.videoIndex === 1) throw new Error('Download failed https://user:password@example.com/a?token=secret#private Bearer abc token=xyz\nstack')
+      if (options.videoIndex === 2) await new Promise<void>((resolve) => { finish = resolve })
+      await options.report(options.videoIndex, 1, '已完成')
+      return successfulVideo(options.videoIndex, options.source)
+    })
+    const persist = vi.spyOn(server as any, 'persistWorkspaceTextArtifact')
+    const task = callTool(server, 'submit_video_detail_task', {
+      video_urls: ['bad.mp4', 'second.mp4', 'third.mp4'], includeSummaries: true,
+    }, { onBilling, sendNotification, _meta: { progressToken: 'test' } })
+    await vi.waitFor(() => expect(onBilling).toHaveBeenCalledTimes(3))
+    expect(persist).not.toHaveBeenCalled()
+    finish()
+    const result = await task
+    expect(result.isError).toBeUndefined()
+    const payload = JSON.parse(result.content[0].text)
+    expect(payload).toMatchObject({
+      recognition_status: 'partial', recognition_complete: false, total_video_count: 2,
+      total_duration_seconds: 24, billing: { total_consumed_points: 2.5, complete: false },
+      failed_videos: [{ video_index: 1, source: 'bad.mp4', error: 'Download failed https://example.com/a Bearer <redacted> token=<redacted>' }],
+    })
+    expect(payload.video_summaries.map((video: any) => video.video_index)).toEqual([2, 3])
+    expect(payload.result_files.filter((file: any) => file.kind === 'video_result').map((file: any) => file.video_index)).toEqual([2, 3])
+    const artifact = JSON.parse(await fs.readFile(payload.artifact.file_path, 'utf8'))
+    expect(artifact.failed_videos).toEqual(payload.failed_videos)
+    expect(artifact.recognition_status).toBe('partial')
+    expect(artifact.videos.map((video: any) => video.video_index)).toEqual([2, 3])
+    expect(await fs.readFile(payload.result_files[2].file_path, 'utf8')).toContain('details')
+    expect(sendNotification.mock.lastCall?.[0].params).toMatchObject({ progress: 100, message: '已完成' })
+    expect(onBilling.mock.calls.map((call) => call[1])).toEqual(['asr', 'asr', 'asr'])
+  })
+
+  it('returns a clear structured all-failed error with every source and retained charges', async () => {
+    const server = createServer(workspaceRoot)
+    const onBilling = vi.fn()
+    vi.spyOn(server as any, 'analyzeSingleVideo').mockImplementation(async (options: any) => {
+      options.onBilling({ total_consumed_points: 0.2 })
+      throw options.videoIndex === 1 ? { token: 'private' } : 'Failed data:video/mp4;base64,PRIVATE'
+    })
+    const persist = vi.spyOn(server as any, 'persistWorkspaceTextArtifact')
+    const result = await callTool(server, 'submit_video_detail_task', { videoUrls: ['a.mp4', 'b.mp4'] }, { onBilling })
+    expect(result.isError).toBe(true)
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      success: false, error: 'All 2 videos failed to analyze; see failed_videos for details',
+      recognition_status: 'failed', recognition_complete: false,
+      billing: { total_consumed_points: 0.4, complete: false },
+      failed_videos: [
+        { video_index: 1, source: 'a.mp4', error: 'Video analysis failed' },
+        { video_index: 2, source: 'b.mp4', error: 'Failed <data-url-omitted>' },
+      ],
+    })
+    expect(onBilling).toHaveBeenCalledTimes(2)
+    expect(persist).not.toHaveBeenCalled()
+  })
+
+  it.each(['signal', 'AbortError', 'fulfilled'])('does not swallow %s cancellation or persist partial results', async (mode) => {
+    const server = createServer(workspaceRoot)
+    const controller = new AbortController()
+    const cancelled = new Error('cancelled')
+    cancelled.name = 'AbortError'
+    vi.spyOn(server as any, 'analyzeSingleVideo').mockImplementation(async (options: any) => {
+      if (options.videoIndex === 1) {
+        if (mode !== 'AbortError') controller.abort(cancelled)
+        if (mode !== 'fulfilled') throw cancelled
+      }
+      return successfulVideo(options.videoIndex, options.source)
+    })
+    const persist = vi.spyOn(server as any, 'persistWorkspaceTextArtifact')
+    await expect(callTool(server, 'submit_video_detail_task', { videoUrls: ['a.mp4', 'b.mp4'] }, {
+      signal: controller.signal,
+    })).rejects.toBe(cancelled)
+    expect(persist).not.toHaveBeenCalled()
   })
 
   it.each(['local_video', 'remote_video'])('splits %s into batches and passes only its local file to speech recognition', async (sourceKind) => {

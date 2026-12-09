@@ -19,11 +19,14 @@ import DraftElementsServer from '@main/mcpServers/draft-elements'
 import DraftManagementServer from '@main/mcpServers/draft-management'
 import DraftRenderServer from '@main/mcpServers/draft-render'
 import FfmpegMediaServer from '@main/mcpServers/ffmpeg-media'
+import LocalVideoProjectServer from '@main/mcpServers/local-video-project'
 import FileSystemServer from '@main/mcpServers/filesystem'
 import FileUploadServer from '@main/mcpServers/file-upload'
 import FigureSearchServer from '@main/mcpServers/figure-search'
 import FootageSearchServer from '@main/mcpServers/footage-search'
 import ImageGenerateServer from '@main/mcpServers/image-generate'
+import ImageContactSheetServer from '@main/mcpServers/image-contact-sheet'
+import ImageOcrServer from '@main/mcpServers/image-ocr'
 import ImageUnderstandServer from '@main/mcpServers/image-understand'
 import KouboTemplateServer from '@main/mcpServers/koubo-template'
 import MaterialsServer from '@main/mcpServers/materials'
@@ -365,7 +368,7 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   if (hasCutDomain) {
-    const ffmpegMediaServer = new FfmpegMediaServer()
+    const ffmpegMediaServer = new FfmpegMediaServer(cwd, session.accessible_paths || [])
     mountMcpServer('ffmpeg-media', {
       type: 'sdk',
       name: 'ffmpeg-media',
@@ -375,10 +378,37 @@ export async function mountRuntimeMcpServers(input: {
     if (shouldMountCapability('audioConcat')) autoAllowTools.add(vt('ffmpeg-media', 'concatenate_audio_files'))
     if (shouldMountCapability('frameCapture')) autoAllowTools.add(vt('ffmpeg-media', 'capture_frame_at_timestamp'))
     if (shouldMountCapability('mediaDuration')) autoAllowTools.add(vt('ffmpeg-media', 'get_media_duration'))
+    autoAllowTools.add(vt('ffmpeg-media', 'probe_media'))
+    autoAllowTools.add(vt('ffmpeg-media', 'detect_silence'))
+    autoAllowTools.add(vt('ffmpeg-media', 'capture_frames_at_timestamps'))
+    autoAllowTools.add(vt('ffmpeg-media', 'create_video_proxy'))
     if (shouldMountCapability('mediaTrim')) autoAllowTools.add(vt('ffmpeg-media', 'trim_media_segment'))
     if (shouldMountCapability('videoConcat')) autoAllowTools.add(vt('ffmpeg-media', 'concatenate_video_files'))
     allowMcpPattern(vp('ffmpeg-media'))
   }
+
+  if (hasCutDomain) {
+    mountMcpServer('local-video-project', {
+      type: 'sdk', name: 'local-video-project',
+      instance: new LocalVideoProjectServer(cwd, session.accessible_paths || []).mcpServer,
+      longRunning: true, timeout: 6 * 60
+    })
+    // Rendering and exporting write files; retain the normal approval policy.
+  }
+
+  mountMcpServer('image-ocr', {
+    type: 'sdk', name: 'image-ocr',
+    instance: new ImageOcrServer(cwd, session.accessible_paths || []).mcpServer
+  })
+  autoAllowTools.add(vt('image-ocr', 'recognize_image'))
+  allowMcpPattern(vp('image-ocr'))
+
+  mountMcpServer('image-contact-sheet', {
+    type: 'sdk', name: 'image-contact-sheet',
+    instance: new ImageContactSheetServer(cwd, session.accessible_paths || []).mcpServer
+  })
+  autoAllowTools.add(vt('image-contact-sheet', 'create_image_contact_sheet'))
+  allowMcpPattern(vp('image-contact-sheet'))
 
   if (hasCutDomain) {
     mountMcpServer('caption-template', {

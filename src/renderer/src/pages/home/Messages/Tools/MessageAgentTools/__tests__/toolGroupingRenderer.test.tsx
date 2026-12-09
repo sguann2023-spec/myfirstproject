@@ -85,12 +85,12 @@ describe('active renderer tool aggregation and history', () => {
       await act(async () => { root.unmount() })
     }
   })
-  it('renders two nested codemode scrapt runs separated only by invisible parent codemode calls as one group', async () => {
+  it('renders codemode parents and keeps their nested MCP groups separate', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     const host = document.createElement('div')
     const root = createRoot(host)
     const codemodeRun = (operation: string, count: number, startId: number) => [
-      // The persisted parent codemode call renders null in MessageTool.
+      // Parent calls have their own visible execution cards.
       { ...tool(`codemode-${operation}`), metadata: { rawMcpToolResponse: { tool: { name: 'codemode' } } } } as MessageBlock,
       ...Array.from({ length: count }, (_, i) => {
         const block = tool(String(startId + i))
@@ -107,9 +107,12 @@ describe('active renderer tool aggregation and history', () => {
       })
       const historyButton = host.querySelector('button')
       if (historyButton) await act(async () => { historyButton.click() })
-      expect(host.querySelectorAll('[data-group]')).toHaveLength(1)
-      expect(host.querySelector('[data-group="0,1,2,3,4,5,6,7"]')).not.toBeNull()
-      expect(host.querySelector('[data-single]')).toBeNull()
+      expect(host.querySelectorAll('[data-group]')).toHaveLength(2)
+      expect(host.querySelector('[data-group="0,1,2,3"]')).not.toBeNull()
+      expect(host.querySelector('[data-group="4,5,6,7"]')).not.toBeNull()
+      expect(host.querySelector('[data-single="codemode-bilibili_app_fetch_one_video"]')).not.toBeNull()
+      expect(host.querySelector('[data-single="codemode-bilibili_web_fetch_video_subtitle"]')).not.toBeNull()
+      expect(host.querySelectorAll('[data-single]')).toHaveLength(2)
     } finally {
       await act(async () => { root.unmount() })
     }

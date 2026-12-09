@@ -5,15 +5,14 @@ import { runInNewContext } from 'node:vm'
 import { transpileModule } from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { handleMock, publishMock, getSessionMock, listSessionsMock, createSessionMessageMock, sessionChangedMock, loggerError, loggerInfo } = vi.hoisted(() => ({
+const { handleMock, publishMock, getSessionMock, listSessionsMock, createSessionMessageMock, sessionChangedMock, loggerError } = vi.hoisted(() => ({
   handleMock: vi.fn(),
   publishMock: vi.fn(),
   getSessionMock: vi.fn(),
   listSessionsMock: vi.fn(),
   createSessionMessageMock: vi.fn(),
   sessionChangedMock: vi.fn(),
-  loggerError: vi.fn(),
-  loggerInfo: vi.fn()
+  loggerError: vi.fn()
 }))
 const { updateContextMock, tokenStatsMock, contextGenerationMock, mainWebContents } = vi.hoisted(() => ({
   updateContextMock: vi.fn(), tokenStatsMock: vi.fn(), contextGenerationMock: vi.fn(async () => 0), mainWebContents: { send: vi.fn() }
@@ -24,7 +23,7 @@ const { digitalHumanCall, packagingCall, exportCall, persistDirect, saveTurn } =
 
 vi.mock('@logger', () => ({
   loggerService: {
-    withContext: () => ({ info: loggerInfo, error: loggerError, warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
+    withContext: () => ({ info: vi.fn(), error: loggerError, warn: vi.fn(), debug: vi.fn(), silly: vi.fn() })
   }
 }))
 
@@ -326,7 +325,7 @@ describe('sessionStreamIpc abort handling', () => {
     if (failedStage === 'packaging') expect(exportCall).not.toHaveBeenCalled()
   })
 
-  it('correlates submit timing before startup without logging message content', async () => {
+  it('waits for the workspace guard before startup and preserves the request trace ID', async () => {
     const handlers = new Map<string, any>()
     handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
     const sessionLookup = deferred<any>()
@@ -335,23 +334,13 @@ describe('sessionStreamIpc abort handling', () => {
     const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
     registerSessionStreamIpc()
     const pending = handlers.get('CherryChatStream_MessageCreate')(null, {
-      sessionId: 'session-1', content: 'private-message-not-in-timing', requestId: 'timing-request'
+      sessionId: 'session-1', content: 'hello', requestId: 'guard-request'
     })
     await flushMicrotasks()
-    expect(loggerInfo).toHaveBeenCalledWith('[FirstTextTiming]', expect.objectContaining({
-      stage: 'main-workspace-guard-start', requestId: 'timing-request', traceId: 'timing-request', sessionId: 'session-1'
-    }))
     expect(createSessionMessageMock).not.toHaveBeenCalled()
     sessionLookup.resolve({ id: 'session-1', agent_id: 'agent-1', model: 'claude-3', configuration: {} })
-    expect((await pending).ok).toBe(true)
-    const entries = loggerInfo.mock.calls.filter(([label]) => label === '[FirstTextTiming]').map(([, entry]) => entry)
-    expect(entries.map(entry => entry.stage)).toEqual([
-      'main-workspace-guard-start', 'main-workspace-guard-ready', 'main-submit', 'main-submit-prepared', 'main-stream-created'
-    ])
-    expect(entries.every(entry => entry.traceId === 'timing-request' && typeof entry.atEpochMs === 'number')).toBe(true)
-    expect(entries[1].elapsedMs).toBeGreaterThanOrEqual(0)
-    expect(createSessionMessageMock.mock.calls[0][3].invocationIds.traceId).toBe('timing-request')
-    expect(JSON.stringify(entries)).not.toContain('private-message-not-in-timing')
+    expect(await pending).toEqual({ ok: true, requestId: 'guard-request' })
+    expect(createSessionMessageMock.mock.calls[0][3].invocationIds.traceId).toBe('guard-request')
   })
 
   it('gets a session by ID without listing or enriching unrelated sessions', async () => {
@@ -600,35 +589,6 @@ describe('sessionStreamIpc abort handling', () => {
     ).toEqual(['first'])
     expect(streamCancelMock).not.toHaveBeenCalled()
     expect(sessionChangedMock).not.toHaveBeenCalled()
-  })
-})
-
-describe('frontend first-text timing', () => {
-  it('logs only the first nonempty text receipt without changing chunks or exposing content', () => {
-    const home = readFileSync(new URL('../../../../../../page/HomePage/HomePage.jsx', import.meta.url), 'utf8')
-    const start = home.indexOf('        if (perfEntry && !perfEntry.firstNonemptyTextAt')
-    const end = home.indexOf('        const chunkStart = getPerfTimestamp();', start)
-    expect(start).toBeGreaterThan(0)
-    const log = vi.fn()
-    const context = {
-      perfEntry: { firstNonemptyTextAt: null, createdPerfAt: 10 },
-      payload: { sessionId: 'session-1', chunk: { text: '' } },
-      chunkType: 'text-start', requestId: 'request-1', logger: { info: log }, getPerfTimestamp: () => 25
-    }
-    const run = () => runInNewContext(home.slice(start, end), context)
-    run()
-    context.chunkType = 'text-delta'
-    run()
-    expect(log).not.toHaveBeenCalled()
-    context.payload.chunk.text = 'private-first-text'
-    run()
-    run()
-    expect(log).toHaveBeenCalledTimes(1)
-    expect(log).toHaveBeenCalledWith('[FirstTextTiming]', expect.objectContaining({
-      stage: 'renderer-first-text-received', traceId: 'request-1', sinceSubmitMs: 15, textLength: 18
-    }))
-    expect(JSON.stringify(log.mock.calls)).not.toContain('private-first-text')
-    expect(context.payload.chunk.text).toBe('private-first-text')
   })
 })
 

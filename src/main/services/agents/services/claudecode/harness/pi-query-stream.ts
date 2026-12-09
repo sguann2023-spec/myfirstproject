@@ -369,7 +369,6 @@ export async function processPiHarnessQuery(input: {
   let currentAssistantUsage: LanguageModelUsage = convertPiUsage()
   let currentAssistantStopReason: 'stop' | 'length' | 'tool-calls' | 'error' = 'stop'
   let textDeltaCount = 0
-  let firstTextEmitted = false
   let reasoningDeltaCount = 0
   let toolCallCount = 0
   let toolResultCount = 0
@@ -741,18 +740,6 @@ export async function processPiHarnessQuery(input: {
           streamedAssistantText += delta
           textBlockContents.set(blockId, `${textBlockContents.get(blockId) || ''}${delta}`)
           textDeltaCount += 1
-          if (!firstTextEmitted && delta.length > 0) {
-            firstTextEmitted = true
-            const atEpochMs = Date.now()
-            logger.info('[FirstTextTiming]', {
-              traceId: harness.invokeContext.runtime.traceId,
-              sessionId,
-              stage: 'first-text-emit',
-              atEpochMs,
-              textLength: delta.length,
-              queryElapsedMs: atEpochMs - queryStartedAt
-            })
-          }
           emitChunk(
             stream,
             {

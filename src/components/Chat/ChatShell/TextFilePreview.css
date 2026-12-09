@@ -76,9 +76,14 @@
   cursor: pointer;
 }
 
-.chat-file-preview__close:hover {
+.chat-file-preview__close:hover:not(:disabled) {
   background: #f1f1f1;
   color: #444444;
+}
+
+.chat-file-preview__close:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .chat-file-preview__toolbar-btn {

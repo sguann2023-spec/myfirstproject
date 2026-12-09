@@ -33,13 +33,16 @@ const OAUTH_TOKEN_URL = 'https://mlbd8l6vgi13-demo.authing.cn/oidc/token'
 const OAUTH_CLIENT_ID = '6901dd145dafc6f1f3143938'
 const OAUTH_CLIENT_SECRET = '16a94e467e927cc09b3c8dc7ec92d420'
 const VIDEO_UNDERSTAND_MODEL = 'qwen3.8-flash'
-const OMNI_VIDEO_UNDERSTAND_MODEL = 'qwen3.8-omni-flash'
+const VIDEO_OBSERVATION_MODEL = 'gemini-3.8-flash'
+const VIDEO_OBSERVATION_FPS = 24
 const DEFAULT_OMNI_OBSERVATION_PROMPT = [
   '请完整观看这段视频（含声音），逐项补充观察并给出结论和对应时间点：',
   '1. 节奏与情绪变化；2. 口型与语音是否匹配；3. 画面穿帮或前后不一致；',
   '4. 人物是否变形，肌肤纹理、光线质感是否真实自然，有无油腻感；',
   '5. 动作是否符合物理规则；6. 多人物位置关系是否合理，音色与人物是否匹配；',
-  '7. 人物衣服、发型、穿戴前后是否一致。没有问题的方面简要说明即可。'
+  '7. 人物衣服、发型、穿戴前后是否一致。没有问题的方面简要说明即可。',
+  '口型检查必须结合实际声音与嘴部运动，不要以字幕、手势或语义一致代替同步证据。',
+  '区分明显不匹配、未发现明显不匹配和无法判断，给出需复核的时间段；不要编造逐帧精度或内部采样率。'
 ].join('\n')
 const DEFAULT_SAMPLE_FPS = 3
 const DEFAULT_DESCRIPTION_SLICE_SECONDS = 0.3
@@ -93,7 +96,7 @@ class VideoTaskQueue {
 const SUBMIT_VIDEO_DETAIL_TASK_TOOL: Tool = {
   name: 'submit_video_detail_task',
   description:
-    SOCIAL_MEDIA_SOURCE_ROUTING + 'Video understanding / 视频理解、参考视频复刻、模仿、拆解: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues. Accepts video URLs, file URLs, absolute local paths and workspace-relative paths. Prefer this tool over manually extracting frames for whole-video analysis; use prompt to specify the analysis needed. Handles frame extraction and batched visual analysis internally (at most 30 frames per batch, compressed to 480p) with qwen3.8-flash, plus basic speech recognition without sentence splitting. Videos without audio or detected speech are marked explicitly. Full visual analysis, spoken subtitles and timestamps are saved into workspace files. For videos under 10 minutes, also call audio-understand (submit_audio_understanding_task) in parallel: this tool only analyzes frames plus basic speech, while background music, sound effects and music/beat rhythm must come from audio-understand. Routing to inspect_video_omni: for videos under 60 seconds, when the analysis concerns pacing/rhythm, emotion, lip-sync accuracy, visual goofs or continuity errors (穿帮), person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, or clothing/hairstyle/accessory consistency across shots, you MUST additionally call inspect_video_omni (qwen3.8-omni-flash whole-video observation) as supplementary observation; frame batches alone cannot judge these reliably. When the only concern is audiovisual sync or beat matching (卡点), this tool plus audio-understand is sufficient and inspect_video_omni is optional.',
+    SOCIAL_MEDIA_SOURCE_ROUTING + 'Video understanding / 视频理解、参考视频复刻、模仿、拆解: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues. Accepts video URLs, file URLs, absolute local paths and workspace-relative paths. Prefer this tool over manually extracting frames for whole-video analysis; use prompt to specify the analysis needed. Handles frame extraction and batched visual analysis internally (at most 30 frames per batch, compressed to 480p) with qwen3.8-flash, plus basic speech recognition without sentence splitting. Videos without audio or detected speech are marked explicitly. Full visual analysis, spoken subtitles and timestamps are saved into workspace files. For videos under 10 minutes, also call audio-understand (submit_audio_understanding_task) in parallel: this tool only analyzes frames plus basic speech, while background music, sound effects and music/beat rhythm must come from audio-understand. Routing to inspect_video_omni: for videos under 60 seconds, when the analysis concerns pacing/rhythm, emotion, lip-sync accuracy, visual goofs or continuity errors (穿帮), person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, or clothing/hairstyle/accessory consistency across shots, you MUST additionally call inspect_video_omni (gemini-3.8-flash video-and-audio observation) as supplementary observation; frame batches alone cannot judge these reliably. When the only concern is audiovisual sync or beat matching (卡点), this tool plus audio-understand is sufficient and inspect_video_omni is optional.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -151,7 +154,7 @@ const SUBMIT_VIDEO_DETAIL_TASK_TOOL: Tool = {
 const INSPECT_VIDEO_OMNI_TOOL: Tool = {
   name: 'inspect_video_omni',
   description:
-    'Whole-video observation with qwen3.8-omni-flash: the complete video WITH its audio track is understood directly, without frame extraction or separate speech recognition, so it can judge pacing, emotion, lip-sync accuracy, visual goofs/continuity errors (穿帮), person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, and clothing/hairstyle/accessory consistency. For videos under 60 seconds where any of these aspects matter, this tool MUST be called as supplementary observation alongside submit_video_detail_task. When the only concern is audiovisual sync or beat matching (卡点), submit_video_detail_task plus audio-understand is sufficient and this tool is optional. Video sources must be at most 120 seconds (longer videos are rejected). Remote videos are downloaded; all videos are compressed to a temporary 720p MP4 with audio before upload, leaving the original unchanged. Accepts videoUrl/video_url, url, file_path, or path (HTTP(S) URL, file URL, absolute local path, or workspace-relative path). Use prompt for specific observation instructions; without prompt a default quality-observation checklist covering the aspects above is used.',
+    'Video-and-audio observation with gemini-3.8-flash (legacy tool name inspect_video_omni): sends the complete video WITH its audio track via video_url, without client-side frame extraction or separate speech recognition, and requests 24 fps via videoMetadata. The requested sampling rate is not a guarantee of upstream frame-by-frame processing. Analyze pacing, emotion, lip-sync accuracy, visual goofs/continuity errors (穿帮), person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, and clothing/hairstyle/accessory consistency. Treat findings as supplementary observation, not definitive frame-level acceptance; insufficient evidence or no obvious mismatch does not establish perfect lip-sync. For videos under 60 seconds where any of these aspects matter, this tool MUST be called as supplementary observation alongside submit_video_detail_task. When the only concern is audiovisual sync or beat matching (卡点), submit_video_detail_task plus audio-understand is sufficient and this tool is optional. Video sources must be at most 120 seconds (longer videos are rejected). Remote videos are downloaded; all videos are compressed to a temporary 720p MP4 with audio before upload, leaving the original unchanged. Accepts videoUrl/video_url, url, file_path, or path (HTTP(S) URL, file URL, absolute local path, or workspace-relative path). Use prompt for specific observation instructions; without prompt a default quality-observation checklist covering the aspects above is used.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -381,6 +384,23 @@ type VideoResultFileReference = TextArtifactResult & {
 
 const isHttpLikeUrl = (value: string) => /^https?:\/\//i.test(value)
 const toErrorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const isCancellation = (error: unknown, signal?: AbortSignal) =>
+  signal?.aborted || (error instanceof Error && error.name === 'AbortError')
+const toSafeVideoError = (error: unknown) => {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : 'Video analysis failed'
+  return message
+    .replace(/data:[^\s]+/gi, '<data-url-omitted>')
+    .replace(/https?:\/\/[^\s<>]+/gi, (value) => {
+      try {
+        const url = new URL(value)
+        url.username = ''; url.password = ''; url.search = ''; url.hash = ''
+        return url.toString()
+      } catch { return '<url-omitted>' }
+    })
+    .replace(/\b(Bearer\s+)\S+/gi, '$1<redacted>')
+    .replace(/\b((?:access_token|refresh_token|api[_-]?key|token|secret|password)["']?\s*[=:]\s*)["']?[^\s,;}"']+["']?/gi, '$1<redacted>')
+    .split(/\r?\n/)[0].slice(0, 500) || 'Video analysis failed'
+}
 const sanitizePathSegment = (value: string) =>
   String(value || '')
     .trim()
@@ -838,6 +858,7 @@ class VideoUnderstandServer {
             throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`)
         }
       } catch (error) {
+        if (isCancellation(error, extra.signal)) throw error
         const message = error instanceof Error ? error.message : String(error)
         logger.error(`Tool error: ${toolName}`, { error: message })
         return {
@@ -931,8 +952,12 @@ class VideoUnderstandServer {
         const points = asFiniteNumber(response.billing?.total_consumed_points)
         stages.push({ stage: 'video_understand', ...(points !== null ? { points_consumed: points } : {}) })
       }
-      return this.formatJsonResult({ ...response, billing: snapshot(response.billing?.complete !== false) })
+      return {
+        ...this.formatJsonResult({ ...response, billing: snapshot(response.billing?.complete !== false) }),
+        ...('isError' in result && result.isError ? { isError: true } : {}),
+      }
     } catch (error) {
+      if (isCancellation(error, extra.signal)) throw error
       return {
         ...this.formatJsonResult({ ...response, error: toErrorMessage(error), billing: snapshot(false) }),
         isError: true,
@@ -1776,7 +1801,7 @@ class VideoUnderstandServer {
       await this.reportProgress(extra, 40)
       const response = await this.requestWithAuth(CHAT_COMPLETIONS_ENDPOINT, {
         body: {
-          model: OMNI_VIDEO_UNDERSTAND_MODEL,
+          model: VIDEO_OBSERVATION_MODEL,
           stream: true,
           max_tokens: 4096,
           messages: [
@@ -1784,7 +1809,7 @@ class VideoUnderstandServer {
               role: 'user',
               content: [
                 { type: 'text', text: prompt },
-                { type: 'video_url', video_url: { url: submittedUrl } }
+                { type: 'video_url', video_url: { url: submittedUrl }, videoMetadata: { fps: VIDEO_OBSERVATION_FPS } }
               ]
             }
           ]
@@ -1794,13 +1819,13 @@ class VideoUnderstandServer {
 
       if (!response.ok) {
         const body = await response.text().catch(() => '')
-        throw new Error(`Omni video understand request failed (${response.status}): ${body || 'unknown error'}`)
+        throw new Error(`Gemini video understand request failed (${response.status}): ${body || 'unknown error'}`)
       }
 
       const completion = parseChatCompletionPayload(await response.text())
       const answer = extractCompletionText(completion)
       if (!answer) {
-        throw new Error('Omni video understand returned an empty response')
+        throw new Error('Gemini video understand returned an empty response')
       }
 
       const billing =
@@ -1824,7 +1849,7 @@ class VideoUnderstandServer {
           provider: 'vectcut',
           action: 'inspect_video_omni',
           mode: 'omni_video_understand',
-          request: { model: OMNI_VIDEO_UNDERSTAND_MODEL, prompt, source: submittedUrl },
+          request: { model: VIDEO_OBSERVATION_MODEL, prompt, source: submittedUrl, videoMetadata: { fps: VIDEO_OBSERVATION_FPS } },
           source_summary: sourceSummary,
           response: completion,
           answer
@@ -1838,7 +1863,7 @@ class VideoUnderstandServer {
         provider: 'vectcut',
         action: 'inspect_video_omni',
         mode: 'omni_video_understand',
-        model: OMNI_VIDEO_UNDERSTAND_MODEL,
+        model: VIDEO_OBSERVATION_MODEL,
         prompt,
         answer,
         ...(billing ? { billing } : {}),
@@ -1848,7 +1873,7 @@ class VideoUnderstandServer {
           : {}),
         response_summary: {
           id: String(completion.id || '').trim() || undefined,
-          model: String(completion.model || '').trim() || OMNI_VIDEO_UNDERSTAND_MODEL,
+          model: String(completion.model || '').trim() || VIDEO_OBSERVATION_MODEL,
           choice_count: Array.isArray(completion.choices) ? completion.choices.length : 0
         }
       })
@@ -1990,8 +2015,10 @@ class VideoUnderstandServer {
 
   private async submitVideoDetailTask(args: Record<string, unknown>, extra?: ToolExecutionExtra) {
     const jobConfig = await this.buildJobConfig(args)
+    extra?.signal?.throwIfAborted()
     const jobId = `job-${Date.now()}`
     const report = this.createJobProgressReporter(extra, jobConfig.videos.length)
+    const videoBillings: Array<Array<Record<string, unknown> | null>> = jobConfig.videos.map(() => [])
 
     await this.reportProgress(
       extra,
@@ -2009,21 +2036,47 @@ class VideoUnderstandServer {
           prompt: jobConfig.prompt,
           report,
           signal: extra?.signal,
-          onBilling: extra?.onBilling,
+          onBilling: (billing, stage) => {
+            videoBillings[index].push(billing)
+            extra?.onBilling?.(billing, stage)
+          },
         })
       )
     )
 
     // Wait for every video before reporting a failure so parallel batch charges are retained.
     const settledVideos = await Promise.allSettled(videoPromises)
-    const failedVideo = settledVideos.find((video) => video.status === 'rejected')
-    if (failedVideo?.status === 'rejected') throw failedVideo.reason
+    extra?.signal?.throwIfAborted()
+    const cancelledVideo = settledVideos.find((video) => video.status === 'rejected' && isCancellation(video.reason))
+    if (cancelledVideo?.status === 'rejected') throw cancelledVideo.reason
+    const failedVideos = settledVideos.flatMap((video, index) => video.status === 'rejected' ? [{
+      video_index: index + 1,
+      source: jobConfig.videos[index].source,
+      error: toSafeVideoError(video.reason),
+    }] : [])
     const videos = settledVideos.flatMap((video) => video.status === 'fulfilled' ? [video.value] : [])
+    const failedBillings = settledVideos.flatMap((video, index) => video.status === 'rejected' ? videoBillings[index] : [])
     const totalConsumedPoints = videos.reduce((sum, video) => sum + video.billing.total_consumed_points, 0)
+      + this.sumBillingPoints(failedBillings)
+    const billingComplete = videos.every((video) => video.billing.complete) && failedVideos.length === 0
+    if (videos.length === 0) {
+      return {
+        ...this.formatJsonResult({
+          provider: 'vectcut', action: 'inspect_video', mode: 'video_understand', model: VIDEO_UNDERSTAND_MODEL,
+          success: false, error: `All ${failedVideos.length} videos failed to analyze; see failed_videos for details`,
+          recognition_status: 'failed', recognition_complete: false, failed_videos: failedVideos,
+          total_video_count: 0, billing: { total_consumed_points: totalConsumedPoints, complete: false },
+        }),
+        isError: true,
+      }
+    }
     const missingRanges = videos.flatMap((video) => video.missingRanges)
-    const recognitionStatus = missingRanges.length === 0 ? 'complete' : videos.some((video) => video.batches.length > 0) ? 'partial' : 'unrecognized'
+    const recognitionStatus = failedVideos.length > 0 ? 'partial' : missingRanges.length === 0 ? 'complete' : videos.some((video) => video.batches.length > 0) ? 'partial' : 'unrecognized'
     const recognition = { recognition_status: recognitionStatus, recognition_complete: recognitionStatus === 'complete',
-      message: recognitionStatus === 'complete' ? '视频已完全识别' : '视频未完全识别，请根据缺失范围自行决定重试或其他策略', missing_ranges: missingRanges }
+      message: recognitionStatus === 'complete' ? '视频已完全识别' : failedVideos.length
+        ? '视频未完全识别，请根据缺失范围或失败视频自行决定重试或其他策略'
+        : '视频未完全识别，请根据缺失范围自行决定重试或其他策略', missing_ranges: missingRanges,
+      ...(failedVideos.length ? { failed_videos: failedVideos } : {}) }
     const aggregateMarkdownText = this.renderMarkdownResult(videos, jobConfig.prompt)
     const aggregateResultFile = await this.persistWorkspaceTextArtifact({
       toolName: 'video-understand',
@@ -2108,7 +2161,7 @@ class VideoUnderstandServer {
       max_concurrent_videos: MAX_CONCURRENT_VIDEOS,
       billing: {
         total_consumed_points: totalConsumedPoints,
-        complete: videos.every((video) => video.billing.complete)
+        complete: billingComplete
       },
       result_files: resultFilesForPayload,
       videos: videos.map((video) => ({
@@ -2189,7 +2242,7 @@ class VideoUnderstandServer {
       } : {}),
       billing: {
         total_consumed_points: totalConsumedPoints,
-        complete: videos.every((video) => video.billing.complete)
+        complete: billingComplete
       },
       result_files: resultFilesForPayload,
       ...(artifact

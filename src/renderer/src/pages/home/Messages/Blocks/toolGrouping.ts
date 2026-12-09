@@ -86,8 +86,8 @@ function getToolIdentity(block: MessageBlock, t: TFunction): string | undefined 
 }
 
 // Mirrors the MessageTools + MessageTool dispatch exactly: a tool block whose
-// renderer output is null (missing response metadata, unknown non-MCP names such
-// as the nested `codemode` parent call, provider-typed builtin searches, ...)
+// renderer output is null (missing response metadata, unknown non-MCP names,
+// provider-typed builtin searches, ...)
 // has no rendered footprint and must not break adjacency between visible groups.
 export function isToolBlockRendered(block: MessageBlock): boolean {
   if (block.type !== MessageBlockType.TOOL) return false
@@ -115,8 +115,7 @@ export function groupConsecutiveTools(blocks: MessageBlock[], t: TFunction = i18
     // store update so newly streamed prose immediately becomes a boundary.
     if (block.type === MessageBlockType.THINKING && !hasMeaningfulThinkingContent(block.content)) continue
     if (block.type === MessageBlockType.MAIN_TEXT && !String(block.content || '').trim()) continue
-    // Invisible tool blocks (render to null, e.g. nested codemode parents) must
-    // stay transparent too, so two codemode runs of the same visible title merge
+    // Invisible tool blocks must stay transparent so adjacent visible titles merge
     // into one group instead of splitting into two adjacent groups of N.
     if (block.type === MessageBlockType.TOOL && !isToolBlockRendered(block)) continue
     const identity = getToolIdentity(block, t)

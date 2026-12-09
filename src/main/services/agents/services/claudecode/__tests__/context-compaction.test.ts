@@ -183,6 +183,25 @@ describe('pre-request context compaction with real Pi Session', () => {
     expect(fixture.completeSimple.mock.calls.map(([, context]) => summaryRequestText(context)).join('\n')).not.toContain('[image]')
   })
 
+  it('retains the newest complete discovery schema above the tail target', async () => {
+    const schemaText = JSON.stringify([{ name: 'mcp__video', inputSchema: { enum: ['SCHEMA '.repeat(2500)] } }])
+    const call = assistant('', { stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'discovery', name: 'codemode', arguments: {} }] })
+    const result = { ...toolResult('discovery', schemaText), toolName: 'codemode', details: { codemodeDiscovery: { toolCount: 1 } } }
+    const fixture = await setup([assistant('old '.repeat(20000)), user('find video'), call, result])
+    const projected = await projectSession(fixture)
+    expect(projected.filter(message => message.role === 'toolResult')).toEqual([result])
+    expect(fixture.completeSimple).toHaveBeenCalled()
+    expect(fixture.completeSimple.mock.calls.map(([, context]) => summaryRequestText(context)).join('\n')).not.toContain('SCHEMA')
+  })
+
+  it('fails explicitly rather than summarizing an unread discovery exceeding the hard input budget', async () => {
+    const call = assistant('', { stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'discovery', name: 'codemode', arguments: {} }] })
+    const result = { ...toolResult('discovery', 'SCHEMA '.repeat(15000)), toolName: 'codemode', details: { codemodeDiscovery: { toolCount: 1 } } }
+    const fixture = await setup([assistant('old '.repeat(20000)), user('find video'), call, result])
+    await expect(projectSession(fixture)).rejects.toThrow(/leaves no room/)
+    expect(fixture.completeSimple).not.toHaveBeenCalled()
+  })
+
   it('leaves a small request and storage untouched', async () => {
     const fixture = await setup([user('hello'), assistant('hi'), user('next')])
     const messages = (await fixture.session.buildContext()).messages

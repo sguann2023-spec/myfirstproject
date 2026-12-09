@@ -67,9 +67,10 @@ export function searchCodemodeTools(
   tools: CodemodeSearchEntry[],
   query: string,
   limit = 5
-): Array<{ name: string; description: string }> {
+): Array<{ name: string; description: string; inputSchema: CodemodeSearchEntry['inputSchema'] | null }> {
   return rankCodemodeTools(tools, query, limit).map((tool) => ({
     name: tool.name,
-    description: String(tool.description || '').slice(0, 240)
+    description: String(tool.description || '').slice(0, 240),
+    inputSchema: tool.inputSchema ?? null
   }))
 }

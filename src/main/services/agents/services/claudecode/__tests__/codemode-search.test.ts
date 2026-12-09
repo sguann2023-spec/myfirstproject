@@ -44,16 +44,44 @@ describe('rankCodemodeTools', () => {
     ])
   })
 
-  it('returns compact discovery results without input schemas', () => {
+  it('returns the complete input schema for every matching candidate', () => {
     const results = searchCodemodeTools(tools, 'generate', 10)
 
     expect(results.length).toBeGreaterThan(0)
-    expect(results[0]).toEqual({
-      name: expect.any(String),
-      description: expect.any(String)
-    })
-    expect(results.every((tool) => !('inputSchema' in tool))).toBe(true)
-    expect(JSON.stringify(results).length).toBeLessThan(1000)
+    for (const result of results) {
+      const original = tools.find(tool => tool.name === result.name)!
+      expect(result).toEqual({ name: original.name, description: original.description, inputSchema: original.inputSchema })
+    }
+    expect(results.map(tool => tool.name)).toEqual(rankCodemodeTools(tools, 'generate', 10).map(tool => tool.name))
   })
 
+  it('does not truncate nested schema constraints while keeping descriptions short', () => {
+    const inputSchema = {
+      type: 'object', required: ['items'], additionalProperties: false,
+      $defs: { item: { type: 'object', properties: { text: { type: 'string', description: 'x'.repeat(1000) } } } },
+      properties: { items: { type: 'array', minItems: 1, items: { $ref: '#/$defs/item' } } },
+      allOf: [{ properties: { mode: { enum: ['fast', 'accurate'] } } }]
+    }
+    const result = searchCodemodeTools([{ name: 'generate', description: 'd'.repeat(500), inputSchema }], 'generate')[0]
+    expect(result.description).toHaveLength(240)
+    expect(JSON.parse(JSON.stringify(result)).inputSchema).toEqual(inputSchema)
+  })
+
+  it('preserves boolean schemas and explicitly reports unavailable schemas', () => {
+    const results = searchCodemodeTools([
+      { name: 'generate-true', inputSchema: true }, { name: 'generate-false', inputSchema: false },
+      { name: 'generate-missing' }
+    ], 'generate')
+    expect(results.find(tool => tool.name === 'generate-true')!.inputSchema).toBe(true)
+    expect(results.find(tool => tool.name === 'generate-false')!.inputSchema).toBe(false)
+    expect(results.find(tool => tool.name === 'generate-missing')!.inputSchema).toBeNull()
+  })
+
+  it('keeps the default five candidates, explicit limits and twenty-candidate cap', () => {
+    const catalog = Array.from({ length: 25 }, (_, index) => ({ name: `generate_${index}`, inputSchema: { type: 'object' } }))
+    expect(searchCodemodeTools(catalog, 'generate')).toHaveLength(5)
+    expect(searchCodemodeTools(catalog, 'generate', 2)).toHaveLength(2)
+    expect(searchCodemodeTools(catalog, 'generate', 100)).toHaveLength(20)
+    expect(searchCodemodeTools(catalog, 'unmatched')).toEqual([])
+  })
 })

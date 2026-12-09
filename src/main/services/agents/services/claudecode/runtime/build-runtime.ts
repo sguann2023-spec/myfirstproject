@@ -10,6 +10,7 @@ import { compileCustomReasoningMap } from '../reasoning-map'
 import { resolveCustomReasoningMap } from '../../../../../../components/ModelSettings/modelCatalog.js'
 import { getProxyEnvironment } from '@main/services/proxy/nodeProxy'
 import { agentRuntimeAuthService } from '@main/services/agents/services/AgentRuntimeAuthService'
+import { getResourcePath } from '@main/utils'
 import { autoDiscoverGitBash, findBundledPython, getBinaryPath, prependPathEntry } from '@main/utils/process'
 import getLoginShellEnvironment from '@main/utils/shell-env'
 import { withoutTrailingApiVersion } from '@shared/utils'
@@ -58,6 +59,8 @@ const BLOCKED_ENV_KEYS = new Set([
   'CHERRY_STUDIO_PYTHON_PATH',
   'CHERRY_STUDIO_NODE_PROXY_RULES',
   'CHERRY_STUDIO_NODE_PROXY_BYPASS_RULES',
+  'VECTCUT_FONTS_DIR',
+  'VECTCUT_FONT_HELPER',
   'NODE_OPTIONS',
   '__PROTO__',
   'CONSTRUCTOR',
@@ -251,6 +254,8 @@ export async function buildClaudeRuntimeEnvironment(input: {
     ENABLE_TOOL_SEARCH: enableToolSearch ? 'auto' : '0',
     CHERRY_STUDIO_BUN_PATH: bunPath,
     WORKSPACE_ROOT: cwd,
+    VECTCUT_FONTS_DIR: path.join(getResourcePath(), 'fonts'),
+    VECTCUT_FONT_HELPER: path.join(getResourcePath(), 'fonts', 'bundled_font.py'),
     ...(customGitBashPath ? { CLAUDE_CODE_GIT_BASH_PATH: customGitBashPath } : {})
   }
 

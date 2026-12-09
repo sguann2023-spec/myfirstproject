@@ -66,14 +66,30 @@ function browserExecutable(): string {
   return found
 }
 
-function binariesDirectory(): string | null {
-  if (process.platform !== 'darwin' && process.platform !== 'win32') return null
-  const packageName = process.platform === 'darwin'
-    ? `@remotion/compositor-darwin-${process.arch}`
+export function binariesDirectory(platform: NodeJS.Platform = process.platform, arch: string = process.arch): string | null {
+  if (platform !== 'darwin' && platform !== 'win32') return null
+  if ((platform === 'darwin' && !['x64', 'arm64'].includes(arch)) || (platform === 'win32' && arch !== 'x64')) {
+    throw new Error(`Unsupported Remotion compositor target: ${platform}/${arch}`)
+  }
+  const distributed = path.join(getResourcePath(), 'remotion', 'compositor', platform, arch)
+  const executable = platform === 'win32' ? 'remotion.exe' : 'remotion'
+  const validateDirectory = (directory: string) => {
+    const binary = path.join(directory, executable)
+    if (!fs.existsSync(binary) || !fs.statSync(binary).isFile()) throw new Error(`Remotion compositor is missing: ${binary}; reinstall a complete build or run pnpm install`)
+    return directory
+  }
+  // Never fall back to node_modules when an explicit distribution is incomplete.
+  if (fs.existsSync(distributed)) return validateDirectory(distributed)
+  const packageName = platform === 'darwin'
+    ? `@remotion/compositor-darwin-${arch}`
     : '@remotion/compositor-win32-x64-msvc'
   // Native compositor executables must run outside Electron's ASAR virtual filesystem.
-  const rendererRequire = require('node:module').createRequire(require.resolve('@remotion/renderer'))
-  return toAsarUnpackedPath(rendererRequire(packageName).dir)
+  try {
+    const rendererRequire = require('node:module').createRequire(require.resolve('@remotion/renderer'))
+    return validateDirectory(toAsarUnpackedPath(rendererRequire(packageName).dir))
+  } catch (error) {
+    throw new Error(`Cannot resolve Remotion compositor ${platform}/${arch}; expected ${distributed}. Reinstall a complete build or run pnpm install. ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 async function probeVideo(videoPath: string, signal: AbortSignal) {

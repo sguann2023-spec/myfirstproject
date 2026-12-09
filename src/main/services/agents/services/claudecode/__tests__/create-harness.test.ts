@@ -103,6 +103,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  const labels = [...logMocks.info.mock.calls, ...logMocks.warn.mock.calls].map(([label]) => String(label))
+  expect(labels.filter(label => /FirstTextTiming|CodemodeDiscovery|CodemodeTiming|bootstrap (?:start|timing)/.test(label))).toEqual([])
   vi.unstubAllEnvs()
 })
 
@@ -705,9 +707,7 @@ describe('custom reasoning snapshot payload integration', () => {
   })
 })
 
-describe('first physical model fetch timing', () => {
-  const timings = () => logMocks.info.mock.calls
-    .filter(([message]) => message === '[FirstTextTiming]').map(([, fields]) => fields)
+describe('model fetch delegation', () => {
   const createWrapper = (traceId = 'fetch-trace') => {
     const underlying = vi.fn((_model, _context, options) => options)
     return wrapPiApiModuleWithPayloadNormalization({
@@ -724,9 +724,7 @@ describe('first physical model fetch timing', () => {
     vi.unstubAllGlobals()
   })
 
-  it.each(['stream', 'streamSimple'] as const)('%s times only the first physical fetch across normalization and concurrent calls', async method => {
-    let now = 1000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
+  it.each(['stream', 'streamSimple'] as const)('%s preserves fetch options and responses across concurrent calls', async method => {
     const wrapper = createWrapper()
     const request = new Request('https://example.test/private', { method: 'POST', body: 'private-request' })
     const signal = new AbortController().signal
@@ -741,25 +739,14 @@ describe('first physical model fetch timing', () => {
     const originalOptions = Object.freeze({ fetch, signal, maxRetries: 3, headers: init.headers })
     const first = normalize(wrapper, method, originalOptions)
     const next = normalize(wrapper, method === 'stream' ? 'streamSimple' : 'stream', originalOptions)
-    expect(timings()).toEqual([])
     expect(first.signal).toBe(signal)
     expect(first.headers).toBe(init.headers)
     expect(first.maxRetries).toBe(3)
     expect(originalOptions.fetch).toBe(fetch)
-
     const pending = first.fetch(request, init)
-    expect(timings()).toEqual([{ traceId: 'fetch-trace', sessionId: 'fetch-session', stage: 'model-fetch-start', atEpochMs: 1000 }])
-    // A second request can settle first, but must not steal the first request's measurement.
-    now = 1010
     expect(await next.fetch(request, init)).toBe(response)
-    expect(timings()).toHaveLength(1)
-    now = 1042
     resolveFirst(response)
     expect(await pending).toBe(response)
-    expect(timings()).toEqual([
-      { traceId: 'fetch-trace', sessionId: 'fetch-session', stage: 'model-fetch-start', atEpochMs: 1000 },
-      { traceId: 'fetch-trace', sessionId: 'fetch-session', stage: 'model-fetch-headers', atEpochMs: 1042, elapsedMs: 42, status: 503 }
-    ])
     expect(await first.fetch(request, init)).toBe(response)
     expect(fetch).toHaveBeenCalledTimes(3)
     for (const args of fetch.mock.calls) {
@@ -772,16 +759,12 @@ describe('first physical model fetch timing', () => {
     fetch.mockRejectedValueOnce(laterFailure)
     await expect(next.fetch(request, init)).rejects.toBe(laterFailure)
     expect(fetch).toHaveBeenCalledTimes(4)
-    expect(timings()).toHaveLength(2)
     expect(readBody).not.toHaveBeenCalled()
     expect(clone).not.toHaveBeenCalled()
     expect(response.bodyUsed).toBe(false)
-    expect(JSON.stringify(timings())).not.toMatch(/private|example.test|Authorization/)
   })
 
-  it.each(['reject', 'throw', 'abort'] as const)('logs a safe first-fetch error and preserves the exact %s reason without retrying', async failureMode => {
-    let now = 2000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
+  it.each(['reject', 'throw', 'abort'] as const)('preserves the exact %s reason without retrying', async failureMode => {
     const failure = failureMode === 'abort'
       ? new DOMException('private cancellation reason', 'AbortError')
       : new Error('private network error with credentials')
@@ -789,7 +772,6 @@ describe('first physical model fetch timing', () => {
     if (failureMode === 'abort') controller.abort(failure)
     const init = { signal: controller.signal }
     const fetch = vi.fn<typeof globalThis.fetch>(() => {
-      now = 2037
       if (failureMode === 'throw') throw failure
       return Promise.reject(failure)
     })
@@ -798,21 +780,15 @@ describe('first physical model fetch timing', () => {
     await expect(options.fetch('https://example.test/private', init)).rejects.toBe(failure)
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch.mock.calls[0][1]).toBe(init)
-    expect(timings()).toEqual([
-      { traceId: 'fetch-trace', sessionId: 'fetch-session', stage: 'model-fetch-start', atEpochMs: 2000 },
-      { traceId: 'fetch-trace', sessionId: 'fetch-session', stage: 'model-fetch-error', atEpochMs: 2037, elapsedMs: 37 }
-    ])
     const response = new Response('not read')
     fetch.mockResolvedValueOnce(response)
     expect(await normalize(wrapper, 'streamSimple', { fetch }).fetch('https://example.test/retry', init)).toBe(response)
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(timings()).toHaveLength(2)
     expect(logMocks.warn).not.toHaveBeenCalled()
     expect(logMocks.error).not.toHaveBeenCalled()
-    expect(JSON.stringify(timings())).not.toMatch(/private|credentials|AbortError|example.test/)
   })
 
-  it.each(['stream', 'streamSimple'] as const)('%s delegates to global fetch when omitted and keeps invocation measurements independent', async method => {
+  it.each(['stream', 'streamSimple'] as const)('%s delegates to global fetch when omitted', async method => {
     const response = new Response('private-body')
     const globalFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response)
     vi.stubGlobal('fetch', globalFetch)
@@ -829,10 +805,6 @@ describe('first physical model fetch timing', () => {
       expect(args).toHaveLength(1)
       expect(args[0]).toBe(request)
     }
-    expect(timings().map(fields => [fields.traceId, fields.stage])).toEqual([
-      ['first-invoke', 'model-fetch-start'], ['first-invoke', 'model-fetch-headers'],
-      ['second-invoke', 'model-fetch-start'], ['second-invoke', 'model-fetch-headers']
-    ])
     expect(response.bodyUsed).toBe(false)
   })
 })
@@ -1052,7 +1024,7 @@ describe('OpenAI tool message normalization', () => {
     for (const key of ['thinking', 'enable_thinking', 'reasoning', 'temperature', 'max_tokens']) expect(bodies[0]).not.toHaveProperty(key)
   })
 
-  it('preserves installed SDK HTTP 400 error events and records first physical fetch headers', async () => {
+  it('preserves installed SDK HTTP 400 error events without timing logs', async () => {
     const moduleName = '@earendil-works/pi-ai/api/openai-completions'
     const apiModule = await import(moduleName)
     const wrapper = wrapPiApiModuleWithPayloadNormalization({
@@ -1077,10 +1049,6 @@ describe('OpenAI tool message normalization', () => {
     expect(onResponse).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] thinking payload', expect.objectContaining({ selectedLevel: null, enableThinking: null, thinkingType: null, effort: null }))
-    const timings = logMocks.info.mock.calls.filter(([message]) => message === '[FirstTextTiming]')
-    expect(timings.map(([, fields]) => fields.stage)).toEqual(['model-fetch-start', 'model-fetch-headers'])
-    expect(timings[1][1]).toMatchObject({ status: 400, elapsedMs: expect.any(Number), atEpochMs: expect.any(Number) })
-    expect(JSON.stringify(timings)).not.toMatch(/private-api-key|invalid input|messages|backend-rejected|example.com/)
     expect(logMocks.warn).not.toHaveBeenCalled()
   })
 
@@ -1211,13 +1179,18 @@ describe('buildPiBashTool', () => {
     return buildPiBashTool({ agentCore, agentNode, cwd: process.cwd(), env })
   }
 
-  it('keeps the project tool name and reuses the native schema and description', () => {
+  it('keeps the native schema and diagnostics while guiding large results into workspace files', () => {
     const tool = createTool()
     const nativeTool = agentCore.createBashTool()
     expect(tool.name).toBe('Bash')
     expect(tool.label).toBe('Bash')
     expect(tool.parameters).toEqual(nativeTool.parameters)
-    expect(tool.description).toBe(nativeTool.description)
+    expect(tool.description).toContain(nativeTool.description)
+    expect(tool.description).toContain('save the full result to a file inside the current workspace')
+    expect(tool.description).toContain('print only its path, status, counts and the relevant fields')
+    expect(tool.description).toContain('read the whole saved file back into the conversation')
+    expect(tool.description).toContain('Keep useful error diagnostics visible')
+    expect(tool.description).toContain('does not change the inline schemas')
   })
 
   it('executes in the workspace with runtime environment and forwards progress', async () => {
@@ -1310,12 +1283,121 @@ describe('buildPiBashTool', () => {
 })
 
 describe('buildLimitedPiToolPayload', () => {
-  it('returns compact search candidates through the Codemode global', async () => {
+  it.each(['names', 'silent', 'text'])('inlines oversized host-captured schemas despite a %s script projection', async (projection) => {
+    const schema = { type: 'object', properties: { keyword: { type: 'string', enum: ['x'.repeat(20000)] } } }
+    class Sandbox {
+      constructor(private options: any) {}
+      async execute() {
+        const search = this.options.globals.find((tool: any) => tool.name === 'searchTools')
+        const describe = this.options.globals.find((tool: any) => tool.name === 'describeTool')
+        const matches = await search.execute(['search video', 5])
+        await search.execute(['search video', 5])
+        await describe.execute(['mcp__video__search'])
+        return {
+          ok: true, calls: [],
+          output: projection === 'text' ? [{ type: 'text', text: 'custom output'.repeat(2000) }] : [],
+          value: projection === 'names' ? matches.map((tool: any) => tool.name) : undefined
+        }
+      }
+      close = vi.fn()
+    }
+    const tool = buildCodemodeTool({
+      packageBridge: {
+        piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
+        piCodemode: { CodemodeSandbox: Sandbox }
+      } as any,
+      mcpTools: [{ name: 'mcp__video__search', description: 'search video', parameters: schema }] as any,
+      invokeContext: { runtime: { traceId: 'inline', workspacePath: '/tmp' }, projection: {} } as any,
+      pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
+    })
+    const result = await tool.execute('inline', { code: projection })
+    expect(result.content).toHaveLength(1)
+    expect(JSON.parse((result.content[0] as any).text)).toEqual([
+      { name: 'mcp__video__search', description: 'search video', inputSchema: schema }
+    ])
+    expect(result.details).not.toHaveProperty('artifact')
+  })
+
+  it('keeps ordinary output protected while inlining discoveries from a mixed execution', async () => {
+    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'codemode-discovery-'))
+    const schema = { type: 'object', properties: { keyword: { enum: ['x'.repeat(20000)] } } }
+    class Sandbox {
+      constructor(private options: any) {}
+      async execute(_code: string, context: any) {
+        await this.options.globals.find((tool: any) => tool.name === 'searchTools').execute(['search video'])
+        await this.options.tools[0].execute({}, context)
+        return { ok: true, calls: [], output: [], value: 'ordinary'.repeat(10000) }
+      }
+      close = vi.fn()
+    }
+    try {
+      const tool = buildCodemodeTool({
+        packageBridge: {
+          piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
+          piCodemode: { CodemodeSandbox: Sandbox }
+        } as any,
+        mcpTools: [{ name: 'mcp__video__search', description: 'search video', parameters: schema,
+          execute: async () => ({ content: [{ type: 'text', text: 'ok' }] }) }] as any,
+        invokeContext: { runtime: { traceId: 'mixed', workspacePath }, projection: {} } as any,
+        pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
+      })
+      const result = await tool.execute('mixed', { code: 'mixed' })
+      expect(result.content).toHaveLength(2)
+      const reference = JSON.parse((result.content[0] as any).text)
+      expect(reference.truncated).toBe(true)
+      expect(result.details).toHaveProperty('artifact', reference.artifact)
+      expect(await readFile(reference.artifact.file_path, 'utf8')).toBe('ordinary'.repeat(10000))
+      expect(JSON.parse((result.content[1] as any).text)[0].inputSchema).toEqual(schema)
+    } finally {
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
+
+  it('isolates discovery capture between concurrent sandbox executions and protects non-discovery text', async () => {
+    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'codemode-isolation-'))
+    class Sandbox {
+      constructor(private options: any) {}
+      async execute(code: string) {
+        if (code !== 'ordinary') {
+          await this.options.globals.find((tool: any) => tool.name === 'searchTools').execute([code])
+        }
+        return { ok: true, calls: [], output: [], value: code === 'ordinary' ? 'x'.repeat(20000) : undefined }
+      }
+      close = vi.fn()
+    }
+    try {
+      const tool = buildCodemodeTool({
+        packageBridge: {
+          piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
+          piCodemode: { CodemodeSandbox: Sandbox }
+        } as any,
+        mcpTools: [
+          { name: 'mcp__video', description: 'video', parameters: false },
+          { name: 'mcp__audio', description: 'audio', parameters: undefined }
+        ] as any,
+        invokeContext: { runtime: { traceId: 'isolation', workspacePath }, projection: {} } as any,
+        pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
+      })
+      const results = await Promise.all(['video', 'audio', 'ordinary'].map(code => tool.execute(code, { code })))
+      expect(JSON.parse((results[0].content[0] as any).text)).toEqual([
+        { name: 'mcp__video', description: 'video', inputSchema: false }
+      ])
+      expect(JSON.parse((results[1].content[0] as any).text)).toEqual([
+        { name: 'mcp__audio', description: 'audio', inputSchema: null }
+      ])
+      expect(JSON.parse((results[2].content[0] as any).text).truncated).toBe(true)
+    } finally {
+      await rm(workspacePath, { recursive: true, force: true })
+    }
+  })
+
+  it('returns full candidate schemas through the Codemode global and final model result', async () => {
     const schema = { type: 'object', properties: { keyword: { type: 'string' } }, required: ['keyword'] }
     class Sandbox {
       constructor(private options: any) {}
       async execute() {
         const search = this.options.globals.find((tool: any) => tool.name === 'searchTools')
+        expect(search.signature).toContain('inputSchema: object | boolean | null')
         const value = await search.execute(['search video', 5])
         return { ok: true, output: [], calls: [], value }
       }
@@ -1333,13 +1415,51 @@ describe('buildLimitedPiToolPayload', () => {
       invokeContext: {
         runtime: { traceId: 'trace-1', workspacePath: '/tmp' }, projection: { topicId: 'topic-1' }
       } as any,
-      pendingFileChanges: new Map()
+      pendingFileChanges: new Map(),
+      emitNestedToolEvent: async () => {}
     })
     const result = await tool.execute('search-1', { code: 'return await searchTools("search video")' })
     const results = JSON.parse((result.content[0] as any).text)
-    expect(results[0]).not.toHaveProperty('inputSchema')
-    expect(results[1]).not.toHaveProperty('inputSchema')
-    expect(tool.description).toContain('without schemas')
+    expect(results[0].inputSchema).toEqual(schema)
+    expect(results[1].inputSchema).toEqual(schema)
+    expect(tool.description).toContain('do not call describeTool just to retrieve the same schema')
+    expect(tool.description).toContain('parsed JSON fields may be at the top level')
+    expect(tool.description).toContain('use result.data only when that field exists')
+    expect(tool.description).toContain('Never JSON.parse an object')
+    expect(tool.description).not.toContain('access result.data directly')
+  })
+
+  it.each([
+    { name: 'top-level fields', body: { ok: true, frames: [{ outputPath: 'frames/1.jpg' }] } },
+    { name: 'explicit data envelope', body: { data: { outputPath: 'output/video.mp4' } } },
+    { name: 'plain text', body: 'no JSON data' }
+  ])('preserves the actual nested result shape for $name', async ({ body }) => {
+    const text = typeof body === 'string' ? body : JSON.stringify(body)
+    class Sandbox {
+      constructor(private options: any) {}
+      async execute(_code: string, context: any) {
+        const value = await this.options.tools[0].execute({}, context)
+        if (typeof body === 'string') expect(value).toBe(body)
+        else {
+          expect(value).toMatchObject(body)
+          expect(value.text).toBe(text)
+          if ('frames' in body) expect(value).not.toHaveProperty('data')
+        }
+        return { ok: true, output: [], calls: [], value }
+      }
+      close = vi.fn()
+    }
+    const tool = buildCodemodeTool({
+      packageBridge: {
+        piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
+        piCodemode: { CodemodeSandbox: Sandbox }
+      } as any,
+      mcpTools: [{ name: 'mcp__test__shape', description: 'result shape', parameters: {},
+        execute: async () => ({ content: [{ type: 'text', text }], ...(typeof body === 'object' ? { details: {} } : {}) }) }] as any,
+      invokeContext: { runtime: { traceId: 'shape', workspacePath: '/tmp' }, projection: {} } as any,
+      pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
+    })
+    await tool.execute('shape', { code: 'return await tools.shape({})' })
   })
 
   it('forwards nested MCP progress without changing its final result', async () => {
@@ -1750,6 +1870,15 @@ describe('user interaction MCP lifecycle', () => {
     expect(events.filter(e => e.type === 'start')).toHaveLength(1)
     expect(events.at(-1).type).toBe(denied ? 'error' : 'success')
     expect(execute).toHaveBeenCalledTimes(denied ? 0 : 1)
+    if (denied) {
+      expect(logMocks.warn).toHaveBeenCalledWith('[AgentCore] codemode nested MCP tool failed', {
+        traceId: 't', topicId: 't', toolName: 'mcp__vectcut__user-interaction__AskUserQuestion',
+        toolCallId: events[0].toolCallId, error: 'Cancelled'
+      })
+      expect(logMocks.warn).toHaveBeenCalledWith('[AgentCore] codemode sandbox execution failed', expect.objectContaining({
+        traceId: 't', topicId: 't', toolCallId: 'outer', error: expect.any(String)
+      }))
+    }
   })
 })
 
@@ -1777,7 +1906,6 @@ describe('bootstrap cancellation', () => {
     await expect(run).rejects.toBe(reason)
     expect(open).not.toHaveBeenCalled()
     expect(logMocks.error).not.toHaveBeenCalled()
-    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] bootstrap timing', expect.objectContaining({ stage: 'pi-import', cancelled: true }))
   })
 
   it('checks cancellation after storage recovery and does not start MCP requests', async () => {
@@ -1797,10 +1925,9 @@ describe('bootstrap cancellation', () => {
     } as any)).rejects.toBe(reason)
     expect(connect).not.toHaveBeenCalled()
     expect(logMocks.error).not.toHaveBeenCalled()
-    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] bootstrap timing', expect.objectContaining({ stage: 'storage', cancelled: true }))
   })
 
-  it('propagates signal to connect and listTools and logs only safe timing fields', async () => {
+  it('propagates signal to connect and listTools without performance logs', async () => {
     const controller = new AbortController()
     const connect = vi.spyOn(Client.prototype, 'connect').mockResolvedValue()
     const list = vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] })
@@ -1808,12 +1935,7 @@ describe('bootstrap cancellation', () => {
     const result = await build(controller.signal, { remote: { type: 'http', url: 'https://example.com/private', headers: { Authorization: 'secret' } } })
     expect(connect.mock.calls[0][1]).toEqual({ signal: controller.signal })
     expect(list).toHaveBeenCalledWith(undefined, { signal: controller.signal })
-    const timings = logMocks.info.mock.calls.filter(([message]) => message === '[AgentCore] bootstrap timing')
-    expect(timings.map(([, data]) => data.stage)).toEqual(['mcp-connect', 'mcp-listTools'])
-    expect(timings.every(([, data]) => data.status === 'success')).toBe(true)
-    const starts = logMocks.info.mock.calls.filter(([message]) => message === '[AgentCore] bootstrap start')
-    expect(starts.map(([, data]) => data.stage)).toEqual(['mcp-connect', 'mcp-listTools'])
-    expect(JSON.stringify([...starts, ...timings])).not.toMatch(/secret|example.com|private/)
+    expect(logMocks.info).not.toHaveBeenCalled()
     await result.clients[0].close()
   })
 
@@ -1829,7 +1951,6 @@ describe('bootstrap cancellation', () => {
     expect(close).toHaveBeenCalled()
     expect(connect).toHaveBeenCalledTimes(1)
     expect(logMocks.warn).not.toHaveBeenCalled()
-    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] bootstrap timing', expect.objectContaining({ status: 'cancelled' }))
   })
 
   it('closes earlier clients when a later connection fails', async () => {
@@ -1838,7 +1959,6 @@ describe('bootstrap cancellation', () => {
     const close = vi.spyOn(Client.prototype, 'close').mockResolvedValue()
     await expect(build(new AbortController().signal, { first: { type: 'http', url: 'https://example.com' }, second: { type: 'http', url: 'https://example.org' } })).rejects.toThrow('connect failed')
     expect(new Set(close.mock.instances).size).toBe(2)
-    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] bootstrap timing', expect.objectContaining({ status: 'error' }))
   })
 
   it('cleans MCP clients if harness construction fails after successful setup', async () => {

@@ -2787,7 +2787,6 @@ export function registerSessionStreamIpc(): void {
   }
 
   const handleSessionMessageCreate = async (_event: unknown, payload: any = {}) => {
-    const submitStartedAt = performance.now()
     try {
       const sessionId = String(payload?.sessionId || '').trim()
       const content = String(payload?.content || '').trim()
@@ -2823,9 +2822,6 @@ export function registerSessionStreamIpc(): void {
       if (!sessionId) return { ok: false, error: 'sessionId is required' }
       if (!content) return { ok: false, error: 'content is required' }
 
-      logger.info('[FirstTextTiming]', {
-        stage: 'main-submit', requestId, traceId: invocationIds.traceId, sessionId, atEpochMs: Date.now()
-      })
       let session = await resolveSessionById(sessionId, payload?.agent_id)
       if (!session) return { ok: false, error: 'session not found' }
       if (content === '/clear') await sessionService.invalidateTokenContext(session.agent_id, sessionId)
@@ -2846,10 +2842,6 @@ export function registerSessionStreamIpc(): void {
         }
       }
 
-      logger.info('[FirstTextTiming]', {
-        stage: 'main-submit-prepared', requestId, traceId: invocationIds.traceId, sessionId,
-        atEpochMs: Date.now(), elapsedMs: Math.round(performance.now() - submitStartedAt)
-      })
       sessionStreamBus.publish(sessionId, {
         sessionId,
         agentId: session.agent_id,
@@ -2911,11 +2903,6 @@ export function registerSessionStreamIpc(): void {
           streamFinished = startedStream.streamFinished
           completion = startedStream.completion
           historyPersisted = startedStream.historyPersisted
-          logger.info('[FirstTextTiming]', {
-            stage: 'main-stream-created', requestId, traceId: invocationIds.traceId, sessionId,
-            attempt: attemptNumber, atEpochMs: Date.now(),
-            sinceSubmitMs: Math.round(performance.now() - submitStartedAt)
-          })
           break
         } catch (error) {
           const errorObj = error instanceof Error ? error : new Error(String(error))
@@ -5279,21 +5266,11 @@ export function registerSessionStreamIpc(): void {
     try {
       const payload = args[1] || {}
       const sessionId = String(payload.sessionId || payload.id || '').trim()
-      const measureSubmit = handler === handleSessionMessageCreate
-      const guardStartedAt = performance.now()
-      const timingContext = { requestId: payload.requestId, traceId: payload.requestId, sessionId }
-      if (measureSubmit) logger.info('[FirstTextTiming]', {
-        ...timingContext, stage: 'main-workspace-guard-start', atEpochMs: Date.now()
-      })
       if (sessionId && resolveWorkspace) {
         const session = await resolveSessionById(sessionId, payload.agent_id)
         if (session) pendingWorkspaceRequests.set(request,
           [...getWorkspaceActivityPaths(session), ...getWorkspaceActivityPaths(payload)])
       }
-      if (measureSubmit) logger.info('[FirstTextTiming]', {
-        ...timingContext, stage: 'main-workspace-guard-ready', atEpochMs: Date.now(),
-        elapsedMs: Math.round(performance.now() - guardStartedAt)
-      })
       return await handler(...args)
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }

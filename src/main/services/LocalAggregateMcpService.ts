@@ -36,9 +36,12 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: DraftManagementServer },
       { default: DraftRenderServer },
       { default: FfmpegMediaServer },
+      { default: LocalVideoProjectServer },
       { default: FileSystemServer },
       { default: FileUploadServer },
       { default: ImageGenerateServer },
+      { default: ImageOcrServer },
+      { default: ImageContactSheetServer },
       { default: ImageUnderstandServer },
       { default: KouboTemplateServer },
       { default: MaterialsServer },
@@ -81,9 +84,12 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/draft-management'),
       import('@main/mcpServers/draft-render'),
       import('@main/mcpServers/ffmpeg-media'),
+      import('@main/mcpServers/local-video-project'),
       import('@main/mcpServers/filesystem'),
       import('@main/mcpServers/file-upload'),
       import('@main/mcpServers/image-generate'),
+      import('@main/mcpServers/image-ocr'),
+      import('@main/mcpServers/image-contact-sheet'),
       import('@main/mcpServers/image-understand'),
       import('@main/mcpServers/koubo-template'),
       import('@main/mcpServers/materials'),
@@ -234,7 +240,23 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       {
         serverId: 'ffmpeg-media',
         serverName: 'ffmpeg-media',
-        createInstance: () => new FfmpegMediaServer().mcpServer
+        createInstance: () => new FfmpegMediaServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'image-ocr',
+        serverName: 'image-ocr',
+        createInstance: () => new ImageOcrServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'local-video-project',
+        serverName: 'local-video-project',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new LocalVideoProjectServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'image-contact-sheet',
+        serverName: 'image-contact-sheet',
+        createInstance: () => new ImageContactSheetServer(workspacePath).mcpServer
       },
       {
         serverId: 'color-grade',

@@ -15,6 +15,7 @@ import { defaultLanguage } from '@shared/config/constant'
 import dayjs from 'dayjs'
 import i18n from 'i18next'
 import { initReactI18next } from 'react-i18next'
+import { createMissingKeyHandler } from './missingKeyHandler'
 
 // Original translation
 import enUS from './locales/en-us.json'
@@ -136,9 +137,7 @@ void i18n.use(initReactI18next).init({
     escapeValue: false
   },
   saveMissing: true,
-  missingKeyHandler: (_1, _2, key) => {
-    logger.error(`Missing key: ${key}`)
-  }
+  missingKeyHandler: createMissingKeyHandler((message) => logger.error(message))
 })
 
 export default i18n

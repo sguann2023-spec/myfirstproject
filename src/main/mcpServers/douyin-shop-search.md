@@ -33,9 +33,9 @@ MCP参数使用snake_case，转发为上游兼容的itemId/shopId/searchId。ID�
 FC负责`project_id=48`、每次成功一单位，不在客户端硬编码积分单价。保留完整响应text及structuredContent.billing，便于大结果保存时继续展示计费。
 
 - 有实际`total_consumed_points`等消耗字段：沿用原显示。
-- 仅有`status=queued`和`estimated_points`：显示`≈2.00`等预估数值及预估提示，不伪造成已结算总消耗。
+- 仅有`status=queued`和`estimated_points`：显示`2.00`等预估数值及预估提示，数值不加约等于，不伪造成已结算总消耗。
 - `unknown`/`not_charged`等没有实际金额时：不凭空生成金额徽标。
-- 分组中有任意预估时，总徽标也带`≈`；同一个响应同时出现text与structuredContent不会重复计数。
+- 分组中有任意预估时，保留预估提示，总徽标数值不加约等于；同一个响应同时出现text与structuredContent不会重复计数。
 
 ## 注册与测试
 

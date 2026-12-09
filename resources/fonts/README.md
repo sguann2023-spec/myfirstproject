@@ -29,4 +29,12 @@
 - `FONT_CATALOG.csv` 是完整清单；`FONT_IMPORT_REPORT.json` 记录本次来源、入选和跳过原因；各新增目录中的 `FONT_INFO.json` 记录压缩包和字体 SHA-256、覆盖检查及授权来源。
 - `FONT_LOAD_CHECK.json` 记录 Chrome 的 `FontFace.load()` 和 Canvas 字幕样例绘制结果；它不替代逐字的视觉质量验收。
 
+## Python / PIL 字体探测
+
+- Agent 环境提供 `VECTCUT_FONTS_DIR` 和 `VECTCUT_FONT_HELPER`，分别指向当前安装包的字体目录和 `bundled_font.py`。不需要下载字体或枚举系统字体。
+- `python "$VECTCUT_FONT_HELPER" --list` 返回可用字体 ID；`python "$VECTCUT_FONT_HELPER" --font-id chuanqu --size 40 --text "字幕测试"` 返回文件路径、字形边界和安全的可变轴信息。
+- helper 只使用清单字体，校验文件大小、哈希和路径，不会扫描到已排除的截断 Noto 宋体。静态字体不调用变体轴 API；可变字体的轴探测失败时保留默认字重并返回警告，不影响正常使用。
+- Python 脚本可以将 `VECTCUT_FONTS_DIR` 加入 `sys.path`，再使用 `bundled_font.load_font()` 和 `bundled_font.safe_variation_axes()`。不要直接依赖 `ImageFont.get_variation_axes()` 成功。
+- 已知字体无法加载时回退到内置 Noto Sans CJK SC；未知 ID 则明确报错。helper 不安装 Pillow，未安装时应使用现有 `caption-template` 渲染链路。
+
 参考：https://github.com/google/fonts 和 https://openfontlicense.org/

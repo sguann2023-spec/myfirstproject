@@ -1,8 +1,8 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createHighlighter } from 'shiki';
-import { Plus, RefreshCw, X } from 'lucide-react';
-import { Button, Input, Popover } from 'antd';
+import { ExternalLink, Plus, RefreshCw, X } from 'lucide-react';
+import { Button, Input, Popover, message } from 'antd';
 import ImageContextMenu from './ImageContextMenu';
 import Markdown from '../MessagePane/Markdown/Markdown';
 import './TextFilePreview.css';
@@ -292,6 +292,15 @@ const TextFilePreview = ({
     setSavingEdit(false);
   }, [content]);
 
+  const handleShowInFolder = async () => {
+    if (!path) return;
+    try {
+      await window.api.file.showInFolder(path);
+    } catch (_error) {
+      message.error('无法在文件夹中显示，请检查文件是否存在');
+    }
+  };
+
   const handleSaveEdit = React.useCallback(async () => {
     if (!canSaveEdit || typeof onSaveEdit !== 'function') return;
 
@@ -443,6 +452,15 @@ const TextFilePreview = ({
           aria-label="刷新预览"
           title="刷新预览">
           <RefreshCw size={14} />
+        </button>
+        <button
+          type="button"
+          className="chat-file-preview__close"
+          disabled={!path}
+          onClick={() => { void handleShowInFolder(); }}
+          aria-label="在文件夹中显示"
+          title="在文件夹中显示">
+          <ExternalLink size={14} />
         </button>
       </div>
 

@@ -1,15 +1,14 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { construct, get, set, info } = vi.hoisted(() => ({
-  construct: vi.fn(), get: vi.fn(), set: vi.fn(), info: vi.fn()
+const { construct, get, set } = vi.hoisted(() => ({
+  construct: vi.fn(), get: vi.fn(), set: vi.fn()
 }))
 vi.mock('electron-store', () => ({ default: class {
   get = get
   set = set
   constructor(options: unknown) { construct(options) }
 } }))
-vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ info }) } }))
 
 beforeEach(() => {
   vi.resetModules()
@@ -25,9 +24,6 @@ describe('Shared lazy vectcut Store', () => {
     expect(secondModule.getVectcutStore()).toBe(first)
     expect(firstModule.getVectcutStore()).toBe(first)
     expect(construct).toHaveBeenCalledExactlyOnceWith({ name: 'vectcut' })
-    expect(info).toHaveBeenCalledExactlyOnceWith('[FirstTextTiming]', expect.objectContaining({
-      stage: 'vectcut-store-initialized', atEpochMs: expect.any(Number), elapsedMs: expect.any(Number)
-    }))
   })
 
   it('delegates reads and writes without caching configuration values', async () => {
@@ -42,18 +38,15 @@ describe('Shared lazy vectcut Store', () => {
     expect(getVectcutStore().get('setting')).toBe('local-update')
     expect(get).toHaveBeenCalledTimes(3)
     expect(set).toHaveBeenCalledOnce()
-    expect(JSON.stringify(info.mock.calls)).not.toMatch(/"initial"|external-update|local-update/)
   })
 
   it('retries initialization after a constructor failure', async () => {
     const { getVectcutStore } = await import('../vectcut-store')
     construct.mockImplementationOnce(() => { throw new Error('read failed') })
     expect(() => getVectcutStore()).toThrow('read failed')
-    expect(info).not.toHaveBeenCalled()
     const store = getVectcutStore()
     expect(getVectcutStore()).toBe(store)
     expect(construct).toHaveBeenCalledTimes(2)
-    expect(info).toHaveBeenCalledOnce()
   })
 
   it('keeps MCP configuration access lazy and independent stores separate', () => {

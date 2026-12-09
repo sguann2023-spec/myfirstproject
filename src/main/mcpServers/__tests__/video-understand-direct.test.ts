@@ -79,4 +79,47 @@ describe('逐帧拉片直连计费', () => {
     })
     await server.mcpServer.close()
   })
+  it('全失败直连保留逐项错误与 isError 及已知计费', async () => {
+    const server = new VideoUnderstandServer()
+    vi.spyOn(server as any, 'analyzeSingleVideo').mockImplementation(async (options: any) => {
+      options.onBilling({ total_consumed_points: 0.5 })
+      throw new Error('analysis failed')
+    })
+    const result = await server.executeDirectRequest({ videoUrls: ['/tmp/a.mp4', '/tmp/b.mp4'] }, { requestId: 'r' })
+    expect(result.isError).toBe(true)
+    const payload = JSON.parse(result.content[0].text)
+    expect(payload).toMatchObject({ success: false, recognition_status: 'failed', billing: { total_consumed_points: 1, complete: false } })
+    expect(payload.failed_videos).toHaveLength(2)
+    await server.mcpServer.close()
+  })
+  it('直连取消继续抛出而非转换为业务错误', async () => {
+    const server = new VideoUnderstandServer()
+    const cancelled = new Error('cancelled')
+    cancelled.name = 'AbortError'
+    vi.spyOn(server as any, 'submitVideoDetailTask').mockRejectedValue(cancelled)
+    await expect(server.executeDirectRequest({ videoUrls: ['/tmp/a.mp4'] }, { requestId: 'r' })).rejects.toBe(cancelled)
+    await server.mcpServer.close()
+  })
+  it('直连 partial 返回成功摘要和失败项并合并失败视频的已知费用', async () => {
+    const server = new VideoUnderstandServer()
+    vi.spyOn(server as any, 'analyzeSingleVideo').mockImplementation(async (options: any) => {
+      options.onBilling({ total_consumed_points: 0.5 })
+      if (options.videoIndex === 1) throw new Error('analysis failed')
+      return {
+        videoIndex: options.videoIndex, originalInput: options.source, absolutePath: options.source,
+        sourceKind: 'local_video', fps: 3, durationSeconds: 1, totalFrames: 3, totalBatches: 1,
+        analysis: { title: 'title', summary: 'summary', details: 'details' },
+        billing: { total_consumed_points: 0.5, complete: true }, missingRanges: [], batches: [],
+      }
+    })
+    const result = await server.executeDirectRequest({ videoUrls: ['/tmp/a.mp4', '/tmp/b.mp4'] }, { requestId: 'r' })
+    expect(result.isError).toBeUndefined()
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      recognition_status: 'partial', recognition_complete: false, total_video_count: 1,
+      failed_videos: [{ video_index: 1, source: '/tmp/a.mp4', error: 'analysis failed' }],
+      video_summaries: [{ video_index: 2, title: 'title' }],
+      billing: { total_consumed_points: 1, complete: false },
+    })
+    await server.mcpServer.close()
+  })
 })

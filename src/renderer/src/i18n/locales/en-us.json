@@ -2598,6 +2598,7 @@
       "invoking": "Invoking",
       "labels": {
         "bash": "Bash",
+        "codemode": "Code execution",
         "edit": "Edit",
         "exitPlanMode": "ExitPlanMode",
         "glob": "Glob",
@@ -2611,6 +2612,8 @@
         "task": "Task",
         "todoWrite": "Todo Write",
         "tool": "Tool",
+        "toolSearch": "Search Tools",
+        "toolDescribe": "View Tool Details",
         "webFetch": "Web Fetch",
         "webSearch": "Web Search",
         "write": "Write"
@@ -2640,6 +2643,7 @@
           "aigc_detect": "AIGC Detect",
           "image": "Image",
           "image_understand": "Image Understanding",
+          "image_ocr": "Local OCR",
           "koubo_template": "Talking Head Template",
           "materials": "Materials",
           "video_portrait_matte": "Video Portrait Matting",
@@ -2783,9 +2787,24 @@
           },
           "ffmpeg_media": {
             "capture_frame_at_timestamp": "Capture Frame at Timestamp",
+            "capture_frames_at_timestamps": "Capture Frames at Timestamps",
+            "detect_silence": "Detect Silence Intervals",
+            "probe_media": "Probe Media",
+            "create_video_proxy": "Create Video Proxy",
             "extract_audio_from_video": "Extract Audio from Video",
             "get_media_duration": "Get Media Duration",
             "trim_media_segment": "Trim Media Segment"
+          },
+          "image_ocr": {
+            "recognize_image": "Recognize Image Text"
+          },
+          "image_contact_sheet": {
+            "create_image_contact_sheet": "Create Image Contact Sheet"
+          },
+          "local_video_project": {
+            "render_local_video_project": "Render Local Video Project",
+            "compare_local_video_reference": "Compare Reference Video",
+            "export_local_video_otio": "Export OTIO Project"
           },
           "file_upload": {
             "upload_file_to_oss": "Upload File"
@@ -2936,6 +2955,7 @@
             "open_deeplink": "Open Link"
           },
           "video_understand": {
+            "inspect_video_omni": "Video Understanding",
             "submit_video_detail_task": "Video Understanding"
           },
           "voice_conversion": {

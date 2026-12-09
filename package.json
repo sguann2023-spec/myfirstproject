@@ -123,7 +123,23 @@
           ]
         }
       ],
-      "x64ArchFiles": "**/node_modules/**/*",
+      "extraResources": [
+        {
+          "from": "node_modules/@remotion/compositor-darwin-x64",
+          "to": "resources/remotion/compositor/darwin/x64",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "node_modules/@remotion/compositor-darwin-arm64",
+          "to": "resources/remotion/compositor/darwin/arm64",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ],
+      "x64ArchFiles": "{**/node_modules/**/*,**/resources/remotion/compositor/darwin/**/*}",
       "icon": "src/logo.icns",
       "artifactName": "VectCut-${version}-${arch}.${ext}",
       "target": [
@@ -165,6 +181,13 @@
         "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/audio-capture/**/*"
       ],
       "extraResources": [
+        {
+          "from": "node_modules/@remotion/compositor-win32-x64-msvc",
+          "to": "resources/remotion/compositor/win32/x64",
+          "filter": [
+            "**/*"
+          ]
+        },
         {
           "from": "locales",
           "to": "locales"
@@ -489,6 +512,9 @@
     "@napi-rs/system-ocr-darwin-x64": "1.0.2",
     "@napi-rs/system-ocr-win32-arm64-msvc": "1.0.2",
     "@napi-rs/system-ocr-win32-x64-msvc": "1.0.2",
+    "@remotion/compositor-darwin-arm64": "4.0.547",
+    "@remotion/compositor-darwin-x64": "4.0.547",
+    "@remotion/compositor-win32-x64-msvc": "4.0.547",
     "@strongtz/win32-arm64-msvc": "0.4.7"
   },
   "devDependencies": {

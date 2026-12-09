@@ -94,25 +94,15 @@ export async function buildInvocationPromptState(input: {
 
   const logger = loggerService.withContext('InvocationPrompt')
   const step = async <T>(stage: string, operation: () => Promise<T>): Promise<T> => {
-    const startedAt = Date.now()
     const context = { sessionId: session.id, traceId: invocationIds.traceId, stage }
-    const timer = setTimeout(() => logger.warn('Pre-harness prompt stage still pending', {
-      ...context, elapsedMs: Date.now() - startedAt
-    }), 3000)
     try {
-      const result = await operation()
-      logger.info('Pre-harness prompt stage completed', {
-        ...context, elapsedMs: Date.now() - startedAt
-      })
-      return result
+      return await operation()
     } catch (error) {
       logger.error('Pre-harness prompt stage failed', {
-        ...context, elapsedMs: Date.now() - startedAt,
+        ...context,
         error: error instanceof Error ? { message: error.message, stack: error.stack } : String(error)
       })
       throw error
-    } finally {
-      clearTimeout(timer)
     }
   }
   const linkedChannel = await step('channel', () => channelService.findBySessionId(session.id))

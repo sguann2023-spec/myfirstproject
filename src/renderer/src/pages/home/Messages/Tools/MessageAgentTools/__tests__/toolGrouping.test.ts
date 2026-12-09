@@ -40,7 +40,7 @@ const searchOperations = [
 ]
 
 describe('consecutive tool grouping', () => {
-  it.each(['Skill', 'Write', 'Glob', 'Grep', 'BashOutput', 'ToolSearch', 'mcp__custom__new_tool', 'mcp__draft-render__render_draft'])('automatically groups unlisted tool %s', name => {
+  it.each(['Skill', 'Write', 'Glob', 'Grep', 'BashOutput', 'ToolSearch', 'codemode', 'mcp__custom__new_tool', 'mcp__draft-render__render_draft'])('automatically groups unlisted tool %s', name => {
     const blocks = [tool(name, 'a'), tool(name, 'b'), tool(name, 'c')]
     expect(groupConsecutiveTools([blocks[0]])).toEqual([blocks[0]])
     expect(groupConsecutiveTools(blocks)).toEqual([blocks])
@@ -53,7 +53,7 @@ describe('consecutive tool grouping', () => {
   })
 
   it('skips invisible hidden provider search and unknown native tools instead of splitting groups', () => {
-    for (const name of ['builtin_web_search', 'builtin_web_search_preview', 'UnknownNative', 'builtin_unknown', 'codemode']) {
+    for (const name of ['builtin_web_search', 'builtin_web_search_preview', 'UnknownNative', 'builtin_unknown']) {
       const first = tool(name, 'a')
       first.metadata!.rawMcpToolResponse!.tool.type = name === 'builtin_web_search' || name === 'builtin_web_search_preview' ? 'provider' : undefined
       const second = { ...first, id: 'b' }
@@ -230,9 +230,9 @@ describe('consecutive tool grouping', () => {
     }
   })
 
-  it('merges two nested codemode scrapt runs across invisible parent codemode calls into 联网搜索 · 8 次', () => {
+  it('preserves visible codemode parents as boundaries between nested MCP groups', () => {
     const codemodeRun = (operation: string, count: number, startId: number) => [
-      // The parent codemode call persists as a tool block but MessageTool renders null.
+      // Both parent execution and nested MCP calls now render.
       tool('codemode', `codemode-${operation}`),
       ...Array.from({ length: count }, (_, i) => tool(`mcp__vectcut__scrapt__${operation}`, `${startId + i}`))
     ]
@@ -241,9 +241,9 @@ describe('consecutive tool grouping', () => {
       ...codemodeRun('bilibili_web_fetch_video_subtitle', 4, 4)
     ]
     const grouped = groupConsecutiveTools(blocks)
-    expect(grouped).toHaveLength(1)
-    expect(Array.isArray(grouped[0]) && grouped[0]).toHaveLength(8)
-    expect(getToolGroupSummary(grouped[0] as ToolMessageBlock[])).toBe('联网搜索 · 8 次')
+    expect(grouped).toEqual([blocks[0], blocks.slice(1, 5), blocks[5], blocks.slice(6)])
+    expect(getToolGroupSummary(grouped[1] as ToolMessageBlock[])).toBe('联网搜索 · 4 次')
+    expect(getToolGroupSummary(grouped[3] as ToolMessageBlock[])).toBe('联网搜索 · 4 次')
   })
 
   it('still honors visible boundaries between two codemode runs', () => {
@@ -258,7 +258,9 @@ describe('consecutive tool grouping', () => {
       boundary(MessageBlockType.THINKING, '换一种抓取方式'),
       tool('Write') // any visible tool stays a boundary
     ]) {
-      expect(groupConsecutiveTools([...firstRun, separator, ...secondRun])).toHaveLength(3)
+      expect(groupConsecutiveTools([...firstRun, separator, ...secondRun])).toEqual([
+        firstRun[0], firstRun.slice(1), separator, secondRun[0], secondRun.slice(1)
+      ])
     }
   })
 

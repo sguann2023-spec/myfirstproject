@@ -1019,6 +1019,15 @@ importers:
       '@napi-rs/system-ocr-win32-x64-msvc':
         specifier: 1.0.2
         version: 1.0.2
+      '@remotion/compositor-darwin-arm64':
+        specifier: 4.0.547
+        version: 4.0.547
+      '@remotion/compositor-darwin-x64':
+        specifier: 4.0.547
+        version: 4.0.547
+      '@remotion/compositor-win32-x64-msvc':
+        specifier: 4.0.547
+        version: 4.0.547
       '@strongtz/win32-arm64-msvc':
         specifier: 0.4.7
         version: 0.4.7

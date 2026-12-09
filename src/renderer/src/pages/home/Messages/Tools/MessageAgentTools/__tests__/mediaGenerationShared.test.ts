@@ -1,6 +1,31 @@
 import { describe, expect, it } from 'vitest'
 
-import { getMediaGenerationVariant, getDigitalHumanVideoUrl, getImageUrl, getPrompt, parseOutput } from '../mediaGenerationShared'
+import { buildPreviewSrc, getAudioUrl, getMediaGenerationVariant, getDigitalHumanVideoUrl, getImageUrl, getPrompt, parseOutput } from '../mediaGenerationShared'
+
+describe('mediaGenerationShared.buildPreviewSrc', () => {
+  it.each([
+    ['C:\\Users\\User\\audio files\\speech.mp3', 'file:///C:/Users/User/audio%20files/speech.mp3'],
+    ['D:/audio/speech.mp3', 'file:///D:/audio/speech.mp3'],
+    ['C:\\Users\\用户\\speech.mp3', 'file:///C:/Users/%E7%94%A8%E6%88%B7/speech.mp3'],
+    ['\\\\server\\share\\audio files\\speech.mp3', 'file://server/share/audio%20files/speech.mp3'],
+    ['/Users/user/audio files/speech.mp3', 'file:///Users/user/audio%20files/speech.mp3'],
+    ['file:///C:/audio/speech.mp3', 'file:///C:/audio/speech.mp3'],
+    ['https://example.com/speech.mp3', 'https://example.com/speech.mp3'],
+    ['blob:https://example.com/audio', 'blob:https://example.com/audio'],
+    ['data:audio/mpeg;base64,AAAA', 'data:audio/mpeg;base64,AAAA']
+  ])('normalizes %s into a playable source', (source, expected) => {
+    expect(buildPreviewSrc(source)).toBe(expected)
+  })
+
+  it('keeps the artifact audio source playable when output contains a Windows path', () => {
+    const output = parseOutput({ status: 'completed', audio_url: 'C:\\audio\\speech.mp3', duration_seconds: 9 })
+    expect(buildPreviewSrc(getAudioUrl(output))).toBe('file:///C:/audio/speech.mp3')
+  })
+
+  it.each([undefined, '', '   ', 'audio/speech.mp3'])('rejects empty or relative source %s', (source) => {
+    expect(buildPreviewSrc(source)).toBeUndefined()
+  })
+})
 
 describe('mediaGenerationShared.getPrompt', () => {
   it('prefers prompt from input content text items', () => {

@@ -21,6 +21,7 @@ import { AskUserQuestionCard } from '../AskUserQuestionCard'
 import ToolPermissionRequestCard from '../ToolPermissionRequestCard'
 import { BashOutputTool } from './BashOutputTool'
 import { BashTool } from './BashTool'
+import { CodemodeTool } from './CodemodeTool'
 import { EditTool } from './EditTool'
 import { ExitPlanModeTool } from './ExitPlanModeTool'
 import { getEffectiveStatus, StreamingContext } from './GenericTools'
@@ -37,6 +38,7 @@ import { TaskTool } from './TaskTool'
 import { TaskOutputTool } from './TaskOutputTool'
 import { TodoWriteTool } from './TodoWriteTool'
 import { ToolSearchTool } from './ToolSearchTool'
+import { ToolDescribeTool } from './ToolDescribeTool'
 import { isAgentMcpToolName, McpServerToolRenderer } from './McpServerToolRenderer'
 import { isMediaGenerationToolName } from './MediaGenerationTool'
 import { isVideoUnderstandeToolName } from './videoUnderstandeTool'
@@ -63,6 +65,7 @@ export const toolRenderers = {
   [AgentToolsType.Task]: TaskTool,
   [AgentToolsType.TaskOutput]: TaskOutputTool,
   [AgentToolsType.Bash]: BashTool,
+  [AgentToolsType.Codemode]: CodemodeTool,
   [AgentToolsType.Search]: SearchTool,
   [AgentToolsType.Glob]: GlobTool,
   [AgentToolsType.WebSearch]: WebSearchTool,
@@ -77,7 +80,8 @@ export const toolRenderers = {
   [AgentToolsType.ExitPlanMode]: ExitPlanModeTool,
   [AgentToolsType.Skill]: SkillTool,
   [AgentToolsType.TodoWrite]: TodoWriteTool,
-  [AgentToolsType.ToolSearch]: ToolSearchTool
+  [AgentToolsType.ToolSearch]: ToolSearchTool,
+  [AgentToolsType.ToolDescribe]: ToolDescribeTool
 } satisfies Partial<Record<AgentToolsType, ToolRenderer>>
 
 const logger = loggerService.withContext('MessageAgentTools')
@@ -329,7 +333,7 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
       }
     }
 
-    return isAgentMcpToolName(toolName) ? (responseRaw ?? response) : response
+    return isAgentMcpToolName(toolName) || toolName === AgentToolsType.Codemode ? (responseRaw ?? response) : response
   })()
 
   return (

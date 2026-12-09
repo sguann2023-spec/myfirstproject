@@ -132,9 +132,13 @@ export function createContextCompactor(input: {
       const targetTail = Math.min(20_000, Math.floor(budget.triggerTokens * 0.2))
       let cut = groups.length
       let tailTokens = 0
-      // A text summarizer cannot inspect the newest batch's unread images.
-      // Oversized text-only results can still be summarized in bounded chunks.
-      if (cut > 0 && groups[cut - 1].some(message => message.role === 'toolResult' && message.content.some(part => part.type === 'image'))) {
+      // Keep unread images and host-captured discovery schemas intact for the next request.
+      // Older discovery batches and ordinary oversized text may still be summarized.
+      if (cut > 0 && groups[cut - 1].some(message => message.role === 'toolResult' && (
+        message.content.some(part => part.type === 'image')
+        || (message.toolName === 'codemode'
+          && Number((message.details as { codemodeDiscovery?: { toolCount?: number } } | undefined)?.codemodeDiscovery?.toolCount) > 0)
+      ))) {
         cut -= 1
         tailTokens = structuralTokens(groups[cut])
       }

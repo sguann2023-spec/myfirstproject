@@ -20,6 +20,8 @@ export const getAgentToolLabel = (toolName: string, t: TFunction): string => {
     }
     case AgentToolsType.Bash:
       return t('message.tools.labels.bash')
+    case AgentToolsType.Codemode:
+      return t('message.tools.labels.codemode', { defaultValue: 'Code execution' })
     case AgentToolsType.BashOutput:
       return t('message.tools.labels.bashOutput')
     case AgentToolsType.Search:
@@ -48,6 +50,10 @@ export const getAgentToolLabel = (toolName: string, t: TFunction): string => {
       return t('message.tools.labels.exitPlanMode')
     case AgentToolsType.Skill:
       return t('message.tools.labels.skill')
+    case AgentToolsType.ToolSearch:
+      return t('message.tools.labels.toolSearch', { defaultValue: 'Search tools' })
+    case AgentToolsType.ToolDescribe:
+      return t('message.tools.labels.toolDescribe', { defaultValue: 'View tool details' })
     default:
       return toolName
   }

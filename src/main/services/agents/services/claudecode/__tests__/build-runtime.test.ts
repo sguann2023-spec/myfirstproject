@@ -12,6 +12,7 @@ vi.mock('@main/apiServer/utils', () => ({ validateModelId: mocks.validate }))
 vi.mock('@main/constant', () => ({ isWin: false }))
 vi.mock('@main/services/proxy/nodeProxy', () => ({ getProxyEnvironment: () => ({}) }))
 vi.mock('@main/services/agents/services/AgentRuntimeAuthService', () => ({ agentRuntimeAuthService: { ensureValidAccessToken: mocks.refresh } }))
+vi.mock('@main/utils', () => ({ getResourcePath: () => '/bundled/resources' }))
 vi.mock('@main/utils/process', () => ({
   autoDiscoverGitBash: vi.fn(), findBundledPython: () => null, getBinaryPath: async () => '/bin/bun', prependPathEntry: vi.fn()
 }))
@@ -118,6 +119,18 @@ describe('runtime gateway credential scoping', () => {
     expect(provider).not.toHaveProperty('apiKey')
     expect(provider).not.toHaveProperty('anthropicApiHost')
     expect(runtime.modelInfo.provider).not.toBe(provider)
+  })
+
+  it('provides bundled font helpers and rejects session overrides of their paths', async () => {
+    mocks.validate.mockResolvedValue({ valid: true, modelId: 'model', provider: { id: 'provider', type: 'openai', apiHost: custom, apiKey: 'key' } })
+    const runtime = await buildClaudeRuntimeEnvironment({
+      session: { id: 'session', model: 'model', configuration: { env_vars: {
+        VECTCUT_FONTS_DIR: '/untrusted/fonts', VECTCUT_FONT_HELPER: '/untrusted/script.py'
+      } } } as any,
+      cwd: '/tmp', enableToolSearch: false
+    })
+    expect(runtime.env.VECTCUT_FONTS_DIR).toBe('/bundled/resources/fonts')
+    expect(runtime.env.VECTCUT_FONT_HELPER).toBe('/bundled/resources/fonts/bundled_font.py')
   })
 
   const buildCustom = (thinkingLevel?: string, modelOverride = 'custom-exact:model:version') => buildClaudeRuntimeEnvironment({
