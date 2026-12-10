@@ -1239,6 +1239,26 @@ describe('buildPiBashTool', () => {
     return buildPiBashTool({ agentCore, agentNode, cwd: process.cwd(), env })
   }
 
+  it('records the Bash command and full bounded output in the application log', async () => {
+    const execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'python failed\nModuleNotFoundError: numpy' }], details: undefined }))
+    const createBashTool = vi.fn(() => ({ ...agentCore.createBashTool(), execute }))
+    const tools = buildBuiltinTools({
+      packageBridge: { agentCore: { ...agentCore, createBashTool }, agentNode, piAi: await import('@earendil-works/pi-ai') } as any,
+      invokeContext: { runtime: { workspacePath: process.cwd(), traceId: 'trace-log', model: { id: 'test' } }, projection: { topicId: 'topic-log', piSessionId: 'session-log' }, tools: { activeToolNames: ['Bash'] } } as any,
+      runtimeEnvironment: { env: {} } as any,
+      interactiveUpdatedInputs: new Map()
+    })
+    const bash = tools.find(tool => tool.name === 'Bash')!
+    await bash.execute('bash-log', { command: 'python -c "import numpy"' } as never)
+
+    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] script tool started', expect.objectContaining({
+      toolName: 'Bash', command: 'python -c "import numpy"'
+    }))
+    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] script tool finished', expect.objectContaining({
+      toolName: 'Bash', output: expect.stringContaining('ModuleNotFoundError: numpy')
+    }))
+  })
+
   it('keeps the native schema and diagnostics while guiding large results into workspace files', () => {
     const tool = createTool()
     const nativeTool = agentCore.createBashTool()
