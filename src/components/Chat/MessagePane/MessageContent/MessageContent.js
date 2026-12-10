@@ -11,22 +11,6 @@ import './MessageContent.css';
 import { shouldSuppressCancelledTurnError } from '../../../../shared/chatError';
 import { toMediaSrc } from '../../../../shared/mediaSrc.js';
 import { formatProcessedDuration } from '@shared/processedDuration';
-import { loggerService } from '@logger';
-
-const processingLogger = loggerService.withContext('ChatProcessingTrace');
-const useProcessingTrace = ({ enabled, phase, message, isLoading, storeStatus, fallbackStatus }) => {
-  const id = message?.id;
-  const status = message?.status;
-  const createdAt = message?.createdAt;
-  React.useEffect(() => {
-    if (!enabled) return;
-    processingLogger.info('[ChatProcessingTrace] render-state', {
-      phase, messageId: id, status, createdAt, isLoading, storeStatus, fallbackStatus,
-      atEpochMs: Date.now()
-    });
-  }, [enabled, phase, id, status, createdAt, isLoading, storeStatus, fallbackStatus]);
-};
-
 const isCancelledTurn = (message) => Boolean(message?.aborted)
   || ['cancelled', 'aborted', 'interrupted'].includes(String(message?.status || '').toLowerCase());
 const visibleTurnError = (message) => shouldSuppressCancelledTurnError(message?.error, isCancelledTurn(message))
@@ -284,10 +268,6 @@ const LiveAssistantMessageContent = ({ fallbackMessage, storeAssistantMessageId,
       updatedAt: fallbackMessage?.updatedAt ? String(fallbackMessage.updatedAt) : undefined,
       retryStatusText: fallbackMessage?.retryStatusText || ''
     };
-  useProcessingTrace({
-    enabled: true, phase: 'live', message: resolvedMessage, isLoading,
-    storeStatus: storeMessage?.status, fallbackStatus: fallbackAssistantStatus
-  });
   const blocks = React.useMemo(() => {
     const resolvedBlockIds = Array.isArray(resolvedMessage?.blocks) ? resolvedMessage.blocks : [];
     const cancelled = isCancelledTurn(fallbackMessage) || isCancelledTurn(storeMessage);
@@ -364,11 +344,6 @@ const MessageContent = ({ message, isLoading = false }) => {
     aborted: isCancelledTurn(message),
     retryStatusText: message?.retryStatusText || ''
   }), [assistantCreatedAt, assistantStatus, message?.id, assistantState.blockIds, message?.retryStatusText, message?.aborted, message?.status]);
-  useProcessingTrace({
-    enabled: isAssistant && !canUseLiveRendererStore, phase: 'snapshot',
-    message: assistantMessage, isLoading, fallbackStatus: message?.status
-  });
-
   React.useEffect(() => {
     if (!isAssistant || canUseLiveRendererStore || message?.presentationMembers) return;
     const assistantBlocks = assistantState.blockIds

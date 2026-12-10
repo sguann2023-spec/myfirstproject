@@ -26,6 +26,7 @@ import FigureSearchServer from '@main/mcpServers/figure-search'
 import FootageSearchServer from '@main/mcpServers/footage-search'
 import ImageGenerateServer from '@main/mcpServers/image-generate'
 import ImageContactSheetServer from '@main/mcpServers/image-contact-sheet'
+import LocalVisionServer from '@main/mcpServers/local-vision'
 import ImageOcrServer from '@main/mcpServers/image-ocr'
 import ImageUnderstandServer from '@main/mcpServers/image-understand'
 import KouboTemplateServer from '@main/mcpServers/koubo-template'
@@ -409,6 +410,14 @@ export async function mountRuntimeMcpServers(input: {
   })
   autoAllowTools.add(vt('image-contact-sheet', 'create_image_contact_sheet'))
   allowMcpPattern(vp('image-contact-sheet'))
+
+  mountMcpServer('local-vision', {
+    type: 'sdk', name: 'local-vision',
+    instance: new LocalVisionServer(cwd, session.accessible_paths || []).mcpServer,
+    longRunning: true, timeout: 6 * 60
+  })
+  autoAllowTools.add(vt('local-vision', 'match_image_template'))
+  // Image writes keep the normal tool approval policy; no arbitrary Python is exposed.
 
   if (hasCutDomain) {
     mountMcpServer('caption-template', {

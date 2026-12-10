@@ -212,3 +212,23 @@ export function summarizeAnswer(q: Question, a: QuestionAnswer): string {
       .join('; ')
   return [labels(a.selectedIds ?? [], q.options ?? []), a.text].filter(Boolean).join(', ')
 }
+
+/** Gate-side check: an input the card cannot render must never reach the user as a dead prompt. */
+export function askUserQuestionInputError(input: unknown): string | undefined {
+  const questions = (input as { questions?: Question[] } | null | undefined)?.questions
+  if (!Array.isArray(questions) || questions.length === 0) return 'questions missing or empty'
+  for (const [index, q] of questions.entries()) {
+    if (!q || typeof q.question !== 'string' || !q.question.trim()) return `questions.${index}.question missing`
+    if (typeof q.header !== 'string' || !q.header.trim()) return `questions.${index}.header missing`
+    const type = questionType(q)
+    if (type === 'single_select' || type === 'multi_select') {
+      if (!Array.isArray(q.options) || q.options.length === 0) return `questions.${index}.options missing`
+      if (q.options.some((option) => !option || typeof option.label !== 'string' || !option.label.trim()))
+        return `questions.${index}.options label missing`
+    }
+    if (type === 'group_single_check' || type === 'group_multi_check') {
+      if (!Array.isArray(q.groups) || q.groups.length === 0) return `questions.${index}.groups missing`
+    }
+  }
+  return undefined
+}

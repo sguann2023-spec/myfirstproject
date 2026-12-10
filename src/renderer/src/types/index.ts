@@ -935,6 +935,7 @@ interface BaseToolResponse {
   status: MCPToolResponseStatus
   response?: any
   responseRaw?: unknown
+  duration_ms?: number // Added for optimization/monitoring
   // Streaming arguments support
   partialArguments?: string // Accumulated partial JSON string during streaming
 }

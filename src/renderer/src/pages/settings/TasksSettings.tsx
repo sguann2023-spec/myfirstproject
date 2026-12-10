@@ -490,6 +490,7 @@ const TaskLogsInline: FC<{ taskId: string; agentId: string }> = ({ taskId, agent
               ? record.error
               : (val ?? '-')
         const hasSession = !!record.session_id
+        const messageIds = record.message_ids ? (JSON.parse(record.message_ids) as string[]) : []
 
         return (
           <div className="flex items-center gap-1">
@@ -498,6 +499,13 @@ const TaskLogsInline: FC<{ taskId: string; agentId: string }> = ({ taskId, agent
               style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {text}
             </span>
+            {messageIds.length > 0 && (
+              <Tooltip title={`${messageIds.length} messages generated`}>
+                <Tag style={{ fontSize: '10px', marginInlineEnd: 0 }}>
+                  {messageIds.length}
+                </Tag>
+              </Tooltip>
+            )}
             {hasSession && (
               <Tooltip title={t('agent.cherryClaw.tasks.logs.viewSession', 'View session')}>
                 <Button

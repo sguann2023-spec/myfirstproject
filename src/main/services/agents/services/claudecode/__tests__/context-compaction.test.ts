@@ -315,7 +315,7 @@ describe('pre-request context compaction with real Pi Session', () => {
     const messages = (await fixture.session.buildContext()).messages
     expect(await fixture.compactor.project(messages)).toBe(messages)
     expect(fixture.completeSimple).not.toHaveBeenCalled()
-    expect(fixture.log).toHaveBeenCalledWith('budget', expect.objectContaining({ latestUsageTokens: 0 }))
+    expect(fixture.log).not.toHaveBeenCalled()
   })
 
   it.each(['error', 'aborted', 'other-model', 'other-provider'])('does not trust %s assistant usage', async kind => {

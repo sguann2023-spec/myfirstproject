@@ -340,7 +340,7 @@ export class TaskService extends BaseService {
 
   async updateTaskRunLog(
     logId: number,
-    updates: Partial<Pick<InsertTaskRunLogRow, 'status' | 'result' | 'error' | 'duration_ms' | 'session_id'>>
+    updates: Partial<Pick<InsertTaskRunLogRow, 'status' | 'result' | 'error' | 'duration_ms' | 'session_id' | 'message_ids'>>
   ): Promise<void> {
     const database = await this.getDatabase()
     await database.update(taskRunLogsTable).set(updates).where(eq(taskRunLogsTable.id, logId))

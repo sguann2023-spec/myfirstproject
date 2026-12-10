@@ -1,5 +1,5 @@
 import { isAskUserQuestionTool } from '@shared/userInteraction'
-import { answerError, normalizeAskUserQuestionInput, questionId, summarizeAnswer, type Question, type QuestionAnswer } from '@shared/askUserQuestion'
+import { answerError, askUserQuestionInputError, normalizeAskUserQuestionInput, questionId, summarizeAnswer, type Question, type QuestionAnswer } from '@shared/askUserQuestion'
 import { randomUUID } from 'node:crypto'
 
 import type { PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
@@ -320,6 +320,21 @@ export async function promptForToolApproval(
 
   const toolMetadata = builtinTools.find((tool) => tool.name === toolName || tool.id === toolName)
   const sanitizedInput = sanitizeStructuredData(requiresUserResponse(toolName) ? normalizeAskUserQuestionInput(input) : input)
+  if (requiresUserResponse(toolName)) {
+    const inputError = askUserQuestionInputError(sanitizedInput)
+    if (inputError) {
+      logger.warn('Denying AskUserQuestion with unrenderable input before prompting', {
+        toolName,
+        toolCallId: options.toolCallId,
+        inputError,
+        inputPreview: buildInputPreview(sanitizedInput)
+      })
+      return {
+        behavior: 'deny',
+        message: `Invalid AskUserQuestion input: ${inputError}. Call the tool again with questions[] where every question has question, header and (for select types) non-empty options with labels; never send describe-only or empty placeholder arguments.`
+      }
+    }
+  }
   const inputPreview = buildInputPreview(sanitizedInput)
   const sanitizedSuggestions = (options?.suggestions ?? []).map((suggestion) => sanitizeStructuredData(suggestion))
 

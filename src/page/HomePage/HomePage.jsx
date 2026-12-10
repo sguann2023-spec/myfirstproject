@@ -3855,9 +3855,6 @@ const HomePage = () => {
   const setChatSessionInFlight = (chatId, inFlight, reason = '') => {
     const id = String(chatId || '').trim();
     if (!id) return;
-    logger.info('[ChatProcessingTrace] session-in-flight', {
-      chatId: id, inFlight: Boolean(inFlight), reason, atEpochMs: Date.now()
-    });
     setChatSessionInFlightMap((prev) => {
       const nextValue = Boolean(inFlight);
       if (prev[id] === nextValue) return prev;
@@ -4472,18 +4469,6 @@ const HomePage = () => {
         return;
       }
       const pending = requestId ? chatPendingByRequestIdRef.current.get(requestId) : undefined;
-      if (['started', 'stream-finished', 'complete', 'error', 'cancelled'].includes(payload?.type)) {
-        const storeMessage = pending?.storeAssistantMessageId
-          ? appStore.getState().messages.entities[pending.storeAssistantMessageId] : null;
-        logger.info('[ChatProcessingTrace] stream-boundary', {
-          requestId, sessionId: agentSessionId, type: payload.type,
-          hasPending: Boolean(pending), completing: Boolean(pending?.completing),
-          chatId: pending?.chatId || chatIdByAgentSessionIdRef.current.get(agentSessionId),
-          messageId: pending?.assistantMessageId, storeMessageId: pending?.storeAssistantMessageId,
-          storeStatus: storeMessage?.status, storeCreatedAt: storeMessage?.createdAt,
-          atEpochMs: Date.now()
-        });
-      }
       if (!pending) {
         const payloadType = String(payload?.type || '');
         const chunkType = String(payload?.chunk?.type || '');
@@ -4776,11 +4761,6 @@ const HomePage = () => {
       if (payload.type === 'complete') {
         clearScheduledSnapshot();
         void completeAfterDrain(pending, () => {
-          logger.info('[ChatProcessingTrace] renderer-drained', {
-            requestId, chatId, assistantMessageId, storeAssistantMessageId,
-            ownsPending: chatPendingByRequestIdRef.current.get(requestId) === pending,
-            atEpochMs: Date.now()
-          });
           // A cancellation/error may have already retired this request while draining.
           if (chatPendingByRequestIdRef.current.get(requestId) !== pending) return;
           // Cancel any delayed snapshot first so a stale processing snapshot cannot

@@ -32,6 +32,7 @@ const stubbedModules = [
   "@main/mcpServers/filesystem",
   "@main/mcpServers/footage-search",
   "@main/mcpServers/image-generate",
+  "@main/mcpServers/local-vision",
   "@main/mcpServers/image-understand",
   "@main/mcpServers/koubo-template",
   "@main/mcpServers/materials",
@@ -93,6 +94,10 @@ describe('Douyin shop runtime registration', () => {
       type: 'sdk', name: 'local-video-project', longRunning: true, timeout: 6 * 60
     })
     expect(result.mountedRuntimeMcpServers).toContain('local-video-project')
+    expect(options.mcpServers['local-vision']).toMatchObject({ type: 'sdk', name: 'local-vision', longRunning: true, timeout: 360 })
+    expect(result.mountedRuntimeMcpServers).toContain('local-vision')
+    expect(autoAllowTools.has('mcp__vectcut__local-vision__match_image_template')).toBe(true)
+    expect(autoAllowTools.has('mcp__vectcut__local-vision__segment_image_local')).toBe(false)
     expect(autoAllowTools.has('mcp__vectcut__local-video-project__*')).toBe(false)
     const projectServer = options.mcpServers['local-video-project'].instance
     const projectTools = await projectServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
@@ -135,6 +140,9 @@ describe('Douyin shop runtime registration', () => {
     expect(entries.some((item: any) => item.serverId === 'blender' || item.serverName === 'blender')).toBe(false)
     expect(entries.some((item: any) => item.serverId === 'blender-local')).toBe(false)
     expect(entries.some((entry: any) => entry.serverId === 'scrapt')).toBe(true)
+    expect(entries.find((entry: any) => entry.serverId === 'local-vision')).toMatchObject({
+      serverName: 'local-vision', timeoutMs: 6 * 60 * 1000
+    })
     const douyinOpenEntry = entries.find((entry: any) => entry.serverId === 'douyin-open')
     expect(douyinOpenEntry).toMatchObject({ serverName: 'douyin-open', timeoutMs: 10 * 60 * 1000 })
     const douyinOpenServer = douyinOpenEntry.createInstance()

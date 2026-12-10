@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const https = require('https')
 const { spawnSync } = require('child_process')
+const opencv = require('./portable-opencv')
 
 const repoRoot = process.cwd()
 const archivePath = path.join(repoRoot, 'resources', 'python', 'x64', 'python-3.14.5-embed-amd64.zip')
@@ -150,6 +151,9 @@ async function main() {
 
   fs.copyFileSync(pythonExePath, python3ExePath)
   console.log(`[prepare-portable-python] Created ${python3ExePath}`)
+
+  opencv.prepare({ installer: pythonExePath, python: pythonExePath, sitePackages: sitePackagesDir, platform: 'win32', arch: 'x64' })
+  await require('./prepare-slimsam').prepare(repoRoot)
 
   console.log('[prepare-portable-python] Verifying bundled runtime')
   run(pythonExePath, ['-c', 'import requests, sys; print(sys.version); print(requests.__version__)'], {

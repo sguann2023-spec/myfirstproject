@@ -128,8 +128,8 @@ export function createContextCompactor(input: {
           ? checkpointIndex + 1 + checkpoint.retainedTail.length
           : Math.max(checkpointIndex + 1, messages.length - freshMessageCount)
       const before = estimate(messages, firstFreshUsageIndex)
-      input.log('budget', { ...budget, ...before, limitSource: input.limits?.contextWindowTokens ? 'configured' : 'runtime-default' })
       if (before.tokens < budget.triggerTokens) return messages
+      input.log('budget', { ...budget, ...before, limitSource: input.limits?.contextWindowTokens ? 'configured' : 'runtime-default' })
       if (running) throw new PiContextBudgetError('concurrent compaction is not supported')
 
       // Cut only between complete assistant/tool-result batches. Always keep the

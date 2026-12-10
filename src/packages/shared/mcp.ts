@@ -140,6 +140,7 @@ export const VECTCUT_BUILTIN_MCP_SERVERS = new Set([
   'image',
   'image-ocr',
   'image-contact-sheet',
+  'local-vision',
   'image-understand',
   'audio-understand',
   'blender-local',

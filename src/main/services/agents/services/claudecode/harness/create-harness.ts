@@ -1159,20 +1159,6 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
         const payloadContext = isCompaction ? { ...invokeContext, thinkingLevel: 'off' } : invokeContext
         normalizeProviderPayload({ payload: effectivePayload, providerApiType, invokeContext: payloadContext, baseUrl, customReasoning: isCompaction ? undefined : customReasoning })
         observation?.prepared(effectivePayload)
-        // Whitelist scalar controls only: never log messages, URLs, headers or keys.
-        const body = effectivePayload as Record<string, any> | null
-        logger.info('[AgentCore] thinking payload', {
-          traceId: invokeContext.runtime?.traceId,
-          model: invokeContext.runtime?.model?.id,
-          protocol: providerApiType,
-          selectedLevel: typeof payloadContext.thinkingLevel === 'string' ? payloadContext.thinkingLevel : null,
-          gatewayEligible: Boolean(invokeContext.runtime?.provider && !invokeContext.runtime.provider.id.startsWith('custom-') && isVectcutGatewayUrl(baseUrl || '')),
-          // Explicit null survives JSON logging and means the control was omitted.
-          enableThinking: typeof body?.enable_thinking === 'boolean' ? body.enable_thinking : null,
-          thinkingType: typeof body?.thinking?.type === 'string' ? body.thinking.type : null,
-          effort: typeof body?.reasoning_effort === 'string' ? body.reasoning_effort
-            : typeof body?.output_config?.effort === 'string' ? body.output_config.effort : null
-        })
         return replacement
       }
     }

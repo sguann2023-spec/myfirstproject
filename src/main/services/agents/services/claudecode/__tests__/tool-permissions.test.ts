@@ -163,7 +163,14 @@ describe('promptForToolApproval', () => {
       const onQuestionReceived = vi.fn(() => save.promise)
       const controller = new AbortController()
       const input = {
-        questions: [{ question: 'Where should we go?', options: [], multiSelect: false }]
+        questions: [
+          {
+            question: 'Where should we go?',
+            header: 'Trip',
+            options: [{ label: 'The park' }],
+            multiSelect: false
+          }
+        ]
       }
       const settled = vi.fn()
 
@@ -237,7 +244,8 @@ describe('promptForToolApproval', () => {
           questions: [
             {
               question: 'Where should we go?',
-              options: [],
+              header: 'Trip',
+              options: [{ label: 'The park' }],
               multiSelect: false
             }
           ]
@@ -290,7 +298,7 @@ describe('promptForToolApproval', () => {
 
     const approvalPromise = promptForToolApproval(
       'AskUserQuestion',
-      { questions: [] },
+      { questions: [{ question: 'Where should we go?', header: 'Trip', options: [{ label: 'The park' }] }] },
       {
         signal: controller.signal,
         toolCallId: 'session-1:tool-save-abort',
@@ -338,7 +346,7 @@ describe('promptForToolApproval', () => {
     await expect(
       promptForToolApproval(
         'AskUserQuestion',
-        { questions: [] },
+        { questions: [{ question: 'Where should we go?', header: 'Trip', options: [{ label: 'The park' }] }] },
         {
           signal: controller.signal,
           toolCallId: 'session-1:tool-received-abort',
@@ -351,6 +359,28 @@ describe('promptForToolApproval', () => {
     })
     expect(onQuestionReceived).toHaveBeenCalledTimes(1)
     expect(sendMock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['describe-only placeholder', { __describe_only__: true }, 'questions missing or empty'],
+    ['empty question object', { questions: [{}] }, 'questions.0.question missing'],
+    ['empty questions array', { questions: [] }, 'questions missing or empty'],
+    ['select question without options', { questions: [{ question: 'Pick one?', header: 'Pick' }] }, 'questions.0.options missing'],
+    ['option without label', { questions: [{ question: 'Pick one?', header: 'Pick', options: [{}] }] }, 'questions.0.options label missing']
+  ])('denies %s before broadcasting so the model can retry', async (_name, input, expectedError) => {
+    const { promptForToolApproval } = await import('../tool-permissions')
+    const onQuestionReceived = vi.fn()
+
+    const result = await promptForToolApproval('mcp__vectcut__user-interaction__AskUserQuestion', input as Record<string, unknown>, {
+      signal: new AbortController().signal,
+      toolCallId: 'session-1:tool-invalid',
+      onQuestionReceived
+    })
+
+    expect(result.behavior).toBe('deny')
+    expect((result as { message?: string }).message).toContain(expectedError)
+    expect(sendMock).not.toHaveBeenCalled()
+    expect(onQuestionReceived).not.toHaveBeenCalled()
   })
 })
 

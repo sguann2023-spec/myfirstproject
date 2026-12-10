@@ -5,6 +5,7 @@ const https = require('node:https')
 const { pipeline } = require('node:stream/promises')
 const { createHash } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
+const opencv = require('./portable-opencv')
 
 const VERSION = '3.12.12'
 const RELEASE = '20251014'
@@ -45,8 +46,15 @@ async function prepareTarget(arch) {
   const marker = path.join(target, 'runtime-version.txt')
   const runtimeVersion = `${VERSION}+${RELEASE}`
   const python = path.join(target, 'python', 'bin', 'python3')
+  const prepareOpenCv = executable => opencv.prepare({
+    installer: path.join(root, process.arch, 'python', 'bin', 'python3'),
+    python: executable,
+    sitePackages: path.join(path.dirname(path.dirname(executable)), 'lib', 'python3.12', 'site-packages'),
+    platform: 'darwin', arch
+  })
   if (fs.existsSync(python) && fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() === runtimeVersion) {
     console.log(`[prepare-portable-python:mac] Reusing ${python}`)
+    prepareOpenCv(python)
     return
   }
 
@@ -80,6 +88,7 @@ async function prepareTarget(arch) {
     fs.writeFileSync(path.join(staging, 'runtime-version.txt'), `${runtimeVersion}\n`)
     fs.rmSync(target, { recursive: true, force: true })
     fs.renameSync(staging, target)
+    prepareOpenCv(python)
     console.log(`[prepare-portable-python:mac] Ready: ${python}`)
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true })
@@ -93,7 +102,10 @@ async function main() {
   const arches = index < 0 ? Object.keys(TARGETS) : (process.argv[index + 1] || '').split(',')
   if (!arches.length || arches.some((arch) => !TARGETS[arch])) throw new Error('Expected --target-arches x64,arm64')
   fs.mkdirSync(root, { recursive: true })
-  for (const arch of arches) await prepareTarget(arch)
+  // Use the native portable interpreter's pip to install wheels for both targets.
+  await prepareTarget(process.arch)
+  for (const arch of arches.filter(arch => arch !== process.arch)) await prepareTarget(arch)
+  await require('./prepare-slimsam').prepare()
 }
 
 if (require.main === module) {

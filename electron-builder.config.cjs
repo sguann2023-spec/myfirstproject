@@ -103,6 +103,8 @@ const priorX64ArchFiles = buildConfig.mac.x64ArchFiles
 buildConfig.mac.x64ArchFiles = priorX64ArchFiles
   ? `{${priorX64ArchFiles},**/ffprobe/darwin/{x64,arm64}/ffprobe}`
   : '**/ffprobe/darwin/{x64,arm64}/ffprobe'
+// Python and its native wheels are independently addressed thin slices.
+buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/python/darwin/{x64,arm64}/**/*}`
 // Identical, separately-addressed thin FFmpeg binaries are intentional in both
 // Mac staging apps; universal must not try to lipo same-arch copies together.
 buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/ffmpeg/darwin/{x64,arm64}/ffmpeg}`

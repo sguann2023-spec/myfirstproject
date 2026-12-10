@@ -188,6 +188,7 @@ class SchedulerService {
     let result: string | null = null
     let error: string | null = null
     let sessionId: string | undefined
+    let messageIds: string[] | undefined
     let subscribedChannels: { id: string; sessionId?: string | null }[] = []
 
     // Create log entry immediately so UI shows the running task
@@ -261,7 +262,7 @@ class SchedulerService {
       }
 
       // Send as user message (triggers agent response)
-      const { stream, completion } = await sessionMessageService.createSessionMessage(
+      const { stream, completion, historyPersisted } = await sessionMessageService.createSessionMessage(
         session,
         { content: fullPrompt },
         abortController,
@@ -283,9 +284,15 @@ class SchedulerService {
       const responseText = await this.collectAndStreamResponse(stream, targetAdapters)
       await completion
 
+      // Capture message IDs after history is persisted
+      const persisted = await historyPersisted
+      messageIds = [persisted.userMessage?.id, persisted.assistantMessage?.id].filter(Boolean).map(String)
+
       // Notify renderer so the session list refreshes and messages can be loaded
       broadcastSessionChanged(task.agent_id, sessionId, true, {
-        reason: 'turn-completed', requestId: `scheduled-${logId}`, outcome: abortController.signal.aborted ? 'cancelled' : 'success'
+        reason: 'turn-completed',
+        requestId: `scheduled-${logId}`,
+        outcome: abortController.signal.aborted ? 'cancelled' : 'success'
       })
 
       // Check if the task was aborted (e.g. by timeout)
@@ -296,7 +303,14 @@ class SchedulerService {
 
       result = responseText.slice(0, 200) || 'Completed'
       this.consecutiveErrors.delete(task.id)
-      logger.info('Task completed', { taskId: task.id, durationMs: Date.now() - startTime })
+      logger.info('Task execution summary', {
+        taskId: task.id,
+        taskName: task.name,
+        sessionId,
+        totalDurationMs: Date.now() - startTime,
+        messageCount: messageIds?.length ?? 0,
+        messageIds
+      })
     } catch (err) {
       if (sessionId) broadcastSessionChanged(task.agent_id, sessionId, true, {
         reason: 'turn-completed', requestId: `scheduled-${logId}`,
@@ -326,6 +340,7 @@ class SchedulerService {
     // Update the log entry with final results
     await taskService.updateTaskRunLog(logId, {
       session_id: sessionId ?? null,
+      message_ids: messageIds ? JSON.stringify(messageIds) : undefined,
       duration_ms: durationMs,
       status: error ? 'error' : 'success',
       result,

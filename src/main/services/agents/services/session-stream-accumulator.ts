@@ -53,6 +53,7 @@ export class TextStreamAccumulator {
     }
   >()
   private readonly toolCallOrder: string[] = []
+  private readonly toolDurations = new Map<string, number>()
   private initSlashCommands: string[] = []
   private tokenTelemetry?: TokenTelemetry
   private committedUsage?: PersistedUsage
@@ -241,6 +242,9 @@ export class TextStreamAccumulator {
             truncated: typeof legacyPart.truncated === 'boolean' ? legacyPart.truncated : raw !== inline,
             status: 'done'
           })
+          if (typeof chunk.duration_ms === 'number') {
+            this.toolDurations.set(toolCallId, chunk.duration_ms)
+          }
         }
         break
       }
@@ -262,6 +266,9 @@ export class TextStreamAccumulator {
             truncated: typeof legacyPart.truncated === 'boolean' ? legacyPart.truncated : raw !== inline,
             status: 'error'
           })
+          if (typeof chunk.duration_ms === 'number') {
+            this.toolDurations.set(toolCallId, chunk.duration_ms)
+          }
         }
         break
       }
@@ -544,6 +551,7 @@ export class TextStreamAccumulator {
       if (!toolCall) continue
       const toolInput = this.getToolInput(segment.toolCallId)
       const toolResult = this.toolResults.get(segment.toolCallId)
+      const durationMs = this.toolDurations.get(segment.toolCallId)
       const isToolError = toolResult?.status === 'error'
       emittedToolBlocks.add(segment.toolCallId)
       blocks.push({
@@ -559,6 +567,7 @@ export class TextStreamAccumulator {
         arguments: toolInput && typeof toolInput === 'object' ? toolInput : undefined,
         partialArguments: toolCall.partialArguments,
         content: toolResult?.inline,
+        duration_ms: durationMs,
         ...(isToolError
           ? {
               error: {
@@ -570,6 +579,7 @@ export class TextStreamAccumulator {
             }
           : {}),
         metadata: {
+          duration_ms: durationMs,
           rawMcpToolResponse: {
             id: segment.toolCallId,
             tool: {
@@ -600,6 +610,7 @@ export class TextStreamAccumulator {
       if (!toolCall) continue
       const toolInput = this.getToolInput(toolCallId)
       const toolResult = this.toolResults.get(toolCallId)
+      const durationMs = this.toolDurations.get(toolCallId)
       const isToolError = toolResult?.status === 'error'
       blocks.push({
         id: randomUUID(),
@@ -614,6 +625,7 @@ export class TextStreamAccumulator {
         arguments: toolInput && typeof toolInput === 'object' ? toolInput : undefined,
         partialArguments: toolCall.partialArguments,
         content: toolResult?.inline,
+        duration_ms: durationMs,
         ...(isToolError
           ? {
               error: {
@@ -625,6 +637,7 @@ export class TextStreamAccumulator {
             }
           : {}),
         metadata: {
+          duration_ms: durationMs,
           rawMcpToolResponse: {
             id: toolCallId,
             tool: {

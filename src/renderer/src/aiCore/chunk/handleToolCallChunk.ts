@@ -157,15 +157,7 @@ export class ToolCallChunkHandler {
         msSinceLastEvent: latest.lastEventAt ? now - latest.lastEventAt : null,
         streamingDeltaCount: latest.streamingDeltaCount ?? 0,
         partialArgumentsLength: String(latest.streamingArgs || '').length,
-        partialArgumentsPreview: summarizeForLog(latest.streamingArgs || ''),
-        argsPreview: summarizeForLog(latest.args),
-        activeToolCallCount: this.activeToolCalls.size,
-        activeToolCalls: [...this.activeToolCalls.values()].map((entry) => ({
-          toolCallId: entry.toolCallId,
-          toolName: entry.toolName,
-          stage: entry.lastStage || 'unknown',
-          partialArgumentsLength: String(entry.streamingArgs || '').length
-        }))
+        activeToolCallCount: this.activeToolCalls.size
       })
     }, TOOL_CALL_WATCHDOG_MS)
   }
@@ -403,7 +395,6 @@ export class ToolCallChunkHandler {
     // 根据 providerExecuted 标志区分处理逻辑
     if (providerExecuted) {
       // 如果是 Provider 执行的工具（如 web_search）
-      logger.info(`[ToolCallChunkHandler] Handling provider-executed tool: ${toolName}`)
       tool = {
         id: toolCallId,
         name: toolName,
@@ -412,7 +403,6 @@ export class ToolCallChunkHandler {
       } as BaseTool
     } else if (toolName.startsWith('builtin_')) {
       // 如果是内置工具，沿用现有逻辑
-      logger.info(`[ToolCallChunkHandler] Handling builtin tool: ${toolName}`)
       tool = {
         id: toolCallId,
         name: toolName,
@@ -422,7 +412,6 @@ export class ToolCallChunkHandler {
     } else if ((mcpTool = this.mcpTools.find((t) => t.id === toolName) as MCPTool)) {
       // 如果是客户端执行的 MCP 工具，沿用现有逻辑
       // toolName is mcpTool.id (registered with id as key in convertMcpToolsToAiSdkTools)
-      logger.info(`[ToolCallChunkHandler] Handling client-side MCP tool: ${toolName}`)
       tool = mcpTool
     } else {
       tool = {
@@ -443,11 +432,6 @@ export class ToolCallChunkHandler {
       lastStage: 'tool-call'
     })
     this.scheduleToolCallWatchdog(toolCallId)
-    logger.info('🔧 [ToolCallChunkHandler] Tool call received without streaming input', {
-      toolCallId,
-      toolName,
-      argsPreview: summarizeForLog(args)
-    })
     // 创建 MCPToolResponse 格式
     const toolResponse: MCPToolResponse | NormalToolResponse = {
       id: toolCallId,

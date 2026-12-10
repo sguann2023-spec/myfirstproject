@@ -139,7 +139,10 @@ test('Mac resource filtering preserves both required tool architectures without 
   const matcher = resources[0]
   for (const arch of ['x64', 'arm64']) {
     for (const file of [`ffmpeg/darwin/${arch}/ffmpeg`, `douyin-open-cli/darwin/${arch}/douyin-open-cli`,
-      `python/darwin/${arch}/python/bin/python3`, `remotion/compositor/darwin/${arch}/libavcodec.dylib`]) {
+      `python/darwin/${arch}/python/bin/python3`,
+      `python/darwin/${arch}/python/lib/python3.12/site-packages/cv2/cv2.abi3.so`,
+      `python/darwin/${arch}/python/lib/python3.12/site-packages/numpy/.dylibs/libopenblas.dylib`,
+      `remotion/compositor/darwin/${arch}/libavcodec.dylib`]) {
       assert.ok(accepts(matcher, file), file)
     }
   }

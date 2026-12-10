@@ -1,0 +1,15 @@
+SlimSAM model assets are redistributed from Xenova/slimsam-77-uniform,
+an ONNX conversion of nielsr/slimsam-77-uniform, under Apache License 2.0.
+This application does not claim authorship of these pretrained weights.
+
+SlimSAM: 0.1% Data Makes Segment Anything Slim (NeurIPS 2024).
+SlimSAM builds on Meta's Segment Anything Model.
+
+Sources:
+https://huggingface.co/Xenova/slimsam-77-uniform
+https://huggingface.co/nielsr/slimsam-77-uniform
+https://github.com/czg1225/SlimSAM
+https://github.com/facebookresearch/segment-anything
+
+Model revision and checksums are recorded in MODEL_INFO.json.
+The application adds an offline CPU inference wrapper; the weights are unmodified.

@@ -42,6 +42,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: ImageGenerateServer },
       { default: ImageOcrServer },
       { default: ImageContactSheetServer },
+      { default: LocalVisionServer },
       { default: ImageUnderstandServer },
       { default: KouboTemplateServer },
       { default: MaterialsServer },
@@ -90,6 +91,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/image-generate'),
       import('@main/mcpServers/image-ocr'),
       import('@main/mcpServers/image-contact-sheet'),
+      import('@main/mcpServers/local-vision'),
       import('@main/mcpServers/image-understand'),
       import('@main/mcpServers/koubo-template'),
       import('@main/mcpServers/materials'),
@@ -257,6 +259,12 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverId: 'image-contact-sheet',
         serverName: 'image-contact-sheet',
         createInstance: () => new ImageContactSheetServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'local-vision',
+        serverName: 'local-vision',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new LocalVisionServer(workspacePath).mcpServer
       },
       {
         serverId: 'color-grade',

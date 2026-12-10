@@ -963,11 +963,14 @@ export async function processPiHarnessQuery(input: {
         }
       }
 
+      const executionElapsedMs = pending ? Date.now() - pending.startedAt : undefined
+
       completedToolChunks.set(event.toolCallId, {
         type: event.isError ? 'tool-error' : 'tool-result',
         toolCallId: emittedToolCallId,
         toolName,
         input: pending?.input,
+        duration_ms: executionElapsedMs,
         ...(event.isError
           ? { error: limitInlineToolPayload(event.result, { label: `${toolName || 'tool'} 错误输出` }) }
           : { output: limitInlineToolPayload(buildInlineToolResultPayload(event.result), { label: `${toolName || 'tool'} 回包` }) }),
@@ -989,7 +992,7 @@ export async function processPiHarnessQuery(input: {
           emittedToolCallId,
           toolName,
           toolResultCount,
-          executionElapsedMs: pending ? lastToolCompletedAt - pending.startedAt : undefined,
+          executionElapsedMs,
           queryElapsedMs: lastToolCompletedAt - queryStartedAt,
           error: summarizeValue(event.result)
         })
@@ -1002,6 +1005,7 @@ export async function processPiHarnessQuery(input: {
             input: pending?.input,
             error: limitInlineToolPayload(event.result, { label: `${toolName || 'tool'} 错误输出` }),
             rawError: event.result,
+            duration_ms: executionElapsedMs,
             providerExecuted: false,
             providerMetadata
           } as TextStreamPart<any>,
@@ -1016,6 +1020,15 @@ export async function processPiHarnessQuery(input: {
       }
 
       lastToolCompletedAt = Date.now()
+      logger.info('[PiQuery] tool_execution_end success', {
+        sessionId,
+        traceId: architectureContext.traceId,
+        toolCallId: event.toolCallId,
+        emittedToolCallId,
+        toolName,
+        executionElapsedMs,
+        queryElapsedMs: lastToolCompletedAt - queryStartedAt
+      })
       const rawOutput = event.result
       const inlineSource = buildInlineToolResultPayload(event.result)
       const inlinePayload = Array.isArray(inlineSource) ? { content: inlineSource } : inlineSource
@@ -1032,6 +1045,7 @@ export async function processPiHarnessQuery(input: {
         output: inlineOutput,
         rawOutput,
         truncated,
+        duration_ms: executionElapsedMs,
         providerExecuted: false,
         providerMetadata
       } as TextStreamPart<any>

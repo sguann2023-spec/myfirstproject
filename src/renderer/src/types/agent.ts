@@ -129,6 +129,7 @@ export const TaskRunLogEntitySchema = z.object({
   id: z.number(),
   task_id: z.string(),
   session_id: z.string().nullable().optional(),
+  message_ids: z.string().nullable().optional(),
   run_at: z.string(),
   duration_ms: z.number(),
   status: z.enum(['running', 'success', 'error']),

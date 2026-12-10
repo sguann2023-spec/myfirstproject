@@ -2801,6 +2801,13 @@
           "image_contact_sheet": {
             "create_image_contact_sheet": "Create Image Contact Sheet"
           },
+          "local_vision": {
+            "segment_image_local": "Segment Local Image",
+            "refine_image_mask": "Refine Image Mask",
+            "apply_image_mask": "Apply Mask and Replace Background",
+            "transform_image_local": "Transform Local Image",
+            "match_image_template": "Locate Image Template"
+          },
           "local_video_project": {
             "render_local_video_project": "Render Local Video Project",
             "compare_local_video_reference": "Compare Reference Video",

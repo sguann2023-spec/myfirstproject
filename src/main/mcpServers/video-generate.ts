@@ -1057,12 +1057,6 @@ class VideoGenerateServer {
 
     const result = (await response.json()) as VideoTaskStatusResponse
 
-    logger.info('AI video generation task status queried', {
-      taskId,
-      status: result.status,
-      progress: result.progress
-    })
-
     if (this.isVideoTaskCompleted(result) && !this.isVideoTaskFailed(result)) {
       await this.attachEstimatedBilling(result)
       Object.assign(result, await this.notifyCompleted(taskId, result.video_url))
@@ -1113,12 +1107,6 @@ class VideoGenerateServer {
     }
 
     const result = (await response.json()) as VideoTaskStatusResponse
-
-    logger.info('AI video generation task status queried', {
-      taskId,
-      status: result.status,
-      progress: result.progress
-    })
 
     return result
   }

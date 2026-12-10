@@ -55,6 +55,7 @@ export interface BaseMessageBlock {
   createdAt: string // 创建时间
   updatedAt?: string // 更新时间
   status: MessageBlockStatus // 块状态
+  duration_ms?: number // 耗时（毫秒）
   model?: Model // 使用的模型
   metadata?: Record<string, any> // 通用元数据
   error?: SerializedError // Serializable error object instead of AISDKError

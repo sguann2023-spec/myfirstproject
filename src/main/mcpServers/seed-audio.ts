@@ -853,15 +853,6 @@ class SeedAudioServer {
 
   private async generateSeedAudio(args: Record<string, unknown>) {
     const { payload, resolvedAudioUrls, resolvedImageUrls, resolvedVoiceIds } = await this.buildSeedAudioPayload(args)
-    logger.info('Seed audio generation request', {
-      model: payload.model,
-      voiceIdCount: resolvedVoiceIds.length,
-      voiceIds: resolvedVoiceIds,
-      speaker: payload.speaker || null,
-      audioReferenceCount: resolvedAudioUrls.length,
-      imageReferenceCount: resolvedImageUrls.length,
-      argKeys: Object.keys(args || {})
-    })
     const response = await this.requestWithAuth(payload)
 
     if (!response.ok) {
@@ -877,9 +868,7 @@ class SeedAudioServer {
       durationSeconds: result.duration_seconds,
       audioReferenceCount: resolvedAudioUrls.length,
       imageReferenceCount: resolvedImageUrls.length,
-      voiceIdCount: resolvedVoiceIds.length,
-      voiceIds: resolvedVoiceIds,
-      speaker: payload.speaker || null
+      voiceIdCount: resolvedVoiceIds.length
     })
 
     let filePath: string | undefined

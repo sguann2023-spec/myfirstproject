@@ -260,6 +260,8 @@ export async function buildClaudeRuntimeEnvironment(input: {
     WORKSPACE_ROOT: cwd,
     VECTCUT_FONTS_DIR: path.join(getResourcePath(), 'fonts'),
     VECTCUT_FONT_HELPER: path.join(getResourcePath(), 'fonts', 'bundled_font.py'),
+    VECTCUT_SLIMSAM_SCRIPT: path.join(getResourcePath(), 'slimsam', 'segment.py'),
+    VECTCUT_SLIMSAM_MODELS: path.join(getResourcePath(), 'slimsam', 'models'),
     ...(customGitBashPath ? { CLAUDE_CODE_GIT_BASH_PATH: customGitBashPath } : {})
   }
 

@@ -42,6 +42,8 @@ resources/caption-templates/bundle/
 .caption-template-validation/
 resources/python/*/python/
 resources/python/darwin/
+resources/slimsam/models/
+resources/slimsam/LICENSE-2.0.txt
 log.txt
 .env.local
 .env.*.local

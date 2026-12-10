@@ -229,18 +229,7 @@ describe('real Pi adapters against loopback HTTP (no paid services)', () => {
       expect(JSON.stringify(requests[0].body.messages)).toContain('hello-local')
       if (api === 'anthropic-messages') expect(requests[0].headers['anthropic-version']).toBe('2023-06-01')
       const body = requests[0].body
-      const diagnostic = logMocks.info.mock.calls.find(([event]) => event === '[AgentCore] thinking payload')?.[1]
-      expect(diagnostic).toMatchObject({ model: 'qwen3.8-flash', protocol: api, selectedLevel: thinkingLevel ?? null, gatewayEligible: true })
-      expect(Object.keys(diagnostic).sort()).toEqual(['traceId', 'model', 'protocol', 'selectedLevel', 'gatewayEligible', 'enableThinking', 'thinkingType', 'effort'].sort())
-      const serializedDiagnostic = JSON.stringify(diagnostic)
-      expect(serializedDiagnostic).not.toContain('local-only-key')
-      expect(serializedDiagnostic).not.toContain('hello-local')
-      expect(JSON.parse(serializedDiagnostic)).toMatchObject({
-        selectedLevel: thinkingLevel ?? null,
-        enableThinking: thinkingLevel && api === 'openai-completions' ? thinkingLevel === 'on' : null,
-        thinkingType: thinkingLevel && api === 'anthropic-messages' ? thinkingLevel === 'on' ? 'enabled' : 'disabled' : null,
-        effort: null
-      })
+      expect(logMocks.info.mock.calls.some(([event]) => event === '[AgentCore] thinking payload')).toBe(false)
       if (thinkingLevel) {
         if (api === 'openai-completions') {
           expect(body.enable_thinking).toBe(thinkingLevel === 'on')
@@ -1009,7 +998,7 @@ describe('OpenAI tool message normalization', () => {
     expect(iterator).not.toHaveBeenCalled()
   })
 
-  it.each(['stream', 'streamSimple'] as const)('%s forwards fetch and response callbacks with only scalar thinking diagnostics', async method => {
+  it.each(['stream', 'streamSimple'] as const)('%s forwards fetch and response callbacks without thinking diagnostics', async method => {
     const underlying = vi.fn((_model, _context, options) => options)
     const wrapper = wrapPiApiModuleWithPayloadNormalization({
       apiModule: { stream: underlying, streamSimple: underlying } as any,
@@ -1026,7 +1015,7 @@ describe('OpenAI tool message normalization', () => {
     await options.onPayload({ messages: [] }, model)
     const success = { status: 200 }
     await options.onResponse(success, model)
-    expect(logMocks.info).toHaveBeenCalledExactlyOnceWith('[AgentCore] thinking payload', expect.objectContaining({ selectedLevel: null, enableThinking: null, thinkingType: null, effort: null }))
+    expect(logMocks.info).not.toHaveBeenCalled()
     expect(logMocks.warn).not.toHaveBeenCalled()
     expect(onResponse).toHaveBeenLastCalledWith(success, model)
 
@@ -1035,7 +1024,7 @@ describe('OpenAI tool message normalization', () => {
     expect(logMocks.warn).not.toHaveBeenCalled()
     expect(onResponse).toHaveBeenLastCalledWith(failure, model)
     expect(onResponse).toHaveBeenCalledTimes(2)
-    expect(logMocks.info).toHaveBeenCalledExactlyOnceWith('[AgentCore] thinking payload', expect.objectContaining({ selectedLevel: null, enableThinking: null, thinkingType: null, effort: null }))
+    expect(logMocks.info).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -1108,7 +1097,7 @@ describe('OpenAI tool message normalization', () => {
       expect.objectContaining({ id: 'test-model', api: 'openai-completions' })
     )
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] thinking payload', expect.objectContaining({ selectedLevel: null, enableThinking: null, thinkingType: null, effort: null }))
+    expect(logMocks.info).not.toHaveBeenCalled()
     expect(logMocks.warn).not.toHaveBeenCalled()
   })
 

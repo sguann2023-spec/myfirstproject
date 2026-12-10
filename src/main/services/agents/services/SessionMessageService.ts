@@ -956,6 +956,17 @@ export class SessionMessageService extends BaseService {
       status
     } = params
     const assistantDurationMs = Math.max(0, Date.parse(updatedAtIso) - Date.parse(createdAtIso))
+    logger.info('Assistant message finalized', {
+      sessionId: session.id,
+      messageId: assistantMsgId,
+      status,
+      durationMs: assistantDurationMs,
+      usage: {
+        prompt_tokens: usage?.prompt_tokens,
+        completion_tokens: usage?.completion_tokens,
+        total_tokens: usage?.total_tokens
+      }
+    })
     const assistantBlocks: HeadlessPersistedBlock[] = blocks.map((block) => ({
       ...block,
       messageId: assistantMsgId,

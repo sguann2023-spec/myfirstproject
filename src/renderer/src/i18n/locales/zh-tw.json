@@ -2799,6 +2799,13 @@
           "image_contact_sheet": {
             "create_image_contact_sheet": "產生圖片聯繫表"
           },
+          "local_vision": {
+            "segment_image_local": "本地物件分割",
+            "refine_image_mask": "修整圖片遮罩",
+            "apply_image_mask": "圖片去背與換背景",
+            "transform_image_local": "本地圖片裁切變換",
+            "match_image_template": "定位圖片範本"
+          },
           "local_video_project": {
             "render_local_video_project": "算繪本機影片工程",
             "compare_local_video_reference": "產生參考影片對照",

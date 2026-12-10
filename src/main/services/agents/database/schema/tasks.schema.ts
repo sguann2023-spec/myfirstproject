@@ -26,6 +26,7 @@ export const taskRunLogsTable = sqliteTable('task_run_logs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   task_id: text('task_id').notNull(),
   session_id: text('session_id'),
+  message_ids: text('message_ids'), // JSON array of logical message IDs
   run_at: text('run_at').notNull(),
   duration_ms: integer('duration_ms').notNull(),
   status: text('status').notNull(), // 'success' | 'error'
