@@ -50,7 +50,7 @@ test('all macOS packaging commands prepare Python before electron-builder', () =
     assert.ok(script.indexOf('prepare:portable-python:mac') < script.indexOf('electron-builder'), command)
   }
   const config = require('../electron-builder.config.cjs')
-  assert.ok(config.extraResources.some((entry) => entry.from === './resources' && entry.to === 'resources'))
+  assert.ok(config.mac.extraResources.some((entry) => entry.from === './resources' && entry.to === 'resources'))
 })
 
 test('Agent injects bundled Python on macOS as well as Windows', () => {

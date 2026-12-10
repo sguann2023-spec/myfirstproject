@@ -105,6 +105,8 @@ test('package and lock pin all shipped compositors and config preserves other re
     assert.ok(scope.extraResources.some(entry => entry.from === `node_modules/${name}` && entry.to === `resources/remotion/compositor/${platform}/${arch}`))
   }
   assert.match(config.mac.x64ArchFiles, /resources\/remotion\/compositor\/darwin/)
-  assert.ok(config.extraResources.some(entry => entry.from === './resources'))
+  for (const scope of [config.mac, config.win]) {
+    assert.ok(scope.extraResources.some(entry => entry.from === './resources'))
+  }
   assert.ok(config.win.extraResources.some(entry => entry.to === 'locales'))
 })

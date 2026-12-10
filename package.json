@@ -67,12 +67,22 @@
       "node_modules/**/*",
       "package.json",
       "locales/**/*",
-      "src/logo.png",
-      "src/**/*",
-      "public/**/*",
-      "util/**/*",
+      "public/logo.png",
+      "util/downloadWorker.js",
+      "util/saveDraftBackground.js",
+      "util/downloader.js",
+      "util/draftAssetPaths.js",
+      "util/mediaAssetFormat.js",
+      "util/loggerBridge.js",
+      "util/update_media_metadata.js",
       "template/**/*",
-      "template_jianying/**/*"
+      "template_jianying/**/*",
+      "!**/*.map",
+      "!**/.downloads{,/**/*}",
+      "!src{,/**/*}",
+      "!**/*.{test,spec}.{js,cjs,mjs,ts,tsx,jsx}",
+      "!**/node_modules/**/{__tests__,test,tests,examples,demo,coverage}{,/**/*}",
+      "!out/**/{__tests__,tests,coverage}{,/**/*}"
     ],
     "extraResources": [
       {
@@ -80,11 +90,18 @@
         "to": "resources",
         "filter": [
           "**/*",
+          "!**/*.map",
+          "!**/.downloads{,/**/*}",
+          "!**/__pycache__{,/**/*}",
+          "!**/*.{pyc,pyo}",
+          "!**/.DS_Store",
+          "!**/._*",
           "!gitbash/**/*.7z.exe",
           "!python/**/.*",
           "!python/**/.*/**",
           "!python/x64/python-3.14.5-embed-amd64.zip",
           "!python/arm64/python-3.14.5-embed-arm64.zip",
+          "!python/**/python-*-embed-*.zip",
           "!ffmpeg/.downloads/**",
           "!douyin-open-cli/.downloads/**",
           "!ffmpeg/**/.ffmpeg-*",
@@ -92,7 +109,14 @@
           "!ffmpeg/**/.ffprobe-*",
           "!ffmpeg/**/.ffprobe-*/**",
           "!ffmpeg/**/ffprobe",
-          "!ffmpeg/**/ffprobe.exe"
+          "!ffmpeg/**/ffprobe.exe",
+          "!skills/归档.zip",
+          "!{audio_template,image_template,video_template}/publish.py",
+          "!video_template/upload_template_assets.py",
+          "!skills/publish_skill.py",
+          "!quick/skills/publish_quick_skill_manifest.py",
+          "!caption-templates/bundle/public/**/*",
+          "caption-templates/bundle/public/NotoSansCJKsc-Regular.otf"
         ]
       },
       {
@@ -114,6 +138,16 @@
       "entitlements": "build-resources/entitlements.mac.plist",
       "entitlementsInherit": "build-resources/entitlements.mac.inherit.plist",
       "mergeASARs": false,
+      "files": [
+        "!**/node_modules/@img/sharp{,-libvips}-{win32,linux,linuxmusl,android}-*{,/**/*}",
+        "!**/node_modules/@libsql/{win32,linux,linuxmusl,android}-*{,/**/*}",
+        "!**/node_modules/@napi-rs/{canvas,system-ocr}-{win32,linux,linuxmusl,android}-*{,/**/*}",
+        "!**/node_modules/@remotion/compositor-{win32,linux,linuxmusl}-*{,/**/*}",
+        "!**/node_modules/@strongtz/{win32,linux}-*{,/**/*}",
+        "!**/node_modules/font-list/libs/{win32,linux}{,/**/*}",
+        "!**/node_modules/**/prebuilds/{win32,linux,linuxmusl,android,freebsd}{,-*}{,/**/*}",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}"
+      ],
       "extraFiles": [
         {
           "from": "resources/ffmpeg/darwin/${arch}",
@@ -175,7 +209,20 @@
       "artifactName": "VectCut-Setup-${version}-${arch}.exe",
       "executableName": "VectCut",
       "files": [
-        "**/*",
+        "!**/node_modules/@img/sharp{,-libvips}-{darwin,linux,linuxmusl,android}-*{,/**/*}",
+        "!**/node_modules/@img/sharp{,-libvips}-win32-{arm64,ia32}*{,/**/*}",
+        "!**/node_modules/@libsql/{darwin,linux,linuxmusl,android}-*{,/**/*}",
+        "!**/node_modules/@libsql/win32-{arm64,ia32}*{,/**/*}",
+        "!**/node_modules/@napi-rs/{canvas,system-ocr}-{darwin,linux,linuxmusl,android}-*{,/**/*}",
+        "!**/node_modules/@napi-rs/{canvas,system-ocr}-win32-{arm64,ia32}*{,/**/*}",
+        "!**/node_modules/@remotion/compositor-{darwin,linux,linuxmusl}-*{,/**/*}",
+        "!**/node_modules/@remotion/compositor-win32-{arm64,ia32}*{,/**/*}",
+        "!**/node_modules/@strongtz/{darwin,linux,win32-arm64,win32-ia32}*{,/**/*}",
+        "!**/node_modules/font-list/libs/{darwin,linux}{,/**/*}",
+        "!**/node_modules/**/prebuilds/{darwin,linux,linuxmusl,android,freebsd}{,-*}{,/**/*}",
+        "!**/node_modules/**/prebuilds/win32-{arm64,ia32}{,/**/*}",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{darwin,linux,linuxmusl}{,/**/*}",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/{arm64,ia32}-win32{,/**/*}",
         "!**/node_modules/{*,@*/*}/{darwin,linux,android,ios,freebsd}/**/*",
         "!**/node_modules/{*,@*/*}/vendor/{darwin,linux,android,ios,freebsd}/**/*",
         "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/audio-capture/**/*"
@@ -185,7 +232,8 @@
           "from": "node_modules/@remotion/compositor-win32-x64-msvc",
           "to": "resources/remotion/compositor/win32/x64",
           "filter": [
-            "**/*"
+            "**/*",
+            "!**/*.map"
           ]
         },
         {

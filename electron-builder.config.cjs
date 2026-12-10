@@ -70,6 +70,30 @@ buildConfig.extraResources = (buildConfig.extraResources || [])
     if (typeof entry !== 'object' || !['./resources', 'resources'].includes(entry.from)) return entry
     return { ...entry, filter: [...(entry.filter || ['**/*']), '!ffmpeg/**/ffprobe*'] }
   })
+// Resource mappings need their own platform filters; files only governs ASAR.
+const platformResourceFilters = {
+  win: [
+    '!{ffmpeg,douyin-open-cli,remotion/compositor}/{darwin,linux}{,/**/*}',
+    '!{ffmpeg,douyin-open-cli,remotion/compositor}/win32/{arm64,ia32}{,/**/*}',
+    '!python/{darwin,arm64}{,/**/*}',
+    '!gitbash/arm64{,/**/*}'
+  ],
+  mac: [
+    '!{ffmpeg,douyin-open-cli,remotion/compositor}/{win32,linux}{,/**/*}',
+    '!python/{x64,arm64,win32,linux}{,/**/*}',
+    '!gitbash{,/**/*}'
+  ]
+}
+const sharedResources = buildConfig.extraResources.filter(entry =>
+  typeof entry === 'object' && ['./resources', 'resources'].includes(entry.from))
+buildConfig.extraResources = buildConfig.extraResources.filter(entry => !sharedResources.includes(entry))
+for (const [platform, filters] of Object.entries(platformResourceFilters)) {
+  const scope = buildConfig[platform] = buildConfig[platform] || {}
+  scope.extraResources = [
+    ...sharedResources.map(entry => ({ ...entry, filter: [...entry.filter, ...filters] })),
+    ...(scope.extraResources || [])
+  ]
+}
 buildConfig.files = [...(buildConfig.files || []), '!node_modules/ffprobe-static/bin/**/*']
 buildConfig.mac = buildConfig.mac || {}
 buildConfig.mac.extraFiles = buildConfig.mac.extraFiles || []

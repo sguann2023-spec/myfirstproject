@@ -1,0 +1,161 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const { createRequire } = require('node:module')
+const builderRequire = createRequire(require.resolve('electron-builder'))
+const { getFileMatchers, getNodeModuleFileMatcher } = builderRequire('app-builder-lib/out/fileMatcher')
+const config = require('../electron-builder.config.cjs')
+const root = path.resolve(__dirname, '..')
+const destination = path.join(root, 'build/win-unpacked/resources')
+const options = {
+  defaultSrc: root,
+  globalOutDir: path.join(root, 'build'),
+  customBuildOptions: config.win,
+  macroExpander: value => value.replace(/\$\{arch\}/g, 'x64')
+}
+const fileStat = { isDirectory: () => false }
+
+function accepts(matcher, relative) {
+  return matcher.createFilter()(path.join(matcher.from, relative), fileStat)
+}
+
+test('Windows app whitelist retains runtime files without embedding resource copies or repository assets', () => {
+  const matcher = getFileMatchers(config, 'files', destination, options)[0]
+  for (const file of [
+    'out/main/index.js', 'out/main/databaseWorker.js', 'out/preload/index.js',
+    'out/renderer/index.html', 'out/renderer/assets/guide.gif',
+    'out/util/update_media_metadata.js', 'public/logo.png', 'locales/zh/translation.json',
+    'util/downloadWorker.js', 'util/saveDraftBackground.js', 'util/downloader.js',
+    'util/draftAssetPaths.js', 'util/mediaAssetFormat.js', 'util/loggerBridge.js',
+    'util/update_media_metadata.js', 'template/draft_cover.jpg', 'template/template.tmp',
+    'template_jianying/draft_info.json', 'package.json'
+  ]) assert.ok(accepts(matcher, file), file)
+  for (const file of [
+    'resources/fonts/noto/NotoSansCJKsc-Regular.otf', 'resources/gitbash/x64/PortableGit/bin/git.exe',
+    'resources/ffmpeg/.downloads/win32/x64/ffmpeg.zip', 'src/main/index.ts',
+    'src/renderer/src/assets/images/logo.png', 'public/workbuddy_switch_example.gif',
+    'pi-main/examples/demo.mp4', 'browser-use-main/static/example.png',
+    '.qoder-input-images/upload.png', 'build-resources/windows/vc_redist.x64.exe',
+    'util/prepare-portable-git.js', 'out/renderer/assets/index.js.map',
+    'out/main/__tests__/index.test.js', 'out/main/index.spec.js', 'src/logo.png'
+  ]) assert.equal(accepts(matcher, file), false, file)
+})
+
+test('extra resources retain offline assets but exclude downloads, archives and debugging files', () => {
+  const matchers = getFileMatchers(config, 'extraResources', destination, options)
+  const matcher = matchers.find(entry => entry.from === path.join(root, 'resources'))
+  assert.ok(matcher)
+  for (const file of [
+    'fonts/noto/NotoSansCJKsc-Regular.otf', 'fonts/bundled_font.py',
+    'gitbash/x64/PortableGit/bin/git.exe', 'python/x64/python/python.exe',
+    'ffmpeg/win32/x64/ffmpeg.exe', 'douyin-open-cli/win32/x64/douyin-open-cli.exe',
+    'caption-templates/bundle/bundle.js', 'caption-templates/bundle/public/NotoSansCJKsc-Regular.otf',
+    'caption-templates/previews/example.jpg', 'remocn/previews/example.jpg',
+    'remocn/sources/example.tsx.gz', 'template-presets/personalized-welcome/logo/vectcut.png',
+    'database/drizzle/0000.sql', 'skills/manifest.json'
+  ]) assert.ok(accepts(matcher, file), file)
+  for (const file of [
+    'ffmpeg/.downloads/win32/x64/ffmpeg.zip', 'douyin-open-cli/.downloads/win32/x64/cli.zip',
+    'gitbash/x64/PortableGit-2.54.0-64-bit.7z.exe',
+    'python/x64/python-3.14.5-embed-amd64.zip', 'python/arm64/python-3.15.0-embed-arm64.zip',
+    'python/x64/python/__pycache__/example.pyc', 'skills/\u5f52\u6863.zip',
+    'caption-templates/bundle/bundle.js.map', 'caption-templates/bundle/public/workbuddy_switch_example.gif',
+    'caption-templates/bundle/public/provider-icons/example.png', 'fonts/.DS_Store',
+    'ffmpeg/win32/x64/ffprobe.exe', 'video_template/publish.py',
+    'skills/publish_skill.py', 'quick/skills/publish_quick_skill_manifest.py'
+  ]) assert.equal(accepts(matcher, file), false, file)
+  assert.ok(matchers.some(entry => entry.to === path.join(destination, 'redist')))
+  assert.equal(typeof config.beforePack, 'function')
+  assert.equal(typeof config.afterPack, 'function')
+})
+
+test('production dependency matcher excludes source maps without removing executable code', () => {
+  const matcher = getNodeModuleFileMatcher(root, destination, options.macroExpander, config.win, {
+    config, debugLogger: { isEnabled: false }
+  })
+  assert.ok(accepts(matcher, 'node_modules/dashjs/dist/modern/esm/dash.all.min.js'))
+  assert.equal(accepts(matcher, 'node_modules/dashjs/dist/modern/esm/dash.all.min.js.map'), false)
+  assert.equal(accepts(matcher, 'node_modules/mermaid/dist/mermaid.js.map'), false)
+  assert.ok(accepts(matcher, 'node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node'))
+  assert.equal(accepts(matcher, 'node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe'), false)
+})
+
+for (const platform of ['win', 'mac']) {
+  test(`${platform} native dependencies retain supported binaries and exclude other platforms and development files`, () => {
+    const matcher = getNodeModuleFileMatcher(root, destination, options.macroExpander, config[platform], {
+      config, debugLogger: { isEnabled: false }
+    })
+    const keep = platform === 'win' ? [
+      '@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
+      '@img/sharp-win32-x64/lib/libvips-42.dll', '@libsql/win32-x64-msvc/index.node',
+      '@strongtz/win32-x64-msvc/index.node', '@remotion/compositor-win32-x64-msvc/avcodec-61.dll',
+      'selection-hook/prebuilds/win32-x64/selection.node',
+      '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-win32/rg.exe', 'font-list/libs/win32/index.js'
+    ] : [
+      '@napi-rs/canvas-darwin-x64/skia.darwin-x64.node',
+      '@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node',
+      '@img/sharp-libvips-darwin-arm64/lib/libvips.dylib', '@libsql/darwin-x64/index.node',
+      '@remotion/compositor-darwin-arm64/libavcodec.dylib',
+      'selection-hook/prebuilds/darwin-x64/selection.node',
+      'selection-hook/prebuilds/darwin-arm64/selection.node',
+      '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-darwin/rg',
+      '@anthropic-ai/claude-agent-sdk/vendor/tree-sitter-bash/x64-darwin/parser.node', 'font-list/libs/darwin/fontlist'
+    ]
+    const reject = platform === 'win' ? [
+      '@napi-rs/canvas-darwin-x64/skia.darwin-x64.node', '@napi-rs/canvas-win32-arm64-msvc/skia.node',
+      '@img/sharp-libvips-darwin-arm64/lib/libvips.dylib', '@img/sharp-win32-arm64/lib/libvips.dll',
+      '@libsql/darwin-x64/index.node', '@strongtz/win32-arm64-msvc/index.node',
+      '@remotion/compositor-darwin-x64/remotion', 'selection-hook/prebuilds/linux-x64/selection.node',
+      '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-darwin/rg',
+      '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-win32/rg.exe', 'font-list/libs/darwin/fontlist'
+    ] : [
+      '@napi-rs/canvas-win32-x64-msvc/skia.node', '@img/sharp-win32-x64/lib/libvips.dll',
+      '@libsql/linux-x64-musl/index.node', '@strongtz/win32-x64-msvc/index.node',
+      '@remotion/compositor-win32-x64-msvc/remotion.exe',
+      'selection-hook/prebuilds/win32-x64/selection.node',
+      '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-win32/rg.exe',
+      '@anthropic-ai/claude-agent-sdk/vendor/tree-sitter-bash/arm64-linux/parser.node', 'font-list/libs/win32/index.js'
+    ]
+    for (const prefix of ['node_modules/', 'node_modules/pdf-parse/node_modules/']) {
+      for (const file of keep) assert.ok(accepts(matcher, prefix + file), prefix + file)
+      for (const file of reject) assert.equal(accepts(matcher, prefix + file), false, prefix + file)
+    }
+    for (const file of ['example/tests/fixture.js', 'example/__tests__/fixture.json',
+      'example/examples/demo.mp4', 'example/demo/index.js', 'example/index.test.js']) {
+      assert.equal(accepts(matcher, 'node_modules/' + file), false, file)
+    }
+    for (const file of ['example/src/index.js', 'example/build/Release/runtime.node',
+      'example/LICENSE', 'example/README.md', 'example/dist/runtime.js']) {
+      assert.ok(accepts(matcher, 'node_modules/' + file), file)
+    }
+  })
+}
+
+test('Mac resource filtering preserves both required tool architectures without Windows resources or duplicate mappings', () => {
+  assert.equal(config.extraResources.some(entry => entry.from === './resources'), false)
+  const matchers = getFileMatchers(config, 'extraResources', destination, { ...options, customBuildOptions: config.mac })
+  const resources = matchers.filter(entry => entry.from === path.join(root, 'resources'))
+  assert.equal(resources.length, 1)
+  const matcher = resources[0]
+  for (const arch of ['x64', 'arm64']) {
+    for (const file of [`ffmpeg/darwin/${arch}/ffmpeg`, `douyin-open-cli/darwin/${arch}/douyin-open-cli`,
+      `python/darwin/${arch}/python/bin/python3`, `remotion/compositor/darwin/${arch}/libavcodec.dylib`]) {
+      assert.ok(accepts(matcher, file), file)
+    }
+  }
+  for (const file of ['ffmpeg/win32/x64/ffmpeg.exe', 'douyin-open-cli/linux/x64/cli',
+    'python/x64/python/python.exe', 'python/arm64/python/python.exe', 'gitbash/x64/PortableGit/bin/git.exe']) {
+    assert.equal(accepts(matcher, file), false, file)
+  }
+  const winMatchers = getFileMatchers(config, 'extraResources', destination, options)
+  const winResource = winMatchers.find(entry => entry.from === path.join(root, 'resources'))
+  for (const file of ['ffmpeg/darwin/x64/ffmpeg', 'python/darwin/arm64/python/bin/python3',
+    'python/arm64/python/python.exe', 'gitbash/arm64/PortableGit/bin/git.exe']) {
+    assert.equal(accepts(winResource, file), false, file)
+  }
+  const appMatcher = getFileMatchers(config, 'files', destination, { ...options, customBuildOptions: config.mac })[0]
+  assert.ok(accepts(appMatcher, 'out/main/index.js'))
+  assert.ok(accepts(appMatcher, 'public/logo.png'))
+  assert.equal(accepts(appMatcher, 'src/main/index.ts'), false)
+  assert.equal(accepts(appMatcher, 'pi-main/packages/example.ts'), false)
+})
