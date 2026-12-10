@@ -60,7 +60,8 @@ function humanizeName(value?: string): string {
 }
 
 function translateWithFallback(t: TFunction, key: string, fallback: string): string {
-  const translated = t(key)
+  // External MCP tools are open-ended; missing titles are expected, not translation errors.
+  const translated = t(key, { defaultValue: fallback, saveMissing: false })
   return translated === key ? fallback : translated
 }
 
@@ -122,36 +123,30 @@ export function getMcpToolDisplayName(
   const fallbackTool = humanizeName(args.toolName) || args.toolName
 
   if (serverKey === 'scrapt' || serverKey === 'douyin_shop_search') {
-    return args.t('message.tools.mcp.webSearchPro', { defaultValue: 'Web Search: Web Search PRO' })
+    return translateWithFallback(args.t, 'message.tools.mcp.webSearchPro', 'Web Search: Web Search PRO')
   }
 
   if (Object.prototype.hasOwnProperty.call(MATERIAL_SEARCH_TITLES, serverKey) &&
     Object.prototype.hasOwnProperty.call(MATERIAL_SEARCH_TITLES[serverKey], toolKey)) {
-    return args.t(`message.tools.mcp.tools.${serverKey}.${toolKey}`, {
-      defaultValue: MATERIAL_SEARCH_TITLES[serverKey][toolKey]
-    })
+    return translateWithFallback(args.t, `message.tools.mcp.tools.${serverKey}.${toolKey}`, MATERIAL_SEARCH_TITLES[serverKey][toolKey])
   }
 
   if (serverKey === 'photo_search' && Object.prototype.hasOwnProperty.call(PHOTO_SEARCH_TITLES, toolKey)) {
-    return args.t(`message.tools.mcp.tools.photo_search.${toolKey}`, {
-      defaultValue: PHOTO_SEARCH_TITLES[toolKey]
-    })
+    return translateWithFallback(args.t, `message.tools.mcp.tools.photo_search.${toolKey}`, PHOTO_SEARCH_TITLES[toolKey])
   }
 
   if (serverKey === 'stock_search' && Object.prototype.hasOwnProperty.call(STOCK_SEARCH_TITLES, toolKey)) {
-    return args.t(`message.tools.mcp.tools.stock_search.${toolKey}`, {
-      defaultValue: STOCK_SEARCH_TITLES[toolKey]
-    })
+    return translateWithFallback(args.t, `message.tools.mcp.tools.stock_search.${toolKey}`, STOCK_SEARCH_TITLES[toolKey])
   }
 
   // Historical calls share the same provider-neutral title.
   if (serverKey === 'media_search') {
-    return args.t('message.tools.mcp.assetSearch', { defaultValue: 'Web Search: Asset Search' })
+    return translateWithFallback(args.t, 'message.tools.mcp.assetSearch', 'Web Search: Asset Search')
   }
 
   // Standalone titles do not need the internal server name.
   if (serverKey === 'audio_understand' || serverKey === 'draft_render' || serverKey === 'blender_local') {
-    return args.t(`message.tools.mcp.tools.${serverKey}.${toolKey}`, { defaultValue: fallbackTool })
+    return translateWithFallback(args.t, `message.tools.mcp.tools.${serverKey}.${toolKey}`, fallbackTool)
   }
 
   const localizedServer = serverKey

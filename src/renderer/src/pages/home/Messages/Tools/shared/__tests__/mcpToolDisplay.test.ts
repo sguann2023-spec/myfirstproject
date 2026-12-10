@@ -26,7 +26,7 @@ describe('mcpToolDisplay', () => {
     expect(missing).not.toHaveBeenCalled()
   })
 
-  it('keeps unknown tool fallbacks while reporting each missing MCP key only once during streaming', async () => {
+  it('silently falls back for unknown MCP titles without hiding unrelated translation errors', async () => {
     const log = vi.fn()
     const i18n = createInstance()
     await i18n.init({ lng: 'en-US', fallbackLng: false, saveMissing: true,
@@ -35,15 +35,30 @@ describe('mcpToolDisplay', () => {
       expect(getMcpToolDisplayName({ serverName: 'custom-tools', toolName: 'unknown_tool', t: i18n.t }))
         .toBe('Custom Tools: Unknown Tool')
     }
+    expect(log).not.toHaveBeenCalled()
+    i18n.t('unrelated.missing')
+    i18n.t('unrelated.missing')
     expect(log.mock.calls).toEqual([
-      ['Missing key: message.tools.mcp.servers.custom_tools'],
-      ['Missing key: message.tools.mcp.tools.custom_tools.unknown_tool']
-    ])
-    i18n.t('unrelated.missing')
-    i18n.t('unrelated.missing')
-    expect(log.mock.calls.slice(2)).toEqual([
       ['Missing key: unrelated.missing'], ['Missing key: unrelated.missing']
     ])
+  })
+
+  it.each([
+    ['scrapt', 'search'],
+    ['footage-search', 'search_images'],
+    ['photo-search', 'get_image'],
+    ['stock-search', 'get_audio'],
+    ['media-search', 'unknown_tool'],
+    ['audio-understand', 'unknown_tool'],
+    ['draft-render', 'unknown_tool'],
+    ['blender-local', 'unknown_tool']
+  ])('does not report missing fallback titles for %s/%s', async (serverName, toolName) => {
+    const missing = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en-US', fallbackLng: false, saveMissing: true,
+      missingKeyHandler: createMissingKeyHandler(missing), resources: {} })
+    expect(getMcpToolDisplayName({ serverName, toolName, t: i18n.t })).not.toContain('message.tools.mcp.')
+    expect(missing).not.toHaveBeenCalled()
   })
 
   it('separates missing MCP diagnostics by language and namespace and bounds retained keys', () => {

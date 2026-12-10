@@ -12,8 +12,6 @@ from email import policy
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 
-MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-          "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 DEFAULT_HOST = "imap.exmail.qq.com"
 DEFAULT_PORT = 993
 DEFAULT_CONFIG = "~/.config/wecom-mail/feedback.env"
@@ -37,10 +35,6 @@ def safe_name(name, fallback):
     name = os.path.basename(name or "").strip()
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name)
     return name or fallback
-
-
-def imap_date(dt):
-    return f"{dt.day:02d}-{MONTHS[dt.month - 1]}-{dt.year}"
 
 
 def main():
@@ -74,15 +68,44 @@ def main():
     try:
         conn.login(user, password)
         conn.select("INBOX")
-        typ, data = conn.uid("search", None, f"(SINCE {imap_date(since)})")
+        typ, data = conn.uid("search", None, "ALL")
         if typ != "OK":
             print(f"搜索失败: {typ}", file=sys.stderr)
             return 1
         uids = data[0].split()
+        # exmail 忽略 SEARCH 条件，且 UID 顺序与邮件日期顺序不一致（新邮件可能落在旧 UID 段），
+        # 因此先批量取 Date 头再按日期筛选，不能按 UID 尾部截断。
+        candidates = []
+        for i in range(0, len(uids), 500):
+            chunk = uids[i:i + 500]
+            typ, hd = conn.uid("fetch", b",".join(chunk),
+                               "(BODY.PEEK[HEADER.FIELDS (DATE MESSAGE-ID)])")
+            if typ != "OK":
+                continue
+            for part in hd:
+                if not isinstance(part, tuple):
+                    continue
+                m = re.search(rb"UID (\d+)", part[0])
+                if not m:
+                    continue
+                head = email.message_from_bytes(part[1], policy=policy.default)
+                mid = (head.get("Message-ID") or "").strip() or f"uid-{m.group(1).decode()}"
+                if mid in index and not args.refetch:
+                    continue
+                try:
+                    date = parsedate_to_datetime(head.get("Date"))
+                except (TypeError, ValueError):
+                    continue
+                if date.tzinfo is None:
+                    date = date.replace(tzinfo=timezone.utc)
+                if date < since:
+                    continue
+                candidates.append((date, m.group(1)))
+        candidates.sort(key=lambda item: item[0], reverse=True)
         if args.limit:
-            uids = uids[-args.limit:]
+            candidates = candidates[:args.limit]
         fetched = 0
-        for uid in uids:
+        for date, uid in candidates:
             typ, msgdata = conn.uid("fetch", uid, "(RFC822)")
             if typ != "OK" or not msgdata or msgdata[0] is None:
                 continue
@@ -92,10 +115,6 @@ def main():
             if mid in index and not args.refetch:
                 continue
             uid_s = uid.decode()
-            try:
-                date = parsedate_to_datetime(msg.get("Date"))
-            except (TypeError, ValueError):
-                date = datetime.now(timezone.utc)
             stamp = date.astimezone().strftime("%Y%m%d-%H%M%S")
             subject = str(msg.get("Subject") or "(无主题)")
             sender = str(msg.get("From") or "")

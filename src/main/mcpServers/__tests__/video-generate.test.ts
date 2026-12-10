@@ -532,7 +532,8 @@ describe('VideoGenerateServer', () => {
       ],
       model: 'seedance-1.5-pro',
       resolution: '1080x1920',
-      gen_duration: 10
+      gen_duration: 10,
+      generate_audio: true
     })
 
     expect(JSON.parse(result.content[0].text)).toMatchObject({
@@ -624,7 +625,8 @@ describe('VideoGenerateServer', () => {
       model: 'minimax-h3-max',
       resolution: '864x496',
       gen_duration: 5,
-      super_resolve: true
+      super_resolve: true,
+      generate_audio: true
     })
   })
 
@@ -673,7 +675,8 @@ describe('VideoGenerateServer', () => {
           text: '一位女孩在海边奔跑'
         }
       ],
-      model: 'seedance-2.0'
+      model: 'seedance-2.0',
+      generate_audio: true
     })
     expect(JSON.parse(result.content[0].text)).toMatchObject({
       requested_model: 'doubao-seedance-2-0',
@@ -1111,7 +1114,8 @@ describe('VideoGenerateServer', () => {
         }
       ],
       resolution: '1280x720',
-      gen_duration: 4
+      gen_duration: 4,
+      generate_audio: true
     })
   })
 
@@ -1204,7 +1208,8 @@ describe('VideoGenerateServer', () => {
           },
           role: 'reference_video'
         }
-      ]
+      ],
+      generate_audio: true
     })
   })
 
@@ -1291,7 +1296,8 @@ describe('VideoGenerateServer', () => {
         }
       ],
       resolution: '720x1280',
-      gen_duration: 15
+      gen_duration: 15,
+      generate_audio: true
     })
   })
 

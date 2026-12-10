@@ -24,7 +24,7 @@ export const USER_INTERACTION_SCHEMA = {
     questions: { type: 'array', minItems: 1, items: { type: 'object', properties: {
       ...fields, question: { type: 'string' }, header: { type: 'string' },
       type: { enum: ['single_select', 'multi_select', 'text', 'upload', 'group_single_check', 'group_multi_check'] },
-      multiSelect: { type: 'boolean' }, options: { type: 'array', items: option },
+      multiSelect: { type: 'boolean' }, options: { type: 'array', items: option, description: 'Every candidate choice; there is NO maximum count and the card scrolls. For a model picker, list ALL eligible models (one option each) in a single question; never show only a subset or split models across pages. The card appends an 其他 free-text escape automatically, so do not add it yourself.' },
       groups: { type: 'array', items: { type: 'object', properties: { id: fields.id, label: { type: 'string' }, required: fields.required, options: { type: 'array', items: option } }, required: ['label', 'options'] } }
     }, required: ['question', 'header'] } }
   },
