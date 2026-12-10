@@ -1,3 +1,7 @@
+import { DurableSession, buildSessionContext, createCompactionSummaryMessage, convertToLlm } from './durable-session'
+import * as durableSession from './durable-session'
+import { DurableAgentAdapter, formatSkillInvocation, configureAgentRuntime } from './durable-agent'
+import * as nativeTools from './native-tools'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
@@ -100,13 +104,13 @@ export type PiNestedToolEvent =
       error: unknown
     }
 
-type PiAgentCoreModule = typeof import('@earendil-works/pi-agent-core')
+type PiAgentCoreModule = typeof import('./pi-runtime')
 type PiNodeModule = {
   NodeExecutionEnv: new (options: {
     cwd: string
     shellPath?: string
     shellEnv?: NodeJS.ProcessEnv
-  }) => import('@earendil-works/pi-agent-core').ExecutionEnv
+  }) => import('./native-tools').ExecutionEnv
 }
 type PiAiModule = typeof import('@earendil-works/pi-ai')
 type PiCodemodeModule = typeof import('@earendil-works/pi-codemode')
@@ -115,9 +119,9 @@ type PiApiModule = {
   stream: unknown
   streamSimple: unknown
 }
-type PiSession = import('@earendil-works/pi-agent-core').Session
-type PiSessionStorage = import('@earendil-works/pi-agent-core').SessionStorage
-type PiAgentHarness = import('@earendil-works/pi-agent-core').AgentHarness
+type PiSession = import('./durable-session').DurableSession
+type PiSessionStorage = import('./durable-session').SessionStorage
+type PiAgentHarness = import('./durable-agent').DurableAgentAdapter
 type PiMutableModels = import('@earendil-works/pi-ai').MutableModels
 type PiModel = import('@earendil-works/pi-ai').Model<string>
 type PiProvider = import('@earendil-works/pi-ai').Provider<string>
@@ -125,7 +129,7 @@ type PiStopReason = import('@earendil-works/pi-ai').StopReason
 type PiUsage = import('@earendil-works/pi-ai').Usage
 type PiTextContent = import('@earendil-works/pi-ai').TextContent
 type PiImageContent = import('@earendil-works/pi-ai').ImageContent
-type PiAgentHarnessTool = import('@earendil-works/pi-agent-core').AgentHarnessTool<any>
+type PiAgentHarnessTool = import('./native-tools').HostTool
 
 type PiPackageBridge = {
   agentCore: PiAgentCoreModule
@@ -232,8 +236,8 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
 
 async function tryLoadPiPackageBridge(): Promise<PiPackageBridge> {
   const [agentCore, agentNode, piAi, piCodemode, anthropicMessagesApi, openAiCompletionsApi, openAiResponsesApi, azureOpenAiResponsesApi] = await Promise.all([
-    nativeDynamicImport<PiAgentCoreModule>('@earendil-works/pi-agent-core'),
-    nativeDynamicImport<PiNodeModule>('@earendil-works/pi-agent-core/node'),
+    nativeDynamicImport<typeof import('@earendil-works/pi-agent-core')>('@earendil-works/pi-agent-core'),
+    nativeDynamicImport<typeof import('@earendil-works/pi-coding-agent')>('@earendil-works/pi-coding-agent'),
     nativeDynamicImport<PiAiModule>('@earendil-works/pi-ai'),
     nativeDynamicImport<PiCodemodeModule>('@earendil-works/pi-codemode'),
     nativeDynamicImport<PiApiModule>('@earendil-works/pi-ai/api/anthropic-messages'),
@@ -242,9 +246,13 @@ async function tryLoadPiPackageBridge(): Promise<PiPackageBridge> {
     nativeDynamicImport<PiApiModule>('@earendil-works/pi-ai/api/azure-openai-responses')
   ])
 
+  configureAgentRuntime(agentCore.Agent)
+  nativeTools.configureCodingTools(agentNode)
   return {
-    agentCore,
-    agentNode,
+    agentCore: { ...agentCore, ...durableSession, ...nativeTools, DurableAgentAdapter, configureAgentRuntime, formatSkillInvocation,
+      calculateContextTokens: agentNode.calculateContextTokens, estimateTokens: agentNode.estimateTokens, serializeConversation: agentNode.serializeConversation,
+      buildSessionContext, createCompactionSummaryMessage, convertToLlm },
+    agentNode: { NodeExecutionEnv: nativeTools.NodeExecutionEnv },
     piAi,
     piCodemode,
     anthropicMessagesApi,
@@ -340,7 +348,7 @@ export function buildPiBashTool(input: {
       const shellPath = resolveShellExecutable(input.env)
       const { NodeExecutionEnv } = input.agentNode
       const env = new NodeExecutionEnv({ cwd: input.cwd, shellPath, shellEnv: input.env })
-      const bashParams = params as import('@earendil-works/pi-agent-core').BashToolInput
+      const bashParams = params as import('./native-tools').BashToolInput
       try {
         return await nativeTool.execute(
           toolCallId, { ...bashParams, timeout: bashParams.timeout ?? 180 }, signal, onUpdate, { env }
@@ -667,7 +675,6 @@ export function buildBuiltinTools(input: {
   interactiveUpdatedInputs: Map<string, Record<string, unknown>>
 }): PiAgentHarnessTool[] {
   const { packageBridge, invokeContext, runtimeEnvironment, interactiveUpdatedInputs } = input
-  const { Type } = packageBridge.piAi
   const cwd = invokeContext.runtime.workspacePath
 
   const readTool = wrapPiNativeFileTool({
@@ -739,12 +746,9 @@ export function buildBuiltinTools(input: {
     label: 'ReadImageAsContent',
     description:
       'Attach a still image from a local path, URL, or data URL for visual inspection. Images only; no audio/video or conversion. For video understanding, reference-video recreation, or shot/style analysis, first discover and use video-understand (submit_video_detail_task) via codemode instead of manually extracting frames. Use this image tool for supplemental frame inspection when needed, or as a fallback if video understanding is unavailable or fails.',
-    parameters: Type.Object({
-      file_path: Type.Optional(Type.String()),
-      path: Type.Optional(Type.String()),
-      url: Type.Optional(Type.String()),
-      data_url: Type.Optional(Type.String())
-    }),
+    parameters: { type: 'object', properties: {
+      file_path: { type: 'string' }, path: { type: 'string' }, url: { type: 'string' }, data_url: { type: 'string' }
+    } },
     async execute(_toolCallId: string, rawParams: unknown) {
       const params = (rawParams ?? {}) as Record<string, unknown>
       return await executeReadImageAsContent({
@@ -759,7 +763,7 @@ export function buildBuiltinTools(input: {
     name: 'TodoWrite',
     label: 'TodoWrite',
     description: 'Record a task checklist for progress tracking.',
-    parameters: Type.Object({}, { additionalProperties: true }),
+    parameters: { type: 'object', additionalProperties: true },
     async execute(_toolCallId: string, rawParams: unknown) {
       const params = rawParams as Record<string, unknown>
       return {
@@ -773,7 +777,7 @@ export function buildBuiltinTools(input: {
     name: 'Task',
     label: 'Task',
     description: 'Record a delegated subtask request. Full sub-agent dispatch is not yet wired in the pi bridge.',
-    parameters: Type.Object({}, { additionalProperties: true }),
+    parameters: { type: 'object', additionalProperties: true },
     async execute(_toolCallId: string, rawParams: unknown) {
       const params = rawParams as Record<string, unknown>
       return {
@@ -908,7 +912,7 @@ export async function buildMcpTools(input: {
           name: namespacedName,
           label: namespacedName,
           description: tool.description ? `[${serverKey}] ${tool.description}` : `[${serverKey}] ${tool.name}`,
-          parameters: (tool.inputSchema as any) ?? packageBridge.piAi.Type.Any(),
+          parameters: (tool.inputSchema as any) ?? {},
           async execute(
             toolCallId: string,
             rawParams: unknown,
@@ -1010,7 +1014,6 @@ export function buildCodemodeTool(input: {
   emitNestedToolEvent(event: PiNestedToolEvent): Promise<void>
 }): PiAgentHarnessTool {
   const { packageBridge, mcpTools, invokeContext, canUseTool, pendingFileChanges, emitNestedToolEvent } = input
-  const { Type } = packageBridge.piAi
   const searchableTools: CodemodeSearchEntry[] = mcpTools.map((tool) => ({
     name: tool.name,
     description: tool.description,
@@ -1221,11 +1224,9 @@ export function buildCodemodeTool(input: {
       'For local sequential edits, reusable PNG title/subtitle layers, narration/BGM mixing, reference comparison and OTIO handoff, discover local-video-project before writing render/build/compare scripts. Save a versioned project JSON in the workspace and change configuration between versions. For comparison, pass renderedPath to reuse a completed MP4. These bounded tools do not support animation or transitions; use specialized tools for unsupported operations. Return artifact paths and concise summaries. Local project tools share one execution slot; invoke them sequentially, not with Promise.all.',
       'Use concise English keywords for discovery. Use Promise.all for independent calls. Return a JSON-serializable value; do not both text() and return the same value.'
     ].join('\n'),
-    parameters: Type.Object({
-      code: Type.String({
-        description: 'JavaScript async function body that discovers or invokes MCP tools.'
-      })
-    }),
+    parameters: { type: 'object', properties: { code: {
+      type: 'string', description: 'JavaScript async function body that discovers or invokes MCP tools.'
+    } }, required: ['code'] },
     async execute(
       _toolCallId: string,
       rawParams: unknown,
@@ -1645,7 +1646,7 @@ export async function buildPiRuntimeBridge(input: {
       workspacePath: invokeContext.runtime.workspacePath
     }
   }))
-  const session = new packageBridge.agentCore.Session(storage)
+  const session = new DurableSession(storage)
 
   const model = models.getModel(providerId, modelId) as PiModel | undefined
   if (!model) {
@@ -1687,7 +1688,7 @@ export async function buildPiRuntimeBridge(input: {
       invokeContext.prompt.systemPrompt,
       buildImageInputGuidance(invokeContext.runtime.model?.supportsImageInput === true)
     ].filter(Boolean).join('\n\n')
-    const harness = new packageBridge.agentCore.AgentHarness({
+    const harness = new packageBridge.agentCore.DurableAgentAdapter({
       session,
       models,
       model,
@@ -1743,8 +1744,8 @@ export async function buildPiRuntimeBridge(input: {
         : message),
       tools: harness.getActiveTools().map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
     })
-    harness.on('context', async (context: any) => {
-      const messages = await compactor.project(await projectModelImages(await projectReadImageContext(context.messages)))
+    harness.on('context', async (context: any, signal?: AbortSignal) => {
+      const messages = await compactor.project(await projectModelImages(await projectReadImageContext(context.messages)), signal)
       if (compactionCompleted) {
         tokenTelemetry.observeContext(contextPayload(messages), 'post-compaction')
         compactionCompleted = false
@@ -1768,7 +1769,7 @@ export async function buildPiRuntimeBridge(input: {
       }
     })
 
-    harness.on('tool_call', async (context: any) => {
+    harness.on('tool_call', async (context: any, signal?: AbortSignal) => {
       await capturePendingFileChangeSnapshots({
         toolName: context.toolName,
         toolInput: context.input,
@@ -1780,7 +1781,7 @@ export async function buildPiRuntimeBridge(input: {
       if (!canUseTool) return undefined
 
       const decision = await canUseTool(context.toolName, context.input, {
-        signal: new AbortController().signal,
+        signal: signal ?? input.signal ?? new AbortController().signal,
         suggestions: [],
         toolUseID: context.toolCallId
       })
@@ -1799,6 +1800,8 @@ export async function buildPiRuntimeBridge(input: {
         !Array.isArray(decision.updatedInput)
       ) {
         interactiveUpdatedInputs.set(context.toolCallId, decision.updatedInput as Record<string, unknown>)
+        for (const key of Object.keys(context.input)) delete context.input[key]
+        Object.assign(context.input, decision.updatedInput)
       }
 
       return undefined

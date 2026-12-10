@@ -1,3 +1,4 @@
+import { SessionError, SessionHistoryChangedError } from '../../services/claudecode/harness/durable-session'
 import { createHash, randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -9,7 +10,7 @@ import type {
   SessionStats,
   SessionStorage,
   SessionTreeEntry
-} from '@earendil-works/pi-agent-core'
+} from '../../services/claudecode/harness/durable-session'
 import { loggerService } from '@logger'
 import { and, eq, sql } from 'drizzle-orm'
 import type { LibSQLDatabase } from 'drizzle-orm/libsql'
@@ -60,36 +61,8 @@ function historyLimitError(): Error {
 type PiAgentMessage = Extract<SessionTreeEntry, { type: 'message' }>['message']
 
 
-// pi-agent-core is ESM-only while the main process bundle is CJS, so the class
-// must not be imported statically. Load the real SessionError lazily via native
-// dynamic import (same technique as create-harness) so `instanceof SessionError`
-// checks inside the PI harness keep working; fall back to a code-compatible
-// error only if the package cannot be imported at runtime.
-const nativeDynamicImport = new Function('specifier', 'return import(specifier)') as <TModule>(
-  specifier: string
-) => Promise<TModule>
-type SessionErrorConstructor = new (code: SessionErrorCode, message: string, cause?: Error) => Error
-let sessionErrorConstructor: SessionErrorConstructor | undefined
-
 async function sessionError(code: SessionErrorCode, message: string, cause?: Error): Promise<Error> {
-  if (!sessionErrorConstructor) {
-    try {
-      const mod = await nativeDynamicImport<{
-        SessionError: new (code: SessionErrorCode, message: string, cause?: Error) => Error
-      }>('@earendil-works/pi-agent-core')
-      sessionErrorConstructor = mod.SessionError
-    } catch {
-      sessionErrorConstructor = class SessionError extends Error {
-        readonly code: SessionErrorCode
-        constructor(code: SessionErrorCode, message: string) {
-          super(message)
-          this.name = 'SessionError'
-          this.code = code
-        }
-      }
-    }
-  }
-  return new sessionErrorConstructor(code, message, cause)
+  return new SessionError(code, message, cause)
 }
 
 function nextEntryId(): string {
@@ -1065,7 +1038,7 @@ export class SqlitePiSessionStorage implements SessionStorage<DurablePiSessionMe
     return this.allocateEntryId()
   }
 
-  async appendEntry(entry: SessionTreeEntry): Promise<void> {
+  async appendEntry(entry: SessionTreeEntry, guard?: { expectedLeafId: string | null }): Promise<void> {
     const snapshot = structuredClone(entry)
     if (this.state.byId.has(snapshot.id)) {
       if (JSON.stringify(this.state.byId.get(snapshot.id)) !== JSON.stringify(snapshot)) {
@@ -1083,6 +1056,8 @@ export class SqlitePiSessionStorage implements SessionStorage<DurablePiSessionMe
     }
     if (snapshot.id === snapshot.parentId) throw await sessionError('invalid_entry', `Cycle at entry ${snapshot.id}`)
     // Explicit parents are intentional branches; never rewrite them to the active leaf.
+    // No await between this compare and the shared in-memory tree commit.
+    if (guard && this.state.leafId !== guard.expectedLeafId) throw new SessionHistoryChangedError()
     this.commitEntry(snapshot, invocationId)
   }
 

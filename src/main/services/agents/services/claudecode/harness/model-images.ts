@@ -1,5 +1,6 @@
 import { Mutex } from 'async-mutex'
-import type { AgentMessage, ReadImageProcessor } from '@earendil-works/pi-agent-core'
+import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import type { ReadImageProcessor } from './native-tools'
 import type { ImageContent, TextContent, ThinkingContent, ToolCall } from '@earendil-works/pi-ai'
 
 // maxBytes is the encoded Base64 size, not the decoded file size.
@@ -84,7 +85,7 @@ export function createModelImageContextProjector(signal?: AbortSignal) {
     const output: AgentMessage[] = []
     for (const message of messages) {
       signal?.throwIfAborted()
-      if (!('content' in message) || !Array.isArray(message.content)
+      if (message.role === 'system' || !('content' in message) || !Array.isArray(message.content)
         || !message.content.some(part => part.type === 'image')) {
         output.push(message)
         continue

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AgentHarness, InMemorySessionStorage, Session } from '@earendil-works/pi-agent-core'
+import { DurableAgentAdapter, InMemorySessionStorage, DurableSession } from '../harness/pi-runtime'
 import { preserveMcpResult, projectMcpArtifactForContext } from '../harness/mcp-result-storage'
 import { buildInlineToolResultPayload } from '../harness/tool-result-payload'
 
@@ -97,10 +97,10 @@ describe('MCP result preservation', () => {
     try {
       const base64 = 'a'.repeat(40 * 1024)
       const original = { content: [{ type: 'image', data: base64, mimeType: 'image/png' }] }
-      const session = new Session(new InMemorySessionStorage())
+      const session = new DurableSession(new InMemorySessionStorage())
       const requests: string[] = []
       const model = { id: 'test', provider: 'test', api: 'openai-completions' }
-      const harness = new AgentHarness({
+      const harness = new DurableAgentAdapter({
         session, model,
         models: { streamSimple: async (_model: unknown, context: unknown) => {
           requests.push(JSON.stringify(context))

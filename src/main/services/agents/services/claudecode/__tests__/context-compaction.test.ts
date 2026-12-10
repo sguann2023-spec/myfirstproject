@@ -1,5 +1,5 @@
-import * as agentCore from '@earendil-works/pi-agent-core'
-import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import * as agentCore from '../harness/pi-runtime'
+import type { AgentMessage } from '../harness/pi-runtime'
 import { isRetryableAssistantError, type AssistantMessage, type Context, type Model, type Models, type Usage } from '@earendil-works/pi-ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -42,7 +42,7 @@ function toolResult(id: string, text: string): AgentMessage {
 
 async function setup(messages: AgentMessage[] = [], overrides: Partial<CompactorOptions> = {}) {
   const storage = new agentCore.InMemorySessionStorage()
-  const session = new agentCore.Session(storage)
+  const session = new agentCore.DurableSession(storage)
   for (const message of messages) await session.appendMessage(message)
   const completeSimple = vi.fn<Models['completeSimple']>().mockResolvedValue(assistant('Concise checkpoint: preserve goals, files, outcomes and next steps.'))
   const log = vi.fn<CompactorOptions['log']>()
@@ -241,7 +241,7 @@ describe('pre-request context compaction with real Pi Session', () => {
       const message = assistant('done')
       return { async *[Symbol.asyncIterator]() { yield { type: 'done', reason: 'stop', message } }, result: async () => message }
     })
-    const harness = new agentCore.AgentHarness({
+    const harness = new agentCore.DurableAgentAdapter({
       session: fixture.session, model, models: { streamSimple } as unknown as Models, systemPrompt: '', tools: []
     })
     harness.on('context', async context => ({ messages: await fixture.compactor.project(context.messages) }))
@@ -626,6 +626,40 @@ describe('summary transport retries stay within the current chunk', () => {
 })
 
 describe('compaction failures do not commit a checkpoint', () => {
+  it.each(['exchange', 'branch', 'allocation'] as const)('rejects a stale checkpoint after history changes during %s', async mode => {
+    const fixture = await setup(history())
+    const oldLeaf = await fixture.session.getLeafId()
+    const other = new agentCore.DurableSession(fixture.storage)
+    const changeHistory = async () => {
+      if (mode === 'branch') await other.moveTo(null)
+      else {
+        await other.appendMessage(user('EXTERNAL_EXCHANGE'))
+        await other.appendMessage(assistant('EXTERNAL_ANSWER'))
+      }
+    }
+    if (mode === 'allocation') {
+      const allocate = fixture.storage.createEntryId.bind(fixture.storage)
+      vi.spyOn(fixture.storage, 'createEntryId').mockImplementationOnce(async () => {
+        await changeHistory()
+        return allocate()
+      })
+    } else fixture.completeSimple.mockImplementationOnce(async () => {
+      await changeHistory()
+      return assistant('Concise checkpoint')
+    })
+    await expect(projectSession(fixture)).rejects.toMatchObject({ name: 'SessionHistoryChangedError' })
+    expect(await fixture.storage.findEntries('compaction')).toHaveLength(0)
+    expect(await fixture.session.getLeafId()).not.toBe(oldLeaf)
+    expect(fixture.compactor.getFailure()).toBeUndefined()
+    expect(fixture.compactor.isCompacting()).toBe(false)
+    if (mode !== 'branch') {
+      expect(JSON.stringify((await fixture.session.buildContext()).messages)).toContain('EXTERNAL_EXCHANGE')
+      const projected = await projectSession(fixture)
+      expect(JSON.stringify(projected)).toContain('EXTERNAL_EXCHANGE')
+      expect(await fixture.storage.findEntries('compaction')).toHaveLength(1)
+    }
+  })
+
   it('preserves a pre-aborted cancellation reason without making a summary request', async () => {
     const controller = new AbortController()
     const reason = new DOMException('cancel before preflight', 'AbortError')
@@ -638,17 +672,17 @@ describe('compaction failures do not commit a checkpoint', () => {
     expect(fixture.compactor.getFailure()).toBeUndefined()
   })
 
-  it('rejects a summary that resolves after cancellation and leaves history intact', async () => {
+  it.each(['host', 'agent'] as const)('rejects a summary that resolves after %s cancellation and leaves history intact', async source => {
     const controller = new AbortController()
     const reason = new DOMException('cancel pending summary', 'AbortError')
-    const fixture = await setup(history(), { signal: controller.signal })
+    const fixture = await setup(history(), { signal: source === 'host' ? controller.signal : undefined })
     const entries = await fixture.storage.getEntries()
     fixture.completeSimple.mockImplementation(async (_model, _context, options) => {
       controller.abort(reason)
       expect(options?.signal?.aborted).toBe(true)
       return assistant('too late to commit')
     })
-    await expect(projectSession(fixture)).rejects.toBe(reason)
+    await expect(fixture.compactor.project((await fixture.session.buildContext()).messages, source === 'agent' ? controller.signal : undefined)).rejects.toBe(reason)
     expect(await fixture.storage.getEntries()).toEqual(entries)
     expect(fixture.compactor.getFailure()).toBeUndefined()
     expect(fixture.compactor.isCompacting()).toBe(false)

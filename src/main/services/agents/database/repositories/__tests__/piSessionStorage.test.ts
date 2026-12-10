@@ -8,8 +8,8 @@ import { WorkerDatabaseClient } from '../../workerClient'
 let workerPath: string
 let buildDirectory: string
 const createClient = (config: ConstructorParameters<typeof WorkerDatabaseClient>[0]) => new WorkerDatabaseClient(config, workerPath)
-import { Session } from '@earendil-works/pi-agent-core'
-import * as agentCore from '@earendil-works/pi-agent-core'
+import { DurableSession } from '../../../services/claudecode/harness/pi-runtime'
+import * as agentCore from '../../../services/claudecode/harness/pi-runtime'
 import { isRetryableAssistantError, type Models } from '@earendil-works/pi-ai'
 import { drizzle } from 'drizzle-orm/libsql'
 import { getTableConfig } from 'drizzle-orm/sqlite-core'
@@ -249,7 +249,7 @@ describe('SqlitePiSessionStorage', () => {
     await addCanonical('current-user', 'current question')
     const overlay = await useOverlay()
     const storage = await SqlitePiSessionStorage.openOrCreate({ topicId: 'topic-a', invocationId: 'current-user', database })
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const root = await storage.getLeafId()
     expect((await session.buildContext()).messages.map((message: any) => message.content)).toEqual(['old question'])
     expect((await client.execute("SELECT entity_type FROM entity_records WHERE entity_type IN ('pi_session_entries','pi_invocation_entries','agent_messages','agent_message_parts')")).rows).toEqual([])
@@ -263,7 +263,7 @@ describe('SqlitePiSessionStorage', () => {
     await overlay.restart()
     const reopened = await open()
     expect(await reopened.getLeafId()).toBe(branch)
-    expect((await new Session(reopened).buildContext()).messages.map((message: any) => message.content)).toEqual(['old question', 'new branch'])
+    expect((await new DurableSession(reopened).buildContext()).messages.map((message: any) => message.content)).toEqual(['old question', 'new branch'])
     await reopened.setLeafId(null)
     await overlay.restart()
     expect(await (await open()).getLeafId()).toBeNull()
@@ -280,9 +280,9 @@ describe('SqlitePiSessionStorage', () => {
     expect(await repository.listMessages('topic-a')).toEqual([])
     expect((await client.execute("SELECT entity_type FROM entity_records WHERE entity_type IN ('agent_messages','agent_message_parts')")).rows).toEqual([])
     const storage = await open()
-    expect((await new Session(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['old question', 'old answer'])
+    expect((await new DurableSession(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['old question', 'old answer'])
     await overlay.restart()
-    expect((await new Session(await open()).buildContext()).messages.map((message: any) => message.content)).toEqual(['old question', 'old answer'])
+    expect((await new DurableSession(await open()).buildContext()).messages.map((message: any) => message.content)).toEqual(['old question', 'old answer'])
     expect(await readFile(overlay.legacyPath)).toEqual(overlay.before)
   })
 
@@ -293,14 +293,14 @@ describe('SqlitePiSessionStorage', () => {
     expect(await SqlitePiSessionStorage.hasDurableConversation({ topicId: 'topic-a', database })).toBe(true)
     expect(await SqlitePiSessionStorage.hasDurableConversation({ topicId: 'topic-a', database, excludeMessageIds: ['legacy-user'] })).toBe(false)
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     expect((await session.buildContext()).messages.map((message: any) => message.content)).toEqual(['complete'])
     const fresh = await session.appendMessage(userMessage('fresh'))
     await addCanonical('new-canonical', 'must not join prefix')
     await addLegacy(3, 'new-legacy', 'must not join prefix either')
     await overlay.restart()
     const reopened = await open()
-    expect((await new Session(reopened).buildContext()).messages.map((message: any) => message.content)).toEqual(['complete', 'fresh'])
+    expect((await new DurableSession(reopened).buildContext()).messages.map((message: any) => message.content)).toEqual(['complete', 'fresh'])
     expect(await reopened.getEntry(fresh)).toMatchObject({ parentId: (await reopened.getEntries())[0].id })
     expect((await client.execute("SELECT entry_id FROM pi_session_entries WHERE entry_id LIKE 'canonical_%'")).rows).toEqual([])
     expect(await readFile(overlay.legacyPath)).toEqual(overlay.before)
@@ -317,12 +317,12 @@ describe('SqlitePiSessionStorage', () => {
     await addLegacy(3, 'hidden', 'must stay hidden')
     await useOverlay()
     const storage = await open()
-    expect((await new Session(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['canonical question', 'legacy question'])
+    expect((await new DurableSession(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['canonical question', 'legacy question'])
     expect((await client.execute("SELECT entry_id FROM pi_session_entries")).rows).toEqual([])
   })
 
   it('overlay uses the existing legacy PI tree as authoritative and branches into new entries without copying old entries', async () => {
-    const original = new Session(await open())
+    const original = new DurableSession(await open())
     const root = await original.appendMessage(userMessage('PI root'))
     const abandoned = await original.appendMessage(userMessage('old branch'))
     await addCanonical('not-in-pi', 'do not hydrate')
@@ -330,11 +330,11 @@ describe('SqlitePiSessionStorage', () => {
     const storage = await open()
     expect((await storage.getEntries()).map(entry => entry.id)).toEqual([root, abandoned])
     expect((await client.execute("SELECT entity_type FROM entity_records")).rows).toEqual([])
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     await session.moveTo(root)
     const branch = await session.appendMessage(userMessage('overlay branch'))
     await overlay.restart()
-    const reopened = new Session(await open())
+    const reopened = new DurableSession(await open())
     expect((await reopened.getBranch()).map(entry => entry.id)).toEqual([root, branch])
     expect((await reopened.buildContext()).messages.map((message: any) => message.content)).toEqual(['PI root', 'overlay branch'])
     expect((await client.execute("SELECT json_extract(payload,'$.entry_id') AS id FROM entity_records WHERE entity_type='pi_session_entries'")).rows.map(row => row.id)).not.toContain(root)
@@ -353,9 +353,9 @@ describe('SqlitePiSessionStorage', () => {
     await client.execute(`UPDATE session_messages SET metadata='{"parentMessageId":"current"}' WHERE id=4`)
     const overlay = await useOverlay()
     const storage = await SqlitePiSessionStorage.openOrCreate({ topicId: 'topic-a', invocationId: 'current', database })
-    expect((await new Session(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['keep this'])
+    expect((await new DurableSession(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['keep this'])
     await overlay.restart()
-    expect((await new Session(await open()).buildContext()).messages.map((message: any) => message.content)).toEqual(['keep this'])
+    expect((await new DurableSession(await open()).buildContext()).messages.map((message: any) => message.content)).toEqual(['keep this'])
     expect((await readFile(overlay.legacyPath)).equals(overlay.before)).toBe(true)
   }, 30000)
 
@@ -374,7 +374,7 @@ describe('SqlitePiSessionStorage', () => {
     const data = bytes.toString('base64')
     const repository = new AgentTranscriptRepository(database)
     if (source === 'pi') {
-      const session = new Session(await open())
+      const session = new DurableSession(await open())
       await session.appendMessage({ role: 'user', timestamp: Date.now(), content: [
         { type: 'text', text: 'Inspect this image' }, { type: 'image', data, mimeType: 'image/png' }
       ] })
@@ -391,7 +391,7 @@ describe('SqlitePiSessionStorage', () => {
     const overlay = source === 'canonical-hydration' ? undefined : await useOverlay()
     expect(await SqlitePiSessionStorage.hasDurableConversation({ topicId: 'topic-a', database, workspacePath: tempDirectory })).toBe(true)
     const storage = await SqlitePiSessionStorage.openOrCreate({ topicId: 'topic-a', database, metadata: { workspacePath: tempDirectory } })
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const context = await session.buildContext()
     expect(context.messages).toHaveLength(1)
     expect(JSON.stringify(context)).not.toContain(data)
@@ -405,7 +405,7 @@ describe('SqlitePiSessionStorage', () => {
     if (overlay) await overlay.restart()
     else { await settlePersistence(); database = drizzle(client, { schema }) }
     const reopened = await open()
-    const restoredContext = await new Session(reopened).buildContext()
+    const restoredContext = await new DurableSession(reopened).buildContext()
     expect(JSON.stringify(restoredContext)).not.toContain(data)
     expect(JSON.stringify(restoredContext)).toContain(file)
     expect(JSON.stringify(restoredContext)).toContain('Continue the same conversation')
@@ -460,7 +460,7 @@ describe('SqlitePiSessionStorage', () => {
     ] })
     const overlay = await useOverlay()
     const storage = await SqlitePiSessionStorage.openOrCreate({ topicId: 'topic-a', database, metadata: { workspacePath: tempDirectory } })
-    const context = await new Session(storage).buildContext()
+    const context = await new DurableSession(storage).buildContext()
     expect(JSON.stringify(context)).not.toContain(data)
     expect(JSON.stringify(context)).toContain('Loaded grid')
     expect(JSON.stringify(context)).toContain('Previously loaded image:')
@@ -479,10 +479,10 @@ describe('SqlitePiSessionStorage', () => {
     await rename(workspace, renamed)
     database = drizzle(client, { schema })
     const moved = await SqlitePiSessionStorage.openOrCreate({ topicId: 'topic-a', database, metadata: { workspacePath: renamed } })
-    expect(JSON.stringify(await new Session(moved).buildContext())).toContain('history-media')
-    expect(JSON.stringify(await new Session(moved).buildContext())).not.toContain(workspace)
+    expect(JSON.stringify(await new DurableSession(moved).buildContext())).toContain('history-media')
+    expect(JSON.stringify(await new DurableSession(moved).buildContext())).not.toContain(workspace)
     const restarted = await recover()
-    const context = await new Session(restarted).buildContext()
+    const context = await new DurableSession(restarted).buildContext()
     expect(JSON.stringify(context)).toContain('history-media')
     expect(JSON.stringify(context)).not.toContain(workspace)
   })
@@ -495,12 +495,12 @@ describe('SqlitePiSessionStorage', () => {
     const storage = await open()
     const entries = await storage.getEntries()
     expect(entries[2].parentId).toBe(entries[0].id)
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     expect((await session.buildContext()).messages.map((message: any) => message.content)).toEqual(['root', 'branch B'])
     await session.moveTo(entries[1].id)
     await session.appendCompaction('summary', entries[1].id, 10)
     await overlay.restart()
-    expect((await new Session(await open()).buildContext()).messages.map((message: any) => message.role)).toEqual(['compactionSummary', 'user'])
+    expect((await new DurableSession(await open()).buildContext()).messages.map((message: any) => message.role)).toEqual(['compactionSummary', 'user'])
     expect((await client.execute("SELECT entry_id FROM pi_session_entries WHERE entry_id LIKE 'canonical_%'")).rows).toEqual([])
   })
 
@@ -512,15 +512,15 @@ describe('SqlitePiSessionStorage', () => {
   })
 
   it('overlay closes interrupted old tools only in context, without persisting synthetic entries', async () => {
-    const original = new Session(await open())
+    const original = new DurableSession(await open())
     await original.appendMessage({ ...assistantMessage(''), content: [{ type: 'toolCall', id: 'old-call', name: 'Bash', arguments: {} }], stopReason: 'toolUse' })
     const overlay = await useOverlay()
     const storage = await open()
     expect(await storage.getEntries()).toHaveLength(1)
-    expect((await new Session(storage).buildContext()).messages.map((message: any) => message.role)).toEqual(['assistant', 'toolResult'])
+    expect((await new DurableSession(storage).buildContext()).messages.map((message: any) => message.role)).toEqual(['assistant', 'toolResult'])
     expect((await client.execute('SELECT entity_type FROM entity_records')).rows).toEqual([])
     await overlay.restart()
-    const restored = new Session(await open())
+    const restored = new DurableSession(await open())
     expect((await restored.buildContext()).messages.filter((message: any) => message.role === 'toolResult')).toHaveLength(1)
     expect((await client.execute('SELECT entity_type FROM entity_records')).rows).toEqual([])
     const closure = (await restored.getBranch()).find(entry => entry.type === 'message' && entry.message.role === 'toolResult')!
@@ -528,7 +528,7 @@ describe('SqlitePiSessionStorage', () => {
     await restored.moveTo(closure.id)
     await restored.appendMessage(userMessage('continue after interruption'))
     await overlay.restart()
-    expect((await new Session(await open()).buildContext()).messages.map((message: any) => message.role)).toEqual(['assistant', 'toolResult', 'user'])
+    expect((await new DurableSession(await open()).buildContext()).messages.map((message: any) => message.role)).toEqual(['assistant', 'toolResult', 'user'])
   })
 
   it('overlay resumes a plain legacy SQLite history with no canonical or PI tables and no payload timestamp', async () => {
@@ -541,12 +541,12 @@ describe('SqlitePiSessionStorage', () => {
     raw.close()
     const overlay = await useOverlay(filename)
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const before = await session.buildContext()
     expect(before.messages.map((message: any) => message.content)).toEqual(['plain question'])
     await session.appendMessage(userMessage('reply'))
     await overlay.restart()
-    const restored = await new Session(await open()).buildContext()
+    const restored = await new DurableSession(await open()).buildContext()
     expect(restored.messages[0]).toEqual(before.messages[0])
     expect(restored.messages.map((message: any) => message.content)).toEqual(['plain question', 'reply'])
     expect((await client.execute("SELECT entity_type FROM entity_records WHERE entity_type IN ('agent_messages','agent_message_parts')")).rows).toEqual([])
@@ -556,7 +556,7 @@ describe('SqlitePiSessionStorage', () => {
   it('overlay rejects restoration when its old prefix source disappears instead of silently dropping context', async () => {
     await addCanonical('old', 'old context')
     const overlay = await useOverlay()
-    await new Session(await open()).appendMessage(userMessage('new context'))
+    await new DurableSession(await open()).appendMessage(userMessage('new context'))
     await settlePersistence()
     await (client as WorkerDatabaseClient).closeAsync()
     await rename(overlay.legacyPath, overlay.legacyPath + '.unavailable')
@@ -565,7 +565,7 @@ describe('SqlitePiSessionStorage', () => {
   })
 
   it.each([false, true])('restores oversized read-image results as references without changing disk or live messages (overlay=%s)', async overlayMode => {
-    const session = new Session(await open())
+    const session = new DurableSession(await open())
     const source = '/workspace/segments/seg2-grid.png'
     const text = { type: 'text' as const, text: 'Loaded image content' }
     const image = { type: 'image' as const, data: 'A'.repeat(PI_HISTORY_LIMITS.entryBytes + 4), mimeType: 'image/png' }
@@ -614,7 +614,7 @@ describe('SqlitePiSessionStorage', () => {
   })
 
   it('does not discard an oversized image without a reusable source', async () => {
-    const session = new Session(await open())
+    const session = new DurableSession(await open())
     await session.appendMessage({
       role: 'toolResult', toolCallId: 'inline-image', toolName: 'ReadImageAsContent',
       content: [{ type: 'image', data: 'A'.repeat(PI_HISTORY_LIMITS.entryBytes + 4), mimeType: 'image/png' }],
@@ -750,7 +750,7 @@ describe('SqlitePiSessionStorage', () => {
     await addCanonical('old-question', 'previous conversation')
     const overlayState = overlay ? await useOverlay() : undefined
     const existing = opened ? await open() : undefined
-    if (existing) await new Session(existing).appendMessage(assistantMessage('previous answer'))
+    if (existing) await new DurableSession(existing).appendMessage(assistantMessage('previous answer'))
     const repository = new AgentTranscriptRepository(database)
     await addCanonical('direct-user', 'generate a video')
     await repository.upsertMessage({ id: 'direct-assistant', sessionId: 'topic-a', role: 'assistant',
@@ -765,7 +765,7 @@ describe('SqlitePiSessionStorage', () => {
     const exchange = { topicId: 'topic-a', userMessageId: 'direct-user', assistantMessageId: 'direct-assistant', database }
     await SqlitePiSessionStorage.appendCanonicalExchange(exchange)
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const messages = (await session.buildContext()).messages as any[]
     expect(messages.map(message => message.role)).toEqual([
       'user', ...(opened ? ['assistant'] : []), 'user', 'assistant', 'toolResult'
@@ -777,7 +777,7 @@ describe('SqlitePiSessionStorage', () => {
     expect(await storage.getLeafId()).toBe(nextId)
     expect((await session.buildContext()).messages).toHaveLength(messages.length + 1)
     if (overlayState) await overlayState.restart()
-    const restored = new Session(await recover())
+    const restored = new DurableSession(await recover())
     expect((await restored.buildContext()).messages).toEqual((await session.buildContext()).messages)
     expect((await restored.buildContext()).messages.filter((message: any) => message.role === 'toolResult')).toHaveLength(1)
     if (overlayState) expect(await readFile(overlayState.legacyPath)).toEqual(overlayState.before)
@@ -787,7 +787,7 @@ describe('SqlitePiSessionStorage', () => {
     await addCanonical('prior-user', 'prior question')
     const overlay = overlayMode ? await useOverlay() : undefined
     ;(globalThis as any).__pressureDatabase = database
-    const session = new Session(await open())
+    const session = new DurableSession(await open())
     await session.appendMessage(assistantMessage('prior answer'))
     const requests = [
       ['draftRequest', 'draft-management__create_draft'],
@@ -849,7 +849,7 @@ describe('SqlitePiSessionStorage', () => {
     expect(results.filter(message => message.isError)).toHaveLength(requests.length)
     expect(context.messages.filter(message => message.role === 'user')).toHaveLength(1 + requests.length * 2)
     if (overlay) await overlay.restart()
-    expect((await new Session(await recover()).buildContext()).messages).toEqual(context.messages)
+    expect((await new DurableSession(await recover()).buildContext()).messages).toEqual(context.messages)
   })
 
   it('serializes competing first openers and hydrates only once', async () => {
@@ -929,7 +929,7 @@ describe('SqlitePiSessionStorage', () => {
       expect(await SqlitePiSessionStorage.adoptPreparedContext(input)).toBe(true)
       const storage = await open('ignored-after-adoption')
       expect(await storage.getMetadata()).toMatchObject({ id: 'pi-prepared' })
-      expect((await new Session(storage).buildContext()).messages.map(message => message.content)).toEqual(['detached history'])
+      expect((await new DurableSession(storage).buildContext()).messages.map(message => message.content)).toEqual(['detached history'])
       expect(restore).toHaveBeenCalledTimes(1)
       expect(read).toHaveBeenCalledTimes(1)
       expect((storage as any).recoveryWrites).toBeUndefined()
@@ -1016,7 +1016,7 @@ describe('SqlitePiSessionStorage', () => {
       expect((await client.execute('SELECT * FROM pi_sessions')).rows).toEqual([])
       await SqlitePiSessionStorage.prepareContext(input)
       expect(await SqlitePiSessionStorage.adoptPreparedContext(input)).toBe(true)
-      expect((await new Session(await open()).buildContext()).messages.map(message => message.content)).toEqual(['new source'])
+      expect((await new DurableSession(await open()).buildContext()).messages.map(message => message.content)).toEqual(['new source'])
     })
 
     it('matches only the requested session and canonical workspace, not arbitrary metadata', async () => {
@@ -1201,7 +1201,7 @@ describe('SqlitePiSessionStorage', () => {
       // the same command category used by model/telemetry metadata updates.
       await client.execute("UPDATE sessions SET id=id WHERE id='topic-a'")
       expect(await SqlitePiSessionStorage.adoptPreparedContext(input)).toBe(true)
-      expect((await new Session(await open()).buildContext()).messages.map(message => message.content)).toEqual(['history to reuse'])
+      expect((await new DurableSession(await open()).buildContext()).messages.map(message => message.content)).toEqual(['history to reuse'])
       expect(restore).toHaveBeenCalledTimes(1)
       expect(storageLogger.info).toHaveBeenCalledWith('[PiPrewarm] outcome', expect.objectContaining({ topicId: 'topic-a', phase: 'adopted' }))
     })
@@ -1369,7 +1369,7 @@ describe('SqlitePiSessionStorage', () => {
 
   it('reopens one durable PI session per topic and resumes its context', async () => {
     const first = await open()
-    const firstSession = new Session(first)
+    const firstSession = new DurableSession(first)
     await firstSession.appendMessage(userMessage('hello'))
     await firstSession.appendModelChange('provider', 'model')
     await firstSession.appendThinkingLevelChange('high')
@@ -1377,7 +1377,7 @@ describe('SqlitePiSessionStorage', () => {
     await firstSession.appendMessage(assistantMessage('world'))
 
     const reopened = await open('pi-ignored-on-reopen')
-    const reopenedSession = new Session(reopened)
+    const reopenedSession = new DurableSession(reopened)
     expect(await reopened.getMetadata()).toMatchObject({ id: 'pi-first', topicId: 'topic-a' })
     expect((await reopenedSession.getEntries()).map((entry) => entry.type)).toEqual([
       'message',
@@ -1399,6 +1399,42 @@ describe('SqlitePiSessionStorage', () => {
         database
       })
     ).rejects.toThrow('already belongs to topic topic-a')
+  })
+
+  it('atomically rejects a stale compaction leaf across shared SQLite storage facades', async () => {
+    const storage = await open()
+    const session = new DurableSession(storage)
+    const original = await session.appendMessage(userMessage('original'))
+    const other = new DurableSession(await open())
+    const allocate = storage.createEntryId.bind(storage)
+    vi.spyOn(storage, 'createEntryId').mockImplementationOnce(async () => {
+      await other.appendMessage(userMessage('EXTERNAL_EXCHANGE'))
+      await other.appendMessage(assistantMessage('EXTERNAL_ANSWER'))
+      return allocate()
+    })
+    await expect(session.appendCompaction('stale', undefined, 100, {}, true, undefined, [], {
+      expectedLeafId: original
+    })).rejects.toMatchObject({ name: 'SessionHistoryChangedError' })
+    expect(await storage.findEntries('compaction')).toHaveLength(0)
+    expect(JSON.stringify((await session.buildContext()).messages)).toContain('EXTERNAL_EXCHANGE')
+    await settlePersistence()
+    const reopened = new DurableSession(await recover())
+    expect(JSON.stringify((await reopened.buildContext()).messages)).toContain('EXTERNAL_ANSWER')
+    expect(await reopened.getLeafId()).toBe(await session.getLeafId())
+  })
+
+  it('documents the existing write/recovery size mismatch for a durably recorded custom entry', async () => {
+    const storage = await open()
+    await settlePersistence()
+    const entry = { type: 'custom' as const, id: 'larger-than-recovery', parentId: null,
+      timestamp: '2026-01-01', customType: 'test', data: { text: 'x'.repeat(PI_HISTORY_LIMITS.entryBytes + 1) } }
+    await expect(storage.appendEntry(entry)).resolves.toBeUndefined()
+    await settlePersistence()
+    expect((storage as any).state.persistenceFailed).toBe(false)
+    expect(await storage.getLeafId()).toBe(entry.id)
+    const recorded = await client.execute("SELECT length(CAST(entry_json AS BLOB)) AS bytes FROM pi_session_entries WHERE entry_id='larger-than-recovery'")
+    expect(Number(recorded.rows[0].bytes)).toBeGreaterThan(PI_HISTORY_LIMITS.entryBytes)
+    await expect(recover()).rejects.toMatchObject({ name: 'PiHistoryLimitError' })
   })
 
   it('creates and reopens a writable PI current view without replacing existing metadata or identity', async () => {
@@ -1474,7 +1510,7 @@ describe('SqlitePiSessionStorage', () => {
     const insert = vi.spyOn(database, 'insert')
     const update = vi.spyOn(database, 'update')
     try {
-      const session = new Session(storage)
+      const session = new DurableSession(storage)
       const root = await session.appendMessage(userMessage('memory only'))
       await session.appendSessionName('memory name')
       await session.appendLabel(root, 'root label')
@@ -1490,7 +1526,7 @@ describe('SqlitePiSessionStorage', () => {
       expect(await storage.createEntryId()).toBeTypeOf('string')
       const reused = await open('ignored')
       expect(await reused.getLeafId()).toBe(root)
-      expect((await new Session(reused).buildContext()).messages).toHaveLength(1)
+      expect((await new DurableSession(reused).buildContext()).messages).toHaveLength(1)
       expect(await SqlitePiSessionStorage.hasDurableConversation({ topicId: 'topic-a', database })).toBe(true)
       expect(select).not.toHaveBeenCalled()
       expect(all).not.toHaveBeenCalled()
@@ -1644,7 +1680,7 @@ describe('SqlitePiSessionStorage', () => {
 
   it('documents that database deletion does not currently invalidate an existing topic cache', async () => {
     const storage = await open()
-    await new Session(storage).appendMessage(userMessage('cached conversation'))
+    await new DurableSession(storage).appendMessage(userMessage('cached conversation'))
     await settlePersistence()
     await client.execute("DELETE FROM pi_invocation_entries WHERE topic_id='topic-a'")
     await client.execute("DELETE FROM pi_session_entries WHERE topic_id='topic-a'")
@@ -1694,12 +1730,12 @@ describe('SqlitePiSessionStorage', () => {
   it('recovers invocation deduplication when the entry persisted but its claim did not', async () => {
     const storage = await open()
     storage.setInvocationId('request')
-    await new Session(storage).appendMessage(userMessage('once'))
+    await new DurableSession(storage).appendMessage(userMessage('once'))
     await settlePersistence()
     await client.execute('DELETE FROM pi_invocation_entries')
     const restored = await recover()
     restored.setInvocationId('request')
-    await new Session(restored).appendMessage(userMessage('retry'))
+    await new DurableSession(restored).appendMessage(userMessage('retry'))
     expect(await restored.getEntries()).toHaveLength(1)
   })
 
@@ -1710,13 +1746,13 @@ describe('SqlitePiSessionStorage', () => {
     const storage = await open()
     const entries = await storage.getEntries()
     expect(entries[2].parentId).toBe(entries[0].id)
-    expect((await new Session(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['root', 'branch B'])
-    expect((await new Session(await recover()).buildContext()).messages.map((message: any) => message.content)).toEqual(['root', 'branch B'])
+    expect((await new DurableSession(storage).buildContext()).messages.map((message: any) => message.content)).toEqual(['root', 'branch B'])
+    expect((await new DurableSession(await recover()).buildContext()).messages.map((message: any) => message.content)).toEqual(['root', 'branch B'])
   })
 
   it('preserves append ordering and cursor reads', async () => {
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const ids = [
       await session.appendCustomEntry('one', { value: 1 }),
       await session.appendCustomEntry('two', { value: 2 }),
@@ -1728,7 +1764,7 @@ describe('SqlitePiSessionStorage', () => {
 
   it('persists ordered branch leaf moves and branch summaries', async () => {
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const root = await session.appendMessage(userMessage('root'))
     await session.appendMessage(assistantMessage('old branch'))
     const summaryId = await session.moveTo(root, { summary: 'return to root' })
@@ -1745,7 +1781,7 @@ describe('SqlitePiSessionStorage', () => {
 
   it('persists compaction checkpoints including retained tails', async () => {
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     await session.appendMessage(userMessage('before'))
     const retained = [assistantMessage('retained')]
     const compactionId = await session.appendCompaction(
@@ -1758,7 +1794,7 @@ describe('SqlitePiSessionStorage', () => {
       retained
     )
 
-    const reopened = new Session(await open())
+    const reopened = new DurableSession(await open())
     const entry = await reopened.getEntry(compactionId)
     expect(entry).toMatchObject({
       type: 'compaction',
@@ -1788,7 +1824,7 @@ describe('SqlitePiSessionStorage', () => {
     })
     await (client as WorkerDatabaseClient).finalizeSchema()
     let storage = await open()
-    let session = new Session(storage)
+    let session = new DurableSession(storage)
     const originalUsageEntries: string[] = []
 
     for (const turn of [1, 2]) {
@@ -1835,7 +1871,7 @@ describe('SqlitePiSessionStorage', () => {
       expect(await storage.getMetadata()).toMatchObject({ id: 'pi-first', topicId: 'topic-a' })
       expect(await storage.getLeafId()).toBe(leaf)
       expect(await storage.findEntries('compaction')).toEqual(checkpoints)
-      session = new Session(storage)
+      session = new DurableSession(storage)
       const restored = await session.buildContext()
       expect(restored).toEqual(expectedContext)
       expect(restored.messages.filter(message => message.role === 'compactionSummary')).toHaveLength(1)
@@ -1875,13 +1911,13 @@ describe('SqlitePiSessionStorage', () => {
       invocationId: 'user-current',
       database
     })
-    const context = await new Session(storage).buildContext()
+    const context = await new DurableSession(storage).buildContext()
     expect(context.messages.map((message: any) => message.role)).toEqual(['user', 'assistant'])
     expect((context.messages[0] as any).content).toBe('old question')
     expect((context.messages[1] as any).content[0].text).toBe('old answer')
 
-    await new Session(storage).appendMessage(userMessage('current question'))
-    const reopened = new Session(await open())
+    await new DurableSession(storage).appendMessage(userMessage('current question'))
+    const reopened = new DurableSession(await open())
     expect((await reopened.buildContext()).messages.filter((message: any) => message.role === 'user')).toHaveLength(2)
   })
 
@@ -1904,7 +1940,7 @@ describe('SqlitePiSessionStorage', () => {
     await settlePersistence()
     expect((await client.execute('SELECT entry_id FROM pi_session_entries')).rows).toHaveLength(2)
     expect(await storage.getEntries()).toHaveLength(2)
-    const messages = (await new Session(storage).buildContext()).messages as any[]
+    const messages = (await new DurableSession(storage).buildContext()).messages as any[]
     expect(messages.map((message) => message.role)).toEqual(['assistant', 'toolResult'])
     expect(messages[1]).toMatchObject({
       toolCallId: 'call-pending',
@@ -1924,33 +1960,33 @@ describe('SqlitePiSessionStorage', () => {
     `)
 
     const storage = await open()
-    expect((await new Session(storage).buildContext()).messages).toHaveLength(1)
+    expect((await new DurableSession(storage).buildContext()).messages).toHaveLength(1)
     await client.execute(`
       UPDATE agent_messages
       SET semantics_json = '{"providerVisibility":"hidden","tombstone":true}'
       WHERE id = 'user-visible'
     `)
-    expect((await new Session(storage).buildContext()).messages).toHaveLength(1)
-    expect((await new Session(await open()).buildContext()).messages).toHaveLength(1)
-    expect((await new Session(await recover()).buildContext()).messages).toEqual([])
+    expect((await new DurableSession(storage).buildContext()).messages).toHaveLength(1)
+    expect((await new DurableSession(await open()).buildContext()).messages).toHaveLength(1)
+    expect((await new DurableSession(await recover()).buildContext()).messages).toEqual([])
   })
 
   it('documents that canonical tombstones do not yet hide native PI invocation entries even after recovery', async () => {
     await addCanonical('native-request', 'remove native message')
     const storage = await SqlitePiSessionStorage.openOrCreate({ topicId: 'topic-a', database,
       invocationId: 'native-request' })
-    const entryId = await new Session(storage).appendMessage(userMessage('remove native message'))
+    const entryId = await new DurableSession(storage).appendMessage(userMessage('remove native message'))
     await settlePersistence()
     expect(await new AgentTranscriptRepository(database).tombstoneMessage('topic-a', 'native-request')).toBe(true)
-    expect((await new Session(await open()).buildContext()).messages).toHaveLength(1)
+    expect((await new DurableSession(await open()).buildContext()).messages).toHaveLength(1)
     const restored = await recover()
-    expect((await new Session(restored).buildContext()).messages).toHaveLength(1)
+    expect((await new DurableSession(restored).buildContext()).messages).toHaveLength(1)
     expect((await restored.getEntries())[0].id).toBe(entryId)
   })
 
   it.each(['aborted', 'error'] as const)('does not fabricate tool results for %s partial assistants', async (stopReason) => {
     const storage = await open()
-    await new Session(storage).appendMessage({
+    await new DurableSession(storage).appendMessage({
       ...assistantMessage('partial'),
       content: [{ type: 'toolCall' as const, id: 'call-partial', name: 'Bash', arguments: {} }],
       stopReason
@@ -1965,7 +2001,7 @@ describe('SqlitePiSessionStorage', () => {
 
   it.each(['aborted', 'error'] as const)('hides previously persisted results for %s partial calls from provider context', async (stopReason) => {
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     await session.appendMessage({
       ...assistantMessage('partial'),
       content: [{ type: 'toolCall' as const, id: 'call-old', name: 'Bash', arguments: {} }],
@@ -1976,7 +2012,7 @@ describe('SqlitePiSessionStorage', () => {
       content: [{ type: 'text', text: 'interrupted' }], isError: true, timestamp: Date.now()
     })
     const reopened = await open()
-    const messages = (await new Session(reopened).buildContext()).messages
+    const messages = (await new DurableSession(reopened).buildContext()).messages
     expect(messages.filter((message: any) => message.role === 'toolResult')).toEqual([])
     // Audit/history records remain intact; this is only a context projection.
     await settlePersistence()
@@ -1986,14 +2022,14 @@ describe('SqlitePiSessionStorage', () => {
 
   it('closes orphaned tool calls with a stable interrupted result after restart', async () => {
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     await session.appendMessage({
       ...assistantMessage(''),
       content: [{ type: 'toolCall' as const, id: 'call-crashed', name: 'Bash', arguments: { command: 'sleep 10' } }],
       stopReason: 'toolUse'
     })
 
-    const reopened = new Session(await recover())
+    const reopened = new DurableSession(await recover())
     const messages = (await reopened.buildContext()).messages as any[]
     expect(messages.map((message) => message.role)).toEqual(['assistant', 'toolResult'])
     expect(messages[1]).toMatchObject({
@@ -2086,8 +2122,8 @@ describe('SqlitePiSessionStorage', () => {
     const second = await open()
     first.setInvocationId('msg-stable')
     second.setInvocationId('msg-stable')
-    const firstSession = new Session(first)
-    const secondSession = new Session(second)
+    const firstSession = new DurableSession(first)
+    const secondSession = new DurableSession(second)
 
     await Promise.all([
       firstSession.appendMessage(userMessage('same request')),
@@ -2107,7 +2143,7 @@ describe('SqlitePiSessionStorage', () => {
   })
   it('persists concurrent PI appends and canonical snapshots through the production worker', async () => {
     const storage = await open()
-    const session = new Session(storage)
+    const session = new DurableSession(storage)
     const repository = new AgentTranscriptRepository(database)
     await client.execute(`CREATE TABLE agent_artifacts (
       id TEXT PRIMARY KEY, topic_id TEXT NOT NULL, segment_id TEXT NOT NULL, turn_id TEXT NOT NULL,

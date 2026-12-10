@@ -1,0 +1,129 @@
+import type { Agent, AgentEvent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core'
+import type { AssistantMessage, ImageContent, Model, Models } from '@earendil-works/pi-ai'
+import { convertToLlm, DurableSession } from './durable-session'
+
+export interface AgentResource { name: string; description?: string; content: string; filePath?: string }
+export function formatSkillInvocation(skill: AgentResource, prompt = '') {
+  return `<skill name="${skill.name}"${skill.filePath ? ` location="${skill.filePath}"` : ''}>\n${skill.content}\n</skill>\n\n${prompt}`.trim()
+}
+type Hook = (context: any, signal?: AbortSignal) => unknown | Promise<unknown>
+type Listener = (event: AgentEvent) => void | Promise<void>
+const nativeImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<typeof import('@earendil-works/pi-agent-core')>
+let agentConstructor: typeof Agent | undefined
+export function configureAgentRuntime(constructor: typeof Agent) { agentConstructor = constructor }
+
+/** Host persistence/resource boundary. All scheduling and execution belongs to PI 1.9 Agent. */
+export class DurableAgentAdapter {
+  private agent?: Agent
+  private hooks = new Map<string, Set<Hook>>()
+  private listeners = new Set<Listener>()
+  private running = false
+  private cancelled = false
+  private hookFailure?: unknown
+  private persistenceFailure?: unknown
+  private runSettled?: Promise<void>
+  private activeNames: string[]
+  constructor(private options: {
+    session: DurableSession
+    models: Models
+    model: Model<any>
+    systemPrompt?: string
+    tools?: AgentTool<any>[]
+    activeToolNames?: string[]
+    resources?: { skills?: AgentResource[]; promptTemplates?: AgentResource[] }
+  }) { this.activeNames = options.activeToolNames ?? options.tools?.map(tool => tool.name) ?? [] }
+  getModel() { return this.options.model }
+  getActiveTools() { return (this.options.tools ?? []).filter(tool => this.activeNames.includes(tool.name)) }
+  subscribe(listener: Listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
+  on(name: string, hook: Hook) {
+    let hooks = this.hooks.get(name)
+    if (!hooks) { hooks = new Set(); this.hooks.set(name, hooks) }
+    hooks.add(hook)
+    return () => { hooks!.delete(hook) }
+  }
+  private async apply(name: string, context: any, signal?: AbortSignal) {
+    let result: any
+    for (const hook of this.hooks.get(name) ?? []) {
+      if (name === 'tool_result' && signal?.aborted) return undefined
+      if (name !== 'tool_result') signal?.throwIfAborted()
+      const update = await hook(context, signal)
+      if (update !== undefined) { result = { ...result, ...update as object }; Object.assign(context, update) }
+    }
+    return result
+  }
+  private async initialize() {
+    const Agent = agentConstructor ?? (await nativeImport('@earendil-works/pi-agent-core')).Agent
+    const history = await this.options.session.buildContext()
+    this.agent = new Agent({
+      initialState: { model: this.options.model, systemPrompt: this.options.systemPrompt ?? '', tools: this.getActiveTools(), messages: history.messages, thinkingLevel: 'off' },
+      streamFn: this.options.models.streamSimple.bind(this.options.models),
+      convertToLlm,
+      prepareRequest: async (request, signal) => {
+        try {
+          const system = request.context.messages.filter(message => message.role === 'system')
+          const update = await this.apply('context', { messages: request.context.messages.filter(message => message.role !== 'system') }, signal)
+          return update ? { context: { ...request.context, messages: [...system, ...update.messages] } } : undefined
+        } catch (error) { this.hookFailure = error; throw error }
+      },
+      beforeToolCall: async (context, signal) => this.apply('tool_call', {
+        toolName: context.toolCall.name, toolCallId: context.toolCall.id, input: context.args
+      }, signal),
+      afterToolCall: async (context, signal) => {
+        // Cancellation of model-only projection must not rewrite a completed tool outcome.
+        if (signal?.aborted) return undefined
+        try {
+          const update = await this.apply('tool_result', {
+            ...context.result, isError: context.isError, toolName: context.toolCall.name,
+            toolCallId: context.toolCall.id, input: context.args
+          }, signal)
+          return signal?.aborted ? undefined : update
+        } catch (error) {
+          if (signal?.aborted) return undefined
+          throw error
+        }
+      }
+    })
+    this.agent.subscribe(async event => {
+      if (event.type === 'message_end') {
+        try { await this.options.session.appendMessage(event.message) }
+        catch (error) { this.persistenceFailure = error; throw error }
+      }
+      for (const listener of this.listeners) await listener(event)
+    })
+  }
+  async prompt(text: string, options?: { images?: ImageContent[] }): Promise<AssistantMessage> {
+    if (this.running) throw new Error('Agent is busy')
+    this.running = true; this.cancelled = false; this.hookFailure = undefined
+    let settle!: () => void
+    this.runSettled = new Promise<void>(resolve => { settle = resolve })
+    try {
+      if (this.persistenceFailure) throw this.persistenceFailure
+      // Restore the active durable branch for retries and externally appended exchanges.
+      if (!this.agent) await this.initialize()
+      else {
+        const system = this.agent.state.messages.find(message => message.role === 'system')
+        const messages = (await this.options.session.buildContext()).messages
+        // PI stores its system instruction in messages, not a separate mutable field.
+        this.agent.state.messages = messages[0]?.role === 'system' || !system ? messages : [system, ...messages]
+      }
+      if (this.cancelled) throw new DOMException('Request was aborted', 'AbortError')
+      const start = this.agent!.state.messages.length
+      await this.agent!.prompt(text, options?.images)
+      if (this.persistenceFailure) throw this.persistenceFailure
+      if (this.hookFailure) throw this.hookFailure
+      const assistant = this.agent!.state.messages.slice(start).reverse().find((message): message is AssistantMessage => message.role === 'assistant')
+      if (!assistant) throw new Error('Agent returned no assistant response')
+      return assistant
+    } finally { this.running = false; settle() }
+  }
+  async skill(name: string, prompt = '') {
+    const skill = this.options.resources?.skills?.find(skill => skill.name === name)
+    if (!skill) throw new Error(`Unknown skill: ${name}`)
+    return this.prompt(formatSkillInvocation(skill, prompt))
+  }
+  async abort() {
+    this.cancelled = true
+    this.agent?.abort()
+    await this.runSettled
+  }
+}

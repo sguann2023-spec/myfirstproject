@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AgentHarness, InMemorySessionStorage, Session } from '@earendil-works/pi-agent-core'
+import { DurableAgentAdapter, InMemorySessionStorage, DurableSession } from '../harness/pi-runtime'
 import { buildImageInputGuidance, createReadImageContextProjector } from '../harness/read-image-context'
 
 const base64 = Buffer.from('original image bytes').toString('base64')
@@ -111,9 +111,9 @@ it('also removes historical data URLs from tool call arguments without mutating 
 })
 
 it('applies the lifecycle across actual Pi model calls without deleting session history', async () => {
-  const session = new Session(new InMemorySessionStorage())
+  const session = new DurableSession(new InMemorySessionStorage())
   const requests: string[] = []
-  const harness = new AgentHarness({
+  const harness = new DurableAgentAdapter({
     session, model: { id: 'test', provider: 'test', api: 'openai-completions' },
     models: { streamSimple: async (_model: unknown, context: unknown) => {
       requests.push(JSON.stringify(context))
@@ -230,12 +230,12 @@ it('handles fourteen native Read images from a historical conversation, without 
 })
 
 it('applies native Read history projection to the actual Pi request context', async () => {
-  const session = new Session(new InMemorySessionStorage())
+  const session = new DurableSession(new InMemorySessionStorage())
   const old = imageResult('old-read', 'Read')
   await session.appendMessage(old)
   await session.appendMessage(assistant('error'))
   const requests: string[] = []
-  const harness = new AgentHarness({
+  const harness = new DurableAgentAdapter({
     session, model: { id: 'test', provider: 'test', api: 'openai-completions' }, tools: [],
     models: { streamSimple: async (_model: unknown, context: unknown) => {
       requests.push(JSON.stringify(context))

@@ -12,6 +12,7 @@ import { PersistentRecordStore } from '../../persistentRecordStore'
 import { readMessageProjection, resolveMessageProjectionTables } from '../../messageEventStore'
 
 vi.mock('../../DatabaseManager', () => ({ DatabaseManager: class { static getInstance() { throw new Error('Inject the test database') } } }))
+vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), error: vi.fn(), debug: vi.fn(), info: vi.fn() }) } }))
 import { SqlitePiSessionStorage } from '../piSessionStorage'
 
 const stores: PersistentRecordStore[] = [], directories: string[] = []

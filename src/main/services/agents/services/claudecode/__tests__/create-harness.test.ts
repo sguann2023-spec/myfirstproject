@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 
-import * as agentCore from '@earendil-works/pi-agent-core'
+import * as agentCore from '../harness/pi-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let mockIsWin = false
@@ -93,7 +93,7 @@ const mockedValidateGitBashPath = vi.mocked(validateGitBashPath)
 let agentNode: Parameters<typeof buildPiBashTool>[0]['agentNode']
 
 beforeAll(async () => {
-  const nodePackage = '@earendil-works/pi-agent-core/node'
+  const nodePackage = '../harness/native-tools'
   agentNode = await import(nodePackage)
 })
 
@@ -221,7 +221,7 @@ describe('real Pi adapters against loopback HTTP (no paid services)', () => {
       expect(JSON.stringify(telemetry)).not.toContain('local-only-key')
       expect(JSON.stringify(telemetry)).not.toContain('hello-local')
       expect(requests).toHaveLength(1)
-      expect(requests[0].url).toBe(api === 'openai-completions' ? '/explicit/v1/chat/completions' : '/explicit/v1/messages')
+      expect(requests[0].url).toBe(api === 'openai-completions' ? '/explicit/v1/chat/completions' : '/explicit/v1/messages?beta=true')
       expect(requests[0].headers.authorization).toBe('Bearer local-only-key')
       expect(requests[0].body.model).toBe('local-model')
       expect(requests[0].body.stream).toBe(true)
@@ -283,7 +283,7 @@ describe('production Pi bridge pre-request context compaction', () => {
     const api = input.api ?? 'openai-completions'
     const directory = await mkdtemp(path.join(os.tmpdir(), 'pi-bridge-compaction-'))
     const storage = new agentCore.InMemorySessionStorage()
-    const seed = new agentCore.Session(storage)
+    const seed = new agentCore.DurableSession(storage)
     if (input.mode !== 'tool-round') {
       await seed.appendMessage({ role: 'user', content: oldUserText, timestamp: 1 })
       await seed.appendMessage({
@@ -477,7 +477,6 @@ describe('production Pi bridge pre-request context compaction', () => {
 
   it('compacts between tool rounds within one running prompt, not only while idle', async () => {
     const local = await fixture({ mode: 'tool-round' })
-    const compact = vi.spyOn(local.bridge.harness, 'compact')
     try {
       const result = await local.bridge.harness.prompt(currentRequest)
       expect(result.stopReason).toBe('stop')
@@ -499,7 +498,7 @@ describe('production Pi bridge pre-request context compaction', () => {
       expect(nextTask).not.toContain('ROUND_ONE_TRANSCRIPT')
       expect(local.progress[0].tokensBefore).toBeGreaterThanOrEqual(contextWindowTokens * 0.7)
       expect(local.progress.at(-1).tokensAfter).toBeLessThan(contextWindowTokens * 0.7)
-      expect(compact).not.toHaveBeenCalled()
+      expect(await local.storage.findEntries('compaction')).toHaveLength(1)
       expect(local.bridge.contextCompaction!.getFailure()).toBeUndefined()
     } finally { await local.cleanup() }
   })
@@ -1011,8 +1010,9 @@ describe('OpenAI tool message normalization', () => {
       baseUrl: 'https://example.com/v1', reasoning: false, input: ['text'], compat: { supportsDeveloperRole: false },
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10000, maxTokens: 1000
     }, {
-      systemPrompt: 'Local test', messages: [{ role: 'user', content: 'hi', timestamp: 1 }],
-      tools: [{ name: 'local_tool', description: 'Local tool', parameters: { type: 'object', properties: {} } }]
+      messages: [{ role: 'system', content: 'Local test', timestamp: 1,
+        toolsAdded: [{ name: 'local_tool', description: 'Local tool', parameters: { type: 'object', properties: {} } }]
+      }, { role: 'user', content: 'hi', timestamp: 1 }]
     }, { apiKey: 'fake-local-key', fetch, maxRetries: 0 })
     const events = []
     for await (const event of stream) events.push(event)
@@ -1046,7 +1046,11 @@ describe('OpenAI tool message normalization', () => {
     const events = []
     for await (const event of stream) events.push(event)
     expect(events.some(event => event.type === 'error')).toBe(true)
-    expect(onResponse).not.toHaveBeenCalled()
+    expect(onResponse).toHaveBeenCalledTimes(1)
+    expect(onResponse).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 400, headers: expect.objectContaining({ 'x-request-id': 'backend-rejected' }) }),
+      expect.objectContaining({ id: 'test-model', api: 'openai-completions' })
+    )
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(logMocks.info).toHaveBeenCalledWith('[AgentCore] thinking payload', expect.objectContaining({ selectedLevel: null, enableThinking: null, thinkingType: null, effort: null }))
     expect(logMocks.warn).not.toHaveBeenCalled()
@@ -1969,7 +1973,7 @@ describe('bootstrap cancellation', () => {
     const piAi = await import('@earendil-works/pi-ai')
     const failure = new Error('harness failed')
     await expect(buildPiRuntimeBridge({
-      packageBridge: { agentCore: { ...agentCore, Session: class {}, AgentHarness: class { constructor() { throw failure } } }, agentNode, piAi, openAiCompletionsApi: {} },
+      packageBridge: { agentCore: { ...agentCore, DurableSession: class {}, DurableAgentAdapter: class { constructor() { throw failure } } }, agentNode, piAi, openAiCompletionsApi: {} },
       invokeContext: { ...context, runtime: { ...context.runtime, model: { id: 'test' } }, tools: { activeToolNames: [] }, prompt: { resources: { skills: [], promptTemplates: [] } } },
       runtimeEnvironment: { env: {}, modelInfo: { provider: { type: 'openai', apiHost: 'https://example.com', apiKey: 'secret' } } },
       options: { mcpServers: { remote: { type: 'http', url: 'https://example.com' } } }, pendingFileChanges: new Map()

@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { loggerService } from '@logger'
 import type { LibSQLDatabase } from 'drizzle-orm/libsql'
-import type { SessionTreeEntry } from '@earendil-works/pi-agent-core'
+import type { SessionTreeEntry } from '../../services/claudecode/harness/durable-session'
 
 import type * as schema from '../schema'
 import { persistedToCanonicalInputs } from '../agentHistoryMapper'

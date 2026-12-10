@@ -1,0 +1,157 @@
+import { expect, it, vi } from 'vitest'
+import type { AssistantMessage, Model } from '@earendil-works/pi-ai'
+import { fauxAssistantMessage } from '@earendil-works/pi-ai'
+import { DurableAgentAdapter, DurableSession, InMemorySessionStorage } from '../harness/pi-runtime'
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no })
+  return { promise, resolve, reject }
+}
+
+const model = {
+  id: 'test', name: 'Test', provider: 'test', api: 'openai-completions',
+  reasoning: false, input: ['text'], contextWindow: 10000, maxTokens: 1000,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+} as Model<'openai-completions'>
+
+function fixture() {
+  const storage = new InMemorySessionStorage()
+  const session = new DurableSession(storage)
+  const requests: any[] = []
+  const execute = vi.fn(async (_id: string, args: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(args) }] }))
+  const streamSimple = vi.fn(async (_model: unknown, context: unknown, options: { signal?: AbortSignal }) => {
+    requests.push(structuredClone(context))
+    const message: AssistantMessage = options.signal?.aborted
+      ? { ...fauxAssistantMessage(''), stopReason: 'aborted' }
+      : requests.length === 1
+      ? { ...fauxAssistantMessage(''), stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'call-1', name: 'local', arguments: { value: 'original' } }] }
+      : fauxAssistantMessage('done')
+    return {
+      async *[Symbol.asyncIterator]() { yield { type: 'done' as const, reason: message.stopReason, message } },
+      result: async () => message
+    }
+  })
+  const agent = new DurableAgentAdapter({
+    session, model, systemPrompt: 'SYSTEM_INSTRUCTION', models: { streamSimple } as any,
+    tools: [{ name: 'local', label: 'Local', description: 'Local test tool',
+      parameters: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] }, execute }]
+  })
+  return { agent, execute, requests, session, storage }
+}
+
+it('executes approved arguments and persists the final after-tool override', async () => {
+  const { agent, execute, session } = fixture()
+  agent.on('tool_call', context => { context.input.value = 'approved' })
+  agent.on('tool_result', () => ({ content: [{ type: 'text', text: 'PROJECTED_RESULT' }] }))
+  await agent.prompt('run')
+  expect(execute).toHaveBeenCalledWith('call-1', { value: 'approved' }, expect.any(AbortSignal), expect.any(Function))
+  const history = await session.buildContext()
+  expect(history.messages.find(message => message.role === 'toolResult')).toMatchObject({
+    isError: false, content: [{ type: 'text', text: 'PROJECTED_RESULT' }]
+  })
+})
+
+it('never executes a denied call and persists its error result', async () => {
+  const { agent, execute, session } = fixture()
+  agent.on('tool_call', () => ({ block: true, reason: 'PERMISSION_DENIED' }))
+  await agent.prompt('run')
+  expect(execute).not.toHaveBeenCalled()
+  const result = (await session.buildContext()).messages.find(message => message.role === 'toolResult')
+  expect(result).toMatchObject({ isError: true })
+  expect(JSON.stringify(result)).toContain('PERMISSION_DENIED')
+})
+
+it('aborts pending approval through the native signal and allows the next prompt', async () => {
+  const { agent, execute, session } = fixture()
+  let started!: () => void
+  const approvalStarted = new Promise<void>(resolve => { started = resolve })
+  let approvalSignal: AbortSignal | undefined
+  const remove = agent.on('tool_call', (_context, signal) => new Promise((_resolve, reject) => {
+    approvalSignal = signal
+    signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
+    started()
+  }))
+  const running = agent.prompt('run')
+  await approvalStarted
+  await expect(agent.prompt('concurrent')).rejects.toThrow('busy')
+  await agent.abort()
+  const cancelled = await running
+  expect(approvalSignal?.aborted).toBe(true)
+  expect(cancelled.stopReason).toBe('aborted')
+  expect(execute).not.toHaveBeenCalled()
+  remove()
+  expect((await agent.prompt('retry')).stopReason).toBe('stop')
+  expect((await session.buildContext()).messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes('retry'))).toBe(true)
+})
+
+it('reloads externally appended durable history without duplicating the system tool declaration', async () => {
+  const { agent, requests, session } = fixture()
+  await agent.prompt('first')
+  await session.appendMessage({ role: 'user', content: 'EXTERNAL_EXCHANGE', timestamp: 1 })
+  await session.appendMessage(fauxAssistantMessage('external answer'))
+  await agent.prompt('second')
+  const request = requests[requests.length - 1]
+  expect(JSON.stringify(request.messages)).toContain('EXTERNAL_EXCHANGE')
+  const systems = request.messages.filter((message: any) => message.role === 'system')
+  expect(systems).toHaveLength(1)
+  expect(systems[0]).toMatchObject({ content: 'SYSTEM_INSTRUCTION', toolsAdded: [{ name: 'local' }] })
+  expect((await session.buildContext()).messages.filter(message => message.role === 'user' && JSON.stringify(message.content).includes('first'))).toHaveLength(1)
+})
+
+it.each(['before', 'reject', 'resolve'] as const)('preserves a successful tool result when abort occurs %s projection', async mode => {
+  const { agent, execute, session } = fixture()
+  const entered = deferred()
+  const projection = deferred<any>()
+  let aborting: Promise<void> | undefined
+  if (mode === 'before') execute.mockImplementationOnce(async () => {
+    aborting = agent.abort()
+    return { content: [{ type: 'text', text: 'SUCCESSFUL_SIDE_EFFECT' }] }
+  })
+  else execute.mockResolvedValueOnce({ content: [{ type: 'text', text: 'SUCCESSFUL_SIDE_EFFECT' }] })
+  const hook = vi.fn(async () => { entered.resolve(); return projection.promise })
+  agent.on('tool_result', hook)
+  const run = agent.prompt('run')
+  if (mode !== 'before') {
+    await entered.promise
+    aborting = agent.abort()
+    if (mode === 'reject') projection.reject(new DOMException('projection cancelled', 'AbortError'))
+    else projection.resolve({ content: [{ type: 'text', text: 'CANCELLED_PROJECTION' }], isError: true })
+  }
+  await run
+  await aborting
+  expect(hook).toHaveBeenCalledTimes(mode === 'before' ? 0 : 1)
+  const result = (await session.buildContext()).messages.find(message => message.role === 'toolResult')
+  expect(result).toMatchObject({ isError: false, content: [{ type: 'text', text: 'SUCCESSFUL_SIDE_EFFECT' }] })
+})
+
+it.each([false, true])('abort waits for pending initialization, including recovery failure=%s', async fail => {
+  const { agent, session, requests } = fixture()
+  const entered = deferred()
+  const recovery = deferred<any>()
+  vi.spyOn(session, 'buildContext').mockImplementationOnce(() => { entered.resolve(); return recovery.promise })
+  const run = agent.prompt('run')
+  const rejected = expect(run).rejects.toThrow(fail ? 'RECOVERY_FAILURE' : 'aborted')
+  await entered.promise
+  let settled = false
+  const aborting = agent.abort().then(() => { settled = true })
+  await Promise.resolve()
+  expect(settled).toBe(false)
+  await expect(agent.prompt('concurrent')).rejects.toThrow('busy')
+  if (fail) recovery.reject(new Error('RECOVERY_FAILURE'))
+  else recovery.resolve({ messages: [], thinkingLevel: 'off', model: null, activeToolNames: null })
+  await rejected
+  await aborting
+  expect(settled).toBe(true)
+  expect(requests).toHaveLength(0)
+  expect((await agent.prompt('retry')).stopReason).toBe('stop')
+})
+
+it('surfaces a session append failure instead of letting Agent return success', async () => {
+  const { agent, session } = fixture()
+  vi.spyOn(session, 'appendMessage').mockRejectedValueOnce(new Error('PERSISTENCE_FAILURE'))
+  await expect(agent.prompt('run')).rejects.toThrow('PERSISTENCE_FAILURE')
+  await expect(agent.prompt('retry')).rejects.toThrow('PERSISTENCE_FAILURE')
+  await agent.abort()
+})

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { AgentMessage, Session } from '@earendil-works/pi-agent-core'
-import type * as AgentCore from '@earendil-works/pi-agent-core'
+import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import type { DurableSession } from './durable-session'
+import { SessionHistoryChangedError } from './durable-session'
+import type * as AgentCore from './pi-runtime'
 import type { AssistantMessage, Model, Models } from '@earendil-works/pi-ai'
 import type { ContextCompactionEvent } from '@shared/agents/claudecode/types'
 
@@ -59,7 +61,7 @@ export function createContextCompactor(input: {
   models: Models
   isRetryableAssistantError: typeof import('@earendil-works/pi-ai').isRetryableAssistantError
   model: Model<any>
-  session: Session
+  session: DurableSession
   systemPrompt: string
   tools: Array<{ name: string; description?: string; parameters: unknown }>
   limits?: TokenLimits
@@ -111,10 +113,12 @@ export function createContextCompactor(input: {
     budget,
     getFailure: () => failure,
     isCompacting: () => running,
-    async project(messages: AgentMessage[]): Promise<AgentMessage[]> {
-      assertActive(input.signal)
+    async project(messages: AgentMessage[], runSignal?: AbortSignal): Promise<AgentMessage[]> {
+      const upstreamSignal = input.signal && runSignal ? AbortSignal.any([input.signal, runSignal]) : runSignal ?? input.signal
+      assertActive(upstreamSignal)
       if (failure) throw failure
       const branch = await session.getBranch()
+      const expectedLeafId = branch.length ? branch[branch.length - 1].id : null
       const checkpoint = [...branch].reverse().find(entry => entry.type === 'compaction')
       const checkpointIndex = messages.findIndex(message => message.role === 'compactionSummary')
       const entriesAfterCheckpoint = checkpoint ? branch.slice(branch.indexOf(checkpoint) + 1) : []
@@ -198,8 +202,8 @@ export function createContextCompactor(input: {
       const operationId = randomUUID()
       const startedAt = Date.now()
       const controller = new AbortController()
-      const onAbort = () => controller.abort(input.signal?.reason ?? new DOMException('Request was aborted', 'AbortError'))
-      input.signal?.addEventListener('abort', onAbort, { once: true })
+      const onAbort = () => controller.abort(upstreamSignal?.reason ?? new DOMException('Request was aborted', 'AbortError'))
+      upstreamSignal?.addEventListener('abort', onAbort, { once: true })
       const deadline = setTimeout(() => controller.abort(new PiContextBudgetError('summarization deadline exceeded')), deadlineMs)
       const signal = controller.signal
       const waitForRetry = (delayMs: number) => new Promise<void>((resolve, reject) => {
@@ -229,7 +233,7 @@ export function createContextCompactor(input: {
       })
       notify({ operationId, phase: 'start', tokensBefore: before.tokens })
       try {
-        assertActive(input.signal)
+        assertActive(upstreamSignal)
         let summary = ''
         let chunk = 0
         let pending = ''
@@ -343,15 +347,20 @@ export function createContextCompactor(input: {
         assertActive(signal)
         await session.appendCompaction(summary, undefined, before.tokens, {
           policy: 'pre-request-70-percent', chunks: chunk, tokensAfter: after.tokens
-        }, true, undefined, retainedTail)
+        }, true, undefined, retainedTail, { expectedLeafId })
         input.log('complete', { tokensBefore: before.tokens, tokensAfter: after.tokens, chunks: chunk, elapsedMs: Date.now() - startedAt })
         running = false
         notify({ operationId, phase: 'complete', tokensBefore: before.tokens, tokensAfter: after.tokens, summary })
         return projected
       } catch (error) {
-        if (input.signal?.aborted) {
+        if (upstreamSignal?.aborted) {
           notify({ operationId, phase: 'cancelled', tokensBefore: before.tokens })
-          throw input.signal.reason ?? new DOMException('Request was aborted', 'AbortError')
+          throw upstreamSignal.reason ?? new DOMException('Request was aborted', 'AbortError')
+        }
+        if (error instanceof SessionHistoryChangedError) {
+          notify({ operationId, phase: 'error', tokensBefore: before.tokens, error: error.message })
+          input.log('history-changed', { expectedLeafId })
+          throw error
         }
         failure = error instanceof PiContextBudgetError ? error : new PiContextBudgetError(error instanceof Error ? error.message : String(error))
         notify({ operationId, phase: 'error', tokensBefore: before.tokens, error: failure.message })
@@ -359,7 +368,7 @@ export function createContextCompactor(input: {
         throw failure
       } finally {
         clearTimeout(deadline)
-        input.signal?.removeEventListener('abort', onAbort)
+        upstreamSignal?.removeEventListener('abort', onAbort)
         running = false
       }
     }

@@ -143,7 +143,8 @@ export function createReadImageContextProjector(
           const details = message.details as { mimeType?: unknown; byteLength?: unknown } | undefined
           return { ...message, content, details: {
             source: references[0], imageReferences: references,
-            mimeType: details?.mimeType, byteLength: details?.byteLength
+            ...(typeof details?.mimeType === 'string' ? { mimeType: details.mimeType } : {}),
+            ...(typeof details?.byteLength === 'number' && Number.isFinite(details.byteLength) ? { byteLength: details.byteLength } : {})
           } }
         })()
         cached.set(message, pending)

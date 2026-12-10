@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
-import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import type { AgentMessage } from '../harness/pi-runtime'
 import {
   MODEL_IMAGE_RESIZE_OPTIONS,
   createModelImageContextProjector,
