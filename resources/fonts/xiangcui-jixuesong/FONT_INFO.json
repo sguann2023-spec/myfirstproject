@@ -1,0 +1,29 @@
+{
+  "family": "香萃积雪宋",
+  "slug": "xiangcui-jixuesong",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "xiangcui-jixuesong/XIANGCUIJIXUESONG Regular.ttf",
+  "bytes": 14514268,
+  "sha256": "6de5b5727d7db92c861053ec6167bca4c17c739ecf646e4ce80f30e3b7ac76db",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "xiangcui-jixuesong/OFL.txt",
+  "source_archive": "香萃积雪宋_猫啃网.zip",
+  "source_entry": "香萃积雪宋/XIANGCUIJIXUESONG Regular.ttf",
+  "source_archive_sha256": "b9d5ed4a996ed53b4a8819007eedae41738dc71abd243918749a19692dc6916c",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 7250
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright (c) 2026, DELL"
+  ]
+}

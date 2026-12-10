@@ -1,0 +1,31 @@
+{
+  "family": "司源赢宋",
+  "slug": "corp-src-win-song",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "corp-src-win-song/CorpSrcWinSong-.4.ttf",
+  "bytes": 2647032,
+  "sha256": "c12c72134d907799702f0c11da95e16c58e9dcf27b63541065d42d1837aa0058",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "corp-src-win-song/OFL.txt",
+  "source_archive": "司源赢宋0.400_猫啃网.zip",
+  "source_entry": "司源赢宋0.400/CorpSrcWinSong-.4.ttf",
+  "source_archive_sha256": "94be6d4a864cf35f7497fd46142038cd7bdf4781305a09f00c2188d2ee9ba521",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 8670
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "(c) 2025 github.com/MY1L",
+    "SIL Open Font License, Version 1.1",
+    "https://scripts.sil.org/OFL"
+  ]
+}

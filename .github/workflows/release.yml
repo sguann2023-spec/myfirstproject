@@ -7,109 +7,284 @@ on:
     tags:
       - 'v*'
 
+env:
+  VITE_POSTHOG_API_KEY: ${{ vars.VITE_POSTHOG_API_KEY }}
+  VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
+
 jobs:
-  # 任务1：创建 Tag (保持不变)
-  create-tag:
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GH_TOKEN }}
-      
-      - name: Get version from package.json
-        id: package-version
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
-      
-      - name: Create Tag
-        uses: actions/github-script@v6
-        with:
-          github-token: ${{ secrets.GH_TOKEN }}
-          script: |
-            const version = '${{ steps.package-version.outputs.version }}'
-            const tagName = `v${version}`
-            
-            try {
-              await github.rest.git.getRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: `refs/tags/${tagName}`
-              })
-              console.log(`Tag ${tagName} already exists.`)
-            } catch (error) {
-              const sha = context.sha
-              await github.rest.git.createRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: `refs/tags/${tagName}`,
-                sha: sha
-              })
-              console.log(`Created tag ${tagName} at ${sha}`)
-            }
 
-  # 任务 2：【新增】创建 Release 草稿 (Draft)
-  # 确保在任何资产上传之前，Release 对象已经存在
-  create-release-draft:
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
-    permissions:
-      contents: write
-    steps:
-      - name: Create GitHub Release Draft
-        uses: softprops/action-gh-release@v2
-        with:
-          token: ${{ secrets.GH_TOKEN }}
-          repository: sun-guannan/CapCutMaker 
-          tag_name: ${{ github.ref }}
-          name: ${{ github.ref_name }}
-          draft: true # 关键：创建为草稿，资产上传完成后再发布
-
-  # 任务 3A: macOS 构建并上传 macOS 资产到 Release 草稿
-  # 注意：Job 名称改为 build-and-upload-mac 以示区别
+  # 任务 2A: macOS 构建并上传 macOS 资产到 OSS
+  # 注意：保留 Job 名称以避免影响外部状态检查配置
   build-and-upload-mac:
     runs-on: macos-latest
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: create-release-draft # 依赖 Release 草稿存在
-    permissions:
-      contents: write 
+    timeout-minutes: 180
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [24.x]
+        node-version: [22.x]
+        channel_brand: [default]
 
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.27.0
+          run_install: false
+
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'yarn'
+          cache: 'pnpm'
       
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
+        run: node util/ci-run.cjs release-build-and-upload-mac-install-dependencies-1 pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Check macOS ffprobe source build toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --find clang
+          xcrun --show-sdk-path
+          clang --version
+          command -v make
+          make --version
+
+      - name: Prepare bundled ffmpeg (macOS)
+        timeout-minutes: 60
+        run: |
+          node util/ci-run.cjs release-build-and-upload-mac-prepare-bundled-ffmpeg-macos-1 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs release-build-and-upload-mac-prepare-bundled-ffmpeg-macos-2 pnpm run prepare:portable-ffprobe:mac
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs release-build-and-upload-mac-prepare-bundled-ffmpeg-macos-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+        shell: bash
+
+      - name: Import macOS signing certificate
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+
+      - name: Prepare macOS signing environment
+        shell: bash
+        run: |
+          [ -n "${APPLE_ID:-}" ] || { echo "Missing APPLE_ID secret"; exit 1; }
+          [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || { echo "Missing APPLE_APP_SPECIFIC_PASSWORD secret"; exit 1; }
+          [ -n "${APPLE_TEAM_ID:-}" ] || { echo "Missing APPLE_TEAM_ID secret"; exit 1; }
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       
-      - name: Build Mac application
-        run: yarn build:mac --universal
+      - name: Build Mac applications (x64 + arm64)
+        run: |
+          rm -rf build
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-1 pnpm run build:vite
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-2 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-3 pnpm run prepare:portable-ffprobe:mac
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-4 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+          node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-5 pnpm exec electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true
         shell: bash
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          NODE_OPTIONS: --max-old-space-size=8192
+          DEBUG: ${{ vars.ELECTRON_BUILDER_DEBUG }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          FEEDBACK_SMTP_HOST: ${{ secrets.FEEDBACK_SMTP_HOST }}
+          FEEDBACK_SMTP_PORT: ${{ secrets.FEEDBACK_SMTP_PORT }}
+          FEEDBACK_SMTP_USER: ${{ secrets.FEEDBACK_SMTP_USER }}
+          FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
+          FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
 
-      # 关键步骤 1: 上传 macOS 资产 (只附加文件到已有的 Release 草稿)
-      - name: Upload macOS Assets
-        uses: softprops/action-gh-release@v2
+      - name: Sign and notarize macOS artifacts
+        timeout-minutes: 80
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          PROPAGATION_SLEEP_SECONDS=69
+          STAPLE_RETRY_SLEEP_SECONDS=69
+          NOTARY_SUBMIT_MAX_ATTEMPTS=5
+          NOTARY_SUBMIT_RETRY_SLEEP_SECONDS=45
+          DEVELOPER_ID_APP_IDENTITY=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)
+          if [ -z "${DEVELOPER_ID_APP_IDENTITY:-}" ]; then
+            echo "No Developer ID Application identity found in keychain."
+            security find-identity -v -p codesigning || true
+            exit 1
+          fi
+          echo "Using codesign identity for DMG container: ${DEVELOPER_ID_APP_IDENTITY}"
+          shopt -s nullglob
+          DMGS=(build/*.dmg)
+          if [ "${#DMGS[@]}" -eq 0 ]; then
+            echo "No .dmg artifacts found in build directory."
+            find build -maxdepth 3 -print
+            exit 1
+          fi
+
+          for DMG_PATH in "${DMGS[@]}"; do
+            echo "===== Processing DMG: $DMG_PATH ====="
+            echo "Signing DMG container before notarization: $DMG_PATH"
+            codesign --force --sign "$DEVELOPER_ID_APP_IDENTITY" --timestamp --verbose "$DMG_PATH"
+            echo "===== DMG container sign info ====="
+            codesign -dv --verbose=4 "$DMG_PATH" 2>&1
+            echo "Submitting DMG to Apple notary service: $DMG_PATH"
+            SUBMISSION_ACCEPTED=0
+            SUB_ID=""
+            SUB_STATUS=""
+
+            for attempt in $(seq 1 "$NOTARY_SUBMIT_MAX_ATTEMPTS"); do
+              echo "Notary submit attempt $attempt/$NOTARY_SUBMIT_MAX_ATTEMPTS for $DMG_PATH"
+              if NOTARY_JSON=$(xcrun notarytool submit "$DMG_PATH" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait --output-format json 2>&1); then
+                echo "$NOTARY_JSON"
+
+                SUB_ID=$(echo "$NOTARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")
+                SUB_STATUS=$(echo "$NOTARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")
+
+                if [ "$SUB_STATUS" = "Accepted" ]; then
+                  SUBMISSION_ACCEPTED=1
+                  break
+                fi
+
+                echo "Notarization status: $SUB_STATUS (submission id: ${SUB_ID:-N/A})"
+                if [ -n "$SUB_ID" ]; then
+                  xcrun notarytool log "$SUB_ID" \
+                    --apple-id "$APPLE_ID" \
+                    --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                    --team-id "$APPLE_TEAM_ID" || true
+                fi
+              else
+                echo "$NOTARY_JSON"
+                if echo "$NOTARY_JSON" | grep -qiE "The operation was canceled|timed out|timeout|temporarily unavailable|network|connection"; then
+                  echo "Transient notary submit failure detected, will retry."
+                else
+                  echo "Non-retryable notary submit error."
+                  exit 1
+                fi
+              fi
+
+              if [ "$attempt" -lt "$NOTARY_SUBMIT_MAX_ATTEMPTS" ]; then
+                echo "Waiting ${NOTARY_SUBMIT_RETRY_SLEEP_SECONDS}s before retry..."
+                sleep "$NOTARY_SUBMIT_RETRY_SLEEP_SECONDS"
+              fi
+            done
+
+            if [ "$SUBMISSION_ACCEPTED" -ne 1 ]; then
+              echo "Notarization submit failed after $NOTARY_SUBMIT_MAX_ATTEMPTS attempts for $DMG_PATH."
+              exit 1
+            fi
+
+            echo "Waiting for notarization ticket propagation..."
+            sleep "$PROPAGATION_SLEEP_SECONDS"
+
+            STAPLE_OK=0
+            for attempt in 1 2 3 4 5; do
+              echo "Staple attempt $attempt for $DMG_PATH..."
+              if xcrun stapler staple "$DMG_PATH"; then
+                STAPLE_OK=1
+                break
+              fi
+              sleep "$STAPLE_RETRY_SLEEP_SECONDS"
+            done
+
+            if [ "$STAPLE_OK" -ne 1 ]; then
+              echo "The staple action failed after retries for $DMG_PATH."
+              exit 65
+            fi
+          done
+
+      - name: Prepare latest macOS artifacts and metadata
+        shell: bash
+        env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          VERSION=$(node -p "require('./package.json').version")
+          RELEASE_DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+          LATEST_PREFIX="VectCut"
+          if [ "${CHANNEL_BRAND}" = "bingo" ]; then
+            LATEST_PREFIX="BingoCut"
+          fi
+
+          X64_ZIPS=(build/*-x64.zip)
+          ARM64_ZIPS=(build/*-arm64.zip)
+          if [ "${#X64_ZIPS[@]}" -eq 0 ] || [ "${#ARM64_ZIPS[@]}" -eq 0 ]; then
+            echo "Missing x64/arm64 zip artifacts for latest metadata generation."
+            ls -lah build || true
+            exit 1
+          fi
+
+          X64_ZIP="${X64_ZIPS[0]}"
+          ARM64_ZIP="${ARM64_ZIPS[0]}"
+          X64_DMGS=(build/*-x64.dmg)
+          ARM64_DMGS=(build/*-arm64.dmg)
+          if [ "${#X64_DMGS[@]}" -eq 0 ] || [ "${#ARM64_DMGS[@]}" -eq 0 ]; then
+            echo "Missing x64/arm64 dmg artifacts for latest filename generation."
+            ls -lah build || true
+            exit 1
+          fi
+
+          X64_DMG="${X64_DMGS[0]}"
+          ARM64_DMG="${ARM64_DMGS[0]}"
+          cp "$X64_ZIP" "build/${LATEST_PREFIX}-latest-x64.zip"
+          cp "$ARM64_ZIP" "build/${LATEST_PREFIX}-latest-arm64.zip"
+          cp "$X64_DMG" "build/${LATEST_PREFIX}-latest-x64.dmg"
+          cp "$ARM64_DMG" "build/${LATEST_PREFIX}-latest-arm64.dmg"
+
+          X64_SHA512=$(openssl dgst -sha512 -binary "build/${LATEST_PREFIX}-latest-x64.zip" | openssl base64 -A)
+          ARM64_SHA512=$(openssl dgst -sha512 -binary "build/${LATEST_PREFIX}-latest-arm64.zip" | openssl base64 -A)
+          X64_SIZE=$(stat -f%z "build/${LATEST_PREFIX}-latest-x64.zip")
+          ARM64_SIZE=$(stat -f%z "build/${LATEST_PREFIX}-latest-arm64.zip")
+
+          cat > build/latest-mac.yml <<EOF
+          version: ${VERSION}
+          files:
+            - url: ${LATEST_PREFIX}-latest-x64.zip
+              sha512: ${X64_SHA512}
+              size: ${X64_SIZE}
+          path: ${LATEST_PREFIX}-latest-x64.zip
+          sha512: ${X64_SHA512}
+          releaseDate: '${RELEASE_DATE}'
+          EOF
+
+          cat > build/latest-mac-arm64.yml <<EOF
+          version: ${VERSION}
+          files:
+            - url: ${LATEST_PREFIX}-latest-arm64.zip
+              sha512: ${ARM64_SHA512}
+              size: ${ARM64_SIZE}
+          path: ${LATEST_PREFIX}-latest-arm64.zip
+          sha512: ${ARM64_SHA512}
+          releaseDate: '${RELEASE_DATE}'
+          EOF
+
+      - name: Upload mac signing diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          token: ${{ secrets.GH_TOKEN }} 
-          repository: sun-guannan/CapCutMaker 
-          files: |
-            build/*.zip
-            build/*.dmg
+          name: mac-signing-diagnostics-${{ matrix.channel_brand }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            build/builder-debug.yml
+            build/builder-effective-config.yaml
             build/latest-mac.yml
-          tag_name: ${{ github.ref }}
-          draft: true  # 关键：仅上传到草稿，禁止该步骤发布
-          # 关键：设置为仅上传资产，不更改 Release 状态 (upload_assets_only: true 在 V2 中已被移除)
-          # 由于我们已经创建了草稿，这个步骤将自动附加文件。
+            build/latest-mac-arm64.yml
 
       - name: Install ossutil
         run: |
@@ -120,105 +295,473 @@ jobs:
 
       - name: Deploy macOS Assets to OSS (Latest Path)
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
           MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
           MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
           MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
           MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
         run: |
-          MAC_ZIP=$(ls build/*.zip | head -n 1)
-          MAC_DMG=$(ls build/*.dmg | head -n 1)
-          cp "$MAC_ZIP" build/VectCut-latest-universal.zip
-          cp "$MAC_DMG" build/VectCut-latest-universal.dmg
-          node -e "const fs=require('fs');const p='build/latest-mac.yml';let s=fs.readFileSync(p,'utf8');s=s.replace(/[\w.-]+\.zip/g,'VectCut-latest-universal.zip').replace(/[\w.-]+\.dmg/g,'VectCut-latest-universal.dmg');fs.writeFileSync(p,s);"
           ossutil config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
-          ossutil cp -f build/VectCut-latest-universal.zip "oss://${MP4_OSS_BUCKET_NAME}/client/latest/VectCut-latest-universal.zip" -c /tmp/.ossutilconfig
-          ossutil cp -f build/VectCut-latest-universal.dmg "oss://${MP4_OSS_BUCKET_NAME}/client/latest/VectCut-latest-universal.dmg" -c /tmp/.ossutilconfig
-          ossutil cp -f build/latest-mac.yml "oss://${MP4_OSS_BUCKET_NAME}/client/latest/latest-mac.yml" -c /tmp/.ossutilconfig
+          LATEST_PREFIX="VectCut"
+          DEST="oss://${MP4_OSS_BUCKET_NAME}/client/latest/"
+          if [ "${CHANNEL_BRAND}" = "bingo" ]; then
+            LATEST_PREFIX="BingoCut"
+            DEST="oss://${MP4_OSS_BUCKET_NAME}/client/latest/bingo/"
+          fi
+          FILES=(
+            build/${LATEST_PREFIX}-latest-x64.zip
+            build/${LATEST_PREFIX}-latest-arm64.zip
+            build/${LATEST_PREFIX}-latest-x64.dmg
+            build/${LATEST_PREFIX}-latest-arm64.dmg
+            build/latest-mac.yml
+            build/latest-mac-arm64.yml
+          )
+          for f in "${FILES[@]}"; do
+            [ -f "$f" ] || { echo "Missing mac artifact: $f"; exit 1; }
+            echo "Uploading $f to $DEST"
+            ossutil cp -f "$f" "$DEST" -c /tmp/.ossutilconfig
+          done
 
-  # 任务 3B: Windows 构建并上传 Windows 资产到 Release 草稿
-  # 注意：Job 名称改为 build-and-upload-win 以示区别
+      - name: Publish macOS assets to GitHub release
+        shell: bash
+        env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: |
+          set -euo pipefail
+          VERSION_TAG="v$(node -p "require('./package.json').version")"
+          TARGET_REPO="sun-guannan/CapCutMaker"
+          LATEST_PREFIX="VectCut"
+          if [ "${CHANNEL_BRAND}" = "bingo" ]; then
+            TARGET_REPO="sun-guannan/CapCutMakerBingo"
+            LATEST_PREFIX="BingoCut"
+          fi
+
+          gh auth status
+          gh repo view "${TARGET_REPO}" >/dev/null
+
+          gh release view "${VERSION_TAG}" -R "${TARGET_REPO}" >/dev/null 2>&1 || \
+            gh release create "${VERSION_TAG}" -R "${TARGET_REPO}" --draft --title "${VERSION_TAG}" --notes ""
+
+          gh release upload "${VERSION_TAG}" \
+            "build/${LATEST_PREFIX}-latest-x64.zip" \
+            "build/${LATEST_PREFIX}-latest-arm64.zip" \
+            "build/${LATEST_PREFIX}-latest-x64.dmg" \
+            "build/${LATEST_PREFIX}-latest-arm64.dmg" \
+            "build/latest-mac.yml" \
+            "build/latest-mac-arm64.yml" \
+            --repo "${TARGET_REPO}" \
+            --clobber
+
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-release-build-and-upload-mac-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+
+  # 任务 2B: Windows 构建并上传 Windows 资产到 OSS
+  # 注意：保留 Job 名称以避免影响外部状态检查配置
   build-and-upload-win:
     runs-on: windows-latest
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: create-release-draft # 依赖 Release 草稿存在
-    permissions:
-      contents: write 
+    timeout-minutes: 180
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [24.x]
+        node-version: [22.x]
+        channel_brand: [default]
 
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.27.0
+          run_install: false
+
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'yarn'
+          cache: 'pnpm'
       
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
+        run: node util/ci-run.cjs release-build-and-upload-win-install-dependencies-1 pnpm install --frozen-lockfile
+
+      - name: Prepare bundled ffmpeg (Windows)
+        shell: bash
+        run: |
+          node util/ci-run.cjs release-build-and-upload-win-prepare-bundled-ffmpeg-windows-1 pnpm run prepare:portable-ffmpeg:win
+          node util/ci-run.cjs release-build-and-upload-win-prepare-bundled-ffmpeg-windows-2 pnpm run prepare:portable-ffprobe:win
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform win32 --target-arches x64 --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/win32/x64/ffprobe.exe" node util/ci-run.cjs release-build-and-upload-win-prepare-bundled-ffmpeg-windows-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+
+      - name: Rebuild Electron native dependencies (Windows)
+        shell: bash
+        run: node util/ci-run.cjs release-build-and-upload-win-rebuild-electron-native-dependencies-windows-1 pnpm exec electron-builder install-app-deps
+
+      - name: Validate native bindings before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_COUNT=$(find node_modules -type f -name "*.node" | wc -l | tr -d ' ')
+          echo "Detected native .node files: ${NODE_COUNT}"
+          if [ "${NODE_COUNT}" -eq 0 ]; then
+            echo "No native bindings found in node_modules; aborting Windows package build."
+            exit 1
+          fi
+          LIBSQL_BINDING="node_modules/@libsql/win32-x64-msvc/index.node"
+          if [ ! -f "${LIBSQL_BINDING}" ]; then
+            echo "Missing required libsql native binding: ${LIBSQL_BINDING}"
+            exit 1
+          fi
+
+      - name: Download VC++ Redistributable (Windows)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-resources/windows
+          curl -fsSL "https://aka.ms/vs/17/release/vc_redist.x64.exe" -o build-resources/windows/vc_redist.x64.exe
+          test -s build-resources/windows/vc_redist.x64.exe
       
-      - name: Build Windows application
-        run: yarn build:win
+      - name: Validate NSIS source files (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Checkout commit: $(git rev-parse HEAD)"
+          foreach ($relativePath in @('build-resources\installer.nsh', 'build-resources\windows-update-preflight.ps1')) {
+            $sourcePath = Join-Path $env:GITHUB_WORKSPACE $relativePath
+            if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+              throw "Missing NSIS source file: $sourcePath"
+            }
+            $file = Get-Item -LiteralPath $sourcePath
+            if ($file.Length -eq 0) {
+              throw "Empty NSIS source file: $sourcePath"
+            }
+            Write-Host "NSIS source: $($file.FullName) ($($file.Length) bytes)"
+            Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 | Format-List
+          }
+
+      - name: Download EVSign CLI
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test util/ci-run.test.cjs util/windows-evsign.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'CI logging and signing hook tests failed' }
+          Invoke-WebRequest -Uri "https://mc.evsign.cn/evsign-client-cli-windows-latest" -OutFile "SignClient.exe"
+          "EVSIGN_CLIENT_PATH=$((Resolve-Path 'SignClient.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build and sign Windows application
+        run: node util/ci-run.cjs release-build-and-upload-win-build-and-sign-windows-application-1 pnpm run build:win --publish never
         shell: bash
         env:
+          EVSIGN_REQUIRED: '1'
+          EVSIGN_LICENSE: ${{ secrets.EVSIGN_LICENSE }}
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          NODE_OPTIONS: --max-old-space-size=8192
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          FEEDBACK_SMTP_HOST: ${{ secrets.FEEDBACK_SMTP_HOST }}
+          FEEDBACK_SMTP_PORT: ${{ secrets.FEEDBACK_SMTP_PORT }}
+          FEEDBACK_SMTP_USER: ${{ secrets.FEEDBACK_SMTP_USER }}
+          FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
+          FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
 
-      # 关键步骤 2: 上传 Windows 资产 (只附加文件到已有的 Release 草稿)
-      - name: Upload Windows Assets
-        uses: softprops/action-gh-release@v2
-        with:
-          token: ${{ secrets.GH_TOKEN }} 
-          repository: sun-guannan/CapCutMaker 
-          files: |
-            build/*.exe
-            build/latest.yml
-          tag_name: ${{ github.ref }}
-          draft: true  # 关键：仅上传到草稿，禁止该步骤发布
+      - name: Verify Windows release signatures
+        shell: powershell
+        env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = if ($env:CHANNEL_BRAND -eq 'bingo') { 'BingoCut' } else { 'VectCut' }
+          $main = Get-Item -LiteralPath "build\win-unpacked\$prefix.exe"
+          $installers = @(Get-ChildItem -Path 'build' -Filter "$prefix-Setup-*-x64.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)" }
+          foreach ($file in @($main) + $installers) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+              throw "Invalid or missing timestamped signature: $($file.FullName) ($($sig.Status))"
+            }
+            Write-Host "Verified: $($file.FullName)"
+            Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+            Write-Host "Certificate expires: $($sig.SignerCertificate.NotAfter)"
+            Write-Host "Timestamp authority: $($sig.TimeStamperCertificate.Subject)"
+          }
+          & ./util/audit-windows-signatures.ps1 -Directory 'build\win-unpacked'
 
       - name: Install ossutil (Windows)
         shell: bash
         run: |
           curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.16/ossutil64.exe -o ossutil64.exe
           chmod +x ossutil64.exe
+          ./ossutil64.exe --version
 
       - name: Deploy Windows Assets to OSS (Latest Path)
         shell: bash
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
           MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
           MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
           MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
           MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
         run: |
           WIN_EXE=$(ls build/*.exe | head -n 1)
-          cp "$WIN_EXE" build/VectCut-Setup-latest-x64.exe
-          node -e "const fs=require('fs');const p='build/latest.yml';let s=fs.readFileSync(p,'utf8');s=s.replace(/[\w.-]+\.exe/g,'VectCut-Setup-latest-x64.exe');fs.writeFileSync(p,s);"
+          LATEST_SETUP_NAME="VectCut-Setup-latest-x64.exe"
+          DEST="oss://${MP4_OSS_BUCKET_NAME}/client/latest/"
+          if [ "${CHANNEL_BRAND}" = "bingo" ]; then
+            LATEST_SETUP_NAME="BingoCut-Setup-latest-x64.exe"
+            DEST="oss://${MP4_OSS_BUCKET_NAME}/client/latest/bingo/"
+          fi
+          cp "$WIN_EXE" "build/${LATEST_SETUP_NAME}"
+          VERSION=$(node -p "require('./package.json').version")
+          RELEASE_DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+          WIN_SHA512=$(openssl dgst -sha512 -binary "build/${LATEST_SETUP_NAME}" | openssl base64 -A)
+          WIN_SIZE=$(stat -c%s "build/${LATEST_SETUP_NAME}")
+          cat > build/latest.yml <<EOF
+          version: ${VERSION}
+          files:
+            - url: ${LATEST_SETUP_NAME}
+              sha512: ${WIN_SHA512}
+              size: ${WIN_SIZE}
+          path: ${LATEST_SETUP_NAME}
+          sha512: ${WIN_SHA512}
+          releaseDate: '${RELEASE_DATE}'
+          EOF
           ./ossutil64.exe config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
-          ./ossutil64.exe cp -f build/VectCut-Setup-latest-x64.exe "oss://${MP4_OSS_BUCKET_NAME}/client/latest/VectCut-Setup-latest-x64.exe" -c /tmp/.ossutilconfig
-          ./ossutil64.exe cp -f build/latest.yml "oss://${MP4_OSS_BUCKET_NAME}/client/latest/latest.yml" -c /tmp/.ossutilconfig
+          ./ossutil64.exe cp -f "build/${LATEST_SETUP_NAME}" "${DEST}" -c /tmp/.ossutilconfig
+          ./ossutil64.exe cp -f build/latest.yml "${DEST}latest.yml" -c /tmp/.ossutilconfig
 
-  # 任务 4: 流程终点，并将 Release 草稿发布
-  release-complete:
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/') && needs.build-and-upload-mac.result == 'success' && needs.build-and-upload-win.result == 'success'
-    # 依赖所有构建/上传任务
-    needs: [build-and-upload-mac, build-and-upload-win] 
-    permissions:
-      contents: write
-    steps:
-      - name: Wait 60 seconds for asset processing
-        run: sleep 60
+      - name: Publish Windows assets to GitHub release
         shell: bash
+        env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: |
+          set -euo pipefail
+          VERSION_TAG="v$(node -p "require('./package.json').version")"
+          TARGET_REPO="sun-guannan/CapCutMaker"
+          LATEST_SETUP_NAME="VectCut-Setup-latest-x64.exe"
+          if [ "${CHANNEL_BRAND}" = "bingo" ]; then
+            TARGET_REPO="sun-guannan/CapCutMakerBingo"
+            LATEST_SETUP_NAME="BingoCut-Setup-latest-x64.exe"
+          fi
 
-      - name: Publish Final Release
-        uses: softprops/action-gh-release@v2
+          gh auth status
+          gh repo view "${TARGET_REPO}" >/dev/null
+
+          gh release view "${VERSION_TAG}" -R "${TARGET_REPO}" >/dev/null 2>&1 || \
+            gh release create "${VERSION_TAG}" -R "${TARGET_REPO}" --draft --title "${VERSION_TAG}" --notes ""
+
+          gh release upload "${VERSION_TAG}" \
+            "build/${LATEST_SETUP_NAME}" \
+            "build/latest.yml" \
+            --repo "${TARGET_REPO}" \
+            --clobber
+
+      - name: Upload Windows executable for signing review
+        if: failure()
+        uses: actions/upload-artifact@v4
         with:
-          token: ${{ secrets.GH_TOKEN }}
-          repository: sun-guannan/CapCutMaker 
-          tag_name: ${{ github.ref }}
-          draft: false # 关键：将 Release 草稿正式发布
-          prerelease: false
+          name: windows-signing-review-release-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: |
+            build/win-unpacked/VectCut.exe
+            build/win-unpacked/BingoCut.exe
+          if-no-files-found: ignore
+          retention-days: 7
 
-      - name: Release Process Finished
-        run: echo "Assets uploaded and Release ${{ github.ref }} published!"
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-release-build-and-upload-win-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  publish-github-releases-as-latest:
+    runs-on: ubuntu-latest
+    needs:
+      - build-and-upload-mac
+      - build-and-upload-win
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish GitHub releases as latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+        run: |
+          set -euo pipefail
+          VERSION_TAG="v$(node -p "require('./package.json').version")"
+
+          for TARGET_REPO in sun-guannan/CapCutMaker; do
+            echo "Publishing ${VERSION_TAG} in ${TARGET_REPO}..."
+            gh auth status
+            gh repo view "${TARGET_REPO}" >/dev/null
+            RELEASE_ID=$(
+              gh api "repos/${TARGET_REPO}/releases" --paginate \
+                --jq ".[] | select(.tag_name == \"${VERSION_TAG}\") | .id" | head -n1
+            )
+            [ -n "${RELEASE_ID}" ] || {
+              echo "Release ${VERSION_TAG} not found in ${TARGET_REPO}"
+              exit 1
+            }
+
+            gh api \
+              --method PATCH \
+              -H "Accept: application/vnd.github+json" \
+              "repos/${TARGET_REPO}/releases/${RELEASE_ID}" \
+              -f draft=false \
+              -f prerelease=false >/dev/null
+
+            gh release edit "${VERSION_TAG}" \
+              --repo "${TARGET_REPO}" \
+              --latest
+
+            gh api "repos/${TARGET_REPO}/releases/${RELEASE_ID}" \
+              --jq '{tag_name: .tag_name, draft: .draft, prerelease: .prerelease, html_url: .html_url}'
+            gh api "repos/${TARGET_REPO}/releases/latest" \
+              --jq '{latest_tag: .tag_name, latest_url: .html_url}'
+          done
+
+  # refresh-dcdn:
+  #   runs-on: ubuntu-latest
+  #   needs:
+  #     - build-and-upload-mac
+  #     - build-and-upload-win
+  #   timeout-minutes: 15
+  #   steps:
+  #     - uses: actions/checkout@v4
+
+  #     - name: Install Alibaba Cloud CLI
+  #       shell: bash
+  #       run: |
+  #         set -euo pipefail
+  #         curl -fsSL https://aliyuncli.alicdn.com/aliyun-cli-linux-latest-amd64.tgz -o aliyun-cli.tgz
+  #         tar -xzf aliyun-cli.tgz
+  #         sudo mv aliyun /usr/local/bin/aliyun
+  #         aliyun version
+
+  #     - name: Configure Alibaba Cloud CLI
+  #       shell: bash
+  #       env:
+  #         ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
+  #         ALIBABA_CLOUD_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
+  #       run: |
+  #         set -euo pipefail
+  #         [ -n "${ALIBABA_CLOUD_ACCESS_KEY_ID:-}" ] || { echo "Missing AccessKey ID"; exit 1; }
+  #         [ -n "${ALIBABA_CLOUD_ACCESS_KEY_SECRET:-}" ] || { echo "Missing AccessKey Secret"; exit 1; }
+  #         aliyun configure set \
+  #           --mode AK \
+  #           --access-key-id "${ALIBABA_CLOUD_ACCESS_KEY_ID}" \
+  #           --access-key-secret "${ALIBABA_CLOUD_ACCESS_KEY_SECRET}" \
+  #           --region cn-hangzhou
+
+  #     - name: Publish GitHub releases as latest
+  #       shell: bash
+  #       env:
+  #         GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+  #       run: |
+  #         set -euo pipefail
+  #         VERSION_TAG="v$(node -p "require('./package.json').version")"
+
+  #         for TARGET_REPO in sun-guannan/CapCutMaker sun-guannan/CapCutMakerBingo; do
+  #           echo "Publishing ${VERSION_TAG} in ${TARGET_REPO}..."
+  #           gh auth status
+  #           gh repo view "${TARGET_REPO}" >/dev/null
+  #           RELEASE_ID=$(
+  #             gh api "repos/${TARGET_REPO}/releases" --paginate \
+  #               --jq ".[] | select(.tag_name == \"${VERSION_TAG}\") | .id" | head -n1
+  #           )
+  #           [ -n "${RELEASE_ID}" ] || {
+  #             echo "Release ${VERSION_TAG} not found in ${TARGET_REPO}"
+  #             exit 1
+  #           }
+  #           gh api \
+  #             --method PATCH \
+  #             -H "Accept: application/vnd.github+json" \
+  #             "repos/${TARGET_REPO}/releases/${RELEASE_ID}" \
+  #             -f draft=false \
+  #             -f prerelease=false >/dev/null
+
+  #           gh release edit "${VERSION_TAG}" \
+  #             --repo "${TARGET_REPO}" \
+  #             --latest
+
+  #           gh api "repos/${TARGET_REPO}/releases/${RELEASE_ID}" \
+  #             --jq '{tag_name: .tag_name, draft: .draft, prerelease: .prerelease, html_url: .html_url}'
+  #           gh api "repos/${TARGET_REPO}/releases/latest" \
+  #             --jq '{latest_tag: .tag_name, latest_url: .html_url}'
+  #         done
+
+  #     - name: Refresh and preload DCDN caches
+  #       shell: bash
+  #       run: |
+  #         set -euo pipefail
+
+  #         refresh_urls=$(cat <<'EOF'
+  #         https://player.install-ai-guider.top/client/latest/latest.yml
+  #         https://player.install-ai-guider.top/client/latest/latest-mac.yml
+  #         https://player.install-ai-guider.top/client/latest/latest-mac-arm64.yml
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-x64.dmg
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-arm64.dmg
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-universal.dmg
+  #         https://player.install-ai-guider.top/client/latest/VectCut-Setup-latest-x64.exe
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-x64.zip
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-arm64.zip
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-universal.zip
+  #         https://player.install-ai-guider.top/client/latest/bingo/latest.yml
+  #         https://player.install-ai-guider.top/client/latest/bingo/latest-mac.yml
+  #         https://player.install-ai-guider.top/client/latest/bingo/latest-mac-arm64.yml
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-x64.dmg
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-arm64.dmg
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-Setup-latest-x64.exe
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-x64.zip
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-arm64.zip
+  #         EOF
+  #         )
+
+  #         preload_urls=$(cat <<'EOF'
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-x64.dmg
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-arm64.dmg
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-universal.dmg
+  #         https://player.install-ai-guider.top/client/latest/VectCut-Setup-latest-x64.exe
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-x64.zip
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-arm64.zip
+  #         https://player.install-ai-guider.top/client/latest/VectCut-latest-universal.zip
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-x64.dmg
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-arm64.dmg
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-Setup-latest-x64.exe
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-x64.zip
+  #         https://player.install-ai-guider.top/client/latest/bingo/BingoCut-latest-arm64.zip
+  #         EOF
+  #         )
+
+  #         retry() {
+  #           local max_attempts="$1"
+  #           shift
+  #           local attempt=1
+  #           until "$@"; do
+  #             if [ "$attempt" -ge "$max_attempts" ]; then
+  #               echo "Command failed after ${max_attempts} attempts: $*"
+  #               return 1
+  #             fi
+  #             echo "Attempt ${attempt}/${max_attempts} failed, retrying in 10s..."
+  #             attempt=$((attempt + 1))
+  #             sleep 10
+  #           done
+  #         }
+
+  #         echo "Refreshing DCDN URLs..."
+  #         retry 3 aliyun dcdn RefreshDcdnObjectCaches \
+  #           --ObjectPath "${refresh_urls}" \
+  #           --ObjectType File
+
+  #         echo "Preloading DCDN URLs..."
+  #         retry 3 aliyun dcdn PreloadDcdnObjectCaches \
+  #           --ObjectPath "${preload_urls}"

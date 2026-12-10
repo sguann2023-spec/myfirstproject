@@ -1,0 +1,33 @@
+{
+  "family": "柳皓升方润黑体",
+  "slug": "howsen-liu-fangrun",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "howsen-liu-fangrun/HowsenLiuFangrun-Regular.ttf",
+  "bytes": 40171652,
+  "sha256": "a20d031d10af4e2e13e69e902b308cc347d75620c9881a55a984663b4408538a",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "howsen-liu-fangrun/OFL.txt",
+  "source_archive": "柳皓升方润黑体_猫啃网.zip",
+  "source_entry": "柳皓升方润黑体/HowsenLiuFangrun-Static-TTF/HowsenLiuFangrun-Regular.ttf",
+  "source_archive_sha256": "993d8e4d1331b642bfd298d7c88ed80ed887c099902e5ee9b1c55035f28687fe",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 44731
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright © 2026 柳皓升 (Howsen Liu). Glyph skeleton based on Noto Sans CJK SC / Noto Sans SC and Noto Sans KR, Copyright 2014-2021 Adobe (http://www.adobe.com/), licensed under the SIL Open Font License 1.1. Noto is a trademark of Google Inc.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. Available with a FAQ at: https://openfontlicense.org. Original skeleton: Noto Sans CJK SC / Noto Sans KR, Copyright 2014-2021 Adobe, SIL OFL 1.1.",
+    "https://openfontlicense.org",
+    "版权 © 2026 柳皓升 (Howsen Liu)。字形骨架基于 Noto Sans CJK SC / Noto Sans SC 与 Noto Sans KR（版权归 Adobe 所有，SIL OFL 1.1 授权）。Noto 是 Google Inc. 的商标。",
+    "本字体依据 SIL Open Font License 1.1 授权发布，可免费商用、修改与再分发；衍生字体须沿用 OFL 1.1。字形骨架基于 Noto Sans CJK SC / Noto Sans KR。"
+  ]
+}

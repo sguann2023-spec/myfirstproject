@@ -1,10 +1,62 @@
 const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
+const https = require('https');
 const { promisify } = require('util');
 const AdmZip = require('adm-zip');
 const { log } = require('console');
-const logger = require('../src/shared/logger');
+const logger = require('./loggerBridge').withContext('Downloader');
+
+const TLS_CERT_ERROR_CODES = new Set([
+    'CERT_HAS_EXPIRED',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'SELF_SIGNED_CERT_IN_CHAIN',
+    'DEPTH_ZERO_SELF_SIGNED_CERT'
+]);
+
+function isLocalLikePath(value) {
+    return typeof value === 'string'
+        && (value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('file://'));
+}
+
+function normalizeLocalPath(value) {
+    if (typeof value !== 'string' || !value) {
+        return '';
+    }
+    if (!value.startsWith('file://')) {
+        return value;
+    }
+    try {
+        const decoded = decodeURI(value);
+        if (process.platform === 'win32' && /^file:\/\/\/[a-zA-Z]:/.test(decoded)) {
+            return decoded.slice('file:///'.length);
+        }
+        return decoded.replace(/^file:\/\//, '');
+    } catch {
+        return value.replace(/^file:\/\//, '');
+    }
+}
+
+function isTlsCertificateError(error) {
+    return Boolean(error && error.code && TLS_CERT_ERROR_CODES.has(error.code));
+}
+
+async function requestWithTlsFallback(requestConfig) {
+    try {
+        return await axios(requestConfig);
+    } catch (error) {
+        if (!isTlsCertificateError(error) || requestConfig.httpsAgent) {
+            throw error;
+        }
+
+        logger.warn(`[download] 检测到证书异常(${error.code})，执行一次 TLS 校验降级重试: ${requestConfig.url}`);
+        const insecureAgent = new https.Agent({ rejectUnauthorized: false });
+        return axios({
+            ...requestConfig,
+            httpsAgent: insecureAgent
+        });
+    }
+}
 
 /**
  * 通过 HEAD 请求获取文件大小
@@ -12,6 +64,15 @@ const logger = require('../src/shared/logger');
  * @returns {Promise<number>} - 文件大小（字节）
  */
 async function getFileSize(url) {
+    const localPath = normalizeLocalPath(url);
+    if (isLocalLikePath(url)) {
+        try {
+            const stats = await fs.promises.stat(localPath);
+            return stats.isFile() ? stats.size : 0;
+        } catch {
+            return 0;
+        }
+    }
     try {
         const response = await axios.head(url, {
             // 增强请求头，避免部分服务器拒绝 HEAD 请求
@@ -52,24 +113,43 @@ async function getFileSize(url) {
  * @returns {Promise<boolean>} - 是否下载成功
  * @throws {Error} - 如果所有重试都失败，则抛出包含失败信息的错误
  */
+async function copyLocalFileWithRetry(src, dest, retries = 3) {
+    const directory = path.dirname(dest);
+    if (directory && !fs.existsSync(directory)) {
+        await fs.promises.mkdir(directory, { recursive: true });
+    }
+
+    let lastErr;
+    for (let i = 0; i < retries; i++) {
+        try {
+            await fs.promises.copyFile(src, dest);
+            return;
+        } catch (e) {
+            lastErr = e;
+            const isLast = i === retries - 1;
+            if (e && e.code === 'ENOENT' && !isLast) {
+                await new Promise(r => setTimeout(r, 120 * (i + 1)));
+                continue;
+            }
+            throw e;
+        }
+    }
+    throw lastErr || new Error('copy local file failed');
+}
+
 async function downloadFile(url, localFilename, progressCallback, maxRetries = 3, timeout = 180000, fileType = null) { 
     // 检查是否是本地文件路径
-    if (fs.existsSync(url) && fs.statSync(url).isFile()) {
-        // 是本地文件，直接复制
-        const directory = path.dirname(localFilename);
-        
-        // 创建目标目录（如果不存在）
-        if (directory && !fs.existsSync(directory)) {
-            await fs.promises.mkdir(directory, { recursive: true });
-            logger.debug(`Created directory: ${directory}`);
+    const normalizedUrl = normalizeLocalPath(url);
+    if (isLocalLikePath(url)) {
+        if (!fs.existsSync(normalizedUrl) || !fs.statSync(normalizedUrl).isFile()) {
+            throw new Error(`Local file does not exist: ${normalizedUrl}`);
         }
-        
-        logger.debug(`Copying local file: ${url} to ${localFilename}`);
+
+        logger.debug(`Copying local file: ${normalizedUrl} to ${localFilename}`);
         const startTime = Date.now();
-        
-        // 复制文件
-        await fs.promises.copyFile(url, localFilename);
-        
+
+        await copyLocalFileWithRetry(normalizedUrl, localFilename, 3);
+
         logger.debug(`Copy completed in ${(Date.now() - startTime) / 1000} seconds`);
         logger.debug(`File saved as: ${path.resolve(localFilename)}`);
         return true;
@@ -106,7 +186,6 @@ async function downloadFile(url, localFilename, progressCallback, maxRetries = 3
             // 增强请求头
             const headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
-                'Referer': 'https://www.coze.cn/',  // 更通用的 Referer
                 'Accept': '*/*',  // 接受任何类型的内容
                 'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
                 'Accept-Encoding': 'gzip, deflate, br',
@@ -119,7 +198,7 @@ async function downloadFile(url, localFilename, progressCallback, maxRetries = 3
                 'Upgrade-Insecure-Requests': '1'
             };
 
-            const response = await axios({
+            const response = await requestWithTlsFallback({
                 method: 'GET',
                 url: url,
                 responseType: 'stream',
@@ -160,7 +239,7 @@ async function downloadFile(url, localFilename, progressCallback, maxRetries = 3
                 const fallbackHeaders = {
                     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
                 };
-                const fallbackResponse = await axios({
+                const fallbackResponse = await requestWithTlsFallback({
                     method: 'GET',
                     url: url,
                     responseType: 'stream',
@@ -193,7 +272,10 @@ async function downloadFile(url, localFilename, progressCallback, maxRetries = 3
             return true;
                 
         } catch (error) {
-            if (error.code === 'ETIMEDOUT' || error.code === 'ESOCKETTIMEDOUT') {
+            if (isTlsCertificateError(error)) {
+                logger.debug(`TLS certificate validation failed (${error.code}) for URL: ${url}`);
+                lastError = new Error(`TLS certificate validation failed (${error.code}) for URL: ${url}`);
+            } else if (error.code === 'ETIMEDOUT' || error.code === 'ESOCKETTIMEDOUT') {
                 logger.debug(`Download timed out after ${timeout/1000} seconds`);
                 lastError = new Error(`Download timed out after ${timeout/1000}s for URL: ${url}`);
             } else if (error.response) {

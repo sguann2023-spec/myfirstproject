@@ -1,0 +1,31 @@
+{
+  "family": "玄宗体",
+  "slug": "xuanzong",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "xuanzong/XuanZongTi-v0.1.otf",
+  "bytes": 38607976,
+  "sha256": "f278b2b6e1d1808b757340fe7fd96afc3c65c9c6670677242fd6745e032d7539",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "xuanzong/OFL.txt",
+  "source_archive": "玄宗体_猫啃网.zip",
+  "source_entry": "玄宗体/XuanZongTi-v0.1.otf",
+  "source_archive_sha256": "6f4cfeeae982ebdafce4e7e168964cc6262145afbc098b6b5acacbe699c6b3d0",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 65535
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "© 2017-2024 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "http://scripts.sil.org/OFL"
+  ]
+}

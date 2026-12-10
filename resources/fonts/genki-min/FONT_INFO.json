@@ -1,0 +1,30 @@
+{
+  "family": "源起明体",
+  "slug": "genki-min",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "genki-min/GenKiMin2TW-R.otf",
+  "bytes": 13429640,
+  "sha256": "f5a8157a99b4403a0d5d3e1d36b0154c7e80b4f12baf728866323cacb968cbab",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "genki-min/OFL.txt",
+  "source_archive": "源起明体2.100_猫啃网.zip",
+  "source_entry": "源起明体2.100/GenKiMin2TW-otf/GenKiMin2TW-R.otf",
+  "source_archive_sha256": "2a7d7a1e9e8767d7a30530f1319e48485e2a84dc546ad84c272a6b0cfc463d74",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 37684
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "http://scripts.sil.org/OFL"
+  ]
+}

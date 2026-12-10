@@ -1,0 +1,30 @@
+{
+  "family": "南西初夏宋",
+  "slug": "nanxi-chuxiasong",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "nanxi-chuxiasong/南西初夏宋-简繁.ttf",
+  "bytes": 3272192,
+  "sha256": "6531ef4e8401fdf80127380a429cad16ff05b6a08e2e95404b03d4954461de5c",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "nanxi-chuxiasong/OFL.txt",
+  "source_archive": "南西初夏宋_猫啃网.zip",
+  "source_entry": "南西初夏宋/南西初夏宋-简繁.ttf",
+  "source_archive_sha256": "1bbddac5ba4c6068e904807895934b29943c1cbf53b74ec88dd3a1bc9d2e08e6",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 10097
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "Copyright 2025 by slnanxi.taobao.com",
+    "此字体来自小红书@松陵南西，发现更多优秀字体。"
+  ]
+}

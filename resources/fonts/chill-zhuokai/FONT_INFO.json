@@ -1,0 +1,31 @@
+{
+  "family": "寒蝉拙楷体",
+  "slug": "chill-zhuokai",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "chill-zhuokai/ChillZhuoKai.ttf",
+  "bytes": 26070544,
+  "sha256": "ef807f91b5239e9b1154dd773e0eb4b4253039472ede105a9b50bd44a7c54a53",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "chill-zhuokai/OFL.txt",
+  "source_archive": "寒蝉拙楷体_猫啃网.zip",
+  "source_entry": "寒蝉拙楷体/ChillZhuoKai.ttf",
+  "source_archive_sha256": "47e14937ed8d0dc45f9ad89b66b2e92b7a25ad25fce57bf2c3dc7c18ddb142ee",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 16601
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright (c) 2026, Warren2060. Kataoka Yuji {片岡佑之}.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+    "https://scripts.sil.org/OFL"
+  ]
+}

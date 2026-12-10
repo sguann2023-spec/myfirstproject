@@ -1,0 +1,150 @@
+.chat-panel__message {
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.chat-panel__message.user {
+  align-items: flex-end;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.chat-panel__message.assistant {
+  align-items: flex-start;
+}
+
+.chat-panel__message-body {
+  margin-top: 0;
+  margin-left: 0;
+  max-width: 100%;
+}
+
+.chat-panel__message-body.user {
+  margin-left: 0;
+  margin-right: 0;
+  min-width: 0;
+  background: #e8e8e8;
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: #222;
+}
+
+.chat-panel__message-body.assistant {
+  width: 100%;
+  min-width: 0;
+  color: #111;
+}
+
+.chat-panel__message-api-tip {
+  font-size: 12px;
+  line-height: 18px;
+  color: #666666;
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.chat-panel__message-time {
+  /* 与操作按钮同高（26px）并垂直居中，保证时间文字与图标对齐 */
+  display: flex;
+  align-items: center;
+  height: 26px;
+  /* 补偿按钮自身的内边距，让图标与文字之间的视觉间距一致 */
+  margin: 0 5px;
+  font-size: 14px;
+  color: #666;
+  white-space: nowrap;
+}
+
+.chat-panel__message-actions {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.chat-panel__message.assistant:hover .chat-panel__message-actions,
+.chat-panel__message.assistant .chat-panel__message-actions:focus-within,
+.chat-panel__message.user:hover .chat-panel__message-actions {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.chat-panel__message-tokens {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.chat-panel__message-action-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.chat-panel__message-action-icon {
+  color: var(--color-icon, #666);
+  transition: color 0.2s ease;
+}
+
+.chat-panel__message-action-image-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.chat-panel__message-action-icon.copied {
+  color: var(--color-primary, #5a95f0);
+}
+
+.chat-panel__message-action-btn:hover:not(:disabled) {
+  background: var(--color-background-mute, #e7e7e7);
+}
+
+.chat-panel__message-action-btn.is-active {
+  background: #e6e6e6;
+}
+
+.chat-panel__message-action-btn.is-active .chat-panel__message-action-icon {
+  color: #000000;
+}
+
+.chat-panel__message-action-btn:hover:not(:disabled) .chat-panel__message-action-icon {
+  color: var(--color-text-1, #111);
+}
+
+.chat-panel__message-action-btn:hover:not(:disabled) .chat-panel__message-action-icon.copied {
+  color: var(--color-primary, #5a95f0);
+}
+
+.chat-panel__message-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chat-panel__message.user .chat-panel__message-actions {
+  justify-content: flex-end;
+}
+
+.chat-panel__message-actions--user {
+  margin-top: 8px;
+  margin-right: 0;
+  align-self: flex-end;
+  width: 100%;
+}

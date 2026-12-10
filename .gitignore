@@ -12,6 +12,7 @@ tmp_upload/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+.ci-logs/
 
 # 操作系统文件
 .DS_Store
@@ -22,3 +23,25 @@ Thumbs.db
 .vscode/
 *.sublime-project
 *.sublime-workspace
+
+# 本地参考
+claw-code-main/
+cherry-studio-main/
+.claude/
+.agents-v2-workspaces/
+dist-main/
+.claw/
+.sandbox
+ZCode-main/
+.zcode/
+.qoder-input-images/
+
+resources/ffmpeg
+resources/douyin-open-cli
+resources/caption-templates/bundle/
+.caption-template-validation/
+resources/python/*/python/
+resources/python/darwin/
+log.txt
+.env.local
+.env.*.local

@@ -1,13 +1,315 @@
 const fs = require('fs');
 const path = require('path');
-const { Worker } = require('worker_threads');
-const { promisify } = require('util');
+const { randomUUID } = require('crypto');
 const axios = require('axios');
 const downloader = require('./downloader');
-const { log } = require('console');
+const { DRAFT_PATH_PLACEHOLDER, createDraftAssetPathReplacer } = require('./draftAssetPaths');
+const { preserveMediaAssetFormat } = require('./mediaAssetFormat');
 const i18next = require('i18next');
-const logger = require('../src/shared/logger');
+const logger = require('./loggerBridge').withContext('SaveDraftBackground');
 const { parentPort } = require('worker_threads'); // 新增
+
+const JY_MGET_ITEM_URL = [
+  'https://lv-api-sinfonlinea.ulikecam.com/artist/v1/effect/mget_item',
+  '?effect_sdk_version=16.4.0',
+  '&channel=jianyingpro_0',
+  '&aid=3704',
+  '&opengl_version=3.3',
+  '&device_id=1053764930506284',
+  '&cpu=12th%20Gen%20Intel(R)%20Core(TM)%20i5-12400F',
+  '&version_name=5.9.0',
+  '&language=zh-Hans',
+  '&region=CN',
+  '&version_code=5.9.0',
+  '&device_platform=windows',
+  '&biz_id=2',
+  '&subdivision_id=',
+  '&gpu=NVIDIA%20GeForce%20RTX%203060',
+  '&version_code_num=329984',
+  '&device_type=x86_64'
+].join('');
+
+const JY_API_HEADERS = {
+  'User-Agent': 'JianyingPro/5.9.0.11632 (Windows 10.0.19045; app_id:3704)',
+  'Accept': 'application/json, text/plain, */*',
+  'Content-Type': 'application/json'
+};
+
+function getCloudAudioId(material) {
+  if (!material || typeof material !== 'object') return '';
+  const candidates = [material.music_id, material.material_id, material.local_material_id];
+  const id = candidates.find((value) => /^\d{10,}$/.test(String(value || '').trim()));
+  return id ? String(id).trim() : '';
+}
+
+function extractCloudAssetUrls(data) {
+  const urls = [];
+  const walk = (value) => {
+    if (Array.isArray(value)) {
+      value.forEach(walk);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+
+    for (const [key, child] of Object.entries(value)) {
+      if (key === 'item_urls' && Array.isArray(child)) {
+        urls.push(...child.filter((url) => typeof url === 'string'));
+      } else if (['url', 'video_url', 'download_url'].includes(key) && typeof child === 'string') {
+        urls.push(child);
+      } else {
+        walk(child);
+      }
+    }
+  };
+
+  walk(data);
+  return urls
+    .map((url) => url.replace(/\\u0026/g, '&').replace(/\\\//g, '/'))
+    .filter((url) => /^https?:\/\//i.test(url));
+}
+
+function extractCloudAssetTitle(data) {
+  if (Array.isArray(data)) {
+    for (const item of data) {
+      const title = extractCloudAssetTitle(item);
+      if (title) return title;
+    }
+    return '';
+  }
+  if (!data || typeof data !== 'object') return '';
+  if (typeof data.title === 'string' && data.title.trim()) return data.title.trim();
+  if (typeof data.name === 'string' && data.name.trim()) return data.name.trim();
+
+  for (const value of Object.values(data)) {
+    const title = extractCloudAssetTitle(value);
+    if (title) return title;
+  }
+  return '';
+}
+
+function inferCloudAudioExtension(url) {
+  let mimeType = '';
+  try {
+    mimeType = (new URL(url).searchParams.get('mime_type') || '').toLowerCase();
+  } catch {}
+
+  if (mimeType.includes('mpeg')) return '.mp3';
+  if (mimeType.includes('wav')) return '.wav';
+  if (mimeType.includes('ogg')) return '.ogg';
+  if (mimeType.includes('video')) return '.mp4';
+  return '.m4a';
+}
+
+function buildCloudAudioFilename(musicId, title, url) {
+  const safeName = Array.from(title || '')
+    .filter((char) => /[\p{L}\p{N} _]/u.test(char))
+    .join('')
+    .trim();
+  return `${musicId}_${safeName}${inferCloudAudioExtension(url)}`;
+}
+
+function isSafeCloudAssetUrl(value) {
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    if (!['http:', 'https:'].includes(parsed.protocol)) return false;
+    if (!host || ['localhost', '127.0.0.1', '::1'].includes(host)) return false;
+    if (/^(10\.|192\.168\.|169\.254\.)/.test(host)) return false;
+    const private172 = host.match(/^172\.(\d+)\./);
+    return !private172 || Number(private172[1]) < 16 || Number(private172[1]) > 31;
+  } catch {
+    return false;
+  }
+}
+
+async function resolveUrlById(musicId) {
+  const bodies = [
+    { items: [{ id: musicId, effect_type: 4, source: 3 }] },
+    { items: [{ id: musicId, effect_type: 4 }] },
+    { items: [{ effect_id: musicId, effect_type: 4, source: 3 }] },
+    { items: [{ effect_id: musicId, effect_type: 4 }] }
+  ];
+
+  for (const body of bodies) {
+    try {
+      const response = await axios.post(JY_MGET_ITEM_URL, body, {
+        headers: JY_API_HEADERS,
+        timeout: 20000,
+        // 剪映素材接口应直连，避免继承客户端进程中已失效的 HTTP_PROXY。
+        proxy: false
+      });
+      const url = extractCloudAssetUrls(response.data).find(isSafeCloudAssetUrl);
+      if (url) {
+        return {
+          url,
+          title: extractCloudAssetTitle(response.data)
+        };
+      }
+    } catch (error) {
+      logger.debug(`[CloudAudio] URL resolve failed for ${musicId}: ${error.message}`);
+    }
+  }
+  return null;
+}
+
+async function resolveCloudAudioUrl(material, cache) {
+  const cachedUrl = material?.remote_url || '';
+  const musicId = getCloudAudioId(material);
+  if (!musicId) return cachedUrl;
+
+  if (!cache.has(musicId)) {
+    cache.set(musicId, resolveUrlById(musicId));
+  }
+  const resolvedAsset = await cache.get(musicId);
+  const freshUrl = resolvedAsset?.url || '';
+  const resolvedUrl = freshUrl || cachedUrl;
+  if (freshUrl) {
+    material.remote_url = freshUrl;
+    if (resolvedAsset.title) {
+      const filename = buildCloudAudioFilename(musicId, resolvedAsset.title, freshUrl);
+      material.name = filename;
+      material.material_name = filename;
+    }
+    logger.info(`[CloudAudio] Refreshed download URL for music_id=${musicId}`);
+  } else {
+    logger.warn(`[CloudAudio] Could not refresh URL for music_id=${musicId}, using cached URL`);
+  }
+  return resolvedUrl;
+}
+
+function shouldUseElectronSessionDownload(source) {
+  return typeof source === 'string' && /^https?:\/\//i.test(source);
+}
+
+function getTextTemplateDownloadUrls(effectId) {
+  const objectPath = `text_template/${effectId}/${effectId}.zip`;
+  return [
+    `https://player.install-ai-guider.top/${objectPath}`,
+    `https://oss-jianying-resource.oss-cn-hangzhou.aliyuncs.com/${objectPath}`
+  ];
+}
+
+async function downloadDraftAsset(task, onTaskProgress) {
+  const urls = [task.url, ...(task.downloadOptions.fallbackUrls || [])];
+  for (let index = 0; index < urls.length; index++) {
+    const url = urls[index];
+    try {
+      if (shouldUseElectronSessionDownload(url)) {
+        logger.info(`[DLTRACE][Worker] 使用 Electron session 下载素材: ${url}`);
+        await downloadViaElectronSession(
+          url, task.localPath, onTaskProgress, task.downloadOptions.timeout
+        );
+      } else {
+        await downloader.downloadFile(
+          url, task.localPath, onTaskProgress,
+          task.downloadOptions.retry, task.downloadOptions.timeout,
+          task.downloadOptions.context
+        );
+      }
+      await fs.promises.stat(task.localPath);
+      task.url = url;
+      return;
+    } catch (error) {
+      if (index === urls.length - 1) throw error;
+      logger.warn(`素材下载失败，将尝试备用地址: ${url}: ${error.message}`);
+      await fs.promises.rm(task.localPath, { force: true });
+      task.downloaded = 0;
+      task.total = 0;
+    }
+  }
+}
+
+function buildSessionDownloadHeaders() {
+  return {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36',
+    'Accept': '*/*',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
+  };
+}
+
+async function downloadViaElectronSession(url, localFilename, progressCallback, timeout = 180000) {
+  if (!parentPort) {
+    throw new Error('parentPort not available for session download');
+  }
+
+  return new Promise((resolve, reject) => {
+    const reqId = `session-download:${Date.now()}:${Math.random().toString(16).slice(2)}`;
+    let settled = false;
+    let timer = null;
+
+    const resetTimeout = () => {
+      if (timer) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        finish(reject, new Error(`session download timeout after ${Math.ceil(timeout / 1000)}s without progress`));
+      }, timeout + 15000);
+    };
+
+    const cleanup = () => {
+      parentPort.off('message', onMessage);
+      if (timer) {
+        clearTimeout(timer);
+      }
+    };
+
+    const finish = (handler, payload) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      handler(payload);
+    };
+
+    const onMessage = (msg) => {
+      if (!msg || msg.reqId !== reqId) return;
+
+      if (msg.type === 'session-download-progress') {
+        resetTimeout();
+        if (typeof progressCallback === 'function') {
+          progressCallback(Number(msg.downloadedBytes || 0), Number(msg.totalBytes || 0));
+        }
+        return;
+      }
+
+      if (msg.type === 'session-download-response') {
+        if (msg.success) {
+          finish(resolve, true);
+        } else {
+          finish(reject, new Error(msg.error || 'session download failed'));
+        }
+      }
+    };
+
+    parentPort.on('message', onMessage);
+    resetTimeout();
+    parentPort.postMessage({
+      type: 'session-download-request',
+      reqId,
+      url,
+      localFilename,
+      timeout,
+      headers: buildSessionDownloadHeaders()
+    });
+  });
+}
+
+function loadUpdateMediaMetadata() {
+  const candidates = [
+    path.resolve(process.cwd(), 'out/util/update_media_metadata.js'),
+    path.resolve(__dirname, '../out/util/update_media_metadata.js'),
+    path.resolve(__dirname, 'update_media_metadata.js')
+  ];
+
+  const target = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!target) {
+    throw new Error('update_media_metadata module not found');
+  }
+
+  logger.info(`[DLTRACE][Worker] load update_media_metadata from ${target}`);
+  return require(target);
+}
+
+const { updateMediaMetadata } = loadUpdateMediaMetadata();
 
 /**
  * 构建资源文件路径
@@ -29,27 +331,69 @@ function buildAssetPath(draftFolder, draftName, assetType, materialName) {
  * @returns {Promise<void>}
  */
 async function copyFolderRecursive(source, destination) {
-  // 确保目标文件夹存在
   if (!fs.existsSync(destination)) {
     await fs.promises.mkdir(destination, { recursive: true });
   }
-
-  // 读取源文件夹中的所有文件和子文件夹
   const entries = await fs.promises.readdir(source, { withFileTypes: true });
-
-  // 遍历并复制每个文件和子文件夹
   for (const entry of entries) {
     const srcPath = path.join(source, entry.name);
     const destPath = path.join(destination, entry.name);
-
     if (entry.isDirectory()) {
-      // 递归复制子文件夹
       await copyFolderRecursive(srcPath, destPath);
     } else {
-      // 复制文件
       await fs.promises.copyFile(srcPath, destPath);
     }
   }
+}
+
+async function stabilizeLocalRemoteUrls(script) {
+  const visited = new WeakSet();
+  let normalized = 0;
+  let missingLocalFiles = 0;
+
+  const isLocalLike = (v) => typeof v === 'string' &&
+    (v.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(v) || v.startsWith('file://'));
+
+  const normalizeLocalPath = (v) => {
+    if (v.startsWith('file://')) {
+      try { return decodeURI(v.replace(/^file:\/\//, '')); } catch { return v.replace(/^file:\/\//, ''); }
+    }
+    return v;
+  };
+
+  const walk = async (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (visited.has(node)) return;
+    visited.add(node);
+
+    if (Array.isArray(node)) {
+      for (const item of node) await walk(item);
+      return;
+    }
+
+    for (const key of Object.keys(node)) {
+      const val = node[key];
+      if (key === 'remote_url' && isLocalLike(val)) {
+        const src = normalizeLocalPath(val);
+        try {
+          if (fs.existsSync(src) && fs.statSync(src).isFile()) {
+            if (src !== val) {
+              node[key] = src;
+              normalized++;
+            }
+          } else {
+            missingLocalFiles++;
+          }
+        } catch {
+          missingLocalFiles++;
+        }
+      }
+      await walk(val);
+    }
+  };
+
+  await walk(script);
+  return { normalized, missingLocalFiles };
 }
 
 /**
@@ -62,13 +406,36 @@ async function copyFolderRecursive(source, destination) {
  * @param {boolean} is_capcut - 是否为CapCut
  * @returns {Promise<Object>} - 返回结果对象 {success: boolean, error: string, message: string}
  */
-async function saveDraftBackground(draftId, draftName, draftFolder, taskId, progressCallback, is_capcut, apiHost, scriptFromRenderer) {
+async function saveDraftBackground(draftId, draftName, draftFolder, taskId, progressCallback, is_capcut, apiHost, cover, scriptFromRenderer) {
   let script;
   // 如果draftName为空，就应该设置为draftId
   draftName = draftName || draftId;
+  logger.info('[DLTRACE][Worker] saveDraftBackground:start', {
+    draftId,
+    draftName,
+    draftFolder: draftFolder || '',
+    taskId: taskId || '',
+    is_capcut: Boolean(is_capcut),
+    hasApiHost: Boolean(apiHost),
+    hasCover: Boolean(cover),
+    hasScriptFromRenderer: Boolean(scriptFromRenderer)
+  });
 
-  const draftPath = path.join(draftFolder, draftName);
+  if (!draftFolder || String(draftFolder).trim() === '') {
+    const errorMessage = 'draftFolder is empty';
+    logger.error('[DLTRACE][Worker] saveDraftBackground invalid args', {
+      draftId,
+      draftName,
+      draftFolder: String(draftFolder || '')
+    });
+    throw new Error(errorMessage);
+  }
+
   const downloadTasks = []; // 存储所有下载任务的完整列表
+  const DOWNLOAD_PROGRESS_THROTTLE_MS = 150;
+  let pendingDownloadProgress = null;
+  let pendingDownloadProgressTimer = null;
+  let lastDownloadProgressAt = 0;
 
   // --- 辅助函数：根据下载任务列表计算总体进度 ---
   const calculateOverallProgress = (tasks) => {
@@ -97,19 +464,14 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
 
   // --- 辅助函数：发送进度报告 (包含文件列表) ---
   const sendProgress = (baseProgress, message, tasks) => {
-      const { overallProgress, totalBytes, downloadedBytes } = calculateOverallProgress(tasks);
+      const { overallProgress } = calculateOverallProgress(tasks);
       
       // 下载部分占 40% (从 30% 到 70%)
       const downloadSectionProgress = overallProgress * 0.40; 
       const finalProgress = Math.floor(baseProgress + downloadSectionProgress);
 
-      const totalMB = totalBytes / 1024 / 1024;
-      const downloadedMB = downloadedBytes / 1024 / 1024;
-      
-      const statusText = `${message} (${downloadedMB.toFixed(2)}MB / ${totalMB.toFixed(2)}MB)`;
-      
       if (progressCallback) {
-          progressCallback(finalProgress, statusText, tasks.map(task => ({
+          progressCallback(finalProgress, message, tasks.map(task => ({
               id: task.id,
               name: task.material.material_name || task.material.name || path.basename(task.localPath),
               url: task.url,
@@ -123,6 +485,52 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
       }
       return finalProgress;
   };
+
+  const flushDownloadProgress = () => {
+      pendingDownloadProgressTimer = null;
+      if (!pendingDownloadProgress) {
+        return;
+      }
+      const { baseProgress, message, tasks } = pendingDownloadProgress;
+      pendingDownloadProgress = null;
+      lastDownloadProgressAt = Date.now();
+      sendProgress(baseProgress, message, tasks);
+  };
+
+  const reportDownloadProgress = (baseProgress, message, tasks, options = {}) => {
+      if (!progressCallback) {
+        return;
+      }
+
+      pendingDownloadProgress = { baseProgress, message, tasks };
+      if (options.force) {
+        if (pendingDownloadProgressTimer) {
+          clearTimeout(pendingDownloadProgressTimer);
+          pendingDownloadProgressTimer = null;
+        }
+        flushDownloadProgress();
+        return;
+      }
+
+      const now = Date.now();
+      const remaining = DOWNLOAD_PROGRESS_THROTTLE_MS - (now - lastDownloadProgressAt);
+      if (remaining <= 0) {
+        flushDownloadProgress();
+        return;
+      }
+
+      if (!pendingDownloadProgressTimer) {
+        pendingDownloadProgressTimer = setTimeout(flushDownloadProgress, remaining);
+      }
+  };
+
+  const disposeDownloadProgressReporter = () => {
+      pendingDownloadProgress = null;
+      if (pendingDownloadProgressTimer) {
+        clearTimeout(pendingDownloadProgressTimer);
+        pendingDownloadProgressTimer = null;
+      }
+  };
   
   try {
     // 1. 获取草稿信息 (10%)
@@ -133,6 +541,10 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     // 使用渲染进程传来的脚本，避免在 worker 内触发前端逻辑
     if (!scriptFromRenderer) {
       const errMsg = '未提供草稿脚本，请在前端查询后再下载';
+      logger.error('[DLTRACE][Worker] scriptFromRenderer missing', {
+        draftId,
+        draftName
+      });
       throw new Error(errMsg);
     }
 
@@ -141,6 +553,14 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
       : scriptFromRenderer;
     script = parsed;
     logger.info(`成功使用前端提供的脚本，草稿 ${draftName}。`);
+
+    const stagedLocal = await stabilizeLocalRemoteUrls(script);
+    if (stagedLocal.normalized > 0) {
+      logger.info(`已规范化本地素材路径: ${stagedLocal.normalized} 个`);
+    }
+    if (stagedLocal.missingLocalFiles > 0) {
+      logger.warn(`检测到失效本地临时素材路径: ${stagedLocal.missingLocalFiles} 个（可能由系统清理临时文件导致）`);
+    }
 
     // 2. 准备草稿文件和文件夹 (20%)
     if (progressCallback) {
@@ -216,6 +636,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     logger.info(`复制模板目录 ${templatePath} 到草稿路径 ${draftPath}`);
     await copyFolderRecursive(templatePath, draftPath);
     logger.info(`模板目录复制完成`);
+    const draftCoverPath = path.join(draftPath, 'draft_cover.jpg');
     
     if (progressCallback) {
       progressCallback(20, i18next.t('collecting_download_tasks'));
@@ -224,11 +645,94 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     // 3. 收集下载任务 (30%)
     let fileIdCounter = 1;
     const taskIndexByKey = new Map();
+    const cloudAudioUrlCache = new Map();
+    const isLocalLikePath = (value) => typeof value === 'string'
+      && (value.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('file://'));
+    const isHttpLikeUrl = (value) => typeof value === 'string' && /^https?:\/\//i.test(value);
+    const normalizeLocalPath = (value) => {
+      if (typeof value !== 'string' || !value) {
+        return '';
+      }
+      if (!value.startsWith('file://')) {
+        return value;
+      }
+      try {
+        const decoded = decodeURI(value);
+        if (process.platform === 'win32' && /^file:\/\/\/[a-zA-Z]:/.test(decoded)) {
+          return decoded.slice('file:///'.length);
+        }
+        return decoded.replace(/^file:\/\//, '');
+      } catch {
+        return value.replace(/^file:\/\//, '');
+      }
+    };
+    const shouldReferenceLocalSource = (remoteUrl) => isLocalLikePath(remoteUrl) && !isHttpLikeUrl(remoteUrl);
+    const resolveLocalSourcePath = (remoteUrl) => {
+      if (!shouldReferenceLocalSource(remoteUrl)) {
+        return '';
+      }
+      return normalizeLocalPath(remoteUrl);
+    };
+    const assignMaterialSourcePath = (material, sourcePath) => {
+      if (!material || !sourcePath) {
+        return;
+      }
+      material.path = sourcePath;
+      material.replace_path = sourcePath;
+    };
     
     const addTask = (type, material, remoteUrl, localPath, downloadOptions = {}) => {
         if (!remoteUrl) {
             logger.warn(`文件 ${material.material_name || material.name} 没有 remote_url，跳过下载。`);
             return;
+        }
+
+        localPath = preserveMediaAssetFormat(type, material, remoteUrl, localPath);
+        const localSourcePath = resolveLocalSourcePath(remoteUrl);
+        if (localSourcePath) {
+            if (process.platform !== 'darwin' && !downloadOptions.forceDownload) {
+              assignMaterialSourcePath(material, localSourcePath);
+              const exists = fs.existsSync(localSourcePath);
+              logger.info(`[DLTRACE][Worker] 非 macOS 本地素材直接引用，跳过复制`, {
+                type,
+                materialName: material.material_name || material.name || '',
+                localSourcePath,
+                exists
+              });
+              if (!exists) {
+                logger.warn(`[DLTRACE][Worker] 本地素材路径当前不存在，但仍按本地引用写入草稿`, {
+                  type,
+                  materialName: material.material_name || material.name || '',
+                  localSourcePath
+                });
+              }
+              return;
+            }
+
+            assignMaterialSourcePath(material, localPath);
+            const exists = fs.existsSync(localSourcePath);
+            logger.info(`[DLTRACE][Worker] 本地素材将复制到草稿 assets 目录`, {
+              type,
+              materialName: material.material_name || material.name || '',
+              localSourcePath,
+              targetPath: localPath,
+              exists
+            });
+            if (!exists) {
+              logger.warn(`[DLTRACE][Worker] 本地素材路径当前不存在，将在复制阶段报错`, {
+                type,
+                materialName: material.material_name || material.name || '',
+                localSourcePath
+              });
+            }
+            if (localPath && path.resolve(localSourcePath) === path.resolve(localPath)) {
+              logger.info(`[DLTRACE][Worker] 本地素材已在草稿 assets 目录，无需重复复制`, {
+                type,
+                materialName: material.material_name || material.name || '',
+                localPath
+              });
+              return;
+            }
         }
 
         const contextKey = downloadOptions.context || 'default';
@@ -252,23 +756,61 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             downloadOptions: downloadOptions,
             total: 0,   // 稍后获取文件大小（字节）
             downloaded: 0,  // 初始下载量（字节）
-            status: 'downloading',  // pending | downloading | completed | failed
+            status: 'queued',  // queued | downloading | completed | failed
         };
 
         downloadTasks.push(task);
         taskIndexByKey.set(taskKey, task);
     };
 
+    const coverCandidates = [];
+    const appendCoverCandidate = (value) => {
+      if (Array.isArray(value)) {
+        value.forEach(appendCoverCandidate);
+        return;
+      }
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim();
+      if (!trimmed || coverCandidates.includes(trimmed)) {
+        return;
+      }
+      coverCandidates.push(trimmed);
+    };
+
+    appendCoverCandidate(cover);
+    appendCoverCandidate(script?.cover);
+    appendCoverCandidate(script?.cover_url);
+    appendCoverCandidate(script?.coverUrl);
+    appendCoverCandidate(script?.draft_cover);
+    appendCoverCandidate(script?.draftCover);
+
+    const explicitCoverSource = coverCandidates.find((candidate) =>
+      isHttpLikeUrl(candidate) || shouldReferenceLocalSource(candidate)
+    );
+    if (explicitCoverSource) {
+      logger.info(`[DLTRACE][Worker] 收到草稿封面，将写入 ${draftCoverPath}`);
+      addTask(
+        'cover',
+        { material_name: 'draft_cover.jpg', name: 'draft_cover.jpg' },
+        explicitCoverSource,
+        draftCoverPath,
+        { retry: 3, timeout: 180000, context: 'draft_cover', forceDownload: true }
+      );
+    }
+
     // 收集音频下载任务
     const audios = script.materials.audios;
     if (audios && audios.length > 0) {
       for (const audio of audios) {
-        const remoteUrl = audio.remote_url;
+        const remoteUrl = await resolveCloudAudioUrl(audio, cloudAudioUrlCache);
         const materialName = audio.name;
         const localPath = buildAssetPath(draftFolder, draftName, "audio", materialName);
         // 使用辅助函数构建路径
-        if (draftFolder && remoteUrl) {
+        if (draftFolder && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
           audio.path = localPath;
+          audio.replace_path = localPath;
         }
         
         addTask('audio', audio, remoteUrl, localPath);
@@ -286,8 +828,9 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
           const localPath = buildAssetPath(draftFolder, draftName, "image", materialName);
           
           // 更新草稿路径
-          if (draftFolder && remoteUrl) {
+          if (draftFolder && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
             video.path = localPath;
+            video.replace_path = localPath;
           }
           
           addTask('image', video, remoteUrl, localPath);
@@ -295,8 +838,9 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
           const localPath = buildAssetPath(draftFolder, draftName, "video", materialName);
 
           // 更新草稿路径
-          if (draftFolder && remoteUrl) {
+          if (draftFolder && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
             video.path = localPath;
+            video.replace_path = localPath;
           }
           
           addTask('video', video, remoteUrl, localPath);
@@ -336,7 +880,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     if (textTemplates && textTemplates.length > 0) {
       for (const template of textTemplates) {
         const effectId = template.effect_id;
-        const downloadUrl = `https://oss-jianying-resource.oss-cn-hangzhou.aliyuncs.com/text_template/${effectId}/${effectId}.zip`;
+        const [downloadUrl, fallbackUrl] = getTextTemplateDownloadUrls(effectId);
         const localPath = path.join(draftPath, "assets", "textTemplate", `${effectId}.zip`);
 
         // 注意：这里需要传递下载所需的额外选项
@@ -345,7 +889,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             template, 
             downloadUrl, 
             localPath, 
-            { retry: 3, timeout: 180000, context: 'text_template' } // 额外选项
+            { retry: 3, timeout: 180000, context: 'text_template', fallbackUrls: [fallbackUrl] }
         );
       }
     }
@@ -372,14 +916,15 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         const nestedAudios = materials.audios;
         if (nestedAudios && nestedAudios.length > 0) {
           for (const audio of nestedAudios) {
-            const remoteUrl = audio.remote_url;
+            const remoteUrl = await resolveCloudAudioUrl(audio, cloudAudioUrlCache);
             // material_name 在 Python 中兼容了 name，这里也兼容
             const materialName = audio.material_name || audio.name; 
             const localPath = buildAssetPath(draftFolder, draftName, "audio", materialName);
 
-            if (draftFolder && materialName && remoteUrl) {
+            if (draftFolder && materialName && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
               // 更新素材路径，为后续草稿写入做准备
               audio.path = localPath; 
+              audio.replace_path = localPath;
             }
 
             if (!remoteUrl) {
@@ -410,22 +955,17 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
 
             if (videoType === 'photo') {
               const localPath = buildAssetPath(draftFolder, draftName, "image", materialName);
-              if (draftFolder && materialName && remoteUrl) {
+              if (draftFolder && materialName && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
                 video.path = localPath;
                 video.replace_path = localPath;
               }
               addTask('image', video, remoteUrl, localPath);
-              const coverDraftId = (nestedDraft && typeof nestedDraft === 'object') ? (nestedDraft.id || nestedDraft.draft_id) : null;
-              if (coverDraftId === "28D7F8DB-7861-49CB-B634-C116DE87AE69") {
-                logger.info(`封面图片 ${materialName}`);
-                const coverPath = path.join(draftPath, "draft_cover.jpg");
-                addTask('image', video, remoteUrl, coverPath);
-              }
               
             } else if (videoType === 'video') {
               const localPath = buildAssetPath(draftFolder, draftName, "video", materialName);
-              if (draftFolder && materialName && remoteUrl) {
+              if (draftFolder && materialName && remoteUrl && !shouldReferenceLocalSource(remoteUrl)) {
                 video.path = localPath;
+                video.replace_path = localPath;
               }
               addTask('video', video, remoteUrl, localPath);
             }
@@ -471,7 +1011,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             const effectId = template.effect_id;
             if (!effectId) continue;
             
-            const downloadUrl = `https://oss-jianying-resource.oss-cn-hangzhou.aliyuncs.com/text_template/${effectId}/${effectId}.zip`;
+            const [downloadUrl, fallbackUrl] = getTextTemplateDownloadUrls(effectId);
             const localZipPath = path.join(draftPath, "assets", "textTemplate", `${effectId}.zip`);
 
             // 文本模板不需要提前更新 path，下载完成后会解压到对应目录
@@ -481,7 +1021,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
                 template, 
                 downloadUrl, 
                 localZipPath, 
-                { retry: 3, timeout: 180000, context: 'text_template' }
+                { retry: 3, timeout: 180000, context: 'text_template', fallbackUrls: [fallbackUrl] }
             );
           }
         }
@@ -495,28 +1035,22 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
 
     // 并发执行所有下载任务
     const downloadedPaths = [];
-    let completedFiles = 0;
     const failedDownloads = [];
 
     if (downloadTasks.length > 0) {
       logger.info(`开始并发下载 ${downloadTasks.length} 个文件...`);
       
-      // 使用Promise.all并发下载，最大并发数为16
+      // 使用Promise.all并发下载，最大并发数为4
       // 这里简化处理，实际可能需要更复杂的并发控制
-      const batchSize = 16;
+      const batchSize = 4;
       const batches = [];
       
       for (let i = 0; i < downloadTasks.length; i += batchSize) {
         batches.push(downloadTasks.slice(i, i + batchSize));
       }
-      
-      // 预先获取所有文件大小 (并发进行)
-      await Promise.all(downloadTasks.map(async task => {
-          task.total = await downloader.getFileSize(task.url);
-      }));
-      
-      // 更新一次进度，显示文件总大小
-      sendProgress(30, i18next.t('download_tasks_ready'), downloadTasks);
+
+      // 不再在正式下载前同步预探测所有文件大小，避免 HEAD/Range 失败拖慢启动速度。
+      reportDownloadProgress(30, i18next.t('download_tasks_ready'), downloadTasks, { force: true });
       
       for (const batch of batches) {
         const promises = batch.map(task => {
@@ -524,25 +1058,17 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
             try {
                 // 1. 更新状态为 downloading
                 task.status = 'downloading';
-                sendProgress(30, i18next.t('downloading'), downloadTasks);
+                reportDownloadProgress(30, i18next.t('downloading'), downloadTasks);
               
                 // 2. 执行下载，传入实时回调
-                await downloader.downloadFile(
-                    task.url, 
-                    task.localPath, 
-                    (downloadedBytes, totalBytes) => {
-                        // 进度回调 (频繁触发)
-                        task.downloaded = downloadedBytes;
-                        // 实时更新 total (如果 totalBytes 在回调中更新)
-                        if (totalBytes > 0) task.total = totalBytes; 
-                        task.status = 'downloading';
-                        // 限制 progressCallback 的调用频率以防性能问题，这里简化为每次都调用
-                        sendProgress(30, i18next.t('downloading'), downloadTasks);
-                    },
-                    task.downloadOptions.retry,
-                    task.downloadOptions.timeout,
-                    task.downloadOptions.context
-                );
+                const onTaskProgress = (downloadedBytes, totalBytes) => {
+                    task.downloaded = downloadedBytes;
+                    if (totalBytes > 0) task.total = totalBytes; 
+                    task.status = 'downloading';
+                    reportDownloadProgress(30, i18next.t('downloading'), downloadTasks);
+                };
+
+                await downloadDraftAsset(task, onTaskProgress);
               
               // 3. 下载成功逻辑
               let finalSize = 0;
@@ -561,6 +1087,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
               task.downloaded = finalSize;
               task.total = finalSize; 
               task.status = 'completed';
+              downloadedPaths.push(task.localPath);
 
               if (Array.isArray(task.aliasLocalPaths) && task.aliasLocalPaths.length > 0) {
                 await Promise.all(task.aliasLocalPaths.map(async aliasPath => {
@@ -572,7 +1099,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
                 }));
               }
               
-              sendProgress(30, i18next.t('downloading'), downloadTasks);
+              reportDownloadProgress(30, i18next.t('downloading'), downloadTasks, { force: true });
 
               return { success: true, url: task.url };
             } catch (error) {
@@ -582,7 +1109,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
               failedDownloads.push({ url: task.url, error: error.message });
               
               // 报告失败，继续处理其他文件
-              sendProgress(30, i18next.t('downloading_with_errors'), downloadTasks);
+              reportDownloadProgress(30, i18next.t('downloading_with_errors'), downloadTasks, { force: true });
 
               return { success: false, url: task.url };
             }
@@ -628,30 +1155,77 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         }));
     }
     
-    // 5. 保存草稿信息 (70% - 90%)
+    // 5. 本地更新媒体元数据 (70% - 78%)
     if (progressCallback) {
-      progressCallback(70, i18next.t('saving_draft_info'));
+      progressCallback(70, i18next.t('updating_media_metadata'));
     }
-    logger.info(`任务 ${taskId} 进度70%：正在保存草稿信息。`);
+    logger.info(`任务 ${taskId} 进度70%：正在本地更新媒体元数据。`);
+
+    try {
+      await updateMediaMetadata(script, {
+        onProgress(message) {
+          if (progressCallback && message) {
+            progressCallback(70, message);
+          }
+        }
+      });
+    } catch (metadataError) {
+      logger.error(`任务 ${taskId}：本地更新媒体元数据失败，将继续保存草稿。`, metadataError);
+    }
+
+    // 6. 保存草稿信息 (78% - 90%)
+    if (progressCallback) {
+      progressCallback(78, i18next.t('saving_draft_info'));
+    }
+    logger.info(`任务 ${taskId} 进度78%：正在保存草稿信息。`);
     
-    // 保存草稿信息到JSON文件
-    await fs.promises.writeFile(
-      path.join(draftPath, `draft_info.json`),
-      JSON.stringify(script, null, 2)
-    );
+      const {
+        draftDate: fixedDraftDate,
+        millisTimestamp: currentMillisTimestamp,
+        microsTimestamp: currentMicrosTimestamp,
+        secondsTimestamp: currentSecondsTimestamp
+      } = getFixedDraftTimestamps();
+      const generatedDraftId = randomUUID().toUpperCase();
+      logger.info(
+        `草稿时间已刷新为当前时间: millis=${currentMillisTimestamp}, micros=${currentMicrosTimestamp}, seconds=${currentSecondsTimestamp}, draftId=${generatedDraftId}`
+      );
+
+      script.id = generatedDraftId;
+      script.name = script.name || draftName;
+      script.path = draftPath.replace(/\\/g, '/');
+      script.update_time = currentSecondsTimestamp;
+
+      const draftInfoPath = path.join(draftPath, 'draft_info.json');
+      const draftContentPath = path.join(draftPath, 'draft_content.json');
+      // Keep real paths in memory for filesystem work; only persisted assets use the placeholder.
+      const serializedScript = JSON.stringify(
+        script,
+        createDraftAssetPathReplacer(draftPath),
+        2
+      );
+
+      // 保存草稿信息到JSON文件
+      await fs.promises.writeFile(draftInfoPath, serializedScript);
     logger.info(`草稿信息已保存到 ${draftName}/draft_info.json。`);
+      try {
+        await fs.promises.writeFile(draftContentPath, serializedScript);
+        logger.info(`已同步 ${draftName}/draft_content.json。`);
+      } catch (copyError) {
+        logger.warn(`同步 draft_content.json 失败，将继续后续流程: ${copyError.message}`);
+      }
     
     // 处理文本模板路径
     if (textTemplates && textTemplates.length > 0) {
       for (const template of textTemplates) {
-        await processTextTemplatePaths(draftName, template.effect_id, draftPath, draftFolder);
+        await processTextTemplatePaths(template.effect_id, draftPath);
       }
     }
 
-    // 读取并修改 draft_meta_info.json 文件
+    // 统一更新时间元数据
     try {
       const metaInfoPath = path.join(draftPath, 'draft_meta_info.json');
       let metaInfo = {};
+      const effectiveDraftName = draftName || path.basename(draftPath);
       
       // 检查文件是否存在
       if (fs.existsSync(metaInfoPath)) {
@@ -660,10 +1234,11 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         metaInfo = JSON.parse(metaInfoData);
       }
       
-      // 更新时间戳
-      const currentMillisTimestamp = Date.now(); // 毫秒级时间戳
-      logger.info(`当前毫秒级时间戳: ${currentMillisTimestamp}`);
-      const currentMicrosTimestamp = currentMillisTimestamp * 1000; // 微秒级时间戳
+      // 同步当前草稿身份，避免沿用模板草稿的旧路径/名称/ID。
+      metaInfo.draft_id = script && script.id ? script.id : (metaInfo.draft_id || "");
+      metaInfo.draft_name = effectiveDraftName;
+        metaInfo.draft_fold_path = draftPath.replace(/\\/g, '/');
+        metaInfo.draft_root_path = draftFolder.replace(/\\/g, '/');
       metaInfo.tm_draft_create = currentMicrosTimestamp;
       metaInfo.tm_draft_modified = currentMicrosTimestamp;
       
@@ -673,14 +1248,20 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
         JSON.stringify(metaInfo, null, 2)
       );
 
-      // 新增：触发草稿目录及父目录的文件系统事件
-      await bumpDraftFolderMTime(draftPath);
-      upsertRootMetaTimes(draftPath, undefined, path.basename(draftPath), currentMicrosTimestamp, currentMicrosTimestamp);
-      // pulseDraftSubdir(draftFolder)
-      await bounceDraftByMoving(draftPath);
-      await bumpParentDirectoryEvents(draftPath);
+      await upsertDraftSettingsTimes(draftPath, currentSecondsTimestamp, currentSecondsTimestamp);
+        await refreshTemplateIds(draftPath);
+
+      await bumpDraftFolderMTime(draftPath, fixedDraftDate);
+        await upsertRootMetaTimes(
+        draftPath,
+        script && script.id ? script.id : undefined,
+        effectiveDraftName,
+        currentMicrosTimestamp,
+        currentMicrosTimestamp
+      );
+        await notifyDraftRootChanged(draftFolder);
       
-      logger.info(`已更新 draft_meta_info.json 中的时间戳，并触发目录与父目录事件。`);
+        logger.info(`已更新 draft_meta_info.json、draft_settings、root_meta_info.json，并触发草稿根目录刷新。`);
       if (progressCallback) {
         progressCallback(90, i18next.t('finalizing'));
       }
@@ -711,11 +1292,20 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
     if (progressCallback) {
       progressCallback(100, i18next.t('download_complete'));
     }
+    disposeDownloadProgressReporter();
     return { success: true, message: i18next.t('download_complete') };
 
   } catch (error) {
     // 更新任务状态 - 失败
+    disposeDownloadProgressReporter();
     logger.error(`保存草稿 ${draftName} 任务 ${taskId} 失败: ${error?.message || ''}`);
+    logger.error('[DLTRACE][Worker] saveDraftBackground:catch', {
+      draftId,
+      draftName,
+      taskId: taskId || '',
+      message: error?.message || '',
+      stack: error?.stack || ''
+    });
     if (progressCallback) {
       progressCallback(-1, i18next.t('processing_failed', { error: error.message }));
     }
@@ -723,7 +1313,7 @@ async function saveDraftBackground(draftId, draftName, draftFolder, taskId, prog
   }
 }
 
-async function processTextTemplatePaths(draftName, effectId, draftPath, draftFolder) {
+async function processTextTemplatePaths(effectId, draftPath) {
   try {
     const processedPathsFile = path.join(draftPath, "assets", "textTemplate", effectId, "processed_paths.json");
     if (!fs.existsSync(processedPathsFile)) {
@@ -745,13 +1335,14 @@ async function processTextTemplatePaths(draftName, effectId, draftPath, draftFol
       if (pathItem.original_path && pathItem.target_path) {
         const originalPath = pathItem.original_path;
         const targetPath = pathItem.target_path;
-        const newPath = `${draftFolder}/${draftName}/assets/textTemplate/${effectId}/${targetPath}`.replace(/\\/g, '/');
+        const newPath = `${DRAFT_PATH_PLACEHOLDER}/assets/textTemplate/${effectId}/${targetPath}`.replace(/\\/g, '/');
         const findPattern = new RegExp(originalPath.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
         draftInfoContent = draftInfoContent.replace(findPattern, newPath);
       }
     }
 
     await fs.promises.writeFile(draftInfoPath, draftInfoContent, 'utf-8');
+    await fs.promises.writeFile(path.join(draftPath, 'draft_content.json'), draftInfoContent, 'utf-8');
     logger.info(`成功处理文本模板 ${effectId} 的路径`);
   } catch (e) {
     logger.error(`处理文本模板路径时出错: ${e.message}`, e);
@@ -764,11 +1355,41 @@ module.exports = {
 };
 
 // 新增：触发草稿根目录的 mtime/ctime 变化
-async function bumpDraftFolderMTime(draftPath) {
-  const now = new Date();
+function getFixedDraftTimestamps() {
+  const draftDate = new Date();
+  const millisTimestamp = draftDate.getTime();
+  return {
+    draftDate,
+    millisTimestamp,
+    microsTimestamp: millisTimestamp * 1000,
+    secondsTimestamp: Math.floor(millisTimestamp / 1000)
+  };
+}
+
+async function refreshTemplateIds(draftPath) {
+  for (const filename of ['template.tmp', 'template-2.tmp']) {
+    const templatePath = path.join(draftPath, filename);
+    if (!fs.existsSync(templatePath)) {
+      continue;
+    }
+    try {
+      const raw = await fs.promises.readFile(templatePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        parsed.id = randomUUID().toUpperCase();
+        await fs.promises.writeFile(templatePath, JSON.stringify(parsed, null, 2), 'utf8');
+      }
+    } catch (error) {
+      logger.warn(`刷新 ${filename} 的模板ID失败，将继续流程: ${error.message}`);
+    }
+  }
+}
+
+// 新增：触发草稿根目录的 mtime/ctime 变化
+async function bumpDraftFolderMTime(draftPath, targetDate = getFixedDraftTimestamps().draftDate) {
   // 1) 尝试直接更新目录 mtime
   try {
-    await fs.promises.utimes(draftPath, now, now);
+    await fs.promises.utimes(draftPath, targetDate, targetDate);
   } catch (_) {}
   // 2) 创建并删除一个临时文件，更新目录的 mtime/ctime
   try {
@@ -787,12 +1408,11 @@ async function bumpDraftFolderMTime(draftPath) {
 }
 
 // 新增：同时触发父目录事件，确保目录监听器刷新排序
-async function bumpParentDirectoryEvents(draftPath) {
+async function bumpParentDirectoryEvents(draftPath, targetDate = getFixedDraftTimestamps().draftDate) {
   const parentDir = path.dirname(draftPath);
-  const now = new Date();
   // 1) 更新父目录 mtime
   try {
-    await fs.promises.utimes(parentDir, now, now);
+    await fs.promises.utimes(parentDir, targetDate, targetDate);
   } catch (_) {}
   // 2) 在父目录创建并删除一个临时文件
   try {
@@ -861,72 +1481,167 @@ async function bounceDraftByMoving(draftPath) {
     }
 }
 
-function upsertRootMetaTimes(draftFolderPath, targetDraftId, targetDraftName, tmCreateMillis, tmModifiedMicros) {
-    const fs = require('fs');
-    const path = require('path');
+async function upsertDraftSettingsTimes(draftFolderPath, draftCreateSeconds, draftLastEditSeconds) {
+    const draftSettingsPath = path.join(draftFolderPath, 'draft_settings');
 
+    let content = '';
+    try {
+        content = await fs.promises.readFile(draftSettingsPath, 'utf8');
+    } catch (_) {
+        content = '[General]\n';
+    }
+
+    let lines = content.replace(/\r\n/g, '\n').split('\n');
+    if (!lines.length || (lines.length === 1 && lines[0] === '')) {
+        lines = ['[General]'];
+    }
+
+    if (!lines.some(line => line.trim() === '[General]')) {
+        lines.unshift('[General]');
+    }
+
+    const upsertLine = (key, value) => {
+        const prefix = `${key}=`;
+        const idx = lines.findIndex(line => line.startsWith(prefix));
+        const nextLine = `${prefix}${value}`;
+        if (idx >= 0) {
+            lines[idx] = nextLine;
+        } else {
+            const generalIdx = lines.findIndex(line => line.trim() === '[General]');
+            const insertAt = generalIdx >= 0 ? generalIdx + 1 : lines.length;
+            lines.splice(insertAt, 0, nextLine);
+        }
+    };
+
+    upsertLine('draft_create_time', draftCreateSeconds);
+    upsertLine('draft_last_edit_time', draftLastEditSeconds);
+
+    const normalized = `${lines.join('\n').replace(/\n+$/g, '')}\n`;
+    await fs.promises.writeFile(draftSettingsPath, normalized, 'utf8');
+}
+
+async function upsertRootMetaTimes(draftFolderPath, targetDraftId, targetDraftName, tmCreateMillis, tmModifiedMicros) {
     const rootMetaPath = path.join(path.dirname(draftFolderPath), 'root_meta_info.json');
 
     let json;
     try {
-        json = JSON.parse(fs.readFileSync(rootMetaPath, 'utf8'));
+        json = JSON.parse(await fs.promises.readFile(rootMetaPath, 'utf8'));
     } catch (_) {
         json = { all_draft_store: [] };
     }
 
-    const store = Array.isArray(json.all_draft_store) ? json.all_draft_store : [];
+    const store = Array.isArray(json.all_draft_store) ? [...json.all_draft_store] : [];
 
     if (!targetDraftId) {
         try {
-            const info = JSON.parse(fs.readFileSync(path.join(draftFolderPath, 'draft_info.json'), 'utf8'));
+            const info = JSON.parse(await fs.promises.readFile(path.join(draftFolderPath, 'draft_info.json'), 'utf8'));
             if (info && typeof info === 'object' && info.id) {
                 targetDraftId = info.id;
             }
         } catch (_) {}
     }
 
-    const draftJsonPath = path.join(draftFolderPath, 'draft_info.json');
-    const draftCoverPath = path.join(draftFolderPath, 'draft_cover.jpg');
-    const baseRootPath = path.dirname(draftFolderPath);
+    const normalizedDraftFolderPath = draftFolderPath.replace(/\\/g, '/');
+    const draftJsonPath = path.join(draftFolderPath, 'draft_info.json').replace(/\\/g, '/');
+    const draftCoverPath = path.join(draftFolderPath, 'draft_cover.jpg').replace(/\\/g, '/');
+    const baseRootPath = path.dirname(draftFolderPath).replace(/\\/g, '/');
     const effectiveName = targetDraftName || path.basename(draftFolderPath);
 
-    const idx = store.findIndex(i =>
-        i.draft_id === targetDraftId ||
-        i.draft_name === effectiveName ||
-        i.draft_fold_path === draftFolderPath ||
+    const findIdxBy = predicate => store.findIndex(predicate);
+    let idx = findIdxBy(i =>
+        i.draft_fold_path === normalizedDraftFolderPath ||
         i.draft_json_file === draftJsonPath
     );
-
-    if (idx >= 0) {
-        store[idx].tm_draft_create = tmCreateMillis;
-        store[idx].tm_draft_modified = tmModifiedMicros;
-    } else {
-        store.unshift({
-            draft_cloud_last_action_download: false,
-            draft_cloud_purchase_info: "",
-            draft_cloud_template_id: "",
-            draft_cloud_tutorial_info: "",
-            draft_cloud_videocut_purchase_info: "",
-            draft_cover: draftCoverPath,
-            draft_fold_path: draftFolderPath,
-            draft_id: targetDraftId || "",
-            draft_is_ai_shorts: false,
-            draft_is_invisible: false,
-            draft_json_file: draftJsonPath,
-            draft_name: effectiveName,
-            draft_new_version: "",
-            draft_root_path: baseRootPath,
-            draft_timeline_materials_size: 0,
-            draft_type: "",
-            tm_draft_cloud_completed: "",
-            tm_draft_cloud_modified: 0,
-            tm_draft_create: tmCreateMillis,
-            tm_draft_modified: tmModifiedMicros,
-            tm_draft_removed: 0,
-            tm_duration: 0
-        });
+    if (idx < 0) {
+        idx = findIdxBy(i => i.draft_name === effectiveName);
+    }
+    if (idx < 0 && targetDraftId) {
+        idx = findIdxBy(i => i.draft_id === targetDraftId);
     }
 
-    json.all_draft_store = store;
-    fs.writeFileSync(rootMetaPath, JSON.stringify(json));
+    const existingEntry = idx >= 0 ? store[idx] : {};
+    const nextEntry = {
+        draft_cloud_last_action_download: false,
+        draft_cloud_purchase_info: "",
+        draft_cloud_template_id: "",
+        draft_cloud_tutorial_info: "",
+        draft_cloud_videocut_purchase_info: "",
+        draft_cover: draftCoverPath,
+        draft_fold_path: normalizedDraftFolderPath,
+        draft_id: targetDraftId || existingEntry.draft_id || "",
+        draft_is_ai_shorts: false,
+        draft_is_invisible: false,
+        draft_json_file: draftJsonPath,
+        draft_name: effectiveName,
+        draft_new_version: "",
+        draft_root_path: baseRootPath,
+        draft_timeline_materials_size: 0,
+        draft_type: "",
+        tm_draft_cloud_completed: "",
+        tm_draft_cloud_modified: 0,
+        tm_draft_create: tmCreateMillis,
+        tm_draft_modified: tmModifiedMicros,
+        tm_draft_removed: 0,
+        tm_duration: 0,
+        ...existingEntry
+    };
+    nextEntry.draft_cover = draftCoverPath;
+    nextEntry.draft_fold_path = normalizedDraftFolderPath;
+    nextEntry.draft_id = targetDraftId || nextEntry.draft_id || "";
+    nextEntry.draft_json_file = draftJsonPath;
+    nextEntry.draft_name = effectiveName;
+    nextEntry.draft_root_path = baseRootPath;
+    nextEntry.tm_draft_create = tmCreateMillis;
+    nextEntry.tm_draft_modified = tmModifiedMicros;
+    nextEntry.tm_draft_removed = 0;
+
+    const deduped = store.filter((item, itemIndex) => {
+        if (itemIndex === idx) {
+            return false;
+        }
+        return !(
+            item.draft_fold_path === normalizedDraftFolderPath ||
+            item.draft_json_file === draftJsonPath ||
+            item.draft_name === effectiveName ||
+            (targetDraftId && item.draft_id === targetDraftId)
+        );
+    });
+    deduped.unshift(nextEntry);
+
+    json.all_draft_store = deduped;
+    json.draft_ids = deduped.length;
+    json.root_path = baseRootPath;
+
+    await fs.promises.writeFile(
+        rootMetaPath,
+        JSON.stringify(json, null, 2),
+        'utf8'
+    );
+}
+
+async function notifyDraftRootChanged(rootPath) {
+    const resolvedRoot = path.resolve(rootPath);
+    const touchedPaths = [];
+    const rootMetaPath = path.join(resolvedRoot, 'root_meta_info.json');
+    const now = new Date();
+
+    await fs.promises.mkdir(resolvedRoot, { recursive: true });
+
+    for (const candidate of [resolvedRoot, rootMetaPath]) {
+        try {
+            await fs.promises.utimes(candidate, now, now);
+            touchedPaths.push(candidate);
+        } catch (_) {}
+    }
+
+    const triggerPath = path.join(resolvedRoot, `.refresh_trigger_${Date.now()}`);
+    try {
+        await fs.promises.writeFile(triggerPath, String(Date.now()), 'utf8');
+        touchedPaths.push(triggerPath);
+        await new Promise(resolve => setTimeout(resolve, 150));
+    } finally {
+        await fs.promises.unlink(triggerPath).catch(() => {});
+    }
+
+    logger.info(`notifyDraftRootChanged touched=${JSON.stringify(touchedPaths)}`);
 }

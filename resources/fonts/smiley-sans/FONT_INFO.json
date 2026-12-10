@@ -1,0 +1,31 @@
+{
+  "family": "得意黑",
+  "slug": "smiley-sans",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "smiley-sans/SmileySans-Oblique.otf",
+  "bytes": 2003884,
+  "sha256": "139b5dcbe70d6d52de85a62d148784c6af4bd161e38fdb62ba0c1e7e5065fca6",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "smiley-sans/OFL.txt",
+  "source_archive": "得意黑2.0.1_猫啃网.zip",
+  "source_entry": "得意黑2.0.0/SmileySans-Oblique.otf",
+  "source_archive_sha256": "1998ae1abf31cde25597ae6f4ed8d0a624093a94152b81fde0c4513addab7ded",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 9497
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "Copyright © 2022–2024 atelierAnchor. All rights reserved.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "https://scripts.sil.org/OFL"
+  ]
+}

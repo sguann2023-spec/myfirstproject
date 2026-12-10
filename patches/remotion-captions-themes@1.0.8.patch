@@ -1,0 +1,83 @@
+diff --git a/src/layout/layoutEngine.ts b/src/layout/layoutEngine.ts
+index a79832fa4d4f7650fc69d4a560f297bff8ef4054..f620ac8f60d39c97bb529efae64f8bc63bcc9b65 100644
+--- a/src/layout/layoutEngine.ts
++++ b/src/layout/layoutEngine.ts
+@@ -8,7 +8,9 @@ function measureText(text: string, font: { size: number; family: string }): { wi
+     const canvas = document.createElement("canvas");
+     const context = canvas.getContext("2d");
+     if (context) {
+-      context.font = `${font.size}px ${font.family}`;
++      const family = getComputedStyle(document.documentElement).getPropertyValue("--caption-font-family").trim() || font.family;
++      const weight = font.family.includes("Dancing") ? 700 : 900;
++      context.font = `${weight} ${font.size}px ${family}`;
+       const metrics = context.measureText(text);
+       
+       // Calculate based on the actual visual area the text stroke takes (bounding box)
+diff --git a/src/themes/beast.tsx b/src/themes/beast.tsx
+index e229526c4777c08b2534046091112fe293544dca..683dedc50e862c4032a51132ed32d864f1febf34 100644
+--- a/src/themes/beast.tsx
++++ b/src/themes/beast.tsx
+@@ -5,6 +5,8 @@
+ export const BeastTheme: React.FC<InternalThemeProps> = ({
+   data,
+   fontSize,
++  primaryColor,
++  secondaryColor,
+ }) => {
+   const frame = useCurrentFrame();
+   const { fps, width } = useVideoConfig();
+@@ -59,7 +61,7 @@ export const BeastTheme: React.FC<InternalThemeProps> = ({
+         });
+ 
+         // Official MrBeast colors: white base, yellow active
+-        const color = isActive ? "#ffff00" : "#ffffff";
++        const color = isActive ? secondaryColor : primaryColor;
+ 
+         const transform = isActive
+           ? `scale(${1.0 + pop * 0.15}) rotate(-2deg)`
+diff --git a/src/themes/kinetic-01.tsx b/src/themes/kinetic-01.tsx
+index ca8bbb60cde807509f28a88626762a9021daeda7..3e1b158c23fa4f76e5edc7ecf5a5727dbd6c59b6 100644
+--- a/src/themes/kinetic-01.tsx
++++ b/src/themes/kinetic-01.tsx
+@@ -27,8 +27,7 @@ const groupWords = (words: WordTiming[]): WordTiming[][] => {
+ 
+ // Check if a word is a filler word
+ const isFiller = (text: string) => {
+-  const clean = text.trim().replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "").toLowerCase();
+-  return /^(uhh|aah|um|uh|ah|oh|eh|er)$/i.test(clean);
++  return false; // Styling must not remove transcript filler words.
+ };
+ 
+ // Check if a word has a visual pocket/cleft at the top-center (like "hook", "book", "look")
+@@ -160,7 +159,7 @@ export const Kinetic01: React.FC<InternalThemeProps> = ({
+ 
+     // Identify the main word (longest word by letter count, excluding fillers if possible)
+     const wordLengths = activeGroup.map(w => {
+-      const clean = w.text.replace(/[^a-zA-Z0-9]/g, "");
++      const clean = w.text.replace(/[^\p{L}\p{N}]/gu, "");
+       return {
+         length: clean.length,
+         isFill: isFiller(w.text)
+diff --git a/src/themes/kinetic-02.tsx b/src/themes/kinetic-02.tsx
+index 98e75c37929b9f0168799ecdaa1a1ab547583aea..fb34a518089ba4c66d48249454987ae0382ea689 100644
+--- a/src/themes/kinetic-02.tsx
++++ b/src/themes/kinetic-02.tsx
+@@ -27,8 +27,7 @@ const groupWords = (words: WordTiming[]): WordTiming[][] => {
+ 
+ // Check if a word is a filler word
+ const isFiller = (text: string) => {
+-  const clean = text.trim().replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "").toLowerCase();
+-  return /^(uhh|aah|um|uh|ah|oh|eh|er)$/i.test(clean);
++  return false; // Styling must not remove transcript filler words.
+ };
+ 
+ // Check if a word has a visual pocket/cleft at the top-center (like "hook", "book", "look")
+@@ -160,7 +159,7 @@ export const Kinetic02: React.FC<InternalThemeProps> = ({
+ 
+     // Identify the main word (longest word by letter count, excluding fillers if possible)
+     const wordLengths = activeGroup.map(w => {
+-      const clean = w.text.replace(/[^a-zA-Z0-9]/g, "");
++      const clean = w.text.replace(/[^\p{L}\p{N}]/gu, "");
+       return {
+         length: clean.length,
+         isFill: isFiller(w.text)

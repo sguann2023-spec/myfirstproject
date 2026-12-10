@@ -1,0 +1,31 @@
+{
+  "family": "怪盗予告黑体",
+  "slug": "kaitou-yokoku-gothic",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "kaitou-yokoku-gothic/KaitouYokokuGothic.ttf",
+  "bytes": 21897756,
+  "sha256": "12899834d3497064f6090462030202efce484f83bfc75ee51e7a12082a80058e",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "kaitou-yokoku-gothic/OFL.txt",
+  "source_archive": "怪盗予告黑体(怪盗予告ゴシック)_猫啃网.zip",
+  "source_entry": "怪盗予告黑体(怪盗予告ゴシック)/KaitouYokokuGothic.ttf",
+  "source_archive_sha256": "1017421bd95b51f2ab57384ba6d711d388401fe898024f657e2c7cbd884ad362",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 65535
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "http://scripts.sil.org/OFL"
+  ]
+}

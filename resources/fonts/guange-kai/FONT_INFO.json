@@ -1,0 +1,30 @@
+{
+  "family": "馆阁楷",
+  "slug": "guange-kai",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "guange-kai/GuanGeKai-Regular.ttf",
+  "bytes": 15739524,
+  "sha256": "e6d8a104c9bcc284165de2d2c2abc8f0729f23031b33ec062b6de27ce097edac",
+  "subsets": [
+    "chinese-simplified"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "guange-kai/OFL.txt",
+  "source_archive": "馆阁楷_猫啃网.zip",
+  "source_entry": "馆阁楷/GuanGeKai-v1.7.2/GuanGeKai-Regular.ttf",
+  "source_archive_sha256": "3e9fd26d14f1eef7e949fc71bd7bdc79ffbf70e1f495ec694dd5e5576dbac9ef",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 21035
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "GuanGe Kai (館閣楷). Real glyphs extracted from the Ming manuscript 四書白文 (attributed to 姜立綱), scans courtesy of 書格 shuge.org / 宮内庁書陵部. Generated glyphs derived from LXGW WenKai (OFL 1.1). Copyright 2026 The GuanGe Kai Project Authors.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://openfontlicense.org",
+    "https://openfontlicense.org"
+  ]
+}

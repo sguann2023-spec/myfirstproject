@@ -1,0 +1,30 @@
+{
+  "family": "荆南波波黑",
+  "slug": "jingnan-bobohei",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "jingnan-bobohei/荆南波波黑-Bold.ttf",
+  "bytes": 5342248,
+  "sha256": "2d1576a4bd6aae139cc6d5328c86a3dfc37a90f3b7546baf6ff133404c0f7d2c",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "jingnan-bobohei/OFL.txt",
+  "source_archive": "荆南波波黑1.852_猫啃网.zip",
+  "source_entry": "荆南波波黑1.852/荆南波波黑-Bold.ttf",
+  "source_archive_sha256": "3e461456e17aeb3927ed1399b42b599c5d4b48301a0d654c7c96460143039ab8",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 16460
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "(c) Copyright Shanghai Etrump Information Technology Co.",
+    "(c) 2020 光谷字造创意有限公司"
+  ]
+}

@@ -3,18 +3,25 @@ name: Dev Build and Deploy to OSS
 on:
   push:
     branches:
-      - dev # 仅在推送到 dev 分支时触发
+      - dev
+  workflow_dispatch:
 
-# 权限设置，确保可以读取代码并访问 Secret
 permissions:
   contents: read
-  id-token: write # 如果使用 OIDC 认证，则需要此权限
+  id-token: write
+
+env:
+  VITE_POSTHOG_API_KEY: ${{ vars.VITE_POSTHOG_API_KEY }}
+  VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
+
+concurrency:
+  group: dev-build-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   vars:
     runs-on: ubuntu-latest
     outputs:
-      # 上传到时间戳目录: client/versioncode_yyyy-mm-dd_hh_mm_ss/
       oss_version_path: ${{ steps.set_path.outputs.oss_version_path }}
       oss_latest_path: versioncode
     steps:
@@ -29,31 +36,259 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
 
-  # 任务 2A: macOS 构建并上传到 OSS
-  build-and-deploy-mac-dev:
+  # 任务 2A: macOS x64/arm64 构建并上传到 OSS
+  build-and-deploy-mac-arch-dev:
     runs-on: macos-latest
+    timeout-minutes: 180
     needs: vars
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [24.x]
+        node-version: [22.x]
+        channel_brand: [default]
 
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.27.0
+          run_install: false
+
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'yarn'
-      
+          cache: 'pnpm'
+
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
-      
-      - name: Build Mac application
-        run: yarn build:mac --universal
+        run: node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-install-dependencies-1 pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Check macOS ffprobe source build toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --find clang
+          xcrun --show-sdk-path
+          clang --version
+          command -v make
+          make --version
+
+      - name: Prepare bundled ffmpeg (macOS)
+        timeout-minutes: 60
+        run: |
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-prepare-bundled-ffmpeg-macos-1 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-prepare-bundled-ffmpeg-macos-2 pnpm run prepare:portable-ffprobe:mac
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-prepare-bundled-ffmpeg-macos-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+        shell: bash
+
+      - name: Import macOS signing certificate
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+
+      - name: Prepare macOS signing environment
+        shell: bash
+        run: |
+          [ -n "${APPLE_ID:-}" ] || { echo "Missing APPLE_ID secret"; exit 1; }
+          [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || { echo "Missing APPLE_APP_SPECIFIC_PASSWORD secret"; exit 1; }
+          [ -n "${APPLE_TEAM_ID:-}" ] || { echo "Missing APPLE_TEAM_ID secret"; exit 1; }
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Build Mac applications (x64 + arm64)
+        run: |
+          rm -rf build
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-1 pnpm run build:vite
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-2 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-3 pnpm run prepare:portable-ffprobe:mac
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-4 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-5 pnpm exec electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true
         shell: bash
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          NODE_OPTIONS: --max-old-space-size=8192
+          DEBUG: ${{ vars.ELECTRON_BUILDER_DEBUG }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          FEEDBACK_SMTP_HOST: ${{ secrets.FEEDBACK_SMTP_HOST }}
+          FEEDBACK_SMTP_PORT: ${{ secrets.FEEDBACK_SMTP_PORT }}
+          FEEDBACK_SMTP_USER: ${{ secrets.FEEDBACK_SMTP_USER }}
+          FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
+          FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
+
+      - name: Sign and notarize macOS artifacts
+        timeout-minutes: 80
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          PROPAGATION_SLEEP_SECONDS=69
+          STAPLE_RETRY_SLEEP_SECONDS=69
+          NOTARY_SUBMIT_MAX_ATTEMPTS=5
+          NOTARY_SUBMIT_RETRY_SLEEP_SECONDS=45
+          DEVELOPER_ID_APP_IDENTITY=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)
+          if [ -z "${DEVELOPER_ID_APP_IDENTITY:-}" ]; then
+            echo "No Developer ID Application identity found in keychain."
+            security find-identity -v -p codesigning || true
+            exit 1
+          fi
+          echo "Using codesign identity for DMG container: ${DEVELOPER_ID_APP_IDENTITY}"
+          shopt -s nullglob
+          DMGS=(build/*.dmg)
+          if [ "${#DMGS[@]}" -eq 0 ]; then
+            echo "No .dmg artifacts found in build directory."
+            find build -maxdepth 3 -print
+            exit 1
+          fi
+
+          for DMG_PATH in "${DMGS[@]}"; do
+            echo "===== Processing DMG: $DMG_PATH ====="
+            echo "Signing DMG container before notarization: $DMG_PATH"
+            codesign --force --sign "$DEVELOPER_ID_APP_IDENTITY" --timestamp --verbose "$DMG_PATH"
+            echo "===== DMG container sign info ====="
+            codesign -dv --verbose=4 "$DMG_PATH" 2>&1
+            echo "Submitting DMG to Apple notary service: $DMG_PATH"
+            SUBMISSION_ACCEPTED=0
+            SUB_ID=""
+            SUB_STATUS=""
+
+            for attempt in $(seq 1 "$NOTARY_SUBMIT_MAX_ATTEMPTS"); do
+              echo "Notary submit attempt $attempt/$NOTARY_SUBMIT_MAX_ATTEMPTS for $DMG_PATH"
+              if NOTARY_JSON=$(xcrun notarytool submit "$DMG_PATH" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait --output-format json 2>&1); then
+                echo "$NOTARY_JSON"
+
+                SUB_ID=$(echo "$NOTARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")
+                SUB_STATUS=$(echo "$NOTARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")
+
+                if [ "$SUB_STATUS" = "Accepted" ]; then
+                  SUBMISSION_ACCEPTED=1
+                  break
+                fi
+
+                echo "Notarization status: $SUB_STATUS (submission id: ${SUB_ID:-N/A})"
+                if [ -n "$SUB_ID" ]; then
+                  xcrun notarytool log "$SUB_ID" \
+                    --apple-id "$APPLE_ID" \
+                    --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                    --team-id "$APPLE_TEAM_ID" || true
+                fi
+              else
+                echo "$NOTARY_JSON"
+                if echo "$NOTARY_JSON" | grep -qiE "The operation was canceled|timed out|timeout|temporarily unavailable|network|connection"; then
+                  echo "Transient notary submit failure detected, will retry."
+                else
+                  echo "Non-retryable notary submit error."
+                  exit 1
+                fi
+              fi
+
+              if [ "$attempt" -lt "$NOTARY_SUBMIT_MAX_ATTEMPTS" ]; then
+                echo "Waiting ${NOTARY_SUBMIT_RETRY_SLEEP_SECONDS}s before retry..."
+                sleep "$NOTARY_SUBMIT_RETRY_SLEEP_SECONDS"
+              fi
+            done
+
+            if [ "$SUBMISSION_ACCEPTED" -ne 1 ]; then
+              echo "Notarization submit failed after $NOTARY_SUBMIT_MAX_ATTEMPTS attempts for $DMG_PATH."
+              exit 1
+            fi
+
+            echo "Waiting for notarization ticket propagation..."
+            sleep "$PROPAGATION_SLEEP_SECONDS"
+
+            STAPLE_OK=0
+            for attempt in 1 2 3 4 5; do
+              echo "Staple attempt $attempt for $DMG_PATH..."
+              if xcrun stapler staple "$DMG_PATH"; then
+                STAPLE_OK=1
+                break
+              fi
+              sleep "$STAPLE_RETRY_SLEEP_SECONDS"
+            done
+
+            if [ "$STAPLE_OK" -ne 1 ]; then
+              echo "The staple action failed after retries for $DMG_PATH."
+              exit 65
+            fi
+          done
+
+      - name: Generate latest-mac.yml and latest-mac-arm64.yml
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          VERSION=$(node -p "require('./package.json').version")
+          RELEASE_DATE=$(date -u +"%Y-%m-%dT%H:%M:%S.000Z")
+
+          X64_ZIPS=(build/*-x64.zip)
+          ARM64_ZIPS=(build/*-arm64.zip)
+          if [ "${#X64_ZIPS[@]}" -eq 0 ] || [ "${#ARM64_ZIPS[@]}" -eq 0 ]; then
+            echo "Missing x64/arm64 zip artifacts for latest metadata generation."
+            ls -lah build || true
+            exit 1
+          fi
+
+          X64_ZIP="${X64_ZIPS[0]}"
+          ARM64_ZIP="${ARM64_ZIPS[0]}"
+          X64_NAME=$(basename "$X64_ZIP")
+          ARM64_NAME=$(basename "$ARM64_ZIP")
+          X64_SHA512=$(openssl dgst -sha512 -binary "$X64_ZIP" | openssl base64 -A)
+          ARM64_SHA512=$(openssl dgst -sha512 -binary "$ARM64_ZIP" | openssl base64 -A)
+          X64_SIZE=$(stat -f%z "$X64_ZIP")
+          ARM64_SIZE=$(stat -f%z "$ARM64_ZIP")
+
+          cat > build/latest-mac.yml <<EOF
+          version: ${VERSION}
+          files:
+            - url: ${X64_NAME}
+              sha512: ${X64_SHA512}
+              size: ${X64_SIZE}
+          path: ${X64_NAME}
+          sha512: ${X64_SHA512}
+          releaseDate: '${RELEASE_DATE}'
+          EOF
+
+          cat > build/latest-mac-arm64.yml <<EOF
+          version: ${VERSION}
+          files:
+            - url: ${ARM64_NAME}
+              sha512: ${ARM64_SHA512}
+              size: ${ARM64_SIZE}
+          path: ${ARM64_NAME}
+          sha512: ${ARM64_SHA512}
+          releaseDate: '${RELEASE_DATE}'
+          EOF
+
+      - name: Upload mac signing diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-signing-diagnostics-${{ matrix.channel_brand }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            build/builder-debug.yml
+            build/builder-effective-config.yaml
+            build/latest-mac.yml
+            build/latest-mac-arm64.yml
 
       - name: Install ossutil
         run: |
@@ -64,41 +299,441 @@ jobs:
 
       - name: Deploy Mac Assets to OSS
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
           MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
           MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
           MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
           MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
         run: |
           ossutil config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
-          ossutil cp -f build/*.zip "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
-          ossutil cp -f build/*.dmg "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
-          ossutil cp -f build/latest-mac.yml "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
+          shopt -s nullglob
+          DEST_ROOT="oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}"
+          DEST="${DEST_ROOT}"
+          if [ "${CHANNEL_BRAND}" != "default" ]; then
+            DEST="${DEST_ROOT}${CHANNEL_BRAND}/"
+          fi
+          FILES=(build/*-x64.zip build/*-arm64.zip build/*-x64.dmg build/*-arm64.dmg build/latest-mac.yml build/latest-mac-arm64.yml)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No mac artifacts found to upload."
+            exit 1
+          fi
+          for f in "${FILES[@]}"; do
+            echo "Uploading $f to $DEST"
+            ossutil cp -f "$f" "$DEST" -c /tmp/.ossutilconfig
+          done
 
-  # 任务 2B: Windows 构建并上传到 OSS
-  build-and-deploy-win-dev:
-    runs-on: windows-latest
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-build-build-and-deploy-mac-arch-dev-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+
+  # 任务 2B: macOS universal 构建并上传到 OSS
+  build-and-deploy-mac-universal-dev:
+    if: false
+    runs-on: macos-latest
+    timeout-minutes: 180
     needs: vars
     strategy:
       matrix:
-        node-version: [24.x]
+        node-version: [22.x]
+        channel_brand: [default]
 
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.27.0
+          run_install: false
+
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'yarn'
-      
+          cache: 'pnpm'
+
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
-      
-      - name: Build Windows application
-        run: yarn build:win
+        run: node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-install-dependencies-1 pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Check macOS ffprobe source build toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --find clang
+          xcrun --show-sdk-path
+          clang --version
+          command -v make
+          make --version
+
+      - name: Prepare bundled ffmpeg (macOS)
+        timeout-minutes: 60
+        run: |
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-prepare-bundled-ffmpeg-macos-1 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-prepare-bundled-ffmpeg-macos-2 pnpm run prepare:portable-ffprobe:mac
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-prepare-bundled-ffmpeg-macos-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+        shell: bash
+
+      - name: Import macOS signing certificate
+        uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_CERT_PASSWORD }}
+
+      - name: Prepare macOS signing environment
+        shell: bash
+        run: |
+          [ -n "${APPLE_ID:-}" ] || { echo "Missing APPLE_ID secret"; exit 1; }
+          [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || { echo "Missing APPLE_APP_SPECIFIC_PASSWORD secret"; exit 1; }
+          [ -n "${APPLE_TEAM_ID:-}" ] || { echo "Missing APPLE_TEAM_ID secret"; exit 1; }
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Build Mac application (universal)
+        run: |
+          rm -rf build
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-build-mac-application-universal-1 pnpm run build:vite
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-build-mac-application-universal-2 pnpm run prepare:portable-ffmpeg:mac
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-build-mac-application-universal-3 pnpm run prepare:portable-ffprobe:mac
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-build-mac-application-universal-4 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-build-mac-application-universal-5 pnpm exec electron-builder --config electron-builder.config.cjs --mac dir --universal --publish never --config.mac.forceCodeSigning=true
         shell: bash
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          NODE_OPTIONS: --max-old-space-size=8192
+          DEBUG: ${{ vars.ELECTRON_BUILDER_DEBUG }}
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_ID_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          FEEDBACK_SMTP_HOST: ${{ secrets.FEEDBACK_SMTP_HOST }}
+          FEEDBACK_SMTP_PORT: ${{ secrets.FEEDBACK_SMTP_PORT }}
+          FEEDBACK_SMTP_USER: ${{ secrets.FEEDBACK_SMTP_USER }}
+          FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
+          FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
+
+      - name: Sign and notarize macOS artifacts
+        timeout-minutes: 80
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          PROPAGATION_SLEEP_SECONDS=69
+          STAPLE_RETRY_SLEEP_SECONDS=69
+          NOTARY_SUBMIT_MAX_ATTEMPTS=5
+          NOTARY_SUBMIT_RETRY_SLEEP_SECONDS=45
+          DEVELOPER_ID_APP_IDENTITY=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)
+          if [ -z "${DEVELOPER_ID_APP_IDENTITY:-}" ]; then
+            echo "No Developer ID Application identity found in keychain."
+            security find-identity -v -p codesigning || true
+            exit 1
+          fi
+          echo "Using codesign identity: ${DEVELOPER_ID_APP_IDENTITY}"
+
+          APP_PATH=$(find build -type d -name "*.app" | head -n 1)
+          if [ -z "${APP_PATH:-}" ]; then
+            echo "No .app bundle found from universal dir build."
+            find build -maxdepth 4 -print
+            exit 1
+          fi
+          echo "Universal app bundle: $APP_PATH"
+          APP_BIN=$(find "$APP_PATH/Contents/MacOS" -maxdepth 1 -type f | head -n 1)
+          if [ -n "${APP_BIN:-}" ]; then
+            echo "Universal binary arch info:"
+            lipo -archs "$APP_BIN" || true
+          fi
+
+          echo "Re-signing universal app bundle before packaging..."
+          codesign --force --deep --options runtime --timestamp \
+            --sign "$DEVELOPER_ID_APP_IDENTITY" \
+            --entitlements build-resources/entitlements.mac.plist \
+            "$APP_PATH"
+
+          echo "Packaging pre-signed universal app into dmg/zip..."
+          rm -f build/*-universal.dmg build/*-universal.zip
+          node util/ci-run.cjs build-build-and-deploy-mac-universal-dev-sign-and-notarize-macos-artifacts-1 pnpm exec electron-builder --mac dmg zip --publish never \
+            --prepackaged "$APP_PATH" \
+            --config.mac.artifactName='VectCut-${version}-universal.${ext}'
+
+          shopt -s nullglob
+          DMGS=(build/*-universal.dmg)
+          if [ "${#DMGS[@]}" -eq 0 ]; then
+            echo "No universal .dmg artifacts found in build directory."
+            find build -maxdepth 3 -print
+            exit 1
+          fi
+
+          for DMG_PATH in "${DMGS[@]}"; do
+            echo "===== Processing DMG: $DMG_PATH ====="
+            echo "Signing DMG container before notarization: $DMG_PATH"
+            codesign --force --sign "$DEVELOPER_ID_APP_IDENTITY" --timestamp --verbose "$DMG_PATH"
+            echo "===== DMG container sign info ====="
+            codesign -dv --verbose=4 "$DMG_PATH" 2>&1
+            echo "Submitting DMG to Apple notary service: $DMG_PATH"
+            SUBMISSION_ACCEPTED=0
+            SUB_ID=""
+            SUB_STATUS=""
+
+            for attempt in $(seq 1 "$NOTARY_SUBMIT_MAX_ATTEMPTS"); do
+              echo "Notary submit attempt $attempt/$NOTARY_SUBMIT_MAX_ATTEMPTS for $DMG_PATH"
+              if NOTARY_JSON=$(xcrun notarytool submit "$DMG_PATH" \
+                --apple-id "$APPLE_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                --team-id "$APPLE_TEAM_ID" \
+                --wait --output-format json 2>&1); then
+                echo "$NOTARY_JSON"
+
+                SUB_ID=$(echo "$NOTARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))")
+                SUB_STATUS=$(echo "$NOTARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")
+
+                if [ "$SUB_STATUS" = "Accepted" ]; then
+                  SUBMISSION_ACCEPTED=1
+                  break
+                fi
+
+                echo "Notarization status: $SUB_STATUS (submission id: ${SUB_ID:-N/A})"
+                if [ -n "$SUB_ID" ]; then
+                  xcrun notarytool log "$SUB_ID" \
+                    --apple-id "$APPLE_ID" \
+                    --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+                    --team-id "$APPLE_TEAM_ID" || true
+                fi
+              else
+                echo "$NOTARY_JSON"
+                if echo "$NOTARY_JSON" | grep -qiE "The operation was canceled|timed out|timeout|temporarily unavailable|network|connection"; then
+                  echo "Transient notary submit failure detected, will retry."
+                else
+                  echo "Non-retryable notary submit error."
+                  exit 1
+                fi
+              fi
+
+              if [ "$attempt" -lt "$NOTARY_SUBMIT_MAX_ATTEMPTS" ]; then
+                echo "Waiting ${NOTARY_SUBMIT_RETRY_SLEEP_SECONDS}s before retry..."
+                sleep "$NOTARY_SUBMIT_RETRY_SLEEP_SECONDS"
+              fi
+            done
+
+            if [ "$SUBMISSION_ACCEPTED" -ne 1 ]; then
+              echo "Notarization submit failed after $NOTARY_SUBMIT_MAX_ATTEMPTS attempts for $DMG_PATH."
+              exit 1
+            fi
+
+            echo "Waiting for notarization ticket propagation..."
+            sleep "$PROPAGATION_SLEEP_SECONDS"
+
+            STAPLE_OK=0
+            for attempt in 1 2 3 4 5; do
+              echo "Staple attempt $attempt for $DMG_PATH..."
+              if xcrun stapler staple "$DMG_PATH"; then
+                STAPLE_OK=1
+                break
+              fi
+              sleep "$STAPLE_RETRY_SLEEP_SECONDS"
+            done
+
+            if [ "$STAPLE_OK" -ne 1 ]; then
+              echo "The staple action failed after retries for $DMG_PATH."
+              exit 65
+            fi
+          done
+
+      - name: Upload mac signing diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-signing-diagnostics-universal-${{ matrix.channel_brand }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          path: |
+            build/builder-debug.yml
+            build/builder-effective-config.yaml
+            build/latest-mac.yml
+
+      - name: Install ossutil
+        run: |
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.16/ossutilmac64 -o ossutil
+          chmod +x ossutil
+          sudo mv ossutil /usr/local/bin/ossutil
+          ossutil --version
+
+      - name: Deploy Mac Universal Assets to OSS
+        env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
+          MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
+          MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
+          MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
+        run: |
+          ossutil config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
+          shopt -s nullglob
+          DEST_ROOT="oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}"
+          DEST="${DEST_ROOT}"
+          if [ "${CHANNEL_BRAND}" != "default" ]; then
+            DEST="${DEST_ROOT}${CHANNEL_BRAND}/"
+          fi
+          FILES=(build/*-universal.zip build/*-universal.dmg)
+          if [ "${#FILES[@]}" -eq 0 ]; then
+            echo "No universal artifacts found to upload."
+            exit 1
+          fi
+          for f in "${FILES[@]}"; do
+            echo "Uploading $f to $DEST"
+            ossutil cp -f "$f" "$DEST" -c /tmp/.ossutilconfig
+          done
+
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-build-build-and-deploy-mac-universal-dev-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+
+  # 任务 2C: Windows 构建并上传到 OSS
+  build-and-deploy-win-dev:
+    runs-on: windows-latest
+    needs: vars
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.x]
+        channel_brand: [default]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.27.0
+          run_install: false
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: node util/ci-run.cjs build-build-and-deploy-win-dev-install-dependencies-1 pnpm install --frozen-lockfile
+
+      - name: Prepare bundled ffmpeg (Windows)
+        shell: bash
+        run: |
+          node util/ci-run.cjs build-build-and-deploy-win-dev-prepare-bundled-ffmpeg-windows-1 pnpm run prepare:portable-ffmpeg:win
+          node util/ci-run.cjs build-build-and-deploy-win-dev-prepare-bundled-ffmpeg-windows-2 pnpm run prepare:portable-ffprobe:win
+          node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
+          node util/prepare-portable-ffprobe.js --target-platform win32 --target-arches x64 --check-only --smoke-test
+          PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/win32/x64/ffprobe.exe" node util/ci-run.cjs build-build-and-deploy-win-dev-prepare-bundled-ffmpeg-windows-3 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
+
+      - name: Rebuild Electron native dependencies (Windows)
+        shell: bash
+        run: node util/ci-run.cjs build-build-and-deploy-win-dev-rebuild-electron-native-dependencies-windows-1 pnpm exec electron-builder install-app-deps
+
+      - name: Validate native bindings before packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          NODE_COUNT=$(find node_modules -type f -name "*.node" | wc -l | tr -d ' ')
+          echo "Detected native .node files: ${NODE_COUNT}"
+          if [ "${NODE_COUNT}" -eq 0 ]; then
+            echo "No native bindings found in node_modules; aborting Windows package build."
+            exit 1
+          fi
+          LIBSQL_BINDING="node_modules/@libsql/win32-x64-msvc/index.node"
+          if [ ! -f "${LIBSQL_BINDING}" ]; then
+            echo "Missing required libsql native binding: ${LIBSQL_BINDING}"
+            exit 1
+          fi
+
+      - name: Download VC++ Redistributable (Windows)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-resources/windows
+          curl -fsSL "https://aka.ms/vs/17/release/vc_redist.x64.exe" -o build-resources/windows/vc_redist.x64.exe
+          test -s build-resources/windows/vc_redist.x64.exe
+
+      - name: Validate NSIS source files (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "Checkout commit: $(git rev-parse HEAD)"
+          foreach ($relativePath in @('build-resources\installer.nsh', 'build-resources\windows-update-preflight.ps1')) {
+            $sourcePath = Join-Path $env:GITHUB_WORKSPACE $relativePath
+            if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+              throw "Missing NSIS source file: $sourcePath"
+            }
+            $file = Get-Item -LiteralPath $sourcePath
+            if ($file.Length -eq 0) {
+              throw "Empty NSIS source file: $sourcePath"
+            }
+            Write-Host "NSIS source: $($file.FullName) ($($file.Length) bytes)"
+            Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256 | Format-List
+          }
+
+      - name: Download EVSign CLI
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --test util/ci-run.test.cjs util/windows-evsign.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'CI logging and signing hook tests failed' }
+          Invoke-WebRequest -Uri "https://mc.evsign.cn/evsign-client-cli-windows-latest" -OutFile "SignClient.exe"
+          "EVSIGN_CLIENT_PATH=$((Resolve-Path 'SignClient.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Build and sign Windows application
+        run: node util/ci-run.cjs build-build-and-deploy-win-dev-build-and-sign-windows-application-1 pnpm run build:win --publish never
+        shell: bash
+        env:
+          EVSIGN_REQUIRED: '1'
+          EVSIGN_LICENSE: ${{ secrets.EVSIGN_LICENSE }}
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+          NODE_OPTIONS: --max-old-space-size=8192
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          FEEDBACK_SMTP_HOST: ${{ secrets.FEEDBACK_SMTP_HOST }}
+          FEEDBACK_SMTP_PORT: ${{ secrets.FEEDBACK_SMTP_PORT }}
+          FEEDBACK_SMTP_USER: ${{ secrets.FEEDBACK_SMTP_USER }}
+          FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
+          FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
+
+      - name: Verify Windows release signatures
+        shell: powershell
+        env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $prefix = if ($env:CHANNEL_BRAND -eq 'bingo') { 'BingoCut' } else { 'VectCut' }
+          $main = Get-Item -LiteralPath "build\win-unpacked\$prefix.exe"
+          $installers = @(Get-ChildItem -Path 'build' -Filter "$prefix-Setup-*-x64.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one installer, found $($installers.Count)" }
+          foreach ($file in @($main) + $installers) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid' -or -not $sig.TimeStamperCertificate) {
+              throw "Invalid or missing timestamped signature: $($file.FullName) ($($sig.Status))"
+            }
+            Write-Host "Verified: $($file.FullName)"
+            Write-Host "Signer: $($sig.SignerCertificate.Subject)"
+            Write-Host "Certificate expires: $($sig.SignerCertificate.NotAfter)"
+            Write-Host "Timestamp authority: $($sig.TimeStamperCertificate.Subject)"
+          }
+          & ./util/audit-windows-signatures.ps1 -Directory 'build\win-unpacked'
 
       - name: Install ossutil (Windows)
         shell: bash
@@ -110,11 +745,37 @@ jobs:
       - name: Deploy Windows Assets to OSS
         shell: bash
         env:
+          CHANNEL_BRAND: ${{ matrix.channel_brand }}
           MP4_OSS_ENDPOINT: ${{ secrets.MP4_OSS_ENDPOINT }}
           MP4_OSS_ACCESS_KEY_ID: ${{ secrets.MP4_OSS_ACCESS_KEY_ID }}
           MP4_OSS_ACCESS_KEY_SECRET: ${{ secrets.MP4_OSS_ACCESS_KEY_SECRET }}
           MP4_OSS_BUCKET_NAME: ${{ secrets.MP4_OSS_BUCKET_NAME }}
         run: |
           ./ossutil64.exe config -e "${MP4_OSS_ENDPOINT}" -i "${MP4_OSS_ACCESS_KEY_ID}" -k "${MP4_OSS_ACCESS_KEY_SECRET}" -L CH -c /tmp/.ossutilconfig
-          ./ossutil64.exe cp -f build/*.exe "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
-          ./ossutil64.exe cp -f build/latest.yml "oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}" -c /tmp/.ossutilconfig
+          DEST_ROOT="oss://${MP4_OSS_BUCKET_NAME}/client/${{ needs.vars.outputs.oss_version_path }}"
+          DEST="${DEST_ROOT}"
+          if [ "${CHANNEL_BRAND}" != "default" ]; then
+            DEST="${DEST_ROOT}${CHANNEL_BRAND}/"
+          fi
+          ./ossutil64.exe cp -f build/*.exe "${DEST}" -c /tmp/.ossutilconfig
+          ./ossutil64.exe cp -f build/latest.yml "${DEST}" -c /tmp/.ossutilconfig
+
+      - name: Upload Windows executable for signing review
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signing-review-dev-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: |
+            build/win-unpacked/VectCut.exe
+            build/win-unpacked/BingoCut.exe
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload CI logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-build-build-and-deploy-win-dev-${{ matrix.channel_brand }}-${{ github.run_id }}
+          path: .ci-logs/
+          include-hidden-files: true
+          if-no-files-found: ignore

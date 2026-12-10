@@ -1,0 +1,225 @@
+.switch-settings {
+  min-width: 0;
+  color: #202024;
+  font-size: 13px;
+}
+
+.switch-settings *,
+.switch-settings *::before,
+.switch-settings *::after {
+  box-sizing: border-box;
+}
+
+.switch-settings__header,
+.switch-settings__row-main,
+.switch-settings__name,
+.switch-settings__controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.switch-settings__header {
+  justify-content: space-between;
+  margin: 0 0 20px 20px;
+}
+
+.switch-settings__header p {
+  margin: 0;
+  font-size: 14px;
+  color: #888;
+  line-height: 1.6;
+}
+
+.switch-settings__controls {
+  flex-shrink: 0;
+}
+
+.switch-settings__notices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.switch-settings__notices:not(:empty) {
+  margin-bottom: 14px;
+}
+
+.switch-settings__list {
+  padding: 4px 20px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.switch-settings__row {
+  min-width: 0;
+  padding: 20px 0;
+}
+
+.switch-settings__row + .switch-settings__row {
+  border-top: 1px solid #f0f0f0;
+}
+
+.switch-settings__row-main {
+  justify-content: space-between;
+}
+
+.switch-settings__name {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.switch-settings h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.switch-settings__example-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-left: -6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #888;
+  cursor: help;
+}
+
+.switch-settings__example-trigger:hover,
+.switch-settings__example-trigger:focus-visible {
+  color: #00782a;
+}
+
+.switch-settings__example-popover {
+  max-width: calc(100vw - 32px);
+}
+
+.switch-settings__example-image {
+  display: block;
+  width: 480px;
+  max-width: calc(100vw - 64px);
+  max-height: min(420px, calc(100vh - 80px));
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.switch-settings__tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid #c4e8cd;
+  border-radius: 4px;
+  background: #edf8f0;
+  color: #277b40;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.switch-settings__status {
+  color: #818187;
+  font-size: 12px;
+}
+
+.switch-settings .switch-settings__switch.ant-switch.ant-switch-checked {
+  background-color: #1677ff;
+}
+
+.switch-settings .switch-settings__switch.ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled) {
+  background-color: #4096ff;
+}
+
+.switch-settings button:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+}
+
+.switch-settings--embedded {
+  width: 100%;
+  background: #fafafa;
+}
+
+.switch-settings--embedded .switch-settings__header {
+  margin: 0;
+  padding: 4px 4px 4px 20px;
+  background: #e6f6ea;
+}
+
+.switch-settings--embedded .switch-settings__header p {
+  color: #555;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: normal;
+}
+
+.switch-settings__guide {
+  margin-left: 8px;
+  color: #00782a;
+  text-decoration: none;
+}
+
+.switch-settings__guide:hover {
+  color: #00782a;
+  text-decoration: underline;
+}
+
+.switch-settings--embedded .switch-settings__notices:not(:empty) {
+  margin: 12px 20px 0;
+}
+
+.switch-settings--embedded .switch-settings__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 20px 10px;
+  border-radius: 0;
+  background: transparent;
+}
+
+.switch-settings--embedded .switch-settings__row {
+  padding: 16px 0 0;
+  border: none;
+}
+
+.switch-settings--embedded .switch-settings__row-main {
+  gap: 16px;
+}
+
+.switch-settings--embedded .switch-settings__controls {
+  transform: scale(0.7);
+  transform-origin: right center;
+}
+
+.switch-settings--embedded h2 {
+  color: #000;
+}
+
+.switch-settings--embedded .switch-settings__switch.ant-switch.ant-switch-checked,
+.switch-settings--embedded .switch-settings__switch.ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled),
+.switch-settings--embedded .switch-settings__switch.ant-switch.ant-switch-checked:focus:not(.ant-switch-disabled) {
+  background-color: #09a742;
+}
+
+.switch-settings--embedded .switch-settings__switch.ant-switch:not(.ant-switch-checked) {
+  background-color: #bfbfbf;
+}
+
+@media (max-width: 600px) {
+  .switch-settings__header {
+    margin-left: 0;
+  }
+
+  .switch-settings__list {
+    padding: 4px 16px;
+  }
+}

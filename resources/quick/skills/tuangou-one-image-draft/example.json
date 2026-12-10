@@ -1,0 +1,99 @@
+{
+  "schema_version": "1.0.0",
+  "folder_name": "tuangou-one-image-draft",
+  "skill_name": "一张图生成餐厅引流团购视频",
+  "example_id": "restaurant_photo_activity_video_and_draft",
+  "title": "餐厅图片＋运营活动生成视频和草稿",
+  "display_info": {
+    "title": "餐厅图片＋运营活动生成视频和草稿",
+    "content": "提供一张餐厅图片和运营活动，自动策划文案，豆包现场感语音驱动快速落座、惊讶介绍，补齐字幕花字及对位音效，交付视频成片和剪映草稿。当前预览为99元双人烤肉尝鲜虚构活动演示；原抖音链接仅为风格来源。",
+    "author": "买单王小美",
+    "followers_count": "15万+",
+    "likes_count": "1千+",
+    "comment_count": "52",
+    "share_count": "419",
+    "web_share": "https://www.douyin.com/video/7694525773701881250",
+    "jump_url": "https://www.douyin.com/video/7694525773701881250",
+    "cover_url": "https://player.install-ai-guider.top/example/skill_market/tuangou-one-image-draft/example/cover_approved_20261107_1130.jpg",
+    "estimated_usage": 600,
+    "previewVideoUrl": "https://player.install-ai-guider.top/example/skill_market/tuangou-one-image-draft/example/preview_approved_20261107_1130.mp4"
+  },
+  "jump_url": "https://www.douyin.com/video/7694525773701881250",
+  "web_share": "https://www.douyin.com/video/7694525773701881250",
+  "parameters": {
+    "model": {
+      "type": "string",
+      "label": "执行模型",
+      "required": false,
+      "default": "qwen-3.8-flash",
+      "description": "执行模型；生成前检查可用视频模型原生中文对白能力，不支持时停止询问，不退回画外音。"
+    },
+    "prompt": {
+      "type": "string",
+      "label": "运营活动",
+      "required": true,
+      "default": "根据我上传的餐厅图片制作引流团购视频。\n运营活动：〈请填写本次活动，例如99元双人烤肉套餐，含芝士年糕〉。\n请自动策划钩子、卖点和自然快语速台词，不要求我逐项填写。先用豆包生成带餐厅环境音、惊讶感的现场对白，再将该声音作为音频参考，生成开头人物快速坐进来、当面对镜讲话的视频。按最终视频原声对齐黄白字幕、红条标题、价格花字、红箭头与进场/钱点音效。默认同时交付MP4成片和剪映草稿，草稿人声轨最大音量+20dB，音效独立分轨。不要编造未提供的活动条件。",
+      "description": "提供一张餐厅图片，在提示词中填写本次运营活动（价格、套餐内容或优惠方式；规则可一并说明）。其余文案与制作自动完成。"
+    },
+    "images": {
+      "type": "image_groups",
+      "label": "餐厅照片",
+      "required": true,
+      "min_count": 1,
+      "max_count": 1,
+      "count_unit": "files",
+      "description": "必需的一张餐厅照片，结合运营活动生成视频；缺图时询问，不凭空声称还原店景。",
+      "groups": [
+        {
+          "id": "hero",
+          "label": "主参考图",
+          "type": "array",
+          "item_type": "image",
+          "required": true,
+          "min_count": 1,
+          "max_count": 1,
+          "description": "唯一参考图：门店环境或满桌菜品；决定首帧色调、机位与菜品密度。实际使用时替换本示例的占位图。"
+        }
+      ]
+    }
+  },
+  "inputs": {
+    "model": "qwen3.8-flash",
+    "prompt": "用附件中的照片制作引流团购演示视频。\n运营活动：【双人尝鲜套餐99元，包含烤肉与芝士年糕，面向双人用餐】。\n请自动策划钩子、卖点和自然快语速台词。先用豆包生成带餐厅环境音、惊讶感的现场对白，再将该声音作为音频参考，生成开头人物快速坐进来、当面对镜讲话的视频。按最终视频原声对齐黄白字幕、红条标题、价格花字、红箭头与进场/钱点音效。默认同时交付MP4成片和剪映草稿，草稿人声轨最大音量+20dB，音效独立分轨。不要编造未提供的活动条件。",
+    "images": {
+      "hero": [
+        {
+          "id": "hero_store_photo",
+          "label": "韩式烤肉餐厅照片",
+          "role": "input_image",
+          "filename": "01_input_hero.jpg",
+          "url": "https://player.install-ai-guider.top/example/skill_market/tuangou-one-image-draft/example/example.jpg",
+          "media_kind": "image",
+          "bytes": 2133571,
+          "md5_8": "e9608fcc",
+          "duration_seconds": 0.04,
+          "width": 1600,
+          "height": 2848,
+          "description": "本次生成使用的韩式烤肉餐厅场景图片，作为场景与菜品参考；非输出视频截图。",
+          "continuity_group": "korean_bbq_photo"
+        }
+      ]
+    }
+  },
+  "execution_modes": {
+    "full_generation": {
+      "使用场景": "一张餐厅照片＋营销活动",
+      "步骤": "自动策划→豆包现场感语音→音频参考驱动快速落座视频→字幕花字音效→MP4＋人声最大音量剪映草稿",
+      "cost_points": "以本次实际工具计费为准"
+    }
+  },
+  "validation_rules": [
+    "输入仅餐厅照片和营销活动；必要活动事实歧义才补问。",
+    "必须先豆包Seed Audio生成现场感快语速对白，再以reference_audio送入视频生成。",
+    "开头人物快速入座，画面内说话，不得后配旁白冒充。",
+    "按最终视频原声ASR安排字幕与音效。",
+    "默认同时交付MP4和剪映草稿；人声+20dB，导出volume=10须核验。",
+    "合成画面草稿须明确字幕花字非逐字可编辑。"
+  ],
+  "cover_url": "https://player.install-ai-guider.top/example/skill_market/tuangou-one-image-draft/example/cover_approved_20261107_1130.jpg"
+}

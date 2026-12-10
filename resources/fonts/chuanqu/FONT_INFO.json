@@ -1,0 +1,31 @@
+{
+  "family": "传趣体",
+  "slug": "chuanqu",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "chuanqu/ChuanQu-Regular.ttf",
+  "bytes": 4364360,
+  "sha256": "2ed7e4a53de771b2d46d86f4479d40d88d5419ec14c8986ce729cdb3fcc87be2",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "chuanqu/OFL.txt",
+  "source_archive": "传趣体0.500_猫啃网.zip",
+  "source_entry": "传趣体0.500/ChuanQu-Regular.ttf",
+  "source_archive_sha256": "f6da1c7b1552632e24b7e39d7fad7fb6b6cec78ba8dffb081dc807219b5915a4",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 17967
+  },
+  "license_provenance": "bundled-author-license",
+  "embedded_notices": [
+    "Copyright 2025-2026 SteveYuu(https://github.com/Steve-Yuu/Chuanqu) , Copyright 2020 The Stick Project Authors (https://github.com/fontworks-fonts/Stick/)",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This license is available with a FAQ at: https://scripts.sil.org/OFL",
+    "https://scripts.sil.org/OFL"
+  ]
+}

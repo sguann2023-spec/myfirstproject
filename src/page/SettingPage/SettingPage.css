@@ -10,6 +10,7 @@ html, body, #root {
     
     /* 3. 推荐：设置盒子模型，防止边框/内边距导致溢出 */
     box-sizing: border-box;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 .window-top-container {
@@ -47,6 +48,10 @@ html, body, #root {
 .top-right-drag-area {
     flex-grow: 1; /* 占据所有剩余宽度 */
     background-color: #f5f5f5; /* 与右侧内容区颜色一致 */
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding-right: 10px;
     
     /* 关键：启用拖动功能 */
     -webkit-app-region: drag;
@@ -111,6 +116,8 @@ html, body, #root {
 
 /* --- 右侧内容区 --- */
 .setting-content-area {
+  display: flex;
+  flex-direction: column;
   flex-grow: 1;
   background-color: #f5f5f5; /* 右侧主内容区背景为白色 */
   padding: 0;
@@ -128,7 +135,38 @@ html, body, #root {
 
 /* 实际内容区域 */
 .setting-content-body {
+  flex: 1 1 auto;
   padding: 20px 18px;
+}
+
+/* 设置窗内所有开关统一规格（与模型设置定稿一致）：
+   选中 #0190f0、未选中 #cccccc；尺寸由各页面 Switch size="small" 统一。
+   悬浮保持原色不变（覆盖 antd 默认 hover 变深），避免 unchecked 悬浮发黑。 */
+.setting-content-area .ant-switch:not(.ant-switch-checked) {
+  background: #cccccc;
+}
+.setting-content-area .ant-switch.ant-switch-disabled:not(.ant-switch-checked) {
+  background: #cccccc;
+}
+.setting-content-area .ant-switch.ant-switch-checked {
+  background: #0190f0;
+}
+.setting-content-area .ant-switch:not(.ant-switch-checked):hover:not(.ant-switch-disabled),
+.setting-content-area .ant-switch:not(.ant-switch-checked):focus:not(.ant-switch-disabled) {
+  background: #cccccc;
+}
+.setting-content-area .ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled),
+.setting-content-area .ant-switch.ant-switch-checked:focus:not(.ant-switch-disabled) {
+  background: #0190f0;
+}
+
+.setting-content-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
 }
 
 /* 确保右侧内容不会在顶部导航栏后面 */
@@ -147,4 +185,44 @@ html, body, #root {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* Windows 自绘窗口控制按钮（最小化/最大化/关闭），位于右上角拖动区域内部。
+   注意：必须是 .top-right-drag-area 的普通流内子元素（no-drag），
+   不能用 position: fixed 悬浮在 drag 区域上方，否则 Windows 下点击会被拖拽区域吞掉。 */
+.win-caption-controls {
+  display: flex;
+  align-items: stretch;
+  align-self: flex-start; /* 顶栏高 30px，按钮高 36px，与窗口右上角对齐并向下延伸 6px */
+  margin-right: -10px;   /* 抵消 .top-right-drag-area 的 padding-right: 10px，紧贴窗口右边缘 */
+  -webkit-app-region: no-drag;
+}
+
+.win-caption-btn {
+  width: 46px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  outline: none;
+  padding: 0;
+  background-color: transparent;
+  color: #1f1f1f;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.win-caption-btn:hover {
+  background-color: rgba(0, 0, 0, 0.08);
+}
+
+.win-caption-btn:active {
+  background-color: rgba(0, 0, 0, 0.12);
+}
+
+.win-caption-btn--close:hover,
+.win-caption-btn--close:active {
+  background-color: #e81123;
+  color: #ffffff;
 }

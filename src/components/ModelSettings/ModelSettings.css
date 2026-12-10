@@ -1,0 +1,1108 @@
+.model-settings {
+  color: #202024;
+  margin: 0 auto;
+  font-size: 13px;
+  min-width: 0;
+}
+.model-settings *,
+.model-settings *::before,
+.model-settings *::after {
+  box-sizing: border-box;
+}
+.model-settings__header,
+.model-settings__section-heading,
+.model-settings__actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.model-settings h1 {
+  margin: 0 0 8px;
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+}
+.model-settings h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.model-settings h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.model-settings p {
+  color: #818187;
+  line-height: 1.6;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.model-settings__header {
+  margin-bottom: 24px;
+  margin-left: 20px;
+}
+.model-settings__header > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.model-settings__header p {
+  margin: 0;
+  font-size: 14px;
+  color: #888;
+}
+.model-settings__actions {
+  gap: 10px;
+  flex-shrink: 0;
+}
+.model-settings__actions .ant-btn {
+  height: 28px;
+  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.model-settings__actions .model-settings__refresh {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  background: transparent;
+  border-color: #ccc;
+}
+.model-settings__actions .ant-btn-primary {
+  background: transparent;
+  color: #000;
+  border-color: #ccc;
+}
+.model-settings__actions .ant-btn-primary:hover {
+  background: transparent !important;
+  color: #000 !important;
+  border-color: #ccc !important;
+}
+
+.model-settings > .ant-alert {
+  margin-bottom: 14px;
+}
+.model-settings__layout {
+  display: grid;
+  grid-template-columns: 218px minmax(0, 1fr);
+  background-color: #fff;
+  border: 1px solid #e8e8eb;
+  border-radius: 12px;
+  min-height: 470px;
+  margin-left: 20px;
+  overflow: hidden;
+}
+.model-settings__sidebar {
+  padding: 16px 10px;
+  border-right: 1px solid #e8e8eb;
+}
+.model-settings__eyebrow {
+  padding: 0 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  color: #83838a;
+  font-size: 12px;
+}
+.model-settings__custom-heading {
+  margin-top: 24px;
+}
+.model-settings__provider {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  margin-bottom: 5px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+/* Match ZCode Navigation.tsx (theme-zai-light): selected = border-hover +
+   card-selected; hover = border-hover at 60% only, never stronger than selected. */
+.model-settings__provider.is-active {
+  background: #fff;
+  border-color: rgba(13, 13, 13, 0.15);
+}
+.model-settings__provider:hover:not(.is-active) {
+  border-color: rgba(13, 13, 13, 0.09);
+}
+.model-settings__provider-name {
+  min-width: 0;
+  flex: 1;
+}
+/* Match ZCode ProviderStatusIndicator: 8px filled dot, success/warning tokens. */
+.model-settings__status {
+  margin-left: auto;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.model-settings__status--ready {
+  background: #1e8a3e;
+}
+.model-settings__status--unavailable {
+  background: #e07b00;
+}
+.model-settings__status--disabled {
+  background: rgba(38, 38, 38, 0.4);
+}
+/* Match ZCode ProviderCardHeader: icon + inline-editable name, switch + … menu. */
+.model-settings__provider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.model-settings__provider-header-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.model-settings__provider-header-name .model-settings__avatar,
+.model-settings__provider-header-name .model-settings__avatar img,
+.model-settings__provider-header-name .model-settings__avatar svg {
+  width: 22px;
+  height: 22px;
+}
+.model-settings__name-input {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 4px 8px;
+  margin-left: -8px;
+  font-size: 17px;
+  font-weight: 600;
+  color: inherit;
+  transition: border-color 0.15s, background 0.15s;
+}
+.model-settings__name-input:hover:not(:disabled) {
+  border-color: rgba(13, 13, 13, 0.09);
+}
+.model-settings__name-input:focus {
+  outline: none;
+  border-color: rgba(13, 13, 13, 0.15);
+  background: #fff;
+}
+.model-settings__provider-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.model-settings__provider-header-actions .ant-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.model-settings__menu {
+  padding: 4px;
+  background: #fff;
+  border: 1px solid rgba(13, 13, 13, 0.1);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(13, 13, 13, 0.08);
+}
+.model-settings__menu-item {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* 对齐 ZCode dropdown-menu item：默认高亮 menu-hover；destructive 高亮为实心红底白字白图标。 */
+.model-settings__menu-item:hover,
+.model-settings__menu-item:focus-visible {
+  background: #f0f0f0;
+  outline: none;
+}
+.model-settings__menu-item--danger {
+  color: #e03131;
+}
+.model-settings__menu-item--danger:hover,
+.model-settings__menu-item--danger:focus-visible {
+  background: #e03131;
+  color: #fff;
+}
+.model-settings__menu-separator {
+  height: 1px;
+  background: rgba(13, 13, 13, 0.08);
+}
+.model-settings__empty--info {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px !important;
+}
+.model-settings__provider strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 20px;
+}
+.model-settings__provider .model-settings__avatar,
+.model-settings__provider .model-settings__avatar img {
+  width: 18px;
+  height: 18px;
+}
+.model-settings__provider .model-settings__avatar svg {
+  width: 18px;
+  height: 18px;
+}
+.model-settings__provider small {
+  display: block;
+  color: #929298;
+  font-size: 11px;
+  margin-top: 4px;
+}
+.model-settings__avatar {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #52525b;
+}
+.model-settings__avatar img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+.model-settings__avatar--custom {
+  border-radius: 8px;
+  background: #ededf0;
+}
+.model-settings__detail {
+  position: relative;
+  padding: 24px;
+  min-width: 0;
+}
+.model-settings__section-heading {
+  margin-bottom: 18px;
+  align-items: flex-start;
+}
+
+.model-settings__section-heading > h3 {
+  font-weight: 400;
+  align-items: center;
+  align-content: center;
+  align-self: center;
+}
+.model-settings__section-heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-settings__section-heading .ant-btn {
+  flex-shrink: 0;
+  font-weight: 400;
+  font-size: 14px;
+  padding: 0px 8px 0px 8px;
+  height: 28px;
+  border-color: #ddd;
+}
+
+.model-settings__section-heading .ant-btn:hover {
+  border-color: #ddd !important;
+}
+
+.model-settings__fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.model-settings .ant-form-item {
+  margin-bottom: 17px;
+}
+.model-settings .ant-form-item-label {
+  padding-bottom: 5px;
+}
+.model-settings .ant-form-item-label > label {
+  font-size: 14px;
+  color: #666;
+  width: 100%;
+}
+/* antd 默认在 label 后渲染冒号伪元素，会挤占 flex 宽度，
+   导致「获取 API Key」无法与输入框右缘对齐；垂直布局不需要冒号（对齐 ZCode）。 */
+.model-settings .ant-form-item-label > label::after {
+  display: none;
+}
+.model-settings .ant-form-item-extra {
+  font-size: 11px;
+  color: #93939a;
+  margin-top: 5px;
+}
+.model-settings .ant-select {
+  width: 100%;
+}
+.model-settings .ant-input,
+.model-settings .ant-input-affix-wrapper,
+.model-settings .ant-select-selector {
+  border-color: #e0e0e5;
+  box-shadow: none;
+}
+.model-settings__models-heading {
+  margin-top: 6px;
+  margin-bottom: 8px;
+  font-weight: 400;
+}
+
+/* 对齐 ZCode ProviderFormControls：mono 模型 ID + 上下文/识图徽章 + 测试/编辑/开关。 */
+.model-settings__custom-model-id {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+.model-settings__key-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.model-settings__key-link {
+  color: #52525a;
+  font-weight: 600;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.model-settings__key-link:hover {
+  color: #0d0d0d;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.model-settings__key-link:focus-visible {
+  outline: 2px solid rgba(13, 13, 13, 0.4);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* 对齐 ZCode select：浅色 trigger + 白色 popover，选中对勾、高亮灰底。 */
+.model-settings__format {
+  position: relative;
+}
+.model-settings__format-trigger {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid #e0e0e5;
+  border-radius: 8px;
+  background: #fff;
+  color: #202024;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+.model-settings__format-trigger:hover:not(:disabled) {
+  border-color: rgba(13, 13, 13, 0.15);
+}
+.model-settings__format-trigger[aria-expanded="true"] {
+  border-color: rgba(13, 13, 13, 0.25);
+}
+.model-settings__format-trigger:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.model-settings__format-trigger svg {
+  color: rgba(13, 13, 13, 0.4);
+  flex-shrink: 0;
+}
+.model-settings__format-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-settings__format-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: 4px;
+  border: 1px solid rgba(13, 13, 13, 0.1);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(13, 13, 13, 0.08);
+  outline: none;
+}
+.model-settings__format-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: #202024;
+  cursor: pointer;
+}
+.model-settings__format-option.is-active {
+  background: #f0f0f0;
+}
+.model-settings__format-option-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-settings__format-check {
+  color: rgba(13, 13, 13, 0.6);
+  flex-shrink: 0;
+}
+.model-settings__model-footer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.model-settings__model-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-settings__model-footer-spacer {
+  flex: 1;
+}
+.model-settings__reset-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #52525a;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.model-settings__reset-link:hover {
+  color: #0d0d0d;
+}
+.model-settings__empty {
+  padding: 35px 16px;
+  text-align: center;
+  color: #96969c;
+  background: #fafafa;
+  border: 1px dashed #e4e4e8;
+  border-radius: 9px;
+  font-size: 12px;
+}
+.model-settings__picker-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.model-settings__picker-heading .ant-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: none;
+}
+.model-settings__template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.model-settings__template {
+  min-width: 0;
+  min-height: 64px;
+  border: 1px solid rgba(13, 13, 13, 0.1);
+  border-radius: 8px;
+  background: rgba(13, 13, 13, 0.03);
+  padding: 12px 16px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  color: #242428;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+/* Match ZCode ProviderTemplatePicker: hover:border-border-hover hover:bg-hover. */
+.model-settings__template:hover {
+  background: rgba(13, 13, 13, 0.05);
+  border-color: rgba(13, 13, 13, 0.15);
+}
+.model-settings__template strong {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 500;
+}
+.model-settings__template-chevron {
+  flex-shrink: 0;
+  color: #929298;
+}
+.model-settings button:focus-visible {
+  outline: 2px solid #555;
+  outline-offset: 2px;
+}
+.model-settings button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.model-settings__official > .ant-alert {
+  margin-bottom: 14px;
+}
+/* Match ZCode ProviderCardSections / ProviderFormControls: rounded-lg list,
+   border dividers, px-3 py-2 rows, gap-2 and h-5 context badges. */
+.model-settings__official-heading {
+  align-items: center;
+  margin-bottom: 20px;
+}
+.model-settings__official-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.model-settings__official-list-heading {
+  margin-bottom: 12px !important;
+  font-size: 14;
+  color: #888;
+  font-weight: 400 !important;
+}
+.model-settings__official-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid #e0e0e5;
+  border-radius: 8px;
+  background: #fff;
+}
+.model-settings__official-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  min-height: 37px;
+}
+.model-settings__official-model + .model-settings__official-model {
+  border-top: 1px solid #e0e0e5;
+}
+.model-settings__official-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.model-settings__official-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.model-settings__official-actions .ant-btn {
+  height: 24px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #73737c;
+}
+/* Match ZCode ProviderFormControls: icon-only ghost test button (Unplug / spinning Loader2). */
+.model-settings__official-actions .model-settings__test {
+  width: 24px;
+  padding: 0;
+  justify-content: center;
+  color: rgba(13, 13, 13, 0.6);
+}
+.model-settings__official-actions .model-settings__test:hover:not(:disabled) {
+  color: rgba(13, 13, 13, 0.85);
+  background: rgba(13, 13, 13, 0.05);
+}
+.model-settings__spin {
+  animation: model-settings-spin 1s linear infinite;
+}
+@keyframes model-settings-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* Match ZCode ProviderDetailFeedback: sticky bottom overlay, semantic success/failure surfaces. */
+.model-settings__feedback-layer {
+  position: absolute;
+  inset: 12px;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.model-settings__feedback-viewport {
+  position: sticky;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.model-settings__feedback {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(13, 13, 13, 0.1);
+  border-radius: 12px;
+  /* 覆盖层会叠在模型行上方，必须不透明，否则背后文字透出来。 */
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(13, 13, 13, 0.08);
+  color: #202024;
+  font-size: 13px;
+  font-weight: 500;
+}
+.model-settings__feedback--success {
+  border-color: rgba(30, 138, 62, 0.3);
+  background: #eaf7ee;
+  color: #1e8a3e;
+}
+/* 保存成功沿用 ZCode 中性反馈：白底 + 语义绿图标（区别于连接测试的绿底强调）。 */
+.model-settings__feedback--neutral {
+  border-color: rgba(13, 13, 13, 0.1);
+  background: #fff;
+  color: #202024;
+}
+.model-settings__feedback--neutral .lucide-check-circle2 {
+  color: #1e8a3e;
+}
+.model-settings__feedback-action {
+  flex-shrink: 0;
+  color: inherit;
+  font-weight: 600;
+}
+.model-settings__feedback--failure {
+  border-color: rgba(224, 49, 49, 0.3);
+  background: #fceaea;
+  color: #e03131;
+}
+.model-settings__feedback-message {
+  min-width: 0;
+  flex: 1;
+}
+.model-settings__feedback-close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.model-settings__feedback-close:hover {
+  background: rgba(13, 13, 13, 0.06);
+}
+.model-settings__context-badge,
+.model-settings__vision-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid #e4e4e7;
+  border-radius: 6px;
+  color: #73737c;
+  background: #fafafa;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.model-settings__context-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.model-settings__badge {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 3px 7px;
+  background: #f1f1f3;
+  color: #73737c;
+  font-size: 11px;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .model-settings {
+    padding: 20px 16px;
+  }
+  .model-settings__layout {
+    grid-template-columns: 165px minmax(0, 1fr);
+  }
+  .model-settings__detail {
+    padding: 16px;
+  }
+  .model-settings__header {
+    flex-wrap: wrap;
+  }
+  .model-settings__template-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== 模型弹窗（对齐 ZCode ProviderModelMetadataDialog，theme-zai-light）=====
+   Modal 通过 portal 渲染到 body，不在 .model-settings 子树内，故用独立类名直接选择。 */
+.model-settings__model-modal-wrap .ant-modal {
+  max-width: calc(100vw - 32px);
+}
+.model-settings__model-modal-wrap .ant-modal-content {
+  border-radius: 12px;
+  padding: 20px 24px;
+}
+.model-settings__model-modal-wrap .ant-modal-header {
+  margin-bottom: 8px;
+}
+.model-settings__model-modal-wrap .ant-modal-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #0d0d0d;
+}
+.model-settings__model-modal-wrap .ant-modal-footer {
+  margin-top: 16px;
+}
+/* 对齐 ZCode：正文限高滚动，标题/页脚固定，矮屏下页脚仍可达。 */
+.model-settings__model-modal-wrap .ant-modal-body {
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+}
+/* 弹窗内开关沿用全局统一配色（portal 不受 .setting-content-area 作用域覆盖），悬浮保持原色。 */
+.model-settings__model-modal-wrap .ant-switch.ant-switch-checked {
+  background: #0190f0;
+}
+.model-settings__model-modal-wrap .ant-switch:not(.ant-switch-checked) {
+  background: #cccccc;
+}
+.model-settings__model-modal-wrap .ant-switch.ant-switch-checked:hover:not(.ant-switch-disabled),
+.model-settings__model-modal-wrap .ant-switch.ant-switch-checked:focus:not(.ant-switch-disabled) {
+  background: #0190f0;
+}
+.model-settings__model-modal-wrap .ant-switch:not(.ant-switch-checked):hover:not(.ant-switch-disabled),
+.model-settings__model-modal-wrap .ant-switch:not(.ant-switch-checked):focus:not(.ant-switch-disabled) {
+  background: #cccccc;
+}
+.model-settings__model-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.model-settings__smart-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-settings__smart-label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  color: #0d0d0d;
+}
+.model-settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.model-settings__field-label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  color: #666;
+}
+.model-settings__mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.model-settings__help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #93939a;
+  cursor: pointer;
+}
+.model-settings__help-btn:hover {
+  color: #52525a;
+  background: #f0f0f0;
+}
+.model-settings__help-tooltip .ant-tooltip-inner {
+  max-width: 320px;
+  padding: 12px;
+  color: #0d0d0d;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.model-settings__help-copy p {
+  margin: 0 0 8px;
+  white-space: pre-line;
+}
+.model-settings__help-copy p:last-child {
+  margin-bottom: 0;
+}
+.model-settings__help-copy ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  list-style: disc;
+}
+.model-settings__help-copy li {
+  margin-bottom: 4px;
+}
+.model-settings__help-copy code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+/* 输入类型 / 模型能力 chips */
+.model-settings__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.model-settings__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #e0e0e5;
+  border-radius: 8px;
+  background: #fff;
+  color: #0d0d0d;
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.model-settings__chip:hover:not(:disabled) {
+  border-color: rgba(13, 13, 13, 0.25);
+}
+.model-settings__chip[data-selected="true"] {
+  border-color: rgba(13, 13, 13, 0.35);
+  background: #fafafa;
+}
+.model-settings__chip:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.model-settings__chip-lock {
+  color: #93939a;
+}
+.model-settings__opt-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 1px solid #d4d4d8;
+  border-radius: 4px;
+  background: #fff;
+  color: #fff;
+}
+.model-settings__opt-check--on {
+  border-color: #0d0d0d;
+  background: #0d0d0d;
+}
+/* 高级配置折叠 */
+.model-settings__advanced {
+  display: flex;
+  flex-direction: column;
+}
+.model-settings__advanced-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #0d0d0d;
+  font-size: 14px;
+  cursor: pointer;
+}
+.model-settings__advanced-trigger:hover {
+  background: #f0f0f0;
+}
+.model-settings__advanced-trigger svg {
+  transition: transform 0.2s;
+}
+.model-settings__chevron--open {
+  transform: rotate(90deg);
+}
+.model-settings__advanced-body {
+  display: none;
+}
+.model-settings__advanced-body--open {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 4px 4px;
+}
+.model-settings__json {
+  min-height: 128px;
+  resize: none;
+  font-size: 13px;
+}
+/* 推理等级编辑器 */
+.model-settings__reasoning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.model-settings__reasoning-chip {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 32px;
+  border: 1px solid #e0e0e5;
+  border-radius: 8px;
+  background: #fff;
+}
+.model-settings__reasoning-chip--drag {
+  opacity: 0.6;
+}
+.model-settings__reasoning-chip:hover {
+  background: #fafafa;
+}
+.model-settings__reasoning-value {
+  height: 30px;
+  min-width: 40px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: #0d0d0d;
+  font-size: 14px;
+  cursor: grab;
+}
+.model-settings__reasoning-value:active {
+  cursor: grabbing;
+}
+.model-settings__reasoning-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-right: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #93939a;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.model-settings__reasoning-chip:hover .model-settings__reasoning-delete,
+.model-settings__reasoning-delete:focus-visible {
+  opacity: 1;
+}
+.model-settings__reasoning-delete:disabled {
+  opacity: 0;
+  cursor: default;
+}
+.model-settings__reasoning-input {
+  height: 30px;
+  min-width: 40px;
+  max-width: 128px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: #0d0d0d;
+  font-size: 14px;
+  outline: none;
+}
+.model-settings__reasoning-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #e0e0e5;
+  border-radius: 8px;
+  background: #fff;
+  color: #52525a;
+  cursor: pointer;
+}
+.model-settings__reasoning-add:hover {
+  border-color: rgba(13, 13, 13, 0.25);
+}
+/* 弹窗内反馈条（错误 / 已匹配到智能配置） */
+.model-settings__model-feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.model-settings__model-feedback--error {
+  border: 1px solid rgba(224, 49, 49, 0.3);
+  background: #fceaea;
+  color: #e03131;
+}
+.model-settings__model-feedback--ok {
+  border: 1px solid rgba(30, 138, 62, 0.3);
+  background: #eaf7ee;
+  color: #1e8a3e;
+}
+/* 模型行删除按钮（对齐 ZCode 行级 Trash2） */
+.model-settings__model-delete:hover:not(:disabled) {
+  color: #e03131;
+}

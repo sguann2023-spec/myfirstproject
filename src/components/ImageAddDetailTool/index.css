@@ -1,0 +1,49 @@
+.chat-panel__image-add-detail {
+  flex: 0 0 auto;
+}
+
+.chat-panel__image-add-settings-popup {
+  width: min(650px, calc(100vw - 24px));
+}
+
+.chat-panel__image-add-settings-popup.chat-panel__text-settings-popup--preview-only {
+  width: min(220px, calc(100vw - 24px));
+}
+
+.chat-panel__image-add-settings-main {
+  box-sizing: border-box;
+}
+
+.chat-panel__image-add-settings-popup .chat-panel__text-settings-tabs {
+  flex: 0 0 auto;
+  border-top: 1px solid #f0f0f0 !important;
+}
+
+.chat-panel__image-add-settings-preview {
+  align-items: stretch;
+}
+
+.chat-panel__image-add-settings-preview .chat-panel__text-settings-preview-stage {
+  justify-content: flex-start;
+}
+
+.chat-panel__image-add-settings-panel {
+  min-width: 0;
+}
+
+.chat-panel__image-add-preview-shell {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.chat-panel__image-add-preview-shell.is-dragging {
+  outline: 1px dashed #4c7dff;
+  background: #eef3ff;
+}

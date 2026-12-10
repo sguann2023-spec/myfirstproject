@@ -5,11 +5,17 @@ import { electronStore } from '../../shared/electronStore';
 import { Radio } from 'antd';
 import ClearAllIcon from '../../../public/clear_all_download_records.png';
 import FolderIcon from '../../../public/folder.png';
-import { DownloadController } from '../../shared/DownloadController';
-import logger from '../../shared/logger';
+import { DownloadController } from '../../shared/DownloadController.js';
+import { loggerService } from '@logger';
 import DraftCoverDefault from '../DraftCoverDefault/DraftCoverDefault';
+import { toMediaSrc } from '../../shared/mediaSrc.js';
+const logger = loggerService.withContext('DownloadDualList');
 
-function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedCompletedKey }) {
+function DownloadDualList({
+  onViewChange,
+  onSelectCompletedItem,
+  selectedCompletedKey,
+}) {
   const [pending, setPending] = useState(() => {
     const bootQueue = Array.isArray(window.downloadDualQueue) ? [...window.downloadDualQueue] : [];
     // 清空全局暂存，避免重复入队
@@ -133,6 +139,15 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
     setCompleted([]);
   };
 
+  const getCurrentStatusLabel = (item) => {
+    if (!item) return '';
+    if (item.status === 'paused') return '已暂停';
+    if (item.status === 'failed') return '下载失败';
+    return '下载中';
+  };
+  const getCompletedItemKey = (item, idx) => item?.jobId ?? item?.createdAt ?? item?.completedAt ?? `${item?.draft_id}-${idx}`;
+  const getCoverSrc = (cover) => toMediaSrc(cover);
+
   return (
     <div className="download-dual-container">
       {/* 顶部分段选择器 */}
@@ -147,7 +162,7 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
             className={`dual-switch-option ${view === 'downloading' ? 'is-active' : ''}`}
             onClick={() => setView('downloading')}
           >
-            下载中
+            传输中
           </button>
           <button
             type="button"
@@ -187,11 +202,12 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
                   tabIndex={-1}
                 >
                   <div className="draftlist-cover">
-                    {current.cover ? (
+                    {getCoverSrc(current.cover) ? (
                       <img
-                        src={current.cover}
+                        src={getCoverSrc(current.cover)}
                         alt="cover"
                         className="draftlist-cover-img"
+                        draggable={false}
                       />
                     ) : (
                       <DraftCoverDefault draftId={current.draft_id} />
@@ -205,7 +221,7 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
                       className="draftlist-time"
                       style={{ display: 'flex', alignItems: 'center', gap: 8 }}
                     >
-                      <span>下载中 · {Math.round(current.progress || 0)}%</span>
+                      <span>{getCurrentStatusLabel(current)} · {Math.round(current.progress || 0)}%</span>
                     </div>
                   </div>
                 </div>
@@ -220,11 +236,12 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
                 tabIndex={-1}
               >
                 <div className="draftlist-cover">
-                  {item.cover ? (
+                  {getCoverSrc(item.cover) ? (
                     <img
-                      src={item.cover}
+                      src={getCoverSrc(item.cover)}
                       alt="cover"
                       className="draftlist-cover-img"
+                      draggable={false}
                     />
                   ) : (
                     <DraftCoverDefault draftId={item.draft_id} />
@@ -254,19 +271,20 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
             ) : (
               completed.map((item, idx) => (
                 <div
-                  key={item.jobId || `${item.draft_id}-${idx}`}
-                  className={`draftlist-item ${selectedCompletedKey === (item.jobId || `${item.draft_id}-${idx}`) ? 'selected' : ''}`}
+                  key={getCompletedItemKey(item, idx)}
+                  className={`draftlist-item ${selectedCompletedKey === getCompletedItemKey(item, idx) ? 'selected' : ''}`}
                   onClick={() => {
                     logger.info('select completed item', item);
                     if (typeof onSelectCompletedItem === 'function') onSelectCompletedItem(item, idx);
                   }}
                 >
                   <div className="draftlist-cover">
-                    {item.cover ? (
+                    {getCoverSrc(item.cover) ? (
                       <img
-                        src={item.cover}
+                        src={getCoverSrc(item.cover)}
                         alt="cover"
                         className="draftlist-cover-img"
+                        draggable={false}
                       />
                     ) : (
                       <DraftCoverDefault draftId={item.draft_id} />
@@ -278,7 +296,7 @@ function DownloadDualList({ onViewChange, onSelectCompletedItem, selectedComplet
                     </div>
                     <div className="draftlist-time">
                       <span className="draftlist-status">
-                        {item.status === 'success' ? '下载成功，去剪映草稿箱查看该草稿' : '下载失败'}
+                        {item.status === 'success' ? '导出成功，去剪映草稿箱查看该草稿' : '下载失败'}
                       </span>
                       <div className="draftlist-actions">
                         <button

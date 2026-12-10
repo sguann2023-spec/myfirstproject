@@ -28,8 +28,27 @@ export async function searchDraft({ draft_id }) {
   return http.getJson(`${BASE_URL}/drafts/search_draft?${qs}`);
 }
 
+export async function deleteDraft({ draft_id, draft_ids } = {}) {
+  const normalizedDraftIds = Array.isArray(draft_ids)
+    ? draft_ids.filter(Boolean)
+    : [];
+
+  if (normalizedDraftIds.length > 0) {
+    return http.postJson(`${BASE_URL}/drafts/delete_draft`, {
+      draft_ids: normalizedDraftIds,
+    });
+  }
+
+  if (!draft_id) {
+    throw new Error('draft_id or draft_ids is required');
+  }
+  return http.postJson(`${BASE_URL}/drafts/delete_draft`, {
+    draft_id,
+  });
+}
+
 // 新增：查询草稿脚本（固定 cut_jianying 路径，带 force_update）
-export async function queryScript({ draft_id, force_update = true }) {
+export async function queryScript({ draft_id, force_update = false }) {
   if (!draft_id) {
     throw new Error('draft_id is required');
   }
@@ -105,4 +124,56 @@ export async function addPreset({
     width,
     height,
   });
+}
+
+export async function addBatchPreset({
+  preset_ids,
+  replacements = [],
+  starts,
+  ends,
+  target_starts,
+  target_ends,
+  draft_id,
+} = {}) {
+  if (!Array.isArray(preset_ids) || preset_ids.length === 0) {
+    throw new Error('preset_ids is required');
+  }
+  if (!Array.isArray(starts) || starts.length === 0) {
+    throw new Error('starts is required');
+  }
+  if (!Array.isArray(ends) || ends.length === 0) {
+    throw new Error('ends is required');
+  }
+  return http.postJson(`${BASE_URL}/cut_jianying/add_batch_preset`, {
+    preset_ids,
+    replacements,
+    starts,
+    ends,
+    target_starts,
+    target_ends,
+    draft_id,
+  });
+}
+
+export async function modifyDraft({ draft_id, name, cover } = {}) {
+  if (!draft_id) {
+    throw new Error('draft_id is required');
+  }
+
+  const normalizedName = typeof name === 'string' ? name.trim() : '';
+  const normalizedCover = typeof cover === 'string' ? cover.trim() : '';
+
+  if (!normalizedName && !normalizedCover) {
+    throw new Error('name or cover is required');
+  }
+
+  const payload = { draft_id };
+  if (normalizedName) {
+    payload.name = normalizedName;
+  }
+  if (normalizedCover) {
+    payload.cover = normalizedCover;
+  }
+
+  return http.postJson(`${BASE_URL}/cut_jianying/modify_draft`, payload);
 }

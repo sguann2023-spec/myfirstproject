@@ -1,0 +1,29 @@
+{
+  "family": "精简像素体10",
+  "slug": "concise-pixel-10",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "concise-pixel-10/ConcisePixel-10-Regular.ttf",
+  "bytes": 2227020,
+  "sha256": "fde9acd080d757298ffacb9c53bf166faccc28bf4ba4c996e31880e4e6f55283",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "concise-pixel-10/OFL.txt",
+  "source_archive": "精简像素体+10_猫啃网.zip",
+  "source_entry": "精简像素体 10/ConcisePixel-10-Regular.ttf",
+  "source_archive_sha256": "0368f45d1ffae38c67aa052a563fbd116483f648ec9243416739d6e4bcd90993",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 14042
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "Copyright 2026, yzdnn (https://github.com/yzdnn), Copyright 2020-2022 Cen-cyun, Liu. Luke Liu. (https://fontspeech.blogspot.com), Copyright (C) 2002-2004 COZ, Copyright (C) 2013 M+ Font Project"
+  ]
+}

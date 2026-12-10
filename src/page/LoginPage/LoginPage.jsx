@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Button, Typography, Input, message, Dropdown, Menu, Tooltip, Modal, Select } from 'antd';
+import { Button, Typography, Input, message, Dropdown, Menu, Tooltip, Modal, Select, Spin } from 'antd';
 import { GlobalOutlined, MinusOutlined, FullscreenOutlined, CloseOutlined, PlusOutlined, DeleteOutlined, SettingOutlined, DownOutlined } from '@ant-design/icons';
 import { GuardProvider, useGuard } from '@authing/guard-react';
 import * as Authing from '@authing/guard';
@@ -8,14 +8,25 @@ import LogoIcon from '../../../public/logo.png'
 
 import './LoginPage.css';
 import { electronStore } from '../../shared/electronStore'; // 从共享模块导入
+import { ensureLoginServicesReady } from '../../shared/loginServicesReady';
+import { ensureVectcutApiKeyForCurrentSession } from '../../auth/vectcutApiKey';
+import { getCurrentChannelBrandConfig } from '../../../channel-branding/runtime';
 const { Title, Text } = Typography;
 
 const { ipcRenderer } = window.require('electron');
 const axios = require('axios');
 import { tokenStore } from '../../auth'; // 统一从 index 导入
 import { createDraft } from '../../api/capcut';
-import { addUser } from '../../api/user';
-import logger from '../../shared/logger';
+import { addUser, getUserProfile } from '../../api/user';
+import { loggerService } from '@logger';
+const logger = loggerService.withContext('LoginPage');
+const APP_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+const REDUX_STORE_READY_CHANNEL = 'redux-store-ready';
+const APP_CHECK_FOR_UPDATE_CHANNEL = 'app:check-for-update';
+const IMAGE_REFRESH_CAPABILITIES_CHANNEL = 'image:refresh-capabilities';
+let loginPreInitPromise = null;
+let loginPreInitCachedError = '';
+let loginPreInitCachedDiagnostic = null;
 
 // --- Authing 配置常量 ---
 const AUTHING_CONFIG = {
@@ -24,6 +35,39 @@ const AUTHING_CONFIG = {
     REDIRECT_URI: 'https://localhost/authing-guard-callback', 
     CLIENT_SECRET: '16a94e467e927cc09b3c8dc7ec92d420'
 };
+const RENDERER_ENV = import.meta.env || {};
+const CURRENT_CHANNEL_BRAND_CONFIG = getCurrentChannelBrandConfig();
+const CHANNEL_INVITE_CODE = String(RENDERER_ENV.RENDERER_VITE_AUTH_INVITE_CODE || '').trim();
+
+function normalizeInviteCode(value) {
+    return String(value || '').trim();
+}
+
+function refreshImageCapabilitiesInBackground() {
+    void ipcRenderer.invoke(IMAGE_REFRESH_CAPABILITIES_CHANNEL).catch((error) => {
+        logger.debug('[LoginPage] Image capabilities background refresh failed; using local defaults', error);
+    });
+}
+
+function buildDirectGuardUrl({ forcePrompt = false } = {}) {
+    const params = new URLSearchParams({
+        app_id: AUTHING_CONFIG.APP_ID,
+        redirect_uri: AUTHING_CONFIG.REDIRECT_URI,
+        response_type: 'code',
+        scope: 'openid profile email',
+        module: 'login_and_register'
+    });
+
+    if (forcePrompt) {
+        params.set('prompt', 'login');
+    }
+
+    return `${AUTHING_CONFIG.DOMAIN}/?${params.toString()}`;
+}
+
+function buildAuthEntryUrl({ forcePrompt = false } = {}) {
+    return buildDirectGuardUrl({ forcePrompt });
+}
 
 function parseJwt(token) {
     try {
@@ -36,6 +80,95 @@ function parseJwt(token) {
         logger.error('parseJwt failed:', e);
         return null;
     }
+}
+
+function extractAgentApiKeyFromClaims(claims = {}) {
+    const namespaced = claims['https://open.vectcut.com/claims'] || claims['https://vectcut.com/claims'] || {};
+    const appMetadata = claims.app_metadata || {};
+    const userMetadata = claims.user_metadata || {};
+    const candidates = [
+        claims.vectcut_api_key,
+        claims.vectcutApiKey,
+        claims.agent_api_key,
+        claims.agentApiKey,
+        claims.api_key,
+        claims.apiKey,
+        namespaced.vectcut_api_key,
+        namespaced.agent_api_key,
+        namespaced.api_key,
+        appMetadata.vectcut_api_key,
+        appMetadata.agent_api_key,
+        appMetadata.api_key,
+        userMetadata.vectcut_api_key,
+        userMetadata.agent_api_key,
+        userMetadata.api_key
+    ];
+    const hit = candidates.find((item) => typeof item === 'string' && item.trim());
+    return hit ? hit.trim() : '';
+}
+
+function normalizeCreationChannel(value) {
+    const s = String(value || '').toLowerCase();
+    if (!s) return '';
+    if (s.includes('wechat') || s.includes('weixin') || s.includes('wx')) return 'wechat';
+    if (s.includes('google') || s.includes('gmail')) return 'google';
+    if (s.includes('phone') || s.includes('sms') || s.includes('mobile')) return 'phone';
+    if (s.includes('email')) return 'email';
+    if (s.includes('username')) return 'username';
+    return s;
+}
+
+function getLogoTitle(trans) {
+    return CURRENT_CHANNEL_BRAND_CONFIG.ui.loginTitle || trans('logo_title');
+}
+
+function inferCreationChannelFromClaims(claims = {}, accessToken = '') {
+    const candidates = [];
+    const identities = Array.isArray(claims.identities) ? claims.identities : [];
+    identities.forEach((item) => {
+        if (!item || typeof item !== 'object') return;
+        candidates.push(item.provider, item.connection, item.type, item.identityType, item.name);
+    });
+
+    candidates.push(
+        claims.provider,
+        claims.connection,
+        claims.registerSource,
+        claims.source,
+        claims.loginSource
+    );
+
+    const amr = Array.isArray(claims.amr) ? claims.amr : [];
+    candidates.push(...amr);
+
+    const accessClaims = parseJwt(accessToken) || {};
+    if (Array.isArray(accessClaims.amr)) {
+        candidates.push(...accessClaims.amr);
+    }
+    candidates.push(
+        accessClaims.provider,
+        accessClaims.connection,
+        accessClaims.registerSource,
+        accessClaims.source,
+        accessClaims.loginSource
+    );
+
+    for (const raw of candidates) {
+        const normalized = normalizeCreationChannel(raw);
+        if (['wechat', 'google', 'phone', 'email', 'username'].includes(normalized)) {
+            return normalized;
+        }
+    }
+
+    if (claims.phone_number || claims.phone || accessClaims.phone_number) return 'phone';
+    if (claims.email || accessClaims.email) return 'email';
+
+    return 'unknown';
+}
+
+function normalizeProfileText(value) {
+    const normalized = String(value || '').trim();
+    return normalized || '';
 }
 
 // NetworkSettingsView 组件
@@ -160,10 +293,43 @@ const exchangeToken = async (code, trans) => {
  * @param {string} props.language - 当前语言
  * @param {function} props.toggleLanguage - 切换语言函数
  */
-const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
+const LoginPage = ({ onLogin, onPrepareHomeRuntime, trans, language, toggleLanguage }) => {
     const i18n = trans || ((key) => key.replace(/_/g, ' '));
 
     const [viewState, setViewState] = useState('login');
+    const [isLoginPreInitLoading, setIsLoginPreInitLoading] = useState(true);
+    const [loginPreInitError, setLoginPreInitError] = useState('');
+    const [loginDiagnostic, setLoginDiagnostic] = useState(null);
+    const [updateDiagnostic, setUpdateDiagnostic] = useState(null);
+    const [preInitAttempt, setPreInitAttempt] = useState(0);
+
+    const showDiagnostic = (diagnostic) => {
+        Modal.info({
+            title: language === 'en' ? 'Error details and recovery' : '错误详情与修复方法',
+            width: 560,
+            content: <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '55vh', overflowY: 'auto', userSelect: 'text' }}>
+                <Typography.Paragraph copyable={{ text: diagnostic.message }} style={{ whiteSpace: 'pre-wrap' }}>
+                    {diagnostic.message}
+                </Typography.Paragraph>
+            </div>,
+            okText: language === 'en' ? 'Close' : '关闭'
+        });
+    };
+
+    const retryLoginPreInit = () => {
+        if (['install', 'quit'].includes(loginDiagnostic?.stage)) {
+            void ipcRenderer.invoke('app:relaunch-app').catch((error) => logger.warn('Unable to restart app', error));
+            return;
+        }
+        if (isLoginPreInitLoading) return;
+        loginPreInitPromise = null;
+        loginPreInitCachedError = '';
+        loginPreInitCachedDiagnostic = null;
+        setLoginPreInitError('');
+        setLoginDiagnostic(null);
+        setIsLoginPreInitLoading(true);
+        setPreInitAttempt((attempt) => attempt + 1);
+    };
     // 展示用的用户名（初始从持久化里读一次）
     const [displayName, setDisplayName] = useState(() => electronStore.get('user')?.name || '');
     // 展示的用户头像
@@ -171,6 +337,35 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
 
     // 根据平台决定按钮位置
     const isWindows = typeof process !== 'undefined' && process.platform === 'win32';
+
+    const applyLoggedInUser = (nextUser) => {
+        electronStore.set('user', nextUser);
+        setAvatarUrl(nextUser?.avatar || '');
+        setDisplayName(nextUser?.name || '');
+    };
+
+    const hydrateUserProfileAfterLogin = async (baseUser) => {
+        applyLoggedInUser(baseUser);
+
+        try {
+            const payload = await getUserProfile();
+            const profileUser = payload?.user;
+            if (!profileUser) {
+                return baseUser;
+            }
+
+            const mergedUser = {
+                ...baseUser,
+                name: normalizeProfileText(profileUser.name) || baseUser.name,
+                avatar: normalizeProfileText(profileUser.avatar) || baseUser.avatar || null
+            };
+            applyLoggedInUser(mergedUser);
+            return mergedUser;
+        } catch (error) {
+            logger.warn('hydrate user profile after login failed:', error?.message || error);
+            return baseUser;
+        }
+    };
 
     // **新增：处理设置按钮点击**
     const handleOpenSettings = () => {
@@ -181,22 +376,175 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
     const handleBackToLogin = () => {
         setViewState('login');
     };
+
+    useEffect(() => {
+        const handleUpdateError = (_event, diagnostic) => {
+            if (diagnostic?.message) setUpdateDiagnostic(diagnostic);
+            if (['install', 'quit', 'startup-install'].includes(diagnostic?.stage)) {
+                const pending = loginPreInitPromise;
+                void pending?.then((result) => {
+                    if (active && result?.installing && loginPreInitPromise === pending) {
+                        setLoginDiagnostic(diagnostic);
+                        setLoginPreInitError(diagnostic.message);
+                        setIsLoginPreInitLoading(false);
+                    }
+                });
+            }
+        };
+        ipcRenderer.on('update-error', handleUpdateError);
+        let active = true;
+        void ipcRenderer.invoke('app:get-update-error').then((diagnostic) => {
+            if (active && diagnostic?.message) setUpdateDiagnostic(diagnostic);
+        }).catch((error) => logger.debug('Unable to read previous update diagnostic', error));
+        return () => {
+            active = false;
+            ipcRenderer.removeListener('update-error', handleUpdateError);
+        };
+    }, []);
+
+    useEffect(() => {
+        let isMounted = true;
+
+        const runLoginPreInit = async () => {
+            setIsLoginPreInitLoading(true);
+            setLoginPreInitError(loginPreInitCachedError);
+            // await new Promise((resolve) => setTimeout(resolve, 10000));
+
+            if (!loginPreInitPromise) {
+                loginPreInitPromise = (async () => {
+                    let stage = 'login-services';
+                    const ensureReduxStoreReady = async () => {
+                        try {
+                            if (!window.store || typeof window.store.getState !== 'function' || typeof window.store.dispatch !== 'function') {
+                                window.store = {
+                                    getState: () => ({ llm: { providers: [] } }),
+                                    dispatch: () => undefined
+                                };
+                                logger.info('[LoginPage] Injected fallback window.store before redux-store-ready notify');
+                            }
+                            logger.info('[LoginPage] Notifying redux-store-ready from login pre-init...');
+                            const result = await ipcRenderer.invoke(REDUX_STORE_READY_CHANNEL);
+                            logger.info('[LoginPage] redux-store-ready notify acknowledged', { result });
+                        } catch (error) {
+                            logger.warn('[LoginPage] Failed to notify redux store ready from login pre-init', error);
+                        }
+                    };
+
+                    const initializeAgentServicesWithRetry = async () => {
+                        const maxAttempts = 3;
+                        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+                            try {
+                                await ipcRenderer.invoke('app:initialize-agent-services');
+                                return;
+                            } catch (error) {
+                                const messageText = String(error?.message || '');
+                                const isStoreNotReady = messageText.includes('Timeout waiting for Redux store to be ready');
+                                if (!isStoreNotReady || attempt === maxAttempts) {
+                                    throw error;
+                                }
+                                const delayMs = attempt * 1500;
+                                logger.warn(`[LoginPage] Agent services init retry ${attempt}/${maxAttempts} after ${delayMs}ms`, error);
+                                await new Promise((resolve) => setTimeout(resolve, delayMs));
+                            }
+                        }
+                    };
+
+                    const triggerBackgroundUpdateCheck = () => {
+                        void ipcRenderer
+                            .invoke(APP_CHECK_FOR_UPDATE_CHANNEL)
+                            .then((result) => {
+                                logger.info('[LoginPage] Background check for update finished', {
+                                    hasUpdate: !!result?.updateInfo,
+                                    currentVersion: result?.currentVersion
+                                });
+                            })
+                            .catch((error) => {
+                                logger.warn('[LoginPage] Background check for update failed', error);
+                            });
+                    };
+
+                    try {
+                        await ensureLoginServicesReady(ipcRenderer);
+                        stage = 'register-ipc';
+                        await ipcRenderer.invoke('app:register-extended-ipc');
+                        refreshImageCapabilitiesInBackground();
+                        await ensureReduxStoreReady();
+                        if (isWindows) {
+                            try {
+                                const result = await ipcRenderer.invoke('app:install-windows-update-on-startup');
+                                if (isMounted && result?.error) setUpdateDiagnostic(result.error);
+                                if (result?.installing) {
+                                    return { installing: true };
+                                }
+                            } catch (error) {
+                                logger.warn('[LoginPage] Startup update failed; continuing login', error);
+                            }
+                        } else {
+                            triggerBackgroundUpdateCheck();
+                        }
+                        if (typeof onPrepareHomeRuntime === 'function') {
+                            stage = 'home-runtime';
+                            await onPrepareHomeRuntime();
+                        }
+                        stage = 'agent-services';
+                        await initializeAgentServicesWithRetry();
+                        stage = 'builtin-skills';
+                        await ipcRenderer.invoke('app:bootstrap-builtin-skills');
+                        loginPreInitCachedError = '';
+                        loginPreInitCachedDiagnostic = null;
+                    } catch (error) {
+                        logger.error('login pre-init failed:', error);
+                        try {
+                            loginPreInitCachedDiagnostic = await ipcRenderer.invoke('app:report-login-init-error', {
+                                stage,
+                                message: String(error?.message || error || 'login pre-init failed'),
+                                stack: error?.stack
+                            });
+                        } catch (reportError) {
+                            logger.warn('Unable to report login initialization error', reportError);
+                            loginPreInitCachedDiagnostic = {
+                                code: 'LOGIN_INIT_FAILED',
+                                message: `登录服务初始化失败。请检查网络后重新初始化；仍失败时退出并重启应用。\n错误编号: LOGIN_INIT_FAILED\n阶段: ${stage}\n时间: ${new Date().toISOString()}\n自动上报暂不可用，请截图联系支持。`
+                            };
+                        }
+                        loginPreInitCachedError = loginPreInitCachedDiagnostic.message;
+                    }
+                })();
+            }
+
+            const result = await loginPreInitPromise;
+
+            if (!isMounted) return;
+            if (result?.installing) return;
+
+            if (loginPreInitCachedError) {
+                setLoginPreInitError(loginPreInitCachedError);
+                setLoginDiagnostic(loginPreInitCachedDiagnostic);
+            } else {
+                setLoginPreInitError('');
+            }
+            setIsLoginPreInitLoading(false);
+        };
+
+        runLoginPreInit();
+
+        return () => {
+            isMounted = false;
+        };
+    }, [onPrepareHomeRuntime, isWindows, preInitAttempt]);
     
     // --- Authing 登录逻辑 ---
     // 打开 Authing Guard 的封装
     const openGuard = () => {
-        const guardUrl = `${AUTHING_CONFIG.DOMAIN}/?` + new URLSearchParams({
-            app_id: AUTHING_CONFIG.APP_ID,
-            redirect_uri: AUTHING_CONFIG.REDIRECT_URI,
-            response_type: 'code',
-            scope: 'openid profile email',
-            module: 'login_and_register'
-        }).toString();
+        const guardUrl = buildAuthEntryUrl();
         ipcRenderer.send('open-auth-guard-window', guardUrl);
     };
 
     // 登录：优先尝试用 refresh_token 静默获取有效令牌，失败再打开 Guard
     const handleLogin = async () => {
+        if (isLoginPreInitLoading || loginPreInitError) {
+            return;
+        }
         try {
             // 如果已经有 refresh_token，优先静默刷新/校验
             const accessToken = await tokenStore.ensureValidAccessToken();
@@ -205,17 +553,33 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                 if (idToken) {
                     const claims = parseJwt(idToken) || {};
                     const name = claims.name || claims.preferred_username || claims.nickname || claims.email || '';
-                    electronStore.set('user', {
+                    const agentApiKey = extractAgentApiKeyFromClaims(claims);
+                    const creationChannel = inferCreationChannelFromClaims(claims, accessToken);
+                    const baseUser = {
                         id: claims.sub,
                         name,
                         email: claims.email,
-                        avatar: claims.picture || claims.avatar || claims.photo || null
-                    });
-                    setAvatarUrl(claims.picture || claims.avatar || claims.photo || null);
-                    setDisplayName(name);
+                        avatar: claims.picture || claims.avatar || claims.photo || null,
+                        agentApiKey: agentApiKey || null
+                    };
+                    const hydratedUser = await hydrateUserProfileAfterLogin(baseUser);
+                    if (agentApiKey) {
+                        electronStore.set('auth.vectcut_api_key', agentApiKey);
+                    } else {
+                        electronStore.delete('auth.vectcut_api_key');
+                        void ensureVectcutApiKeyForCurrentSession({
+                            invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
+                        });
+                    }
 
                     // 新增：登录成功后写库（静默登录）
-                    addUser({ id: claims.sub, name, avatar: claims.picture || claims.avatar || claims.photo || null });
+                    addUser({
+                        id: claims.sub,
+                        name: hydratedUser?.name || name,
+                        avatar: hydratedUser?.avatar || claims.picture || claims.avatar || claims.photo || null,
+                        creation_channel: creationChannel,
+                        invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
+                    });
 
                     if (onLogin) onLogin(idToken);
                     return; // 已静默登录成功，无需弹 Guard
@@ -257,21 +621,40 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                 // 4. 解析 id_token，提取并保存用户信息
                 const claims = parseJwt(id_token) || {};
                 const name = claims.name || claims.preferred_username || claims.nickname || claims.email || '';
-                electronStore.set('user', {
+                const agentApiKey = extractAgentApiKeyFromClaims(claims);
+                const creationChannel = inferCreationChannelFromClaims(claims, access_token);
+                const baseUser = {
                     id: claims.sub,
                     name: name,
                     email: claims.email,
-                    avatar: claims.picture || claims.avatar || claims.photo || null
-                });
-                // 更新到本地状态以驱动 UI
-                setAvatarUrl(claims.picture || claims.avatar || claims.photo || null);
-                setDisplayName(name);
+                    avatar: claims.picture || claims.avatar || claims.photo || null,
+                    agentApiKey: agentApiKey || null
+                };
+                const hydratedUser = await hydrateUserProfileAfterLogin(baseUser);
+                if (agentApiKey) {
+                    electronStore.set('auth.vectcut_api_key', agentApiKey);
+                } else {
+                    electronStore.delete('auth.vectcut_api_key');
+                    void ensureVectcutApiKeyForCurrentSession({
+                        invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
+                    });
+                }
 
                 // 新增：登录成功后写库（静默登录）
-                addUser({ id: claims.sub, name, avatar: claims.picture || claims.avatar || claims.photo || null });
+                addUser({
+                    id: claims.sub,
+                    name: hydratedUser?.name || name,
+                    avatar: hydratedUser?.avatar || claims.picture || claims.avatar || claims.photo || null,
+                    creation_channel: creationChannel,
+                    invited_by_code: normalizeInviteCode(CHANNEL_INVITE_CODE)
+                });
 
+                const preInitResult = await loginPreInitPromise;
+                if (!loginPreInitPromise || loginPreInitCachedError || preInitResult?.installing) {
+                    return;
+                }
                 if (onLogin) {
-                    onLogin(id_token);
+                    await onLogin(id_token);
                 }
             } catch (error) {
                 // 错误已在 exchangeToken 中处理
@@ -293,17 +676,13 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
 
     // 强制打开 Authing 登录页（忽略现有会话）
     const forceOpenGuardLogin = () => {
+        if (isLoginPreInitLoading || loginPreInitError) {
+            return;
+        }
         electronStore.delete('user');
         setDisplayName('');
         setAvatarUrl('');
-        const guardUrl = `${AUTHING_CONFIG.DOMAIN}/?` + new URLSearchParams({
-            app_id: AUTHING_CONFIG.APP_ID,
-            redirect_uri: AUTHING_CONFIG.REDIRECT_URI,
-            response_type: 'code',
-            scope: 'openid profile email',
-            module: 'login_and_register',
-            prompt: 'login',
-        }).toString();
+        const guardUrl = buildAuthEntryUrl({ forcePrompt: true });
 
         ipcRenderer.send('open-auth-guard-window', guardUrl);
     };
@@ -330,7 +709,7 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                     className="qq-logo"
                     style={{ WebkitAppRegion: 'drag' }}
                 >
-                    {i18n('logo_title')}
+                    {getLogoTitle(i18n)}
                 </Typography.Title>
 
                 <div className="avatar-section">
@@ -347,20 +726,45 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
                     </Text>
                 </div>
 
-                {/* 登录按钮：点击后触发 Guard 窗口 */}
-                <Button
-                    id="login-button"
-                    className="login-button"
-                    onClick={handleLogin} // <-- 绑定 Guard 登录流程
-                >
-                    {i18n('login_button')}
-                </Button>
+                {isLoginPreInitLoading ? (
+                    <div style={{ marginTop: 90, textAlign: 'center' }}>
+                        <Spin size="medium" />
+                    </div>
+                ) : (
+                    <>
+                        {/* 登录按钮：点击后触发 Guard 窗口 */}
+                        <Button
+                            id="login-button"
+                            className="login-button"
+                            disabled={!!loginPreInitError}
+                            onClick={handleLogin} // <-- 绑定 Guard 登录流程
+                        >
+                            {i18n('login_button')}
+                        </Button>
 
-                <Text 
-                    className="switch-account" 
-                    onClick={forceOpenGuardLogin}>
-                        {i18n('switch_account')}
-                </Text>
+                        <Text
+                            className="switch-account"
+                            onClick={forceOpenGuardLogin}>
+                                {i18n('switch_account')}
+                        </Text>
+                    </>
+                )}
+
+                {loginPreInitError ? (
+                    <div style={{ margin: '8px 20px', textAlign: 'center', WebkitAppRegion: 'no-drag' }}>
+                        <Text type="danger">{language === 'en' ? 'Startup failed' : '启动失败，请查看修复方法'} ({loginDiagnostic?.code})</Text>
+                        <div>
+                            <Button type="link" onClick={() => showDiagnostic(loginDiagnostic)}>{language === 'en' ? 'Details' : '查看修复方法'}</Button>
+                            <Button size="small" onClick={retryLoginPreInit}>{['install', 'quit'].includes(loginDiagnostic?.stage) ? (language === 'en' ? 'Restart' : '重启应用') : (language === 'en' ? 'Retry' : '重新初始化')}</Button>
+                        </div>
+                    </div>
+                ) : null}
+                {updateDiagnostic && !loginPreInitError ? (
+                    <div style={{ margin: '8px 20px', textAlign: 'center', WebkitAppRegion: 'no-drag' }}>
+                        <Text type="warning">{language === 'en' ? 'Update failed; login is still available' : '更新未完成，可继续登录'} ({updateDiagnostic.code})</Text>
+                        <Button type="link" onClick={() => showDiagnostic(updateDiagnostic)}>{language === 'en' ? 'Details' : '查看修复方法'}</Button>
+                    </div>
+                ) : null}
             </>
         );
     };
@@ -369,6 +773,7 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
         <div 
             style={{ 
                 height: '100%', 
+                fontFamily: APP_FONT_FAMILY,
             }}
         >
         {/* 顶部可拖拽区域 */}
@@ -413,4 +818,3 @@ const LoginPage = ({ onLogin, trans, language, toggleLanguage }) => {
 
 // 导出组件
 export default LoginPage;
-

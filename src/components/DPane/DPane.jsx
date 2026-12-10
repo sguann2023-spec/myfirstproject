@@ -1,19 +1,40 @@
 // DPane 组件
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { openCreditsPayment } from '../../shared/openCreditsPayment';
 import './DPane.css';
 import DraftIcon from '../../../public/draft_icon.svg';
 import DraftSelectedIcon from '../../../public/draft_selected_icon.svg';
+import ChatIcon from '../../../public/chat_icon.svg';
+import ChatSelectedIcon from '../../../public/chat_selected_icon.svg';
 import SettingsIcon from '../../../public/settings.png';
 import DownloadIcon from '../../../public/download_icon.png';
 import DownloadSelectedIcon from '../../../public/download_selected_icon.png';
 import PresetIcon from '../../../public/preset_icon.svg';
 import PresetSelectedIcon from '../../../public/preset_selected_icon.svg';
-import logger from '../../shared/logger';
+import PointIcon from '../../../public/point2.svg';
+import SkillIcon from '../../../public/skill.svg';
+import SkillSelectedIcon from '../../../public/skill_selected.svg';
+import { loggerService } from '@logger';
+const logger = loggerService.withContext('DPane');
 
-const DPane = ({ children, style, className = '', selected = 'draft', onSelect }) => {
+const DPane = ({
+  children,
+  style,
+  className = '',
+  selected = 'chat',
+  onSelect,
+  downloadItemRef,
+  settingsItemRef,
+  credits = '--',
+  creditsLoading = false,
+  onRefreshCredits,
+}) => {
   const isDraftSelected = selected === 'draft';
+  const isChatSelected = selected === 'chat';
   const isDownloadSelected = selected === 'download';
   const isPresetSelected = selected === 'preset';
+  const isSkillSelected = selected === 'skill';
   const isSettingsSelected = selected === 'settings';
   // ⚠️ 移除：const navigate = useNavigate();
 
@@ -26,6 +47,8 @@ const DPane = ({ children, style, className = '', selected = 'draft', onSelect }
       alert('Simulating opening settings window...');
     }
   };
+
+  const handleOpenCredits = () => openCreditsPayment(onRefreshCredits);
 
   // 新增：下载队列角标计数（默认读取全局暂存队列长度）
   const [downloadCount, setDownloadCount] = useState(() =>
@@ -46,7 +69,19 @@ const DPane = ({ children, style, className = '', selected = 'draft', onSelect }
       
       {/* 🚀 新容器：顶部图标组 */}
       <div className="d-pane-top-group">
-        {/* 草稿图标保持在顶部 */}
+        <div
+          className={`d-pane-item ${isChatSelected ? 'selected' : ''}`}
+          onClick={() => onSelect && onSelect('chat')}
+        >
+          <img
+            src={isChatSelected ? ChatSelectedIcon : ChatIcon}
+            alt="Chat Icon" 
+            className="d-pane-icon"
+          />
+          <div className="d-pane-tip">助手</div>
+        </div>
+
+        {/* 草稿图标 */}
         <div
           className={`d-pane-item ${isDraftSelected ? 'selected' : ''}`}
           onClick={() => onSelect && onSelect('draft')}
@@ -61,6 +96,7 @@ const DPane = ({ children, style, className = '', selected = 'draft', onSelect }
 
         {/* 新增：下载图标 */}
         <div
+          ref={downloadItemRef}
           className={`d-pane-item ${isDownloadSelected ? 'selected' : ''}`}
           onClick={() => onSelect && onSelect('download')}
         >
@@ -72,7 +108,7 @@ const DPane = ({ children, style, className = '', selected = 'draft', onSelect }
           {downloadCount > 0 && (
             <span className="d-pane-badge">{displayDownloadCount}</span>
           )}
-          <div className="d-pane-tip">下载</div>
+          <div className="d-pane-tip">传输</div>
         </div>
         <div
           className={`d-pane-item ${isPresetSelected ? 'selected' : ''}`}
@@ -85,12 +121,44 @@ const DPane = ({ children, style, className = '', selected = 'draft', onSelect }
           />
           <div className="d-pane-tip">预设</div>
         </div>
+        <div
+          className={`d-pane-item ${isSkillSelected ? 'selected' : ''}`}
+          onClick={() => onSelect && onSelect('skill')}
+        >
+          <img
+            src={isSkillSelected ? SkillSelectedIcon : SkillIcon}
+            alt="技能"
+            className={`d-pane-icon d-pane-skill-icon ${isSkillSelected ? 'is-selected' : ''}`}
+          />
+          <div className="d-pane-tip">技能</div>
+        </div>
       </div>
 
       {/* 底部图标组：利用 Flexbox 将其推到底部 */}
       <div className="d-pane-bottom-group">
-        {/* 设置图标移动到底部 */}
+        <button
+          type="button"
+          className={`d-pane-points-button ${creditsLoading ? 'is-loading' : ''}`}
+          onClick={handleOpenCredits}
+          disabled={creditsLoading}
+          aria-busy={creditsLoading}
+        >
+          <img
+            src={PointIcon}
+            alt="Points Icon"
+            className="d-pane-points-icon"
+          />
+          <span className="d-pane-points-text">
+            {creditsLoading ? <Loader2 className="d-pane-loading-icon" /> : credits}
+          </span>
+          <span className="d-pane-points-divider" />
+          <span className="d-pane-points-label">
+            升级
+          </span>
+          <div className="d-pane-tip">积分</div>
+        </button>
       <div 
+        ref={settingsItemRef}
         className={`d-pane-item ${isSettingsSelected ? 'selected' : ''}`}
         onClick={handleOpenSettings}
       >

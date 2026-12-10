@@ -1,0 +1,31 @@
+{
+  "family": "寒蝉德黑体",
+  "slug": "chill-din-gothic",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "chill-din-gothic/ChillDINGothic_Regular.otf",
+  "bytes": 7427664,
+  "sha256": "4903d53a7186f628eb14d257b4f47feb6171d25030775f6624b6f355850bbb09",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "chill-din-gothic/OFL.txt",
+  "source_archive": "寒蝉德黑体_猫啃网.zip",
+  "source_entry": "寒蝉德黑体/otf/ChillDINGothic_Regular.otf",
+  "source_archive_sha256": "7aacef36a7fbfcc2882c6986dfbb1572f89127a56e9f45423c69e281a4016e2e",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 31476
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "© 2025 ChillType, with Reserved Font Name 'ChillDINGothic'.\n© 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "http://scripts.sil.org/OFL"
+  ]
+}

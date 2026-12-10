@@ -1,0 +1,31 @@
+{
+  "family": "猎人峻黑体",
+  "slug": "hunter-narrow",
+  "group": "CJK",
+  "category": "CJK",
+  "file": "hunter-narrow/HunterNarrowCN-Heavy.ttf",
+  "bytes": 2462996,
+  "sha256": "0c1c8409319b07a1217c7caf9e435585bda339b4dd2765aeb18d47554bd596e3",
+  "subsets": [
+    "chinese-simplified",
+    "latin"
+  ],
+  "variable": false,
+  "license": "SIL Open Font License 1.1",
+  "license_file": "hunter-narrow/OFL.txt",
+  "source_archive": "猎人峻黑体_猫啃网.zip",
+  "source_entry": "猎人峻黑体/HunterNarrowCN-Heavy.ttf",
+  "source_archive_sha256": "01e3069ab096404e0b99321c5509ffd8fe671471159021b2a61f7de47bd90196",
+  "coverage_check": {
+    "standard": "GB2312 level-one Han characters",
+    "tested": 3755,
+    "missing": 0,
+    "glyphs": 7087
+  },
+  "license_provenance": "user-confirmed-OFL-with-standard-terms-and-embedded-notices",
+  "embedded_notices": [
+    "© 2014-2021 Adobe (http://www.adobe.com/). Modified derivative, 2026.\nCopyright © 2026 AIGC创意猎人.",
+    "This Font Software is licensed under the SIL Open Font License, Version 1.1. This Font Software is distributed on an \"AS IS\" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the SIL Open Font License for the specific language, permissions and limitations governing your use of this Font Software.",
+    "https://openfontlicense.org/"
+  ]
+}

@@ -7,9 +7,10 @@ import translateIcon from '../../public/translate.png';
 import updateIcon from '../../public/update.png';
 import settingsIcon from '../../public/settings.png';
 import { useTranslation } from 'react-i18next';
-import '../../i18n';
+import '@renderer/i18n';
 import packageInfo from '../../package.json';
 import DownloadList from '../../components/DownloadList/DownloadList';
+import { mapDownloadErrorMessage } from '../../shared/downloadErrorMessage';
 
 const { Header, Content } = Layout;
 const { Title, Text } = Typography;
@@ -17,6 +18,7 @@ const { Title, Text } = Typography;
 const { ipcRenderer } = window.require('electron');
 
 const DEFAULT_HOST = 'https://open.vectcut.com/cut_jianying';
+const APP_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 // ----------------------------------------------------
 // 💥 模拟数据生成器 (用于测试) 💥
@@ -45,13 +47,13 @@ function parseUrlParams(protocolUrl) {
 }
 
 const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) => {
-    const { t } = useTranslation();
+    const { t } = useTranslation('legacy');
 
     const [draftUrl, setDraftUrl] = useState('');
     const [draftId, setDraftId] = useState('');
     const currentDraftIdRef = useRef('');
     const [draftFolder, setDraftFolder] = useState('');
-    const [isCapcut, setIsCapcut] = useState(true);
+    const [isCapcut, setIsCapcut] = useState(false);
     const [downloading, setDownloading] = useState(false);
     const [progress, setProgress] = useState(0);
     const [progressText, setProgressText] = useState('');
@@ -60,7 +62,7 @@ const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) =>
     const [updateMessage, setUpdateMessage] = useState('');
     const [settingsVisible, setSettingsVisible] = useState(false);
     const [tempDraftFolder, setTempDraftFolder] = useState('');
-    const [tempIsCapcut, setTempIsCapcut] = useState(true);
+    const [tempIsCapcut, setTempIsCapcut] = useState(false);
     const [tempApiKey, setTempApiKey] = useState(apiKey || '');
     const [apiHost, setApiHost] = useState(DEFAULT_HOST);
     const [tempApiHost, setTempApiHost] = useState(DEFAULT_HOST);
@@ -138,6 +140,7 @@ const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) =>
                         draftName: prevProject ? prevProject.draftName : currentDraftIdRef.current,
                         overallProgress: progress,
                         overallStatusText: text,
+                        errorMessage: '',
                         downloadFiles: activeFiles,
                     };
                 });
@@ -160,7 +163,8 @@ const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) =>
         });
 
         ipcRenderer.on('download-error', (event, data) => {
-            const errorMsg = typeof data === 'string' ? data : data.error || data.message || t('unknown_error');
+            const rawErrorMsg = typeof data === 'string' ? data : data.error || data.message || t('unknown_error');
+            const errorMsg = mapDownloadErrorMessage(rawErrorMsg) || t('unknown_error');
             const receivedFileList = data.fileList;
 
             setDownloading(false);
@@ -180,7 +184,8 @@ const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) =>
                     return {
                         draftName: prevProject?.draftName || currentDraftIdRef.current,
                         overallProgress,
-                        overallStatusText: errorMsg,
+                        overallStatusText: '下载失败',
+                        errorMessage: errorMsg,
                         downloadFiles: newDownloadFiles,
                     };
                 });
@@ -220,6 +225,7 @@ const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) =>
                     downloadFiles: activeFiles,
                     overallProgress,
                     overallStatusText: t('downloading_progress', { progress: overallProgress }),
+                    errorMessage: '',
                 };
             });
 
@@ -348,7 +354,7 @@ const DownloadPage = ({ apiKey, language, onToggleLanguage, onUpdateApiKey }) =>
     };
 
     return (
-        <Layout className="app-container">
+        <Layout className="app-container" style={{ fontFamily: APP_FONT_FAMILY }}>
             <Header className="app-header">
                 <div className="app-title" onClick={() => window.open('https://www.vectcut.com', '_blank', 'width=1200,height=900')}>
                     <img src={logo} alt="CapCutAPI Logo" className="app-logo" />

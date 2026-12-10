@@ -1,0 +1,103 @@
+import CodeViewer from '@renderer/components/CodeViewer'
+import ImageViewer from '@renderer/components/ImageViewer'
+import { getLanguageByFilePath } from '@renderer/utils/code-language'
+import { formatFileSize } from '@renderer/utils/file'
+import type { CollapseProps } from 'antd'
+import { useTranslation } from 'react-i18next'
+
+import { extractPreviewContentFromToolResult } from '../shared/callToolResult'
+import { truncateOutput } from '../shared/truncateOutput'
+import { ClickableFilePath } from './ClickableFilePath'
+import { SkeletonValue, ToolHeader, TruncatedIndicator } from './GenericTools'
+import type { ReadToolInput as ReadToolInputType, ReadToolOutput as ReadToolOutputType } from './types'
+import { AgentToolsType } from './types'
+
+const removeSystemReminderTags = (text: string): string => {
+  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '')
+}
+
+/**
+ * Strip line number prefixes from Read tool output.
+ * The model returns lines like: "     1→content" or "    10→content"
+ * Pattern: optional spaces + digits + arrow (→) + actual content
+ */
+const stripLineNumbers = (text: string): string => {
+  return text.replace(/^ *\d+→/gm, '')
+}
+
+const getOutputStats = (outputString: string | null) => {
+  if (!outputString) return null
+
+  return {
+    lineCount: outputString.split('\n').length,
+    fileSize: new Blob([outputString]).size
+  }
+}
+
+export function ReadTool({
+  input,
+  output
+}: {
+  input?: ReadToolInputType
+  output?: ReadToolOutputType
+}): NonNullable<CollapseProps['items']>[number] {
+  const { t } = useTranslation()
+  const preview = extractPreviewContentFromToolResult(output)
+  const outputString = preview.text ? removeSystemReminderTags(preview.text) : null
+  const imageOutputs = preview.images
+  const stats = getOutputStats(outputString)
+  const filename = input?.file_path?.split('/').pop()
+  const language = getLanguageByFilePath(input?.file_path ?? '')
+  const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(outputString)
+  const strippedOutput = truncatedOutput ? stripLineNumbers(truncatedOutput) : null
+
+  return {
+    key: AgentToolsType.Read,
+    label: (
+      <ToolHeader
+        toolName={AgentToolsType.Read}
+        params={
+          <SkeletonValue
+            value={input?.file_path ? <ClickableFilePath path={input.file_path} displayName={filename} /> : undefined}
+            width="120px"
+          />
+        }
+        stats={
+          stats
+            ? `${t('message.tools.units.line', { count: stats.lineCount })}, ${formatFileSize(stats.fileSize)}`
+            : undefined
+        }
+        variant="collapse-label"
+        showStatus={false}
+      />
+    ),
+    children: strippedOutput || imageOutputs.length > 0 ? (
+      <div>
+        {strippedOutput && (
+          <>
+            <CodeViewer
+              value={strippedOutput}
+              language={language}
+              expanded={false}
+              wrapped={false}
+              minHeight={100}
+              maxHeight={240}
+              options={{ lineNumbers: true }}
+            />
+            {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+          </>
+        )}
+        {imageOutputs.map((image, index) => (
+          <div key={`${image.mimeType}-${index}`} style={{ marginTop: strippedOutput ? 12 : 0 }}>
+            <ImageViewer
+              src={image.kind === 'url' ? (image.source.startsWith('/') ? `file://${image.source}` : image.source) : `data:${image.mimeType};base64,${image.source}`}
+              style={{ maxWidth: 300, maxHeight: 300, padding: 0, borderRadius: 8 }}
+            />
+          </div>
+        ))}
+      </div>
+    ) : (
+      <SkeletonValue value={null} width="100%" fallback={null} />
+    )
+  }
+}

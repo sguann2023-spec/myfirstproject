@@ -1,6 +1,7 @@
 import { createPreset as createPresetApi, updatePreset as updatePresetApi } from '../../api/preset';
-import logger from '../../shared/logger';
-
+import { withNodeRequestClientMeta } from '../../http/nodeRequest';
+import { loggerService } from '@logger';
+const logger = loggerService.withContext('UploadPreset');
 const OSS_CONFIG = {
   bucket_name: 'oss-hangzhou-mp4',
   endpoint: 'https://oss-cn-hangzhou.aliyuncs.com',
@@ -52,7 +53,7 @@ const nodePut = (urlStr, headers, localFile) =>
       settled = true;
       fn(value);
     };
-    const request = transport.request(urlObj, { method: 'PUT', headers }, (response) => {
+    const request = transport.request(urlObj, withNodeRequestClientMeta(urlStr, { method: 'PUT', headers }), (response) => {
       const chunks = [];
       response.on('data', (c) => chunks.push(c));
       response.on('error', (e) => done(reject, e));
@@ -152,6 +153,55 @@ const resolvePresetPlaceholderPath = (localPath, localFolder) => {
   }
 };
 
+const normalizeMaterialPathKey = (value) => String(value || '').trim().replace(/\\/g, '/');
+
+const buildMaterialContentCandidates = (content, localFolder) => {
+  const path = req('path');
+  const candidates = [];
+  const push = (value) => {
+    const normalized = normalizeMaterialPathKey(value);
+    if (!normalized || candidates.includes(normalized)) return;
+    candidates.push(normalized);
+  };
+  const raw = String(content || '').trim();
+  if (!raw) return candidates;
+  push(raw);
+  if (/^file:/i.test(raw)) {
+    try {
+      push(decodeURI(new URL(raw).pathname || ''));
+    } catch {}
+  }
+  const resolved = resolvePresetPlaceholderPath(raw, localFolder);
+  push(resolved);
+  if (resolved) push(path.basename(String(resolved)));
+  if (raw) push(path.basename(raw));
+  return candidates;
+};
+
+const setUploadedMaterialRemoteUrl = (materialUrlMap, content, remoteUrl, localFolder) => {
+  if (!remoteUrl) return;
+  buildMaterialContentCandidates(content, localFolder).forEach((candidate) => {
+    materialUrlMap.set(candidate, remoteUrl);
+  });
+};
+
+const rewriteMaterialsJsonWithRemoteUrls = (materialsJsonPayload, materialUrlMap, localFolder) => {
+  if (!Array.isArray(materialsJsonPayload) || !materialUrlMap?.size) return materialsJsonPayload;
+  let rewrittenCount = 0;
+  const nextPayload = materialsJsonPayload.map((item) => {
+    let finalType = String(item?.type || '').toLowerCase();
+    if (finalType === 'photo') finalType = 'image';
+    if (!['image', 'video', 'audio'].includes(finalType)) return item;
+    const remoteUrl = buildMaterialContentCandidates(item?.content, localFolder)
+      .map((candidate) => materialUrlMap.get(candidate))
+      .find(Boolean);
+    if (!remoteUrl || remoteUrl === item?.content) return item;
+    rewrittenCount += 1;
+    return { ...item, content: remoteUrl };
+  });
+  return { payload: nextPayload, rewrittenCount };
+};
+
 const scanDraftMaterials = (draftFolder) => {
   const fs = req('fs');
   const path = req('path');
@@ -201,13 +251,6 @@ const scanAndSaveMaterials = (draftFolder, outputFile) => {
   const list = scanDraftMaterials(draftFolder);
   if (!list.length) return 1;
   return saveMaterialsToJson(list, outputFile);
-};
-
-const uploadMaterialJsonToOss = async (jsonFilePath, userId, presetId, akid, aks, token, type, region, bucket, endpoint) => {
-  const fs = req('fs');
-  if (!jsonFilePath || !fs.existsSync(jsonFilePath)) return null;
-  const objectName = `preset/${userId}/${presetId}/materials.json`;
-  return uploadFileToOSS(jsonFilePath, objectName, akid, aks, token, 'application/json', type, region, bucket, endpoint);
 };
 
 const randomHex = () => {
@@ -276,6 +319,7 @@ export async function uploadFolderZipToOSS(localFolder, { description, name, tag
   if (fs.existsSync(tempProcessingFolder)) fse.removeSync(tempProcessingFolder);
   fse.copySync(localFolder, tempProcessingFolder);
   logger.info('[UploadPreset] workspace:prepared', { traceId, presetId, tmpDir, tempProcessingFolder });
+  const uploadedMaterialUrlMap = new Map();
 
   const draftContentPath = path.join(tempProcessingFolder, 'preset_draft', 'draft_content.json');
   if (fs.existsSync(draftContentPath)) {
@@ -302,6 +346,8 @@ export async function uploadFolderZipToOSS(localFolder, { description, name, tag
           audio.remote_url = remoteUrl;
           audio.material_name = `${randomHex()}${ext}`;
           audio.name = `${randomHex()}${ext}`;
+          setUploadedMaterialRemoteUrl(uploadedMaterialUrlMap, audio?.path, remoteUrl, localFolder);
+          setUploadedMaterialRemoteUrl(uploadedMaterialUrlMap, real, remoteUrl, localFolder);
           modified = true;
         }
       }
@@ -318,6 +364,8 @@ export async function uploadFolderZipToOSS(localFolder, { description, name, tag
           video.remote_url = remoteUrl;
           video.material_name = `${randomHex()}${ext}`;
           video.name = `${randomHex()}${ext}`;
+          setUploadedMaterialRemoteUrl(uploadedMaterialUrlMap, video?.path, remoteUrl, localFolder);
+          setUploadedMaterialRemoteUrl(uploadedMaterialUrlMap, real, remoteUrl, localFolder);
           modified = true;
         }
       }
@@ -341,9 +389,31 @@ export async function uploadFolderZipToOSS(localFolder, { description, name, tag
   if (!zipUrl) throw new Error('上传zip文件失败');
   logger.info('[UploadPreset] zip:uploaded', { traceId, presetId, zipObjectName, zipUrl });
 
-  let materialJsonOssUrl = null;
-  if (materialJsonToUpload) {
-    materialJsonOssUrl = await uploadMaterialJsonToOss(materialJsonToUpload, userId, presetId, akid, aks, securityToken, type, region, bucket, endpoint);
+  let materialsJsonPayload = null;
+  try {
+    if (materialJsonToUpload && fs.existsSync(materialJsonToUpload)) {
+      const parsed = JSON.parse(fs.readFileSync(materialJsonToUpload, 'utf-8'));
+      if (Array.isArray(parsed) || (parsed && typeof parsed === 'object')) {
+        materialsJsonPayload = parsed;
+      }
+    }
+  } catch (e) {
+    logger.warn('[UploadPreset] materials_json:parse_failed', {
+      traceId,
+      presetId,
+      materialJsonToUpload,
+      message: e?.message || '',
+    });
+  }
+  if (Array.isArray(materialsJsonPayload)) {
+    const rewritten = rewriteMaterialsJsonWithRemoteUrls(materialsJsonPayload, uploadedMaterialUrlMap, localFolder);
+    materialsJsonPayload = rewritten?.payload || materialsJsonPayload;
+    logger.info('[UploadPreset] materials_json:rewritten_remote_urls', {
+      traceId,
+      presetId,
+      uploadedMaterialCount: uploadedMaterialUrlMap.size,
+      rewrittenCount: rewritten?.rewrittenCount || 0,
+    });
   }
 
   let imageUrl = null;
@@ -368,12 +438,19 @@ export async function uploadFolderZipToOSS(localFolder, { description, name, tag
   const updatePayload = {
     name: presetName,
     url: zipUrl,
-    materials_url: materialJsonOssUrl || '',
+    materials_json: materialsJsonPayload || [],
     image_url: imageUrl || '',
     description: description || `${folderName} 预设`,
     tags,
   };
-  logger.info('[UploadPreset] updatePayload', { presetId, presetName, zipUrl, materialJsonOssUrl, imageUrl, tags });
+  logger.info('[UploadPreset] updatePayload', {
+    presetId,
+    presetName,
+    zipUrl,
+    materialsJsonCount: Array.isArray(materialsJsonPayload) ? materialsJsonPayload.length : 0,
+    imageUrl,
+    tags,
+  });
   const updateSuccess = await updatePreset({ preset_id: presetId, ...updatePayload });
 
   if (updateSuccess) {
@@ -384,6 +461,7 @@ export async function uploadFolderZipToOSS(localFolder, { description, name, tag
       name: presetName,
       url: zipUrl,
       materials: materialsSummary,
+      materials_json: materialsJsonPayload || [],
       image_url: imageUrl,
       description: description || `${folderName} 预设`,
       tag: tags,
