@@ -723,20 +723,36 @@ export function buildBuiltinTools(input: {
       onUpdate?: (value: { content: Array<PiTextContent | PiImageContent>; details: unknown }) => void
     ) {
       const params = rawParams as Record<string, unknown>
+      const command = typeof params.command === 'string' ? params.command : summarizeValue(params)
+      const logContext = {
+        traceId: invokeContext.runtime.traceId,
+        topicId: invokeContext.projection.topicId,
+        piSessionId: invokeContext.projection.piSessionId,
+        toolName: 'Bash',
+        toolCallId,
+        command: command.slice(0, 16000),
+        commandTruncated: command.length > 16000
+      }
+      logger.info('[AgentCore] script tool started', logContext)
       let result: Awaited<ReturnType<PiAgentHarnessTool['execute']>>
       try {
         result = await piBashTool.execute(toolCallId, params, signal, onUpdate, undefined)
       } catch (error) {
-        logger.warn('[AgentCore] builtin tool execute failed', {
-          traceId: invokeContext.runtime.traceId,
-          topicId: invokeContext.projection.topicId,
-          piSessionId: invokeContext.projection.piSessionId,
-          toolName: 'Bash',
-          toolCallId,
-          error: error instanceof Error ? error.message.slice(0, 500) : String(error)
+        const errorText = error instanceof Error ? error.stack || error.message : String(error)
+        logger.warn('[AgentCore] script tool failed', {
+          ...logContext,
+          error: errorText.slice(0, 16000),
+          errorTruncated: errorText.length > 16000
         })
         throw error
       }
+      const output = extractToolText(result.content)
+      logger.info('[AgentCore] script tool finished', {
+        ...logContext,
+        isError: false,
+        output: output.slice(0, 16000),
+        outputTruncated: output.length > 16000
+      })
       return result
     }
   } as any
