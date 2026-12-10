@@ -76,7 +76,7 @@ import { SqlitePiSessionStorage } from '../../../database/repositories/piSession
 
 import { findGitBash, validateGitBashPath } from '@main/utils/process'
 
-import { buildPiRuntimeBridge, createClaudeCodeHarness, buildBuiltinTools, resolvePiRuntimeApiKey, normalizeOpenAiMessages, wrapPiApiModuleWithPayloadNormalization, buildMcpTools, buildCodemodeTool, buildLimitedPiToolPayload, buildPiBashTool, resolveShellExecutable, resolveReadImageAsContentInput } from '../harness/create-harness'
+import { buildPiRuntimeBridge, createClaudeCodeHarness, buildBuiltinTools, resolvePiRuntimeApiKey, normalizeOpenAiMessages, wrapPiApiModuleWithPayloadNormalization, buildMcpTools, buildLimitedPiToolPayload, buildPiBashTool, resolveShellExecutable, resolveReadImageAsContentInput } from '../harness/create-harness'
 
 import { estimateContextText } from '../harness/context-compaction'
 import { resolveCustomReasoningMap, resolveModelConfig } from '../../../../../../components/ModelSettings/modelCatalog.js'
@@ -271,7 +271,10 @@ describe('production Pi bridge pre-request context compaction', () => {
   afterEach(() => vi.restoreAllMocks())
 
   async function fixture(input: {
-    mode?: 'history' | 'tool-round'
+    mode?: 'history' | 'tool-round' | 'codemode'
+    canUseTool?: any
+    code?: string
+    mcpServers?: any
     gateway?: boolean
     api?: 'openai-completions' | 'anthropic-messages'
     maxOutputTokens?: number
@@ -284,7 +287,7 @@ describe('production Pi bridge pre-request context compaction', () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'pi-bridge-compaction-'))
     const storage = new agentCore.InMemorySessionStorage()
     const seed = new agentCore.DurableSession(storage)
-    if (input.mode !== 'tool-round') {
+    if (input.mode !== 'tool-round' && input.mode !== 'codemode') {
       await seed.appendMessage({ role: 'user', content: oldUserText, timestamp: 1 })
       await seed.appendMessage({
         ...((await import('@earendil-works/pi-ai')).fauxAssistantMessage(oldAssistantText)),
@@ -343,6 +346,11 @@ describe('production Pi bridge pre-request context compaction', () => {
             index: 0, id: 'local-read-call', type: 'function',
             function: { name: 'Read', arguments: JSON.stringify({ path: 'local-result.txt' }) }
           }] }) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n')
+        } else if (input.mode === 'codemode' && taskCalls === 1) {
+          res.end(chunk({ role: 'assistant', tool_calls: [{
+            index: 0, id: 'local-codemode-call', type: 'function',
+            function: { name: 'codemode', arguments: JSON.stringify({ code: input.code ?? 'store("production", 42); return load("production")' }) }
+          }] }) + chunk({}, 'tool_calls') + 'data: [DONE]\n\n')
         } else {
           res.end(chunk({ role: 'assistant', content: 'local-task-complete' }) + chunk({}, 'stop') + 'data: [DONE]\n\n')
         }
@@ -371,6 +379,7 @@ describe('production Pi bridge pre-request context compaction', () => {
       unsubscribe()
       if (bridge) {
         await bridge.harness.abort()
+        bridge.disposeCodemode()
         await Promise.allSettled(bridge.mcpClients.map(client => client.close()))
       }
       open.mockRestore()
@@ -380,7 +389,7 @@ describe('production Pi bridge pre-request context compaction', () => {
     }
     try {
       bridge = await buildPiRuntimeBridge({
-        packageBridge: { agentCore, agentNode, piAi, openAiCompletionsApi: localAdapter, anthropicMessagesApi: localAdapter } as any,
+        packageBridge: { agentCore, agentNode, piAi, codingAgent: await import('@earendil-works/pi-coding-agent'), openAiCompletionsApi: localAdapter, anthropicMessagesApi: localAdapter } as any,
         invokeContext: {
           runtime: { workspacePath: directory, traceId: 'compaction-trace', sessionId: 'compaction-session', model: { id: 'deepseek-local', supportsImageInput: false }, provider },
           projection: { topicId: 'compaction-topic', userMessageId: 'compaction-user', piSessionId: 'old-segment-sdk-id' },
@@ -399,7 +408,7 @@ describe('production Pi bridge pre-request context compaction', () => {
             chat_template_kwargs: { enable_thinking: true }
           } }
         } as any,
-        options: {}, pendingFileChanges: new Map()
+        options: { mcpServers: input.mcpServers }, canUseTool: input.canUseTool, pendingFileChanges: new Map()
       })
       expect(bridge.contextCompaction).toBeDefined()
       unsubscribe = bridge.contextCompaction!.subscribe(event => { progress.push(event); order.push(`progress:${event.phase}`) })
@@ -409,6 +418,53 @@ describe('production Pi bridge pre-request context compaction', () => {
       throw error
     }
   }
+
+  it('executes official codemode from a real provider tool call and persists store writes in host history', async () => {
+    const local = await fixture({ mode: 'codemode' })
+    try {
+      const result = await local.bridge.harness.prompt('Run the local script.')
+      expect(result.stopReason).toBe('stop')
+      expect(local.requests).toHaveLength(2)
+      expect(JSON.stringify(local.requests[0].body.messages)).toContain('codemode')
+      expect(JSON.stringify(local.requests[1].body.messages)).toContain('Script completed')
+      expect(JSON.stringify(local.requests[1].body.messages)).toContain('42')
+      expect(await local.storage.findEntries('custom')).toContainEqual(expect.objectContaining({
+        customType: 'codemode-store', data: { set: { production: 42 }, delete: [] }
+      }))
+      expect(local.bridge.codemodeStatus).toMatchObject({ execution: 'AgentSession', models: false })
+    } finally { await local.cleanup() }
+  })
+
+  it('preserves direct Read arguments when automatic approval returns the same input object', async () => {
+    const permission = vi.fn(async (_name, args) => ({ behavior: 'allow', updatedInput: args }))
+    const local = await fixture({ mode: 'tool-round', canUseTool: permission })
+    try {
+      await local.bridge.harness.prompt('Read the local file.')
+      expect(permission).toHaveBeenCalledTimes(1)
+      const messages = await local.storage.findEntries('message')
+      const result = messages.find(entry => entry.message.role === 'toolResult')?.message
+      expect(result).toMatchObject({ role: 'toolResult', toolName: 'Read', isError: false })
+      expect(JSON.stringify(result)).toContain('LOCAL_TOOL_RESULT')
+    } finally { await local.cleanup() }
+  })
+
+  it('persists the official nested record on the host parent result through MCP and artifact projection', async () => {
+    const server = new McpServer({ name: 'test', version: '1' }, { capabilities: { tools: {} } })
+    server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'echo',
+      description: 'Echo', inputSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } }] }))
+    server.server.setRequestHandler(CallToolRequestSchema, async request => ({ content: [{ type: 'text', text: String(request.params.arguments?.message) }] }))
+    const local = await fixture({ mode: 'codemode', code: 'return await tools.mcp__vectcut__test__echo({message: "nested-ok"})',
+      mcpServers: { test: { type: 'sdk', name: 'test', instance: server } },
+      canUseTool: async (_name, args) => ({ behavior: 'allow', updatedInput: args }) })
+    try {
+      await local.bridge.harness.prompt('Run the nested tool.')
+      const messages = await local.storage.findEntries('message')
+      const result = messages.find(entry => entry.message.role === 'toolResult')?.message
+      expect(result).toMatchObject({ role: 'toolResult', toolName: 'codemode', isError: false,
+        nestedCalls: { complete: true, calls: [{ id: 'local-codemode-call/1', name: 'mcp__vectcut__test__echo', status: 'ok' }] } })
+      expect(JSON.stringify(result)).toContain('nested-ok')
+    } finally { await local.cleanup(); await server.close() }
+  })
 
   it.each(['prompt', 'skill'] as const)('compacts persisted history before the first %s task request through the real Pi adapter', async method => {
     const local = await fixture()
@@ -1287,225 +1343,6 @@ describe('buildPiBashTool', () => {
 })
 
 describe('buildLimitedPiToolPayload', () => {
-  it.each(['names', 'silent', 'text'])('inlines oversized host-captured schemas despite a %s script projection', async (projection) => {
-    const schema = { type: 'object', properties: { keyword: { type: 'string', enum: ['x'.repeat(20000)] } } }
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute() {
-        const search = this.options.globals.find((tool: any) => tool.name === 'searchTools')
-        const describe = this.options.globals.find((tool: any) => tool.name === 'describeTool')
-        const matches = await search.execute(['search video', 5])
-        await search.execute(['search video', 5])
-        await describe.execute(['mcp__video__search'])
-        return {
-          ok: true, calls: [],
-          output: projection === 'text' ? [{ type: 'text', text: 'custom output'.repeat(2000) }] : [],
-          value: projection === 'names' ? matches.map((tool: any) => tool.name) : undefined
-        }
-      }
-      close = vi.fn()
-    }
-    const tool = buildCodemodeTool({
-      packageBridge: {
-        piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
-        piCodemode: { CodemodeSandbox: Sandbox }
-      } as any,
-      mcpTools: [{ name: 'mcp__video__search', description: 'search video', parameters: schema }] as any,
-      invokeContext: { runtime: { traceId: 'inline', workspacePath: '/tmp' }, projection: {} } as any,
-      pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
-    })
-    const result = await tool.execute('inline', { code: projection })
-    expect(result.content).toHaveLength(1)
-    expect(JSON.parse((result.content[0] as any).text)).toEqual([
-      { name: 'mcp__video__search', description: 'search video', inputSchema: schema }
-    ])
-    expect(result.details).not.toHaveProperty('artifact')
-  })
-
-  it('keeps ordinary output protected while inlining discoveries from a mixed execution', async () => {
-    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'codemode-discovery-'))
-    const schema = { type: 'object', properties: { keyword: { enum: ['x'.repeat(20000)] } } }
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute(_code: string, context: any) {
-        await this.options.globals.find((tool: any) => tool.name === 'searchTools').execute(['search video'])
-        await this.options.tools[0].execute({}, context)
-        return { ok: true, calls: [], output: [], value: 'ordinary'.repeat(10000) }
-      }
-      close = vi.fn()
-    }
-    try {
-      const tool = buildCodemodeTool({
-        packageBridge: {
-          piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
-          piCodemode: { CodemodeSandbox: Sandbox }
-        } as any,
-        mcpTools: [{ name: 'mcp__video__search', description: 'search video', parameters: schema,
-          execute: async () => ({ content: [{ type: 'text', text: 'ok' }] }) }] as any,
-        invokeContext: { runtime: { traceId: 'mixed', workspacePath }, projection: {} } as any,
-        pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
-      })
-      const result = await tool.execute('mixed', { code: 'mixed' })
-      expect(result.content).toHaveLength(2)
-      const reference = JSON.parse((result.content[0] as any).text)
-      expect(reference.truncated).toBe(true)
-      expect(result.details).toHaveProperty('artifact', reference.artifact)
-      expect(await readFile(reference.artifact.file_path, 'utf8')).toBe('ordinary'.repeat(10000))
-      expect(JSON.parse((result.content[1] as any).text)[0].inputSchema).toEqual(schema)
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true })
-    }
-  })
-
-  it('isolates discovery capture between concurrent sandbox executions and protects non-discovery text', async () => {
-    const workspacePath = await mkdtemp(path.join(os.tmpdir(), 'codemode-isolation-'))
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute(code: string) {
-        if (code !== 'ordinary') {
-          await this.options.globals.find((tool: any) => tool.name === 'searchTools').execute([code])
-        }
-        return { ok: true, calls: [], output: [], value: code === 'ordinary' ? 'x'.repeat(20000) : undefined }
-      }
-      close = vi.fn()
-    }
-    try {
-      const tool = buildCodemodeTool({
-        packageBridge: {
-          piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
-          piCodemode: { CodemodeSandbox: Sandbox }
-        } as any,
-        mcpTools: [
-          { name: 'mcp__video', description: 'video', parameters: false },
-          { name: 'mcp__audio', description: 'audio', parameters: undefined }
-        ] as any,
-        invokeContext: { runtime: { traceId: 'isolation', workspacePath }, projection: {} } as any,
-        pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
-      })
-      const results = await Promise.all(['video', 'audio', 'ordinary'].map(code => tool.execute(code, { code })))
-      expect(JSON.parse((results[0].content[0] as any).text)).toEqual([
-        { name: 'mcp__video', description: 'video', inputSchema: false }
-      ])
-      expect(JSON.parse((results[1].content[0] as any).text)).toEqual([
-        { name: 'mcp__audio', description: 'audio', inputSchema: null }
-      ])
-      expect(JSON.parse((results[2].content[0] as any).text).truncated).toBe(true)
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true })
-    }
-  })
-
-  it('returns full candidate schemas through the Codemode global and final model result', async () => {
-    const schema = { type: 'object', properties: { keyword: { type: 'string' } }, required: ['keyword'] }
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute() {
-        const search = this.options.globals.find((tool: any) => tool.name === 'searchTools')
-        expect(search.signature).toContain('inputSchema: object | boolean | null')
-        const value = await search.execute(['search video', 5])
-        return { ok: true, output: [], calls: [], value }
-      }
-      close = vi.fn()
-    }
-    const tool = buildCodemodeTool({
-      packageBridge: {
-        piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
-        piCodemode: { CodemodeSandbox: Sandbox }
-      } as any,
-      mcpTools: [
-        { name: 'mcp__video__search', description: 'search video', parameters: schema },
-        { name: 'mcp__audio__search', description: 'search audio', parameters: schema }
-      ] as any,
-      invokeContext: {
-        runtime: { traceId: 'trace-1', workspacePath: '/tmp' }, projection: { topicId: 'topic-1' }
-      } as any,
-      pendingFileChanges: new Map(),
-      emitNestedToolEvent: async () => {}
-    })
-    const result = await tool.execute('search-1', { code: 'return await searchTools("search video")' })
-    const results = JSON.parse((result.content[0] as any).text)
-    expect(results[0].inputSchema).toEqual(schema)
-    expect(results[1].inputSchema).toEqual(schema)
-    expect(tool.description).toContain('do not call describeTool just to retrieve the same schema')
-    expect(tool.description).toContain('parsed JSON fields may be at the top level')
-    expect(tool.description).toContain('use result.data only when that field exists')
-    expect(tool.description).toContain('Never JSON.parse an object')
-    expect(tool.description).not.toContain('access result.data directly')
-  })
-
-  it.each([
-    { name: 'top-level fields', body: { ok: true, frames: [{ outputPath: 'frames/1.jpg' }] } },
-    { name: 'explicit data envelope', body: { data: { outputPath: 'output/video.mp4' } } },
-    { name: 'plain text', body: 'no JSON data' }
-  ])('preserves the actual nested result shape for $name', async ({ body }) => {
-    const text = typeof body === 'string' ? body : JSON.stringify(body)
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute(_code: string, context: any) {
-        const value = await this.options.tools[0].execute({}, context)
-        if (typeof body === 'string') expect(value).toBe(body)
-        else {
-          expect(value).toMatchObject(body)
-          expect(value.text).toBe(text)
-          if ('frames' in body) expect(value).not.toHaveProperty('data')
-        }
-        return { ok: true, output: [], calls: [], value }
-      }
-      close = vi.fn()
-    }
-    const tool = buildCodemodeTool({
-      packageBridge: {
-        piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
-        piCodemode: { CodemodeSandbox: Sandbox }
-      } as any,
-      mcpTools: [{ name: 'mcp__test__shape', description: 'result shape', parameters: {},
-        execute: async () => ({ content: [{ type: 'text', text }], ...(typeof body === 'object' ? { details: {} } : {}) }) }] as any,
-      invokeContext: { runtime: { traceId: 'shape', workspacePath: '/tmp' }, projection: {} } as any,
-      pendingFileChanges: new Map(), emitNestedToolEvent: async () => {}
-    })
-    await tool.execute('shape', { code: 'return await tools.shape({})' })
-  })
-
-  it('forwards nested MCP progress without changing its final result', async () => {
-    const events: unknown[] = []
-    const signal = new AbortController().signal
-    const close = vi.fn()
-    const executeTool = vi.fn(async (_id, _args, receivedSignal, onUpdate) => {
-      expect(receivedSignal).toBe(signal)
-      onUpdate({ content: [{ type: 'text', text: 'processing' }], details: { progress: 50 } })
-      return { content: [{ type: 'text', text: 'done' }], details: { draft_id: 'draft-1' } }
-    })
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute(_code: string, context: any) {
-        const value = await this.options.tools[0].execute({}, context)
-        return { ok: true, output: [], calls: [], value }
-      }
-      close = close
-    }
-    const tool = buildCodemodeTool({
-      packageBridge: {
-        piAi: { Type: { Object: (value: unknown) => value, String: (value: unknown) => value } },
-        piCodemode: { CodemodeSandbox: Sandbox }
-      } as any,
-      mcpTools: [{
-        name: 'mcp__slow__tool', description: 'slow', parameters: {}, execute: executeTool
-      }] as any,
-      invokeContext: {
-        runtime: { traceId: 'trace-1', workspacePath: '/tmp' }, projection: { topicId: 'topic-1' }
-      } as any,
-      pendingFileChanges: new Map(),
-      emitNestedToolEvent: async event => { events.push(event) }
-    })
-    const result = await tool.execute('outer-1', { code: 'return await tools.slow({})' }, signal)
-    expect(events.map((event: any) => event.type)).toEqual(['start', 'update', 'success'])
-    expect((events[1] as any).toolCallId).toBe((events[0] as any).toolCallId)
-    expect(result.content).toEqual([{
-      type: 'text', text: JSON.stringify({ text: 'done', structuredContent: { draft_id: 'draft-1' } }, null, 2)
-    }])
-    expect(close).toHaveBeenCalledOnce()
-  })
-
   it('keeps small MCP payloads structured for PI harness', () => {
     const payload = buildLimitedPiToolPayload(
       {
@@ -1842,48 +1679,7 @@ describe('user interaction MCP lifecycle', () => {
     } finally { for (const client of bridge.clients) await client.close() }
   })
 
-  it.each([false, true])('starts before permission and uses the same id, denied=%s', async denied => {
-    const events: any[] = []
-    const approved = { question: 'Next?', answers: { 'Next?': 'Go' } }
-    const execute = vi.fn(async (_id, args) => {
-      expect(args).toEqual(approved)
-      return { content: [{ type: 'text', text: 'Go' }] }
-    })
-    class Sandbox {
-      constructor(private options: any) {}
-      async execute(_code: string, context: any) {
-        try { return { ok: true, value: await this.options.tools[0].execute({ question: 'Next?' }, context), output: [], calls: [] } }
-        catch { return { ok: false, error: 'Denied', output: [], calls: [] } }
-      }
-      close() {}
-    }
-    const tool = buildCodemodeTool({
-      packageBridge: { piAi: { Type: { Object: (v: unknown) => v, String: (v: unknown) => v } }, piCodemode: { CodemodeSandbox: Sandbox } } as any,
-      mcpTools: [{ name: 'mcp__vectcut__user-interaction__AskUserQuestion', parameters: {}, execute }] as any,
-      invokeContext: { runtime: { workspacePath: '/tmp', traceId: 't' }, projection: { topicId: 't' } } as any,
-      pendingFileChanges: new Map(), emitNestedToolEvent: async e => { events.push(e) },
-      canUseTool: async (_name, _args, context) => {
-        expect(events.map(e => e.type)).toEqual(['start'])
-        expect(context.toolUseID).toBe(events[0].toolCallId)
-        return denied ? { behavior: 'deny', message: 'Cancelled' } : { behavior: 'allow', updatedInput: approved }
-      }
-    })
-    const run = tool.execute('outer', { code: 'call' }, new AbortController().signal)
-    if (denied) await expect(run).rejects.toThrow()
-    else await run
-    expect(events.filter(e => e.type === 'start')).toHaveLength(1)
-    expect(events.at(-1).type).toBe(denied ? 'error' : 'success')
-    expect(execute).toHaveBeenCalledTimes(denied ? 0 : 1)
-    if (denied) {
-      expect(logMocks.warn).toHaveBeenCalledWith('[AgentCore] codemode nested MCP tool failed', {
-        traceId: 't', topicId: 't', toolName: 'mcp__vectcut__user-interaction__AskUserQuestion',
-        toolCallId: events[0].toolCallId, error: 'Cancelled'
-      })
-      expect(logMocks.warn).toHaveBeenCalledWith('[AgentCore] codemode sandbox execution failed', expect.objectContaining({
-        traceId: 't', topicId: 't', toolCallId: 'outer', error: expect.any(String)
-      }))
-    }
-  })
+
 })
 
 
@@ -1966,14 +1762,14 @@ describe('bootstrap cancellation', () => {
   })
 
   it('cleans MCP clients if harness construction fails after successful setup', async () => {
-    vi.spyOn(SqlitePiSessionStorage, 'openOrCreate').mockResolvedValue({} as any)
+    vi.spyOn(SqlitePiSessionStorage, 'openOrCreate').mockResolvedValue(new agentCore.InMemorySessionStorage() as any)
     vi.spyOn(Client.prototype, 'connect').mockResolvedValue()
     vi.spyOn(Client.prototype, 'listTools').mockResolvedValue({ tools: [] })
     const close = vi.spyOn(Client.prototype, 'close').mockResolvedValue()
     const piAi = await import('@earendil-works/pi-ai')
     const failure = new Error('harness failed')
     await expect(buildPiRuntimeBridge({
-      packageBridge: { agentCore: { ...agentCore, DurableSession: class {}, DurableAgentAdapter: class { constructor() { throw failure } } }, agentNode, piAi, openAiCompletionsApi: {} },
+      packageBridge: { codingAgent: await import('@earendil-works/pi-coding-agent'), agentCore: { ...agentCore, DurableSession: class {}, DurableAgentAdapter: class { constructor() { throw failure } } }, agentNode, piAi, openAiCompletionsApi: {} },
       invokeContext: { ...context, runtime: { ...context.runtime, model: { id: 'test' } }, tools: { activeToolNames: [] }, prompt: { resources: { skills: [], promptTemplates: [] } } },
       runtimeEnvironment: { env: {}, modelInfo: { provider: { type: 'openai', apiHost: 'https://example.com', apiKey: 'secret' } } },
       options: { mcpServers: { remote: { type: 'http', url: 'https://example.com' } } }, pendingFileChanges: new Map()

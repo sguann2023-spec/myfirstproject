@@ -18,7 +18,6 @@ import { isWin } from '@main/constant'
 import { loggerService } from '@logger'
 import { findGitBash, validateGitBashPath } from '@main/utils/process'
 import type { MCPProgressEvent } from '@shared/config/types'
-import { isAskUserQuestionTool } from '@shared/userInteraction'
 import { IpcChannel } from '@shared/IpcChannel'
 import { buildVectcutMcpToolName } from '@shared/mcp'
 import { limitInlineToolPayload } from '@shared/sessionPayloadLimits'
@@ -31,7 +30,7 @@ import { applyCustomReasoningPatch } from '../reasoning-map'
 import { isVectcutGatewayUrl } from '../../../gatewayAuth'
 import type { ClaudeCodeInvokeContext } from '../runtime/types'
 import type { PendingFileChangeSnapshot } from '../tools/runtime-file-helpers'
-import { searchCodemodeTools, type CodemodeSearchEntry } from './codemode-search'
+import { createOfficialCodemodeBridge, projectOfficialCodemodeRecord } from './official-codemode'
 import { resolveMcpProgressCallIds } from './mcp-progress-call-id-map'
 import { preserveMcpResult, projectMcpArtifactForContext } from './mcp-result-storage'
 import { ImageInspectionState } from './image-inspection-state'
@@ -113,8 +112,7 @@ type PiNodeModule = {
   }) => import('./native-tools').ExecutionEnv
 }
 type PiAiModule = typeof import('@earendil-works/pi-ai')
-type PiCodemodeModule = typeof import('@earendil-works/pi-codemode')
-type PiCodemodeTool = import('@earendil-works/pi-codemode').CodemodeTool
+type PiCodingAgentModule = typeof import('@earendil-works/pi-coding-agent')
 type PiApiModule = {
   stream: unknown
   streamSimple: unknown
@@ -135,7 +133,7 @@ type PiPackageBridge = {
   agentCore: PiAgentCoreModule
   agentNode: PiNodeModule
   piAi: PiAiModule
-  piCodemode: PiCodemodeModule
+  codingAgent: PiCodingAgentModule
   anthropicMessagesApi: PiApiModule
   openAiCompletionsApi: PiApiModule
   openAiResponsesApi: PiApiModule
@@ -170,6 +168,8 @@ type PiRuntimeBridge = {
   harness: PiAgentHarness
   tools: PiAgentHarnessTool[]
   mcpClients: PiMcpClientBridge[]
+  codemodeStatus: Awaited<ReturnType<typeof createOfficialCodemodeBridge>>['status']
+  disposeCodemode(): void
   subscribeNestedToolEvents(listener: (event: PiNestedToolEvent) => void | Promise<void>): () => void
   contextCompaction?: {
     getFailure(): Error | undefined
@@ -193,6 +193,7 @@ export type ClaudeCodeHarnessAdapter = {
     bootstrapModelId?: string
     bridgedToolCount?: number
     bridgedMcpServerCount?: number
+    codemode?: PiRuntimeBridge['codemodeStatus']
     agentCoreExportsPreview: string[]
     piAiExportsPreview: string[]
     loaderError?: string
@@ -235,11 +236,10 @@ const nativeDynamicImport = new Function('specifier', 'return import(specifier)'
 ) => Promise<TModule>
 
 async function tryLoadPiPackageBridge(): Promise<PiPackageBridge> {
-  const [agentCore, agentNode, piAi, piCodemode, anthropicMessagesApi, openAiCompletionsApi, openAiResponsesApi, azureOpenAiResponsesApi] = await Promise.all([
+  const [agentCore, agentNode, piAi, anthropicMessagesApi, openAiCompletionsApi, openAiResponsesApi, azureOpenAiResponsesApi] = await Promise.all([
     nativeDynamicImport<typeof import('@earendil-works/pi-agent-core')>('@earendil-works/pi-agent-core'),
     nativeDynamicImport<typeof import('@earendil-works/pi-coding-agent')>('@earendil-works/pi-coding-agent'),
     nativeDynamicImport<PiAiModule>('@earendil-works/pi-ai'),
-    nativeDynamicImport<PiCodemodeModule>('@earendil-works/pi-codemode'),
     nativeDynamicImport<PiApiModule>('@earendil-works/pi-ai/api/anthropic-messages'),
     nativeDynamicImport<PiApiModule>('@earendil-works/pi-ai/api/openai-completions'),
     nativeDynamicImport<PiApiModule>('@earendil-works/pi-ai/api/openai-responses'),
@@ -254,7 +254,7 @@ async function tryLoadPiPackageBridge(): Promise<PiPackageBridge> {
       buildSessionContext, createCompactionSummaryMessage, convertToLlm },
     agentNode: { NodeExecutionEnv: nativeTools.NodeExecutionEnv },
     piAi,
-    piCodemode,
+    codingAgent: agentNode,
     anthropicMessagesApi,
     openAiCompletionsApi,
     openAiResponsesApi,
@@ -913,6 +913,7 @@ export async function buildMcpTools(input: {
           label: namespacedName,
           description: tool.description ? `[${serverKey}] ${tool.description}` : `[${serverKey}] ${tool.name}`,
           parameters: (tool.inputSchema as any) ?? {},
+          outputSchema: tool.outputSchema,
           async execute(
             toolCallId: string,
             rawParams: unknown,
@@ -989,7 +990,9 @@ export async function buildMcpTools(input: {
             const preservedPayload = await preserveMcpResult(result, invokeContext.runtime.workspacePath)
             return {
               content: toPiContentArray(preservedPayload.content),
-              details: preservedPayload.details
+              details: preservedPayload.details,
+              ...(tool.outputSchema && (result as any).structuredContent !== undefined
+                ? { structuredContent: (result as any).structuredContent } : {})
             }
           }
         } as any
@@ -1003,316 +1006,6 @@ export async function buildMcpTools(input: {
     await Promise.allSettled(clients.map((client) => client.close()))
     throw error
   }
-}
-
-export function buildCodemodeTool(input: {
-  packageBridge: PiPackageBridge
-  mcpTools: PiAgentHarnessTool[]
-  invokeContext: ClaudeCodeInvokeContext
-  canUseTool?: CanUseTool
-  pendingFileChanges: Map<string, PendingFileChangeSnapshot[]>
-  emitNestedToolEvent(event: PiNestedToolEvent): Promise<void>
-}): PiAgentHarnessTool {
-  const { packageBridge, mcpTools, invokeContext, canUseTool, pendingFileChanges, emitNestedToolEvent } = input
-  const searchableTools: CodemodeSearchEntry[] = mcpTools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.parameters as Record<string, unknown>
-  }))
-  type DiscoveredTool = Omit<CodemodeSearchEntry, 'inputSchema'> & {
-    inputSchema?: CodemodeSearchEntry['inputSchema'] | null
-  }
-
-  const buildCodemodeTools = (onToolCall: () => void): PiCodemodeTool[] => mcpTools.map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.parameters as Record<string, unknown>,
-    async execute(args, context) {
-      onToolCall()
-      const nestedToolCallId = `codemode-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-      const toolArgs =
-        args && typeof args === 'object' && !Array.isArray(args)
-          ? (args as Record<string, unknown>)
-          : {}
-      let resolvedArgs: Record<string, unknown> = toolArgs
-
-      try {
-        if (isAskUserQuestionTool(tool.name)) await emitNestedToolEvent({ type: 'start', toolCallId: nestedToolCallId, toolName: tool.name, input: toolArgs })
-        await capturePendingFileChangeSnapshots({
-          toolName: tool.name,
-          toolInput: toolArgs,
-          toolCallId: nestedToolCallId,
-          cwd: invokeContext.runtime.workspacePath,
-          pendingFileChanges
-        })
-
-        if (canUseTool) {
-          const decision = await canUseTool(tool.name, toolArgs, {
-            signal: context.signal,
-            suggestions: [],
-            toolUseID: nestedToolCallId
-          })
-          if (decision.behavior === 'deny') {
-            throw new Error(decision.message || `Permission denied for ${tool.name}`)
-          }
-          if (
-            decision.behavior === 'allow' &&
-            decision.updatedInput &&
-            typeof decision.updatedInput === 'object' &&
-            !Array.isArray(decision.updatedInput)
-          ) {
-            resolvedArgs = decision.updatedInput
-          }
-        }
-
-        if (!isAskUserQuestionTool(tool.name)) await emitNestedToolEvent({
-          type: 'start',
-          toolCallId: nestedToolCallId,
-          toolName: tool.name,
-          input: resolvedArgs
-        })
-        const result = await tool.execute(
-          nestedToolCallId,
-          resolvedArgs as never,
-          context.signal,
-          () => {
-            void emitNestedToolEvent({
-              type: 'update',
-              toolCallId: nestedToolCallId,
-              toolName: tool.name
-            })
-          },
-          undefined
-        )
-        const text = extractToolText(result.content)
-        await emitNestedToolEvent({
-          type: 'success',
-          toolCallId: nestedToolCallId,
-          toolName: tool.name,
-          input: resolvedArgs,
-          result
-        })
-        if (result.details !== undefined) {
-          let parsed: unknown
-          try {
-            parsed = JSON.parse(text)
-          } catch {
-            // Keep non-JSON results as text.
-          }
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            return { ...parsed, text, content: [{ type: 'text', text }], structuredContent: result.details }
-          }
-          return {
-            text,
-            structuredContent: result.details
-          }
-        }
-        return text
-      } catch (error) {
-        logger.warn('[AgentCore] codemode nested MCP tool failed', {
-          traceId: invokeContext.runtime.traceId,
-          topicId: invokeContext.projection.topicId,
-          toolName: tool.name,
-          toolCallId: nestedToolCallId,
-          error: error instanceof Error ? error.message : String(error)
-        })
-        await emitNestedToolEvent({
-          type: 'error',
-          toolCallId: nestedToolCallId,
-          toolName: tool.name,
-          input: resolvedArgs,
-          error
-        })
-        throw error
-      }
-    }
-  }))
-
-  const buildGlobals = (discoveredTools: Map<string, DiscoveredTool>): PiCodemodeTool[] => [
-    {
-      name: 'searchTools',
-      description: 'Search available MCP tools and return matching names, short descriptions and complete input schemas. Prefer concise English capability keywords.',
-      spread: true,
-      signature: '(query: string, limit?: number): Promise<Array<{ name: string; description: string; inputSchema: object | boolean | null }>>',
-      async execute(rawArgs) {
-        const args = Array.isArray(rawArgs) ? rawArgs : [rawArgs]
-        const query = String(args[0] || '').trim()
-        const limit = Number(args[1] ?? 5)
-
-        const nestedToolCallId = `discovery-search-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-        const input = { query, max_results: limit }
-        await emitNestedToolEvent({
-          type: 'start',
-          toolCallId: nestedToolCallId,
-          toolName: 'ToolSearch',
-          input
-        })
-
-        const results = searchCodemodeTools(searchableTools, query, limit)
-        for (const tool of results) discoveredTools.set(tool.name, tool)
-
-        await emitNestedToolEvent({
-          type: 'success',
-          toolCallId: nestedToolCallId,
-          toolName: 'ToolSearch',
-          input,
-          result: results.map((r) => ({ type: 'tool_reference', tool_name: r.name }))
-        })
-
-        return results
-      }
-    },
-    {
-      name: 'describeTool',
-      description: 'Return the description and input schema for one exact MCP tool name.',
-      spread: true,
-      signature: '(name: string): Promise<{ name: string; description: string; inputSchema: object }>',
-      async execute(rawArgs) {
-        const args = Array.isArray(rawArgs) ? rawArgs : [rawArgs]
-        const requestedName = String(args[0] || '').trim()
-
-        const nestedToolCallId = `discovery-describe-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-        const input = { name: requestedName }
-        await emitNestedToolEvent({
-          type: 'start',
-          toolCallId: nestedToolCallId,
-          toolName: 'ToolDescribe',
-          input
-        })
-
-        const tool = searchableTools.find((entry) => entry.name === requestedName)
-        if (tool) discoveredTools.set(tool.name, tool)
-
-        if (!tool) {
-          const error = new Error(`Unknown MCP tool: ${requestedName}`)
-          await emitNestedToolEvent({
-            type: 'error',
-            toolCallId: nestedToolCallId,
-            toolName: 'ToolDescribe',
-            input,
-            error: error.message
-          })
-          throw error
-        }
-
-        await emitNestedToolEvent({
-          type: 'success',
-          toolCallId: nestedToolCallId,
-          toolName: 'ToolDescribe',
-          input,
-          result: tool
-        })
-
-        return tool
-      }
-    }
-  ]
-
-  return {
-    name: 'codemode',
-    label: 'Codemode',
-    description: [
-      'Run sandboxed JavaScript to discover and call MCP tools without loading the entire tool catalog into the main model context.',
-      'The script is an async function body with top-level await. It cannot access process, filesystem, network, require, fetch, or timers except through tools.',
-      'Discovery: `return await searchTools("generate video", 8)`.',
-      'Inspection: `return await describeTool("mcp__vectcut__video__generate_video")`.',
-      'Execution: `return await tools["mcp__vectcut__video__generate_video"]({ ...args })`.',
-      'Tool results may be objects or text. Inspect the actual result shape: parsed JSON fields may be at the top level (for example result.frames or result.outputPath); use result.data only when that field exists. Never JSON.parse an object; parse a string only when it contains JSON. Check reported errors and partial/recognition status before consuming results. Large results may provide artifact.file_path or structuredContent.artifact.file_path; read only needed fields from that file. Do not treat a truncated preview as empty or repeat a paid call to recover it.',
-      'Tool search returns each candidate name, short description and complete inputSchema. Use the returned schema to build arguments directly; do not call describeTool just to retrieve the same schema. Use describeTool when you need the full description or inputSchema is null. The host automatically includes discovered tools and their full schemas inline in the final result, even if the script returns only names or no value. Discovery-only scripts return this canonical tool list instead of custom text/projections. Do not read attachments to retrieve these discovery schemas.',
-      'Prefer specialized MCP tools for common local operations: recognize_image for OCR, probe_media for metadata, detect_silence for audio intervals, capture_frames_at_timestamps for multiple frames, and trim_media_segment/extract_audio_from_video for clips. Do not compile ad-hoc OCR programs when these tools support the task.',
-      'Use create_image_contact_sheet for frame/image grids and create_video_proxy for bounded local proxies. Discover and inspect these tools before writing equivalent scripts or installing OpenCV/Python packages. Use absolute source paths or paths relative to the active workspace; if a source is missing, verify its path rather than retrying the same call.',
-      'For local sequential edits, reusable PNG title/subtitle layers, narration/BGM mixing, reference comparison and OTIO handoff, discover local-video-project before writing render/build/compare scripts. Save a versioned project JSON in the workspace and change configuration between versions. For comparison, pass renderedPath to reuse a completed MP4. These bounded tools do not support animation or transitions; use specialized tools for unsupported operations. Return artifact paths and concise summaries. Local project tools share one execution slot; invoke them sequentially, not with Promise.all.',
-      'Use concise English keywords for discovery. Use Promise.all for independent calls. Return a JSON-serializable value; do not both text() and return the same value.'
-    ].join('\n'),
-    parameters: { type: 'object', properties: { code: {
-      type: 'string', description: 'JavaScript async function body that discovers or invokes MCP tools.'
-    } }, required: ['code'] },
-    async execute(
-      _toolCallId: string,
-      rawParams: unknown,
-      signal?: AbortSignal
-    ) {
-      const params = (rawParams ?? {}) as Record<string, unknown>
-      const code = String(params.code || '').trim()
-      if (!code) throw new Error('codemode requires non-empty code')
-
-      const discoveredTools = new Map<string, DiscoveredTool>()
-      let actualToolCalls = 0
-      const sandbox = new packageBridge.piCodemode.CodemodeSandbox({
-        tools: buildCodemodeTools(() => { actualToolCalls += 1 }),
-        globals: buildGlobals(discoveredTools),
-        timeoutMs: 45 * 60 * 1000,
-        memoryLimitBytes: 128 * 1024 * 1024
-      })
-
-      try {
-        const result = await sandbox.execute(code, { signal })
-        const content: Array<PiTextContent | PiImageContent> = result.output.map((item) => {
-          if (item.type === 'image') {
-            return {
-              type: 'image',
-              data: item.data,
-              mimeType: item.mimeType
-            } as PiImageContent
-          }
-          return {
-            type: 'text',
-            text: item.text
-          } as PiTextContent
-        })
-
-        if (result.ok && result.value !== undefined) {
-          content.push({
-            type: 'text',
-            text: typeof result.value === 'string' ? result.value : JSON.stringify(result.value, null, 2)
-          })
-        }
-        if (result.ok === false) {
-          throw new Error(result.error.stack || result.error.message)
-        }
-
-        const discoveryContent = discoveredTools.size > 0
-          ? [{ type: 'text' as const, text: JSON.stringify(Array.from(discoveredTools.values())) }]
-          : []
-        // Only host-captured catalog data bypasses offloading, never arbitrary sandbox output.
-        const discoveryOnly = discoveryContent.length > 0 && actualToolCalls === 0
-          && !content.some((item) => item.type === 'image')
-        const storedOutput = discoveryOnly
-          ? { details: undefined }
-          : await preserveMcpResult({ content }, invokeContext.runtime.workspacePath)
-        const artifact = (storedOutput.details as { artifact?: unknown } | undefined)?.artifact
-        const modelContent = discoveryOnly ? discoveryContent : artifact
-          ? [{
-              type: 'text' as const,
-              text: JSON.stringify({
-                truncated: true,
-                reason: 'Output exceeds the inline limit. It is not empty. Read the saved file with Read or Bash; do not repeat the API call.',
-                artifact
-              })
-            }]
-          : content
-        if (!discoveryOnly) modelContent.push(...discoveryContent)
-        return {
-          content: modelContent.length > 0 ? modelContent : [{ type: 'text', text: '(codemode completed with no output)' }],
-          details: {
-            ...(storedOutput.details as Record<string, unknown> | undefined),
-            ...(discoveryContent.length > 0 ? { codemodeDiscovery: { toolCount: discoveredTools.size } } : {}),
-            calls: result.calls
-          }
-        }
-      } catch (error) {
-        logger.warn('[AgentCore] codemode sandbox execution failed', {
-          traceId: invokeContext.runtime.traceId,
-          topicId: invokeContext.projection.topicId,
-          toolCallId: _toolCallId,
-          error: error instanceof Error ? error.message : String(error)
-        })
-        throw error
-      } finally {
-        await sandbox.close()
-      }
-    }
-  } as any
 }
 
 function trimTrailingSlash(value: string): string {
@@ -1671,22 +1364,36 @@ export async function buildPiRuntimeBridge(input: {
     options,
     signal: input.signal
   })
+  let disposeCodemode: (() => void) | undefined
   try {
     throwIfCancelled(input.signal)
-    const codemodeTool = buildCodemodeTool({
-      packageBridge,
-      mcpTools: mcpTools.tools,
-      invokeContext,
-      canUseTool,
-      pendingFileChanges,
-      emitNestedToolEvent
+    const codemode = await createOfficialCodemodeBridge({
+      sdk: packageBridge.codingAgent,
+      Agent: packageBridge.agentCore.Agent,
+      createAssistantMessageEventStream: packageBridge.piAi.createAssistantMessageEventStream,
+      models, model, cwd: invokeContext.runtime.workspacePath, session,
+      tools: mcpTools.tools, canUseTool, emitNestedToolEvent,
+      beforeToolCall: async (toolName, toolInput, toolCallId) => capturePendingFileChangeSnapshots({
+        toolName, toolInput, toolCallId, cwd: invokeContext.runtime.workspacePath, pendingFileChanges
+      })
     })
+    disposeCodemode = codemode.dispose
+    const codemodeTool: PiAgentHarnessTool = {
+      ...codemode.tool,
+      async execute(id, args, signal, onUpdate) {
+        const result = await codemode.tool.execute(id, args, signal, onUpdate)
+        const preserved = await preserveMcpResult(result, invokeContext.runtime.workspacePath)
+        return { ...result, content: toPiContentArray(preserved.content),
+          details: { ...result.details as Record<string, unknown>, ...preserved.details as Record<string, unknown> } }
+      }
+    }
     const tools = [...builtinTools, codemodeTool, ...mcpTools.tools]
     const activeToolNames = [...builtinTools.map((tool) => tool.name), codemodeTool.name]
 
     const systemPrompt = [
       invokeContext.prompt.systemPrompt,
-      buildImageInputGuidance(invokeContext.runtime.model?.supportsImageInput === true)
+      buildImageInputGuidance(invokeContext.runtime.model?.supportsImageInput === true),
+      codemode.promptSection
     ].filter(Boolean).join('\n\n')
     const harness = new packageBridge.agentCore.DurableAgentAdapter({
       session,
@@ -1710,7 +1417,7 @@ export async function buildPiRuntimeBridge(input: {
       }
     })
 
-    const mcpToolNames = new Set(mcpTools.tools.map((tool) => tool.name))
+    const mcpToolNames = new Set([...mcpTools.tools.map((tool) => tool.name), codemodeTool.name])
     const projectReadImageContext = createReadImageContextProjector(invokeContext.runtime.workspacePath, undefined, {
       supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
     })
@@ -1756,7 +1463,12 @@ export async function buildPiRuntimeBridge(input: {
       harness, session, projectReadImageContext, contextPayload, tokenTelemetry,
       modelId: model.id, providerId: telemetryProviderId
     })
-    const unsubscribeRuntimeTelemetry = harness.subscribe(runtimeTelemetryObserver.listener)
+    const unsubscribeRuntimeTelemetry = harness.subscribe(event => {
+      if (event.type === 'message_start' && event.message.role === 'toolResult' && event.message.toolName === 'codemode') {
+        projectOfficialCodemodeRecord(event.message)
+      }
+      return runtimeTelemetryObserver.listener(event)
+    })
     harness.on('tool_result', async (context: any) => {
       if (context.isError) return undefined
       const artifact = mcpToolNames.has(context.toolName)
@@ -1800,8 +1512,10 @@ export async function buildPiRuntimeBridge(input: {
         !Array.isArray(decision.updatedInput)
       ) {
         interactiveUpdatedInputs.set(context.toolCallId, decision.updatedInput as Record<string, unknown>)
-        for (const key of Object.keys(context.input)) delete context.input[key]
-        Object.assign(context.input, decision.updatedInput)
+        if (decision.updatedInput !== context.input) {
+          for (const key of Object.keys(context.input)) delete context.input[key]
+          Object.assign(context.input, decision.updatedInput)
+        }
       }
 
       return undefined
@@ -1852,6 +1566,8 @@ export async function buildPiRuntimeBridge(input: {
       },
       tools,
       mcpClients: mcpTools.clients,
+      codemodeStatus: codemode.status,
+      disposeCodemode: codemode.dispose,
       subscribeNestedToolEvents(listener) {
         nestedToolListeners.add(listener)
         return () => {
@@ -1860,6 +1576,7 @@ export async function buildPiRuntimeBridge(input: {
       }
     }
   } catch (error) {
+    disposeCodemode?.()
     await Promise.allSettled(mcpTools.clients.map((client) => client.close()))
     throw error
   }
@@ -1975,6 +1692,7 @@ export async function createClaudeCodeHarness(input: {
       bootstrapModelId: runtimeBridge.model.id,
       bridgedToolCount: runtimeBridge.tools.length,
       bridgedMcpServerCount: runtimeBridge.mcpClients.length,
+      codemode: runtimeBridge.codemodeStatus,
       agentCoreExportsPreview: Object.keys(packageBridge.agentCore).slice(0, 12),
       piAiExportsPreview: Object.keys(packageBridge.piAi).slice(0, 12)
     }

@@ -1809,6 +1809,34 @@ describe('SqlitePiSessionStorage', () => {
     ])
   })
 
+  it.each([false, true])('restores codemode store from the full SQLite branch after compaction, retainedTail=%s', async retainedTail => {
+    const session = new DurableSession(await open())
+    const fork = await session.appendCustomEntry('codemode-store', { set: { answer: 42 }, delete: [] })
+    await session.appendCustomEntry('codemode-store', { set: { answer: 99 }, delete: [] })
+    await session.moveTo(fork)
+    const kept = await session.appendMessage(userMessage('kept'))
+    await session.appendCompaction('summary', kept, 100, undefined, false, undefined, retainedTail ? [] : undefined)
+    const reopened = new DurableSession(await recover())
+    expect((await reopened.getBranch()).some(entry => entry.type === 'custom')).toBe(false)
+    const sdk = await import('@earendil-works/pi-coding-agent')
+    const { Agent } = await import('@earendil-works/pi-agent-core')
+    const { createModels, createAssistantMessageEventStream } = await import('@earendil-works/pi-ai')
+    const { createOfficialCodemodeBridge } = await import('../../../services/claudecode/harness/official-codemode')
+    const code = 'return load("answer")'
+    await reopened.appendMessage({ ...assistantMessage(''), stopReason: 'toolUse',
+      content: [{ type: 'toolCall', id: 'sqlite-script', name: 'codemode', arguments: { code } }] })
+    const bridge = await createOfficialCodemodeBridge({ sdk, Agent, createAssistantMessageEventStream, models: createModels(),
+      model: { id: 'model', name: 'Local', provider: 'provider', api: 'openai-completions', baseUrl: 'https://unused.invalid', reasoning: false,
+        input: ['text'], contextWindow: 8192, maxTokens: 64, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      cwd: tempDirectory, session: reopened, tools: [], beforeToolCall: async () => {}, emitNestedToolEvent: async () => {} })
+    try {
+      const result = await bridge.tool.execute('sqlite-script', { code })
+      expect(result).toHaveProperty('isError', false)
+      expect(JSON.stringify(result.content)).toContain('42')
+      expect(JSON.stringify(result.content)).not.toContain('99')
+    } finally { bridge.dispose() }
+  })
+
   it('restores two generated context checkpoints from SQLite after cold worker restarts without stale-usage recompaction', async () => {
     const model: Parameters<typeof createContextCompactor>[0]['model'] = {
       id: 'model', name: 'Storage compaction test', api: 'openai-completions', provider: 'provider',

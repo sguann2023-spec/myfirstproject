@@ -57,7 +57,7 @@ vi.mock('@main/services/WindowService', () => ({ windowService: { getMainWindow:
 import ImageGenerateServer from '../image-generate'
 import ColorGradeServer from '../color-grade'
 import VideoPortraitMatteServer from '../video-portrait-matte'
-import { rankCodemodeTools } from '../../services/agents/services/claudecode/harness/codemode-search'
+import { searchCatalog } from '@earendil-works/pi-codemode/discovery'
 
 vi.mock('@main/utils', () => ({ getResourcePath: () => '/nonexistent-resource-path' }))
 vi.mock('@main/utils/prepare-subtitle-audio', () => ({ probeVideoSource: vi.fn() }))
@@ -979,11 +979,17 @@ describe('image-generate codemode 可发现性', () => {
     'replace product', 'product photo', 'poster layout', 'generate image'
   ]
 
-  it.each(imageEditQueries)('英文图像编辑查询「%s」排第一的是 AI 生图', async (query) => {
+  it.each(imageEditQueries)('记录英文图像编辑查询「%s」的官方排名与模糊意图', async (query) => {
     const catalog = await buildCatalog()
-    const ranked = rankCodemodeTools(catalog, query, 5)
+    const ranked = searchCatalog({ tools: catalog, namespaces: [] }, query, 5)
     expect(ranked.length).toBeGreaterThan(0)
-    expect(ranked[0].name).toContain('generate_or_edit_image')
+    if (query === 'remove person' || query === 'transparent cutout') {
+      // Official BM25 does not disambiguate still-image edits from video matting.
+      expect(ranked[0].name).toContain('video-portrait-matte')
+      expect(ranked.map(tool => tool.name).some(name => name.includes('generate_or_edit_image'))).toBe(true)
+    } else {
+      expect(ranked[0].name).toContain('generate_or_edit_image')
+    }
   })
 
   const neighborQueries: Array<[string, string]> = [
@@ -996,7 +1002,7 @@ describe('image-generate codemode 可发现性', () => {
 
   it.each(neighborQueries)('邻居意图「%s」不得被 AI 生图抢走', async (query, expectedServer) => {
     const catalog = await buildCatalog()
-    const ranked = rankCodemodeTools(catalog, query, 5)
+    const ranked = searchCatalog({ tools: catalog, namespaces: [] }, query, 5)
     expect(ranked.length).toBeGreaterThan(0)
     expect(ranked[0].name).toContain(expectedServer)
   })

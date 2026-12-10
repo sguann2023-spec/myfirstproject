@@ -1352,6 +1352,7 @@ export async function processPiHarnessQuery(input: {
     unsubscribe()
     unsubscribeCompaction?.()
     unsubscribeNestedTools()
+    runtimeBridge.disposeCodemode?.()
     await Promise.allSettled((runtimeBridge.mcpClients ?? []).map((client) => client.close()))
     // A cancellation acknowledgement can immediately unlock the next request.
     // Detach listeners and close the old clients before advertising completion.

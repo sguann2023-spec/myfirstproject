@@ -24,7 +24,7 @@ vi.mock('@main/utils/prepare-portrait-mov', () => ({ preparePortraitMovForJianyi
 
 import ColorGradeServer from '../color-grade'
 import VideoPortraitMatteServer from '../video-portrait-matte'
-import { rankCodemodeTools } from '../../services/agents/services/claudecode/harness/codemode-search'
+import { searchCatalog } from '@earendil-works/pi-codemode/discovery'
 import {
   applyLutToRgb,
   batchConsistency,
@@ -319,19 +319,19 @@ describe('codemode 关键词检索可发现性', () => {
 
   it.each(queries)('英文查询「%s」能在前 3 名命中调色工具', async (query) => {
     const catalog = await buildCatalog()
-    const ranked = rankCodemodeTools(catalog, query, 8)
+    const ranked = searchCatalog({ tools: catalog, namespaces: [] }, query, 8)
     const top3 = ranked.slice(0, 3).map((t) => t.name)
     expect(top3.some((n) => n.includes('color-grade'))).toBe(true)
   })
 
   it('意图区分：复刻类查询排第一的是拟合工具', async () => {
     const catalog = await buildCatalog()
-    expect(rankCodemodeTools(catalog, 'match reference look', 3)[0].name).toContain('match_reference_grade')
+    expect(searchCatalog({ tools: catalog, namespaces: [] }, 'match reference look', 3)[0].name).toContain('match_reference_grade')
   })
 
   it('意图区分：批量套用类查询排第一的是出片工具', async () => {
     const catalog = await buildCatalog()
-    expect(rankCodemodeTools(catalog, 'apply lut to batch', 3)[0].name).toContain('apply_grade')
+    expect(searchCatalog({ tools: catalog, namespaces: [] }, 'apply lut to batch', 3)[0].name).toContain('apply_grade')
   })
 })
 

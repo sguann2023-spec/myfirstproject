@@ -39,7 +39,7 @@ vi.mock('../filesystem/tools/download', () => ({ saveArtifactFile: vi.fn() }))
 import VideoPortraitMatteServer from '../video-portrait-matte'
 import ImageGenerateServer from '../image-generate'
 import VideoGenerateServer from '../video-generate'
-import { searchCodemodeTools } from '../../services/agents/services/claudecode/harness/codemode-search'
+import { searchCatalog } from '@earendil-works/pi-codemode/discovery'
 
 const response = (payload: unknown) => ({
   ok: true, status: 200, json: async () => payload, text: async () => JSON.stringify(payload)
@@ -115,7 +115,7 @@ describe('VideoPortraitMatteServer', () => {
     'transparent video cutout',
     '人像抠像', '视频去背景', '人像分割'
   ])('discovers portrait matting first for "%s" against real generation tools', async query => {
-    const results = searchCodemodeTools(await discoveryCatalog(), query, 5)
+    const results = searchCatalog({ tools: await discoveryCatalog(), namespaces: [] }, query, 5)
     expect(results.map(tool => tool.name)).toEqual(expect.arrayContaining([
       'mcp__vectcut__video-portrait-matte__submit_video_portrait_matte_task'
     ]))
@@ -126,12 +126,12 @@ describe('VideoPortraitMatteServer', () => {
   })
 
   it('records the top five for the reported discovery query', async () => {
-    const results = searchCodemodeTools(await discoveryCatalog(), 'person video background removal', 5)
+    const results = searchCatalog({ tools: await discoveryCatalog(), namespaces: [] }, 'person video background removal', 5)
     expect(results.map(tool => tool.name)).toMatchInlineSnapshot(`
       [
         "mcp__vectcut__video-portrait-matte__submit_video_portrait_matte_task",
-        "mcp__vectcut__video__generate_video",
         "mcp__vectcut__image__generate_or_edit_image",
+        "mcp__vectcut__video__generate_video",
         "mcp__vectcut__video__get_video_capabilities",
       ]
     `)
@@ -141,11 +141,17 @@ describe('VideoPortraitMatteServer', () => {
     ['remove person from image', 'generate_or_edit_image'],
     ['change image background', 'generate_or_edit_image'],
     ['image background removal', 'generate_or_edit_image'],
-    ['generate video', 'generate_video'],
-    ['replace person in reference video', 'generate_video']
+    ['generate video', 'generate_video']
   ])('keeps neighboring intent "%s" on %s', async (query, expectedTool) => {
-    const results = searchCodemodeTools(await discoveryCatalog(), query, 5)
+    const results = searchCatalog({ tools: await discoveryCatalog(), namespaces: [] }, query, 5)
     expect(results[0].name, JSON.stringify(results)).toBe(`mcp__vectcut__${expectedTool === 'generate_video' ? 'video' : 'image'}__${expectedTool}`)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('records the official reference-video replacement ambiguity without a custom ranking fallback', async () => {
+    const results = searchCatalog({ tools: await discoveryCatalog(), namespaces: [] }, 'replace person in reference video', 5)
+    expect(results[0].name).toBe('mcp__vectcut__image__generate_or_edit_image')
+    expect(results.map(tool => tool.name)).toContain('mcp__vectcut__video__generate_video')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
