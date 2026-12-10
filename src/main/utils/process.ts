@@ -438,17 +438,26 @@ export function crossPlatformSpawn(
 
 /**
  * Decode a Buffer from a shell process.
- * On Chinese Windows, cmd.exe outputs in the OEM code page (typically GBK/CP936).
- * Uses chardet to detect the actual encoding and iconv-lite to decode.
+ * Tries strict UTF-8 first; only invalid UTF-8 (e.g. GBK/CP936 output from
+ * cmd.exe on Chinese Windows) falls back to chardet + iconv-lite, and a
+ * detected decoding is rejected if it yields U+FFFD replacement characters.
  */
 export function decodeBufferFromShell(buf: Buffer): string {
   if (!isWin) return buf.toString('utf8')
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf)
+  } catch {
+    // Not valid UTF-8; try the detected OEM code page below
+  }
   const detected = chardet.detect(buf)
   if (detected && detected !== 'UTF-8') {
     try {
-      return iconv.decode(buf, detected)
+      const decoded = iconv.decode(buf, detected)
+      if (!decoded.includes('\uFFFD')) {
+        return decoded
+      }
     } catch {
-      return buf.toString('utf8')
+      // Fall through to lossy UTF-8
     }
   }
   return buf.toString('utf8')
@@ -475,15 +484,17 @@ export async function executeCommand(
 
   return new Promise<string>((resolve, reject) => {
     const child = crossPlatformSpawn(command, args, { env })
-    let stdout = ''
-    let stderr = ''
+    // Collect raw bytes and decode once: per-chunk toString() can split
+    // multi-byte characters and misdecode OEM code page output on Windows.
+    const stdoutChunks: Buffer[] = []
+    const stderrChunks: Buffer[] = []
 
-    child.stdout?.on('data', (chunk) => {
-      stdout += chunk.toString()
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutChunks.push(chunk)
     })
 
-    child.stderr?.on('data', (chunk) => {
-      stderr += chunk.toString()
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrChunks.push(chunk)
     })
 
     let timeoutId: ReturnType<typeof setTimeout> | undefined
@@ -502,8 +513,9 @@ export async function executeCommand(
     child.on('close', (code) => {
       if (timeoutId) clearTimeout(timeoutId)
       if (code === 0) {
-        resolve(options?.capture ? stdout : '')
+        resolve(options?.capture ? decodeBufferFromShell(Buffer.concat(stdoutChunks)) : '')
       } else {
+        const stderr = decodeBufferFromShell(Buffer.concat(stderrChunks))
         reject(new Error(stderr || `Command failed with code ${code}`))
       }
     })

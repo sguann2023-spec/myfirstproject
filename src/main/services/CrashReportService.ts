@@ -62,18 +62,32 @@ type SessionReport = {
 type DumpFile = { absolutePath: string; name: string; size: number; mtimeMs: number }
 
 const CRASH_REASONS = new Set(['crashed', 'oom', 'abnormal-exit', 'integrity-failure'])
+// win32 0xC000026B (STATUS_DLL_INIT_FAILED_LOGOFF) is only produced while the OS tears
+// down the window station; child processes may die with it before session-end arrives.
+const OS_TEARDOWN_EXIT_CODES = new Set([-1073741205])
 
 function isCrashEvent(kind: string, details: Record<string, unknown>): boolean {
   if (details.isQuitting === true) return false
+  if (OS_TEARDOWN_EXIT_CODES.has(details.exitCode as number)) return false
   return (kind === 'render-process-gone' || kind === 'child-process-gone') &&
     typeof details.reason === 'string' && CRASH_REASONS.has(details.reason)
 }
 
+function isOsTeardownEvent(event: DiagnosticEvent): boolean {
+  if (event.kind === 'windows-session-ending') return true
+  return (event.kind === 'render-process-gone' || event.kind === 'child-process-gone') &&
+    OS_TEARDOWN_EXIT_CODES.has(event.details.exitCode as number)
+}
+
 function crashClassification(report: SessionReport, dumps: DumpFile[]): string | undefined {
   if (report.diagnosticKind) return report.diagnosticKind
+  const teardown = report.events.some((event) => event && event.details && isOsTeardownEvent(event))
   // Older reports used hasIncident for ordinary JS errors too; do not use it for delivery.
-  if (report.hasCrash === true || report.events.some((event) =>
+  // Legacy hasCrash flags may have been set by teardown events themselves, so ignore
+  // them when the session shows OS teardown and no surviving real crash event.
+  if ((report.hasCrash === true && !teardown) || report.events.some((event) =>
     event && event.details && isCrashEvent(event.kind, event.details))) return 'process-crash'
+  if (teardown) return undefined
   if (dumps.length) return 'crash-dump'
   return undefined
 }
@@ -281,7 +295,10 @@ export class CrashReportService {
         const start = Date.parse(report.startedAt)
         const end = report.diagnosticKind ? Date.parse(report.endedAt!) + 1 :
           boundaries.find((time) => time > start) ?? Date.parse(this.current.startedAt)
-        const matchingDumps = report.diagnosticKind ? [] : dumps.filter((dump) => dump.mtimeMs >= start && dump.mtimeMs < end)
+        const matchingDumps = report.diagnosticKind ? [] : dumps.filter((dump) =>
+          dump.mtimeMs >= start && dump.mtimeMs < end &&
+          // Dumps written after a clean exit are OS-teardown artifacts, not session crashes.
+          (report.endedAt === undefined || report.exitCode !== 0 || dump.mtimeMs <= Date.parse(report.endedAt)))
         const classification = crashClassification(report, matchingDumps)
         if (!classification) continue
         if (attempts >= 3) break

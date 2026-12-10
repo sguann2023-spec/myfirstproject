@@ -80,12 +80,11 @@ export function buildImageInputGuidance(supportsImageInput: boolean): string {
 export function createReadImageContextProjector(
   workspacePath: string,
   onSummary?: (summary: Record<string, number>) => void,
-  options: { beginNewTurn?: boolean; supportsImageInput?: boolean } = {}
+  options: { supportsImageInput?: boolean } = {}
 ) {
   const cached = new WeakMap<object, Promise<AgentMessage>>()
   const normalized = new WeakMap<object, AgentMessage>()
   const historicalImageCalls = new Set<string>()
-  let firstRequest = true
   return async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
     const restored = messages.map(message => {
       let result = normalized.get(message)
@@ -96,16 +95,21 @@ export function createReadImageContextProjector(
       return result
     })
     const projected = [...restored]
-    if (firstRequest && options.beginNewTurn) {
-      // This projector is created per invocation. Calls already present before
-      // its first model request belong to old turns, not this turn's retries.
-      for (const message of restored) {
+    // Mark all ReadImage results before the last user message as historical.
+    // Recomputed every call so prepareNextTurn context rebuilds (which create
+    // fresh objects and invalidate WeakMap caches) cannot lose the marking.
+    let lastUserIndex = -1
+    for (let i = restored.length - 1; i >= 0; i--) {
+      if (restored[i].role === 'user') { lastUserIndex = i; break }
+    }
+    if (lastUserIndex >= 0) {
+      for (let i = 0; i < lastUserIndex; i++) {
+        const message = restored[i]
         if (message.role === 'toolResult' && isReadImageTool(message.toolName)) {
           historicalImageCalls.add(message.toolCallId)
         }
       }
     }
-    firstRequest = false
     const retiredCalls = new Map<string, string>()
     let seenSuccessfulResponse = false
     for (let index = restored.length - 1; index >= 0; index--) {
@@ -197,7 +201,6 @@ export function createReadImageContextProjector(
       onSummary({
         restoredImageResults: restored.filter((message, index) => message !== messages[index]).length,
         retiredImageResults: retiredCalls.size,
-        retiredHistoricalImageResults: [...retiredCalls.keys()].filter(id => historicalImageCalls.has(id)).length,
         remainingReadImageBase64Bytes,
         remainingOtherImageBase64Bytes,
         remainingImageLikeTextBytes

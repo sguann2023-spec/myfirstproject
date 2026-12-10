@@ -1711,7 +1711,6 @@ export async function buildPiRuntimeBridge(input: {
 
     const mcpToolNames = new Set(mcpTools.tools.map((tool) => tool.name))
     const projectReadImageContext = createReadImageContextProjector(invokeContext.runtime.workspacePath, undefined, {
-      beginNewTurn: true,
       supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
     })
     const projectModelImages = createModelImageContextProjector(input.signal)

@@ -33,8 +33,8 @@ it('guides text-only models to discover image understanding for user image refer
 it.each([false, true])('matches historical image reload guidance to model capability=%s', async supportsImageInput => {
   const result = imageResult()
   const projected = await createReadImageContextProjector(directory, undefined, {
-    beginNewTurn: true, supportsImageInput
-  })([result])
+    supportsImageInput
+  })([result, { role: 'user', content: 'next', timestamp: 2 } as any])
   const message = projected[0] as any
   const text = message.content[1].text
   if (supportsImageInput) {
@@ -57,12 +57,13 @@ it('keeps images for the immediately following model call', async () => {
   expect(await readdir(directory)).toEqual([])
 })
 
-it.each(['error', 'aborted'])('keeps images on %s retries until a successful response', async reason => {
+it.each(['error', 'aborted'])('retires historical images on %s retries with reloadable file references', async reason => {
   const result = imageResult()
   const messages = [result, assistant(reason), { role: 'user', content: 'retry', timestamp: 1 } as any]
   const projected = await createReadImageContextProjector(directory)(messages)
-  expect(projected[0]).toBe(result)
-  expect(JSON.stringify(projected)).toContain(base64)
+  expect(JSON.stringify(projected)).not.toContain(base64)
+  expect((projected[0] as any).content[1].text).toContain('Previously loaded image')
+  expect(await readFile((projected[0] as any).details.source)).toEqual(Buffer.from(base64, 'base64'))
 })
 
 it.each(['stop', 'toolUse', 'length'])('replaces consumed images after %s with reloadable original files', async reason => {
@@ -177,11 +178,11 @@ it('retires existing failed-turn images while preserving images loaded during th
   const old = imageResult('old')
   const fresh = imageResult('fresh')
   const summary = vi.fn()
-  const project = createReadImageContextProjector(directory, summary, { beginNewTurn: true })
+  const project = createReadImageContextProjector(directory, summary)
   const oldMessages = [old, assistant('error'), { role: 'user', content: 'new turn', timestamp: 2 } as any]
   const first = await project(oldMessages)
   expect(JSON.stringify(first)).not.toContain(base64)
-  expect(summary).toHaveBeenLastCalledWith(expect.objectContaining({ retiredHistoricalImageResults: 1 }))
+  expect(summary).toHaveBeenLastCalledWith(expect.objectContaining({ retiredImageResults: 1 }))
   const retry = await project([...oldMessages, assistant('toolUse'), fresh, assistant('error')])
   expect(JSON.stringify(retry[0])).not.toContain(base64)
   expect(retry[4]).toBe(fresh)
@@ -194,7 +195,7 @@ it('repairs canonical call-before-result ordering on the first request of a new 
   const call = assistant('stop', [{ type: 'text', text: 'prior answer' }, {
     type: 'toolCall', id: 'image-1', name: 'ReadImageAsContent', arguments: { data_url: `data:image/png;base64,${base64}` }
   }])
-  const project = createReadImageContextProjector(directory, undefined, { beginNewTurn: true })
+  const project = createReadImageContextProjector(directory)
   const output = await project([call, restored, { role: 'user', content: 'continue', timestamp: 2 } as any])
   expect(JSON.stringify(output)).not.toContain(base64)
   expect(await readFile((output[1] as any).details.source)).toEqual(Buffer.from(base64, 'base64'))
@@ -202,8 +203,8 @@ it('repairs canonical call-before-result ordering on the first request of a new 
 
 it.each(['Read', 'builtin_Read'])('retires historical %s images at a new turn and preserves newly loaded images', async toolName => {
   const old = imageResult('old-read', toolName)
-  const project = createReadImageContextProjector(directory, undefined, { beginNewTurn: true })
-  const output = await project([old, assistant('error')])
+  const project = createReadImageContextProjector(directory)
+  const output = await project([old, assistant('error'), { role: 'user', content: 'retry', timestamp: 2 } as any])
   expect(JSON.stringify(output)).not.toContain(base64)
   expect((output[0] as any).toolName).toBe(toolName)
   expect(await readFile((output[0] as any).details.source)).toEqual(Buffer.from(base64, 'base64'))
@@ -220,11 +221,11 @@ it('handles fourteen native Read images from a historical conversation, without 
   const images = Array.from({ length: 14 }, (_, index) => imageResult(`read-${index}`, 'Read'))
   const textRead = { ...imageResult('text-read', 'Read'), content: [{ type: 'text', text: 'source file contents' }] }
   const summary = vi.fn()
-  const output = await createReadImageContextProjector(directory, summary, { beginNewTurn: true })([...images, textRead])
+  const output = await createReadImageContextProjector(directory, summary)([...images, textRead, { role: 'user', content: 'continue', timestamp: 2 } as any])
   expect(JSON.stringify(output)).not.toContain(base64)
   expect(output[14]).toBe(textRead)
   expect(summary).toHaveBeenCalledWith(expect.objectContaining({
-    retiredHistoricalImageResults: 14, remainingReadImageBase64Bytes: 0, remainingOtherImageBase64Bytes: 0
+    retiredImageResults: 14, remainingReadImageBase64Bytes: 0, remainingOtherImageBase64Bytes: 0
   }))
 })
 
@@ -242,7 +243,7 @@ it('applies native Read history projection to the actual Pi request context', as
       return { async *[Symbol.asyncIterator]() { yield { type: 'done', reason: 'stop', message } }, result: async () => message }
     } }
   } as any)
-  const project = createReadImageContextProjector(directory, undefined, { beginNewTurn: true })
+  const project = createReadImageContextProjector(directory)
   harness.on('context', async context => ({ messages: await project(context.messages) }))
   await harness.prompt('continue the historical conversation')
   expect(requests).toHaveLength(1)

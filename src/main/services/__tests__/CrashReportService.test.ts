@@ -250,6 +250,61 @@ describe('CrashReportService', () => {
     expect(mocks.send).not.toHaveBeenCalled()
   })
 
+  it('does not report OS teardown bursts that kill child processes before session-end arrives', async () => {
+    const previous = nextSession()
+    for (let i = 0; i < 5; i++) {
+      previous.record('child-process-gone', {
+        type: 'Utility', serviceName: 'network.mojom.NetworkService',
+        reason: 'crashed', exitCode: -1073741205, isQuitting: false
+      }, true)
+    }
+    previous.record('windows-session-ending', { phase: 'session-end' })
+    addDump()
+    // The OS kills the main process next: no finish() ever runs.
+
+    await nextSession().sendPendingReports()
+
+    expect(reports()[0].hasCrash).toBe(false)
+    expect(mocks.send).not.toHaveBeenCalled()
+    expect(markers()).toHaveLength(0)
+  })
+
+  it('suppresses legacy reports whose stored hasCrash came only from OS teardown events', async () => {
+    const previous = nextSession()
+    previous.record('child-process-gone', { reason: 'crashed', exitCode: -1073741205, isQuitting: false }, true)
+    const legacy = reports()[0]
+    legacy.hasCrash = true
+    fs.writeFileSync(path.join(queue(), `${legacy.reportId}.json`), JSON.stringify(legacy))
+
+    await nextSession().sendPendingReports()
+
+    expect(mocks.send).not.toHaveBeenCalled()
+  })
+
+  it('still reports a real crash that happened before an OS shutdown', async () => {
+    const previous = nextSession()
+    previous.record('render-process-gone', { reason: 'oom', exitCode: -536870904 }, true)
+    previous.record('child-process-gone', { reason: 'crashed', exitCode: -1073741205, isQuitting: false }, true)
+    previous.record('windows-session-ending', { phase: 'session-end' })
+
+    await nextSession().sendPendingReports()
+
+    expect(mocks.send).toHaveBeenCalledOnce()
+    expect(JSON.parse(archive().readAsText('report.json')).classification).toBe('process-crash')
+  })
+
+  it('ignores dumps written after a clean exit', async () => {
+    const previous = nextSession()
+    previous.finish(0)
+    const dump = addDump()
+    fs.utimesSync(dump, new Date(Date.now() + 2000), new Date(Date.now() + 2000))
+
+    await nextSession().sendPendingReports()
+
+    expect(mocks.send).not.toHaveBeenCalled()
+    expect(markers()).toHaveLength(0)
+  })
+
   it('does not report ordinary clean exits', async () => {
     nextSession().finish(0)
     await nextSession().sendPendingReports()

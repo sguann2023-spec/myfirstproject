@@ -1,8 +1,8 @@
 import { loggerService } from '@logger'
-import FileManager from '@renderer/services/FileManager'
 import type { GenerateImageResponse } from '@renderer/types'
 import type { ImageMessageBlock } from '@renderer/types/newMessage'
 import { MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage'
+import { persistImageBlockBase64 } from '@renderer/utils/imageBlock'
 import { createImageBlock } from '@renderer/utils/messageUtils/create'
 
 import type { BlockManager } from '../BlockManager'
@@ -61,25 +61,12 @@ export const createImageCallbacks = (deps: ImageCallbacksDependencies) => {
     },
 
     onImageGenerated: async (imageData?: GenerateImageResponse) => {
-      // For base64 images, persist to disk to avoid sending huge data URIs in future messages
-      const buildImageBlockFields = async (imageData: GenerateImageResponse): Promise<Partial<ImageMessageBlock>> => {
-        const imageUrl: string = imageData.images?.[0] || 'placeholder_image_url'
-        if (imageData.type === 'base64' && imageUrl.startsWith('data:')) {
-          const savedFile = await window.api.file.saveBase64Image(imageUrl)
-          await FileManager.addFile(savedFile)
-          return {
-            file: savedFile,
-            url: FileManager.getFileUrl(savedFile),
-            metadata: { generateImageResponse: imageData },
-            status: MessageBlockStatus.SUCCESS
-          }
-        }
-        return {
-          url: imageUrl,
+      const buildImageBlockFields = async (imageData: GenerateImageResponse): Promise<Partial<ImageMessageBlock>> =>
+        persistImageBlockBase64({
+          url: imageData.images?.[0] || 'placeholder_image_url',
           metadata: { generateImageResponse: imageData },
           status: MessageBlockStatus.SUCCESS
-        }
-      }
+        })
 
       await waitForImageBlockReady()
 
@@ -108,15 +95,16 @@ export const createImageCallbacks = (deps: ImageCallbacksDependencies) => {
 
     onImageSearched: async (content: string, metadata: Record<string, any>) => {
       if (!imageBlockId) {
-        const imageBlock = createImageBlock(assistantMsgId, {
+        const fields = await persistImageBlockBase64({
           status: MessageBlockStatus.SUCCESS,
           metadata: {
             generateImageResponse: {
-              type: 'base64',
+              type: 'base64' as const,
               images: [`data:${metadata.mime};base64,${content}`]
             }
           }
         })
+        const imageBlock = createImageBlock(assistantMsgId, fields)
         await blockManager.handleBlockTransition(imageBlock, MessageBlockType.IMAGE)
       }
     }

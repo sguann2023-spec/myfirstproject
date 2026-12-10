@@ -250,6 +250,10 @@ export async function buildClaudeRuntimeEnvironment(input: {
     ANTHROPIC_DEFAULT_HAIKU_MODEL: modelInfo.modelId,
     ELECTRON_RUN_AS_NODE: '1',
     ELECTRON_NO_ATTACH_CONSOLE: '1',
+    // Windows Python defaults to the ANSI code page (GBK on zh-CN) for stdio
+    // and open(); force UTF-8 so child output matches the UTF-8 decode path.
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
     CLAUDE_CONFIG_DIR: path.join(app.getPath('userData'), '.claude'),
     ENABLE_TOOL_SEARCH: enableToolSearch ? 'auto' : '0',
     CHERRY_STUDIO_BUN_PATH: bunPath,

@@ -74,9 +74,17 @@ export function createContextCompactor(input: {
   let failure: PiContextBudgetError | undefined
   let running = false
   const estimateMessage = (message: AgentMessage) => {
-    const images = 'content' in message && Array.isArray(message.content)
-      ? message.content.filter((part: any) => part.type === 'image').length : 0
-    return Math.max(core.estimateTokens(message), estimateContextText(messageText(message)) + images * 1200) + 8
+    let imageTokens = 0
+    if ('content' in message && Array.isArray(message.content)) {
+      for (const part of message.content as Array<{ type: string; data?: string }>) {
+        if (part.type === 'image' && typeof part.data === 'string') {
+          // Base64 data URLs tokenize at ~1 token per 3 chars; the previous flat
+          // 1200/image drastically underestimated real payloads (300KB ≈ 100k tokens).
+          imageTokens += Math.ceil(part.data.length / 3)
+        }
+      }
+    }
+    return Math.max(core.estimateTokens(message), estimateContextText(messageText(message)) + imageTokens) + 8
   }
   const structuralTokens = (messages: AgentMessage[]) => messages.reduce((sum, message) => sum + estimateMessage(message), 0)
   const estimate = (messages: AgentMessage[], firstFreshUsageIndex = 0) => {

@@ -20,6 +20,8 @@ import FileManager from '@renderer/services/FileManager'
 import store from '@renderer/store'
 import { updateTopicUpdatedAt } from '@renderer/store/assistants'
 import type { Message, MessageBlock } from '@renderer/types/newMessage'
+import { MessageBlockType } from '@renderer/types/newMessage'
+import { persistImageBlockBase64 } from '@renderer/utils/imageBlock'
 import { isEmpty } from 'lodash'
 
 import type { MessageDataSource } from './types'
@@ -50,6 +52,7 @@ export class DexieMessageDataSource implements MessageDataSource {
 
       const messageIds = messages.map((m) => m.id)
       const blocks = await db.message_blocks.where('messageId').anyOf(messageIds).toArray()
+      const hydratedBlocks = await Promise.all((blocks || []).map((block) => this.offloadInlineImage(block)))
 
       // Ensure block IDs are strings for consistency
       const messagesWithBlockIds = messages.map((m) => ({
@@ -57,10 +60,24 @@ export class DexieMessageDataSource implements MessageDataSource {
         blocks: m.blocks?.map(String) || []
       }))
 
-      return { messages: messagesWithBlockIds, blocks: blocks || [] }
+      return { messages: messagesWithBlockIds, blocks: hydratedBlocks }
     } catch (error) {
       logger.error(`Failed to fetch messages for topic ${topicId}:`, error as Error)
       throw error
+    }
+  }
+
+  // Rows written before generated images were offloaded still carry them inline, which
+  // puts every image payload of a topic into renderer memory at once. Migrate them once.
+  private async offloadInlineImage(block: MessageBlock): Promise<MessageBlock> {
+    if (block.type !== MessageBlockType.IMAGE) return block
+    try {
+      const offloaded = await persistImageBlockBase64(block)
+      if (offloaded !== block) await db.message_blocks.put(offloaded)
+      return offloaded
+    } catch (error) {
+      logger.warn(`Failed to offload inline image of block ${block.id}:`, error as Error)
+      return block
     }
   }
 

@@ -133,6 +133,16 @@ describe('runtime gateway credential scoping', () => {
     expect(runtime.env.VECTCUT_FONT_HELPER).toBe('/bundled/resources/fonts/bundled_font.py')
   })
 
+  it('forces UTF-8 for child Python processes', async () => {
+    mocks.validate.mockResolvedValue({ valid: true, modelId: 'model', provider: { id: 'provider', type: 'openai', apiHost: custom, apiKey: 'key' } })
+    const runtime = await buildClaudeRuntimeEnvironment({
+      session: { id: 'session', model: 'model', configuration: {} } as any,
+      cwd: '/tmp', enableToolSearch: false
+    })
+    expect(runtime.env.PYTHONUTF8).toBe('1')
+    expect(runtime.env.PYTHONIOENCODING).toBe('utf-8')
+  })
+
   const buildCustom = (thinkingLevel?: string, modelOverride = 'custom-exact:model:version') => buildClaudeRuntimeEnvironment({
     session: { id: 'session', model: 'custom-other:model:version', configuration: {} } as any,
     modelOverride, thinkingLevel, cwd: '/tmp', enableToolSearch: false
