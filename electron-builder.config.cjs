@@ -73,15 +73,31 @@ buildConfig.extraResources = (buildConfig.extraResources || [])
 // Resource mappings need their own platform filters; files only governs ASAR.
 const platformResourceFilters = {
   win: [
-    '!{ffmpeg,douyin-open-cli,remotion/compositor}/{darwin,linux}{,/**/*}',
-    '!{ffmpeg,douyin-open-cli,remotion/compositor}/win32/{arm64,ia32}{,/**/*}',
-    '!python/{darwin,arm64}{,/**/*}',
-    '!gitbash/arm64{,/**/*}'
+    '!ffmpeg/darwin{,/**/*}',
+    '!douyin-open-cli/darwin{,/**/*}',
+    '!remotion/compositor/darwin{,/**/*}',
+    '!python/darwin{,/**/*}',
+    '!python/arm64{,/**/*}',
+    '!gitbash/arm64{,/**/*}',
+    '!**/*.map',
+    '!**/__pycache__{,/**/*}',
+    '!**/*.{pyc,pyo}',
+    '!**/.DS_Store',
+    '!**/._*'
   ],
   mac: [
-    '!{ffmpeg,douyin-open-cli,remotion/compositor}/{win32,linux}{,/**/*}',
-    '!python/{x64,arm64,win32,linux}{,/**/*}',
-    '!gitbash{,/**/*}'
+    '!ffmpeg/win32{,/**/*}',
+    '!douyin-open-cli/win32{,/**/*}',
+    '!remotion/compositor/win32{,/**/*}',
+    '!python/x64{,/**/*}',
+    '!python/arm64{,/**/*}',
+    '!python/win32{,/**/*}',
+    '!gitbash{,/**/*}',
+    '!**/*.map',
+    '!**/__pycache__{,/**/*}',
+    '!**/*.{pyc,pyo}',
+    '!**/.DS_Store',
+    '!**/._*'
   ]
 }
 const sharedResources = buildConfig.extraResources.filter(entry =>

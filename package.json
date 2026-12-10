@@ -86,6 +86,7 @@
       "!**/.downloads{,/**/*}",
       "!src{,/**/*}",
       "!**/*.{test,spec}.{js,cjs,mjs,ts,tsx,jsx}",
+      "!**/node_modules/**/*.map",
       "!**/node_modules/**/{__tests__,test,tests,examples,demo,coverage}{,/**/*}",
       "!out/**/{__tests__,tests,coverage}{,/**/*}"
     ],
@@ -120,6 +121,7 @@
           "!video_template/upload_template_assets.py",
           "!skills/publish_skill.py",
           "!quick/skills/publish_quick_skill_manifest.py",
+          "!caption-templates/bundle/**/*.map",
           "!caption-templates/bundle/public/**/*",
           "caption-templates/bundle/public/NotoSansCJKsc-Regular.otf"
         ]

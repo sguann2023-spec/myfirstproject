@@ -15,6 +15,7 @@ import { net } from 'electron'
 
 import { ossUploadService } from '@main/services/OssUploadService'
 import { getDataPath } from '@main/utils'
+import type { Question } from '@shared/askUserQuestion'
 
 const logger = loggerService.withContext('MCPServer:VideoGenerate')
 
@@ -135,14 +136,14 @@ async function resolveSampleVideos(samples: Record<string, VideoModelSample>): P
 const VIDEO_GENERATE_TOOL: Tool = {
   name: PRIMARY_VIDEO_TOOL_NAME,
   description:
-    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Build one single_select question; each candidate model is an option whose label is the model display name, whose description lists EVERY supported resolution tier with its price in points per second of generated video (e.g. "768P ~X pts/s; 2K ~Y pts/s") and whether it supports real-person reference, and whose video field is that model\'s sample_video absolute path so the user can preview visual quality (oily look, character detail, natural shot feel, front-to-back consistency, lighting realism, skin texture). Put EVERY model that supports the required inputs and generation settings as its own option in ONE single_select question: there is no option-count limit and the card scrolls, so never truncate to a few favorites or split models across pages; do not silently omit eligible models (e.g. minimax-h3-max), and do not label an option with a single resolution as if it were the only supported one. The card adds 其他 automatically. A model without a sample_video is still offered, just without a preview. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
+    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Pass the compact picker argument { videoModelPicker: { mode: <generation_modes value>, duration: <seconds>, resolution: <tier>, realPersonReference: <true when a real person\'s likeness must be preserved> } }; the app builds the full card itself from live capabilities, listing EVERY eligible model with every resolution tier price and its sample preview, so never compose model options yourself. The card adds 其他 automatically. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
   inputSchema: {
     type: 'object',
     properties: {
       model: {
         type: 'string',
         description:
-          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion tool (see generate_video) with each model\'s price, real_person_reference support, and sample_video preview, then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
+          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion compact picker { videoModelPicker: { mode, duration, resolution, realPersonReference } } (see generate_video), then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
       },
       resolution: {
         type: 'string',
@@ -192,7 +193,7 @@ const VIDEO_GENERATE_TOOL: Tool = {
 const VIDEO_CAPABILITIES_TOOL: Tool = {
   name: 'get_video_capabilities',
   description:
-    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: use this data to build a user-interaction AskUserQuestion picker where each option shows the model display name, EVERY supported resolution tier with its per-tier price (resource_points_per_unit, points per second of generated video), its real-person-reference support, and attaches sample_video in the option\'s video field so the user can judge oily look, character detail, natural shot feel, front-to-back consistency, lighting realism, and skin texture. Include EVERY eligible model as its own option in one single_select question (no option-count limit; the card scrolls and adds 其他 automatically); never truncate to a subset or silently omit e.g. minimax-h3-max; a model lacking sample_video is still listed without a preview. Do not auto-select by price. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
+    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: pass { videoModelPicker: { mode, duration, resolution, realPersonReference } } to the user-interaction AskUserQuestion tool and the app builds the full picker card itself (every eligible model, per-tier prices, sample previews); use this tool only to confirm supported generation modes, durations and exact model IDs. Do not auto-select by price. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1363,6 +1364,94 @@ class VideoGenerateServer {
       }))
     })
   }
+}
+
+export type VideoModelPickerParams = {
+  mode?: string
+  duration?: number
+  resolution?: string
+  ratio?: string
+  realPersonReference?: boolean
+  question?: string
+}
+
+type PickerModelEntry = {
+  model: string
+  display_name?: string
+  description?: string
+  real_person_reference?: boolean
+  sample_video?: string
+  gen_durations?: number[]
+  generation_modes?: { value?: string; price_group?: string }[]
+  resolutions?: Record<string, { ratio?: string }[]>
+  price?: Record<string, Record<string, { resource_points_per_unit?: number }>>
+}
+
+/** Code-built model picker: the AI only supplies generation settings, never the option list. */
+export function buildVideoModelPickerQuestions(models: PickerModelEntry[], params: VideoModelPickerParams = {}): Question[] {
+  const mode = typeof params.mode === 'string' ? params.mode.trim() : ''
+  // Backend tier keys are inconsistently cased (Seedance uses 1080p, others 1080P).
+  const resolution = typeof params.resolution === 'string' ? params.resolution.trim().toLowerCase() : ''
+  const ratio = typeof params.ratio === 'string' ? params.ratio.trim() : ''
+  const options = models
+    .filter((m) => m && typeof m.model === 'string')
+    .filter((m) => !mode || (m.generation_modes ?? []).some((g) => g.value === mode))
+    .filter((m) => params.duration == null || (m.gen_durations ?? []).includes(params.duration))
+    .filter((m) => params.realPersonReference !== true || m.real_person_reference === true)
+    .map((m) => ({
+      model: m,
+      tiers: Object.entries(m.resolutions ?? {})
+        .filter(([tier]) => !resolution || tier.toLowerCase() === resolution)
+        .filter(([, items]) => !ratio || (items ?? []).some((item) => item?.ratio === ratio))
+        .map(([tier]) => tier)
+    }))
+    .filter(({ tiers }) => tiers.length > 0)
+    .map(({ model: m, tiers }) => {
+      const group =
+        (mode ? (m.generation_modes ?? []).find((g) => g.value === mode) : (m.generation_modes ?? [])[0])?.price_group ||
+        'standard'
+      const prices = tiers
+        .map((tier) => {
+          const pts = m.price?.[group]?.[tier]?.resource_points_per_unit
+          return typeof pts === 'number' ? `${tier.toUpperCase()} ~${pts} pts/s` : ''
+        })
+        .filter(Boolean)
+      const description = [
+        m.description,
+        prices.join('; '),
+        `分辨率：${tiers.map((tier) => tier.toUpperCase()).join('/')}`,
+        `真人参考：${m.real_person_reference ? '支持' : '不支持'}`
+      ]
+        .filter(Boolean)
+        .join(' | ')
+      return {
+        id: m.model,
+        label: m.display_name || m.model,
+        description,
+        ...(m.sample_video ? { video: m.sample_video } : {})
+      }
+    })
+  if (!options.length)
+    throw new Error('no eligible video model for the requested generation settings; explain the limitation to the user instead of asking')
+  return [
+    {
+      id: 'video-model',
+      type: 'single_select',
+      question:
+        typeof params.question === 'string' && params.question.trim()
+          ? params.question.trim()
+          : '视频用哪个模型生成？（价格为每秒生成视频消耗的积分）',
+      header: '视频模型',
+      options
+    }
+  ]
+}
+
+let pickerCapabilitiesServer: VideoGenerateServer | null = null
+export async function expandVideoModelPicker(params: VideoModelPickerParams): Promise<Question[]> {
+  pickerCapabilitiesServer ??= new VideoGenerateServer()
+  const { models } = await pickerCapabilitiesServer.listVideoCapabilities({ includePrices: true })
+  return buildVideoModelPickerQuestions(models as PickerModelEntry[], params)
 }
 
 export default VideoGenerateServer

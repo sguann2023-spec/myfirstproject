@@ -85,6 +85,16 @@ describe('classifyError', () => {
     expect(result.category).toBe('auth')
   })
 
+  it.each([
+    '403: {"code":null,"message":"上游服务暂时不可用，请稍后重试或联系客服 / Upstream service is temporarily unavailable, please retry later or contact support","param":"","type":"billing_error"}',
+    '403: {"code":"bad_response_status_code","message":"上游服务暂时不可用，请稍后重试或联系客服 / Upstream service is temporarily unavailable, please retry later or contact support","param":"","type":"bad_response_status_code"}'
+  ])('classifies gateway upstream outage as server, not invalid API key: %s', (message) => {
+    const result = classifyError(makeError({ statusCode: 403, message }))
+    expect(result.category).toBe('server')
+    expect(result.i18nKey).toBe('error.diagnosis.server')
+    expect(result.navTarget).toBeNull()
+  })
+
   it('classifies invalid_api_key message as auth', () => {
     const result = classifyError(makeError({ message: 'invalid_api_key: key is expired' }))
     expect(result.category).toBe('auth')

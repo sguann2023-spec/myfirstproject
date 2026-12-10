@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sendMock = vi.fn()
 const handleMock = vi.fn()
+const { mockExpandVideoModelPicker } = vi.hoisted(() => ({ mockExpandVideoModelPicker: vi.fn() }))
+vi.mock('@main/mcpServers/video-generate', () => ({ expandVideoModelPicker: mockExpandVideoModelPicker }))
 const getMainWindowMock = vi.fn(() => ({
   webContents: {
     send: sendMock
@@ -381,6 +383,68 @@ describe('promptForToolApproval', () => {
     expect((result as { message?: string }).message).toContain(expectedError)
     expect(sendMock).not.toHaveBeenCalled()
     expect(onQuestionReceived).not.toHaveBeenCalled()
+  })
+
+  it('expands the compact videoModelPicker argument into a full card before broadcasting', async () => {
+    const pickerQuestion = {
+      id: 'video-model',
+      type: 'single_select',
+      question: '视频用哪个模型生成？',
+      header: '视频模型',
+      options: [{ id: 'happywan', label: 'HappyWan' }]
+    }
+    mockExpandVideoModelPicker.mockResolvedValue([pickerQuestion])
+    const { promptForToolApproval } = await import('../tool-permissions')
+    const input = { videoModelPicker: { mode: 'text_to_video', duration: 5 } }
+
+    const approvalPromise = promptForToolApproval('mcp__vectcut__user-interaction__AskUserQuestion', input, {
+      signal: new AbortController().signal,
+      toolCallId: 'session-1:tool-picker'
+    })
+
+    await vi.waitFor(() => expect(sendMock).toHaveBeenCalledTimes(1))
+    expect(mockExpandVideoModelPicker).toHaveBeenCalledWith({ mode: 'text_to_video', duration: 5 })
+    const [, requestPayload] = sendMock.mock.calls[0]
+    expect(requestPayload.input).toEqual({ questions: [pickerQuestion] })
+
+    const responseHandler = handleMock.mock.calls[0][1]
+    await expect(
+      responseHandler(null, {
+        requestId: requestPayload.requestId,
+        behavior: 'allow',
+        updatedInput: {
+          structuredAnswers: { 'video-model': { type: 'single_select', selectedIds: ['happywan'] } }
+        }
+      })
+    ).resolves.toEqual({ success: true })
+    await expect(approvalPromise).resolves.toEqual({
+      behavior: 'allow',
+      updatedInput: {
+        questions: [pickerQuestion],
+        answers: { '视频用哪个模型生成？': 'HappyWan' },
+        structuredAnswers: { 'video-model': { type: 'single_select', selectedIds: ['happywan'] } }
+      }
+    })
+  })
+
+  it('denies without broadcasting when the picker cannot be built', async () => {
+    mockExpandVideoModelPicker.mockRejectedValue(new Error('no eligible video model for the requested generation settings'))
+    const { promptForToolApproval } = await import('../tool-permissions')
+
+    await expect(
+      promptForToolApproval(
+        'mcp__vectcut__user-interaction__AskUserQuestion',
+        { videoModelPicker: { mode: 'unknown' } },
+        {
+          signal: new AbortController().signal,
+          toolCallId: 'session-1:tool-picker-fail'
+        }
+      )
+    ).resolves.toEqual({
+      behavior: 'deny',
+      message: 'Video model picker unavailable: no eligible video model for the requested generation settings'
+    })
+    expect(sendMock).not.toHaveBeenCalled()
   })
 })
 

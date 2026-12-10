@@ -1,8 +1,15 @@
 import { loggerService } from '@logger'
 import { isLinux, isMac, isWin } from '@main/constant'
-import ElectronShutdownHandler from '@paymoapp/electron-shutdown-handler'
+import ElectronShutdownHandlerImport from '@paymoapp/electron-shutdown-handler'
 import { BrowserWindow } from 'electron'
 import { powerMonitor } from 'electron'
+
+// The package is CommonJS (`exports.default` + `__esModule`). Externalized in the
+// main bundle it is required without default-interop, so the import can be the
+// module namespace ({ default: instance }) instead of the instance itself.
+const ElectronShutdownHandler =
+  (ElectronShutdownHandlerImport as unknown as { default?: typeof ElectronShutdownHandlerImport }).default ??
+  ElectronShutdownHandlerImport
 
 const logger = loggerService.withContext('PowerMonitorService')
 

@@ -1,5 +1,6 @@
 import { isAskUserQuestionTool } from '@shared/userInteraction'
 import { answerError, askUserQuestionInputError, normalizeAskUserQuestionInput, questionId, summarizeAnswer, type Question, type QuestionAnswer } from '@shared/askUserQuestion'
+import type { VideoModelPickerParams } from '@main/mcpServers/video-generate'
 import { randomUUID } from 'node:crypto'
 
 import type { PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
@@ -319,7 +320,30 @@ export async function promptForToolApproval(
   }
 
   const toolMetadata = builtinTools.find((tool) => tool.name === toolName || tool.id === toolName)
-  const sanitizedInput = sanitizeStructuredData(requiresUserResponse(toolName) ? normalizeAskUserQuestionInput(input) : input)
+  let gateInput = input
+  if (requiresUserResponse(toolName)) {
+    const picker = (input as { videoModelPicker?: unknown }).videoModelPicker
+    if (picker && typeof picker === 'object' && !Array.isArray(picker)) {
+      try {
+        const { expandVideoModelPicker } = await import('@main/mcpServers/video-generate')
+        const pickerQuestions = await expandVideoModelPicker(picker as VideoModelPickerParams)
+        const extraQuestions = Array.isArray((input as { questions?: unknown }).questions)
+          ? (input as { questions: Question[] }).questions
+          : []
+        gateInput = { ...input, questions: [...pickerQuestions, ...extraQuestions] }
+        delete gateInput.videoModelPicker
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        logger.warn('Denying AskUserQuestion because the video model picker could not be built', {
+          toolName,
+          toolCallId: options.toolCallId,
+          message
+        })
+        return { behavior: 'deny', message: `Video model picker unavailable: ${message}` }
+      }
+    }
+  }
+  const sanitizedInput = sanitizeStructuredData(requiresUserResponse(toolName) ? normalizeAskUserQuestionInput(gateInput) : gateInput)
   if (requiresUserResponse(toolName)) {
     const inputError = askUserQuestionInputError(sanitizedInput)
     if (inputError) {

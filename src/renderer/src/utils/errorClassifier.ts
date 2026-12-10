@@ -109,6 +109,18 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     return { category: 'quota', i18nKey: 'error.diagnosis.quota', navTarget: `/settings/provider${providerSuffix}` }
   }
 
+  // The VectCut gateway reports transient upstream outages as HTTP 403 with
+  // type "billing_error" / "上游服务暂时不可用". This is a server-side issue the
+  // user cannot fix by reconfiguring their API key, so do not label it as auth.
+  if (
+    code === 'billing_error' ||
+    msg.includes('billing_error') ||
+    msg.includes('上游服务暂时不可用') ||
+    msg.includes('upstream service is temporarily unavailable')
+  ) {
+    return { category: 'server', i18nKey: 'error.diagnosis.server', navTarget: null }
+  }
+
   // Auth errors (401/403)
   if (
     numStatus === 401 ||

@@ -86,6 +86,8 @@ jobs:
           node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-1 pnpm run build:vite
           node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-2 pnpm run prepare:portable-ffmpeg:mac
           node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-3 pnpm run prepare:portable-ffprobe:mac
+          echo "Checking resources size before packing..."
+          du -sh resources/* || true
           node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
           node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
           PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs release-build-and-upload-mac-build-mac-applications-x64-arm64-4 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
@@ -458,7 +460,10 @@ jobs:
           "EVSIGN_CLIENT_PATH=$((Resolve-Path 'SignClient.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build and sign Windows application
-        run: node util/ci-run.cjs release-build-and-upload-win-build-and-sign-windows-application-1 pnpm run build:win --publish never
+        run: |
+          echo "Checking resources size before packing..."
+          du -sh resources/* || true
+          pnpm run build:win --publish never
         shell: bash
         env:
           EVSIGN_REQUIRED: '1'

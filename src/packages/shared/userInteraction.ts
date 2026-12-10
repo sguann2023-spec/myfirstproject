@@ -5,7 +5,7 @@ export const isAskUserQuestionTool = (name: unknown): boolean => typeof name ===
   'mcp__user-interaction__AskUserQuestion',
   'mcp__vectcut__user-interaction__AskUserQuestion'
 ].includes(name)
-export const USER_INTERACTION_GUIDANCE = 'When a user decision or local file input is needed, use codemode: searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), then tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args}) and wait for the answer. Its on-demand schema supports choices, text, uploads, groups and conditional inputs.'
+export const USER_INTERACTION_GUIDANCE = 'When a user decision or local file input is needed, use codemode: searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), then tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args}) and wait for the answer. Its on-demand schema supports choices, text, uploads, groups and conditional inputs. For video model choice pass only { videoModelPicker: { mode, duration, resolution, realPersonReference } }: the app builds the full picker card (every eligible model, per-tier prices, sample previews) itself, so never compose model options yourself.'
 const fields = {
   id: { type: 'string' }, required: { type: 'boolean' }, placeholder: { type: 'string' },
   multiline: { type: 'boolean' }, minLength: { type: 'integer', minimum: 0 }, maxLength: { type: 'integer', minimum: 0 },
@@ -21,12 +21,16 @@ export const USER_INTERACTION_SCHEMA = {
   type: 'object' as const,
   properties: {
     question: { type: 'string', description: 'Compact single text question; alternatively supply questions.' },
+    videoModelPicker: { type: 'object', description: 'Compact video-model picker: the app builds the full choice card itself (every eligible model, per-resolution prices, sample previews) from live capabilities. Pass generation settings only; never compose model options yourself. mode is a generation_modes value (e.g. text_to_video, first_frame, reference); duration in seconds; resolution a tier like 1080P (matched case-insensitively); realPersonReference=true excludes models that cannot preserve a real person\'s likeness. Optional question overrides the card title.', properties: {
+      mode: { type: 'string' }, duration: { type: 'integer', minimum: 1 }, resolution: { type: 'string' },
+      ratio: { type: 'string' }, realPersonReference: { type: 'boolean' }, question: { type: 'string' }
+    } },
     questions: { type: 'array', minItems: 1, items: { type: 'object', properties: {
       ...fields, question: { type: 'string' }, header: { type: 'string' },
       type: { enum: ['single_select', 'multi_select', 'text', 'upload', 'group_single_check', 'group_multi_check'] },
-      multiSelect: { type: 'boolean' }, options: { type: 'array', items: option, description: 'Every candidate choice; there is NO maximum count and the card scrolls. For a model picker, list ALL eligible models (one option each) in a single question; never show only a subset or split models across pages. The card appends an 其他 free-text escape automatically, so do not add it yourself.' },
+      multiSelect: { type: 'boolean' }, options: { type: 'array', items: option, description: 'Every candidate choice; there is NO maximum count and the card scrolls. For video model choice pass videoModelPicker instead of composing model options here. The card appends an 其他 free-text escape automatically, so do not add it yourself.' },
       groups: { type: 'array', items: { type: 'object', properties: { id: fields.id, label: { type: 'string' }, required: fields.required, options: { type: 'array', items: option } }, required: ['label', 'options'] } }
     }, required: ['question', 'header'] } }
   },
-  anyOf: [{ required: ['question'] }, { required: ['questions'] }]
+  anyOf: [{ required: ['question'] }, { required: ['questions'] }, { required: ['videoModelPicker'] }]
 }
