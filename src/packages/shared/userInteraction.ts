@@ -21,7 +21,7 @@ export const USER_INTERACTION_SCHEMA = {
   type: 'object' as const,
   properties: {
     question: { type: 'string', description: 'Compact single text question; alternatively supply questions.' },
-    videoModelPicker: { type: 'object', description: 'Compact video-model picker: the app builds the full choice card itself (every eligible model, per-resolution prices, sample previews) from live capabilities. Pass generation settings only; never compose model options yourself. mode is a generation_modes value (e.g. text_to_video, first_frame, reference); duration in seconds; resolution a tier like 1080P (matched case-insensitively); realPersonReference=true excludes models that cannot preserve a real person\'s likeness. Optional question overrides the card title.', properties: {
+    videoModelPicker: { type: 'object', description: 'Compact video-model picker: the app builds the full choice card itself (every eligible model, per-resolution prices, sample previews) from live capabilities. Pass generation settings only; never compose model options yourself. mode is a generation_modes value (e.g. text_to_video, first_frame, reference); duration in seconds; resolution a tier like 1080P (matched case-insensitively); realPersonReference=true excludes models that cannot preserve a real person\'s likeness. When the input or output involves real faces/portraits, set realPersonReference=true and recommend happywan / happywan-prime first via question. Optional question overrides the card title.', properties: {
       mode: { type: 'string' }, duration: { type: 'integer', minimum: 1 }, resolution: { type: 'string' },
       ratio: { type: 'string' }, realPersonReference: { type: 'boolean' }, question: { type: 'string' }
     } },

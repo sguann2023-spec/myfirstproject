@@ -73,6 +73,8 @@ buildConfig.extraResources = (buildConfig.extraResources || [])
 // Resource mappings need their own platform filters; files only governs ASAR.
 const platformResourceFilters = {
   win: [
+    '!{ffmpeg,douyin-open-cli,remotion/compositor}/linux{,/**/*}',
+    '!{ffmpeg,douyin-open-cli,remotion/compositor}/win32/{arm64,ia32}{,/**/*}',
     '!ffmpeg/darwin{,/**/*}',
     '!douyin-open-cli/darwin{,/**/*}',
     '!remotion/compositor/darwin{,/**/*}',
@@ -86,6 +88,8 @@ const platformResourceFilters = {
     '!**/._*'
   ],
   mac: [
+    '!{ffmpeg,douyin-open-cli,remotion/compositor}/linux{,/**/*}',
+    '!python/linux{,/**/*}',
     '!ffmpeg/win32{,/**/*}',
     '!douyin-open-cli/win32{,/**/*}',
     '!remotion/compositor/win32{,/**/*}',
@@ -111,6 +115,15 @@ for (const [platform, filters] of Object.entries(platformResourceFilters)) {
   ]
 }
 buildConfig.files = [...(buildConfig.files || []), '!node_modules/ffprobe-static/bin/**/*']
+// Top-level files are normalized into FileSets, but platform strings are not.
+// Mixing them creates a second, ignore-only matcher that defaults to **/*.
+// Keep the whitelist and platform exclusions in one matcher per platform.
+const sharedFiles = [...buildConfig.files, '!resources{,/**/*}']
+for (const platform of ['win', 'mac', 'linux']) {
+  const scope = buildConfig[platform] = buildConfig[platform] || {}
+  scope.files = [...sharedFiles, ...(scope.files || [])]
+}
+delete buildConfig.files
 buildConfig.mac = buildConfig.mac || {}
 buildConfig.mac.extraFiles = buildConfig.mac.extraFiles || []
 // @electron/universal otherwise attempts lipo on identical thin files. Both
@@ -141,6 +154,7 @@ buildConfig.afterPack = async context => {
   await ffprobeHooks.afterPack(context)
   await ffmpegHooks.afterPack(context)
   await douyinOpenCliHooks.afterPack(context)
+  require('./util/packaging-audit.cjs').auditAppAsar(context)
   if (process.env.EVSIGN_REQUIRED === '1' && context.electronPlatformName === 'win32') {
     const path = require('node:path')
     await require('./util/windows-evsign.cjs').signResources(path.join(context.appOutDir, 'resources'))

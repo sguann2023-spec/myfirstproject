@@ -1,10 +1,19 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const fs = require('node:fs')
+const os = require('node:os')
 const { createRequire } = require('node:module')
 const builderRequire = createRequire(require.resolve('electron-builder'))
-const { getFileMatchers, getNodeModuleFileMatcher } = builderRequire('app-builder-lib/out/fileMatcher')
-const config = require('../electron-builder.config.cjs')
+const { getFileMatchers, getMainFileMatchers, getNodeModuleFileMatcher } = builderRequire('app-builder-lib/out/fileMatcher')
+const { doMergeConfigs } = builderRequire('app-builder-lib/out/util/config/config')
+const rawConfig = require('../electron-builder.config.cjs')
+// Exercise the same normalization as getConfig, not just the raw exported arrays.
+const config = doMergeConfigs([{
+  ...rawConfig,
+  files: rawConfig.files && [...rawConfig.files],
+  extraResources: rawConfig.extraResources.map(entry => ({ ...entry, filter: entry.filter && [...entry.filter] }))
+}])
 const root = path.resolve(__dirname, '..')
 const destination = path.join(root, 'build/win-unpacked/resources')
 const options = {
@@ -15,8 +24,60 @@ const options = {
 }
 const fileStat = { isDirectory: () => false }
 
+test('post-pack audit rejects resource copies inside the actual ASAR header on Windows and Mac', t => {
+  const { auditAppAsar } = require('./packaging-audit.cjs')
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vectcut-packaging-audit-'))
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }))
+  for (const platform of ['win32', 'darwin']) {
+    const resources = platform === 'darwin'
+      ? path.join(directory, 'VectCut.app', 'Contents', 'Resources')
+      : path.join(directory, 'resources')
+    fs.mkdirSync(resources, { recursive: true })
+    const context = {
+      appOutDir: directory, electronPlatformName: platform,
+      packager: { appInfo: { productFilename: 'VectCut' } }
+    }
+    function writeHeader(files) {
+      const json = Buffer.from(JSON.stringify({ files }))
+      const prefix = Buffer.alloc(16)
+      prefix.writeUInt32LE(json.length, 12)
+      fs.writeFileSync(path.join(resources, 'app.asar'), Buffer.concat([prefix, json]))
+    }
+    writeHeader({ out: { files: { 'index.js': { size: 1 } } } })
+    assert.doesNotThrow(() => auditAppAsar(context))
+    writeHeader({ resources: { files: {} }, src: { files: {} } })
+    assert.throws(() => auditAppAsar(context), /Packaging whitelist failed.*resources, src/)
+  }
+})
+
 function accepts(matcher, relative) {
   return matcher.createFilter()(path.join(matcher.from, relative), fileStat)
+}
+
+function appMatchers(platform) {
+  return getMainFileMatchers(root, destination, options.macroExpander, config[platform], {
+    info: {
+      config, projectDir: root, buildResourcesDir: 'build-resources',
+      debugLogger: { isEnabled: false }
+    }
+  }, options.globalOutDir, false)
+}
+
+for (const platform of ['win', 'mac']) {
+  test(`${platform} normalized build has one app matcher and cannot fall back to the whole repository`, () => {
+    const matchers = appMatchers(platform)
+    assert.equal(matchers.length, 1)
+    assert.ok(accepts(matchers[0], 'out/main/index.js'))
+    for (const file of ['resources/fonts/noto/NotoSansCJKsc-Regular.otf',
+      'resources/gitbash/arm64/PortableGit-2.54.0-arm64.7z.exe',
+      'resources/ffmpeg/.downloads/win32/x64/ffmpeg.zip',
+      'resources/python/x64/python/python.exe', 'src/main/index.ts',
+      'pi-main/packages/example.ts', 'browser-use-main/tests/test.py',
+      '.context/session.json', 'build-resources/windows/vc_redist.x64.exe',
+      'electron-builder.config.cjs', 'out/renderer/assets/index.js.map']) {
+      for (const matcher of matchers) assert.equal(accepts(matcher, file), false, file)
+    }
+  })
 }
 
 test('Windows app whitelist retains runtime files without embedding resource copies or repository assets', () => {
