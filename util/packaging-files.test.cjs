@@ -24,6 +24,11 @@ const options = {
 }
 const fileStat = { isDirectory: () => false }
 
+test('DMG capacity is automatically sized for the bundled offline resources', () => {
+  assert.equal(Object.hasOwn(config.dmg, 'size'), false)
+  assert.equal(config.dmg.shrink, false)
+})
+
 test('post-pack audit rejects resource copies inside the actual ASAR header on Windows and Mac', t => {
   const { auditAppAsar } = require('./packaging-audit.cjs')
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vectcut-packaging-audit-'))

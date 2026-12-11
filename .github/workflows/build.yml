@@ -105,6 +105,8 @@ jobs:
       - name: Build Mac applications (x64 + arm64)
         run: |
           rm -rf build
+          echo "Checking runner disk space before building..."
+          df -h "$PWD" "${TMPDIR:-/tmp}"
           pnpm run prepare:portable-python:mac
           node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-1 pnpm run build:vite
           node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-2 pnpm run prepare:portable-ffmpeg:mac
@@ -131,6 +133,17 @@ jobs:
           FEEDBACK_SMTP_USER: ${{ secrets.FEEDBACK_SMTP_USER }}
           FEEDBACK_SMTP_PASS: ${{ secrets.FEEDBACK_SMTP_PASS }}
           FEEDBACK_TO_EMAIL: ${{ secrets.FEEDBACK_TO_EMAIL }}
+
+      - name: Report macOS packaging disk usage
+        if: always()
+        shell: bash
+        run: |
+          df -h
+          shopt -s nullglob
+          APPS=(build/mac*/*.app)
+          if [ "${#APPS[@]}" -gt 0 ]; then
+            du -sh "${APPS[@]}"
+          fi
 
       - name: Sign and notarize macOS artifacts
         timeout-minutes: 80

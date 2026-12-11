@@ -135,7 +135,6 @@
       }
     ],
     "dmg": {
-      "size": "3g",
       "shrink": false
     },
     "mac": {
