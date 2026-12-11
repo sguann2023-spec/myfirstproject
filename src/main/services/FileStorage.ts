@@ -1,5 +1,5 @@
 import { loggerService } from '@logger'
-import { toAsarUnpackedPath } from '@main/utils'
+import { getDataPath, toAsarUnpackedPath } from '@main/utils'
 import {
   checkName,
   getFilesDir,
@@ -34,6 +34,7 @@ import WordExtractor from 'word-extractor'
 import { spawn } from 'child_process'
 import { searchReferenceFiles } from './referenceSearch'
 import { contentDispositionFilename } from './network/responseHeaders'
+import { overlapsWechatWorkspace, WECHAT_WORKSPACE_ERROR } from './agents/services/wechatWorkspaceProtection'
 
 const logger = loggerService.withContext('FileStorage')
 
@@ -406,6 +407,10 @@ class FileStorage {
 
   public deleteExternalDir = async (_: Electron.IpcMainInvokeEvent, dirPath: string): Promise<void> => {
     try {
+      // Guard the actual filesystem entry point, including parent directories and aliases.
+      if (overlapsWechatWorkspace(dirPath, getDataPath())) {
+        throw new Error(WECHAT_WORKSPACE_ERROR)
+      }
       if (!fs.existsSync(dirPath)) {
         return
       }
@@ -441,6 +446,10 @@ class FileStorage {
 
   public moveDir = async (_: Electron.IpcMainInvokeEvent, dirPath: string, newDirPath: string): Promise<void> => {
     try {
+      const dataPath = getDataPath()
+      if (overlapsWechatWorkspace(dirPath, dataPath) || overlapsWechatWorkspace(newDirPath, dataPath)) {
+        throw new Error(WECHAT_WORKSPACE_ERROR)
+      }
       if (!fs.existsSync(dirPath)) {
         throw new Error(`Source directory does not exist: ${dirPath}`)
       }
@@ -485,12 +494,15 @@ class FileStorage {
 
   public renameDir = async (_: Electron.IpcMainInvokeEvent, dirPath: string, newName: string): Promise<void> => {
     try {
+      const parentDir = path.dirname(dirPath)
+      const newDirPath = path.join(parentDir, newName)
+      const dataPath = getDataPath()
+      if (overlapsWechatWorkspace(dirPath, dataPath) || overlapsWechatWorkspace(newDirPath, dataPath)) {
+        throw new Error(WECHAT_WORKSPACE_ERROR)
+      }
       if (!fs.existsSync(dirPath)) {
         throw new Error(`Source directory does not exist: ${dirPath}`)
       }
-
-      const parentDir = path.dirname(dirPath)
-      const newDirPath = path.join(parentDir, newName)
 
       // 如果目标目录已存在，抛出错误
       if (fs.existsSync(newDirPath)) {

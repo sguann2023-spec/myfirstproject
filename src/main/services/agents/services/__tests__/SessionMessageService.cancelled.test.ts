@@ -160,6 +160,73 @@ describe('SessionMessageService cancelled persistence', () => {
     vi.restoreAllMocks()
   })
 
+  it.each([true, false])('rejects a second WeChat start before initialization finishes (first persist: %s)', async (persist) => {
+    const { SessionMessageService, WechatSessionBusyError } = await import('../SessionMessageService')
+    const service = new SessionMessageService()
+    const session = { id: 'wechat-concurrent', configuration: { wechat_channel: { channelId: 'c', chatId: 'chat' } } } as any
+    const initializing = deferred(), stream = deferred(), completion = deferred(), runtime = deferred()
+    vi.spyOn(service as any, 'adoptContextPreparation').mockImplementation(() => initializing.promise)
+    const start = vi.spyOn(service as any, 'startSessionMessageStream').mockResolvedValue({
+      streamFinished: stream.promise, completion: completion.promise, runtimeFinished: runtime.promise
+    })
+    const baseline = workspaceActivity.runs
+    const first = service.createSessionMessage(session, { content: 'first' }, new AbortController(), { persist })
+    await expect(service.createSessionMessage(session, { content: 'second' }, new AbortController(), { persist: !persist }))
+      .rejects.toMatchObject({ name: 'WechatSessionBusyError', code: 'WECHAT_SESSION_BUSY', retryable: true,
+        message: '微信会话正在处理另一端的消息，请稍后重试' })
+    expect(start).not.toHaveBeenCalled()
+    expect(workspaceActivity.runs).toBe(baseline + 1)
+    initializing.resolve()
+    await first
+    stream.resolve(); completion.resolve()
+    await flushMicrotasks()
+    await expect(service.createSessionMessage(session, { content: 'retry too early' }, new AbortController()))
+      .rejects.toBeInstanceOf(WechatSessionBusyError)
+    expect(start).toHaveBeenCalledTimes(1)
+    runtime.resolve()
+    await flushMicrotasks()
+    expect(workspaceActivity.runs).toBe(baseline)
+    await service.createSessionMessage(session, { content: 'retry' }, new AbortController())
+    await flushMicrotasks()
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(workspaceActivity.runs).toBe(baseline)
+  })
+
+  it('releases a failed WeChat startup so the next attempt can run', async () => {
+    const { SessionMessageService } = await import('../SessionMessageService')
+    const service = new SessionMessageService()
+    const session = { id: 'wechat-failed', configuration: { wechat_channel: { channelId: 'c', chatId: 'chat' } } } as any
+    vi.spyOn(service as any, 'adoptContextPreparation').mockResolvedValue(undefined)
+    const start = vi.spyOn(service as any, 'startSessionMessageStream')
+      .mockRejectedValueOnce(new Error('startup failed')).mockResolvedValue({
+        streamFinished: Promise.resolve(), completion: Promise.resolve(), runtimeFinished: Promise.resolve()
+      })
+    await expect(service.createSessionMessage(session, { content: 'first' }, new AbortController())).rejects.toThrow('startup failed')
+    await service.createSessionMessage(session, { content: 'retry' }, new AbortController())
+    await flushMicrotasks()
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(service['activeSessions'].size).toBe(0)
+  })
+
+  it('permits distinct WeChat sessions and retains non-WeChat concurrency', async () => {
+    const { SessionMessageService } = await import('../SessionMessageService')
+    const service = new SessionMessageService()
+    const pending = deferred()
+    vi.spyOn(service as any, 'adoptContextPreparation').mockResolvedValue(undefined)
+    const start = vi.spyOn(service as any, 'startSessionMessageStream').mockResolvedValue({
+      streamFinished: pending.promise, completion: pending.promise, runtimeFinished: pending.promise
+    })
+    const config = { wechat_channel: { channelId: 'c', chatId: 'chat' } }
+    for (const session of [{ id: 'wechat-a', configuration: config }, { id: 'wechat-b', configuration: config },
+      { id: 'ordinary', configuration: {} }, { id: 'ordinary', configuration: {} }]) {
+      await service.createSessionMessage(session as any, { content: 'Hi' }, new AbortController())
+    }
+    expect(start).toHaveBeenCalledTimes(4)
+    pending.resolve()
+    await flushMicrotasks()
+    expect(service['activeSessions'].size).toBe(0)
+  })
+
   it('deduplicates background preparation and adopts before current-turn persistence', async () => {
     const { SessionMessageService } = await import('../SessionMessageService')
     const service = new SessionMessageService()

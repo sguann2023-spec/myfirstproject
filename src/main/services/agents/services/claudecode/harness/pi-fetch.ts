@@ -1,4 +1,5 @@
 import { fetch as undiciFetch, Request as UndiciRequest, type RequestInit as UndiciRequestInit } from 'undici'
+import { isVectcutApiUrl, withClientTypeHeader } from '@shared/network/clientMeta'
 
 // Let undici resolve the current global dispatcher on every request. A private
 // Agent (or a captured dispatcher) would bypass the application's proxy updates.
@@ -9,9 +10,16 @@ export const sharedPiFetch: typeof globalThis.fetch = async (input, init) => {
   const request = input instanceof globalThis.Request && !(input instanceof UndiciRequest)
     ? new UndiciRequest(input.url, input as unknown as UndiciRequestInit)
     : input
+  // This transport bypasses the global fetch wrapper that tags official API requests.
+  const requestInit = isVectcutApiUrl(request)
+    ? {
+        ...init,
+        headers: withClientTypeHeader(init?.headers ?? (request instanceof UndiciRequest ? request.headers : undefined))
+      }
+    : init
   return undiciFetch(
     request as Parameters<typeof undiciFetch>[0],
-    init as UndiciRequestInit | undefined
+    requestInit as UndiciRequestInit | undefined
   ) as unknown as Promise<Response>
 }
 

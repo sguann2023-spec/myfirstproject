@@ -13,6 +13,7 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
+import { setWeChatLoginState } from '../../wechatLoginState'
 import { isSlashCommand } from '../../constants'
 import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
 import { type IncomingMessage, WeixinBot } from './WeChatProtocol'
@@ -33,6 +34,16 @@ class WeChatAdapter extends ChannelAdapter {
     this.notifyChatIds = [...this.allowedChatIds]
   }
 
+  override async connect(): Promise<void> {
+    this.sendQrToRenderer('', 'pending')
+    try {
+      await super.connect()
+    } catch (error) {
+      this.markDisconnected(error instanceof Error ? error.message : String(error))
+      throw error
+    }
+  }
+
   protected override async checkReady(): Promise<boolean> {
     const bot = new WeixinBot({ tokenPath: this.tokenPath })
     const hasCreds = await bot.hasCredentials()
@@ -50,6 +61,9 @@ class WeChatAdapter extends ChannelAdapter {
       onQrUrl: (url) => {
         this.emit('qr', url)
         this.sendQrToRenderer(url, 'pending')
+      },
+      onQrExpired: (url) => {
+        this.sendQrToRenderer(url, 'expired')
       }
     })
     this.bot = bot
@@ -121,6 +135,7 @@ class WeChatAdapter extends ChannelAdapter {
     status: 'pending' | 'confirmed' | 'expired' | 'disconnected',
     userId?: string
   ): void {
+    setWeChatLoginState(this.channelId, { url, status, userId })
     const mainWindow = windowService.getMainWindow()
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IpcChannel.WeChat_QrLogin, {

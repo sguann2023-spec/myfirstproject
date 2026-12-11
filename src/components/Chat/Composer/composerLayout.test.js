@@ -13,13 +13,24 @@ const declarations = (selector) => {
 };
 
 describe('composer secondary layout contract', () => {
+  it('covers the full composer with a non-intercepting drag overlay', () => {
+    expect(declarations('.chat-panel__composer').position).toBe('relative');
+    expect(declarations('.chat-panel__drag-upload-overlay')).toMatchObject({
+      position: 'absolute', inset: '0', padding: '0',
+      'border-radius': 'inherit', 'pointer-events': 'none',
+    });
+    expect(declarations('.chat-panel__drag-upload-card')).toMatchObject({
+      'box-sizing': 'border-box', width: '100%', height: '100%', 'border-radius': 'inherit',
+    });
+  });
+
   it('limits text height independently of ordinary and grouped attachments', () => {
     const host = declarations('.chat-panel__composer');
     expect(host['--composer-min-height']).toBe('145px');
     expect(host['--composer-input-max-height']).toBe('177px');
     expect(host['max-height']).toBeUndefined();
     expect(host.padding).toBe('16px');
-    expect(host['padding-bottom']).toBe('10px');
+    expect(host['padding-bottom']).toBe('6px');
     expect(declarations('.chat-panel__composer:has(.chat-panel__local-file-preview-list)')['padding-top']).toBe('8px');
     expect(declarations('.chat-panel__editor')['max-height']).toBeUndefined();
     expect(declarations('.chat-panel__input-wrap')['max-height']).toBe('var(--composer-input-max-height)');

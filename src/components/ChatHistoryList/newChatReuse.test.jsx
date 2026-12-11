@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
+import { canReuseWeChatWorkspaceSession, getWeChatWorkspaceInheritance } from '../../page/HomePage/weChatSessionDiscovery';
 
 const home = fs.readFileSync(`${process.cwd()}/src/page/HomePage/HomePage.jsx`, 'utf8');
 const body = home.split('  const handleCreateChatSession = (metadata = {}) => {')[1]
@@ -17,12 +18,15 @@ const setup = (sessions, options = {}) => {
   const state = { sessions, active: options.activeChatId || 'used' };
   const bindings = {
     normalizeLocalPath,
+    canReuseWeChatWorkspaceSession,
+    getWeChatWorkspaceInheritance,
+    window: { toast: { warning: vi.fn() } },
     chatSessionsRef: { current: sessions },
     chatSessions: sessions,
     activeChatId: state.active,
     activeChatSession: sessions.find((session) => session.id === state.active) || null,
     DEFAULT_CHAT_TITLE: '新对话',
-    isFreshBeginnerGuideChatSession: new Function('session', freshBody),
+    isFreshBeginnerGuideChatSession: new Function('DEFAULT_CHAT_TITLE', `return (session) => {${freshBody}};`)('新对话'),
     getSessionWorkspacePath: new Function('normalizeLocalPath', `return (session) => {${workspaceBody}};`)(normalizeLocalPath),
     chatSessionSendingMap: {},
     chatSessionInFlightMap: {},
@@ -46,10 +50,10 @@ describe('new chat reuses unused sessions through the shared HomePage handler', 
     const { run, state, bindings } = setup([{ ...empty('used'), messages: [{ role: 'user' }] }, unused]);
     run();
     expect(state.active).toBe('unused');
-    expect(state.sessions[1]).toBe(unused);
+    expect(state.sessions[1]).toEqual({ ...unused, uploadCardIntroVersion: 1 });
     expect(unused.createdAt).toBe(123);
     expect(bindings.createEmptyChatSession).not.toHaveBeenCalled();
-    expect(bindings.setChatSessions).not.toHaveBeenCalled();
+    expect(bindings.setChatSessions).toHaveBeenCalledOnce();
   });
 
   it('prefers the active empty chat', () => {
@@ -64,6 +68,14 @@ describe('new chat reuses unused sessions through the shared HomePage handler', 
     expect(state.active).toBe('group');
     run({ source: 'chat-shell-navbar-click' });
     expect(state.active).toBe('ungrouped');
+  });
+
+  it('matches workspace paths with trailing separators', () => {
+    const { run, state, bindings } = setup([empty('group', '/workspace/')]);
+    run({ workspacePath: '/workspace' });
+    expect(state.active).toBe('group');
+    run({ workspacePath: '/workspace//' });
+    expect(bindings.createEmptyChatSession).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -92,7 +104,7 @@ describe('new chat reuses unused sessions through the shared HomePage handler', 
     ], { activeChatId: 'used' });
     run();
     expect(state.active).toBe('unused');
-    expect(state.sessions[1]).toBe(unused);
+    expect(state.sessions[1]).toEqual({ ...unused, uploadCardIntroVersion: 1 });
     expect(bindings.createEmptyChatSession).not.toHaveBeenCalled();
   });
 
@@ -117,7 +129,7 @@ describe('new chat reuses unused sessions through the shared HomePage handler', 
     run();
     run();
     expect(state.active).toBe('unused');
-    expect(state.sessions).toEqual([session]);
+    expect(state.sessions).toEqual([{ ...session, uploadCardIntroVersion: 2 }]);
     expect(bindings.createEmptyChatSession).not.toHaveBeenCalled();
   });
 
@@ -136,5 +148,42 @@ describe('new chat reuses unused sessions through the shared HomePage handler', 
     expect(state.sessions).toHaveLength(1);
     expect(state.active).toBe('created');
     expect(bindings.createEmptyChatSession).toHaveBeenCalledOnce();
+  });
+
+  it('restores the guide into a prewarmed unused chat instead of adding another on restart', () => {
+    const { bindings } = setup([]);
+    expect(bindings.isFreshBeginnerGuideChatSession({
+      ...empty('unused'), runtimeSessionId: 'runtime', historyLoaded: false,
+    })).toBe(true);
+    expect(bindings.isFreshBeginnerGuideChatSession({
+      ...empty('used'), runtimeSessionId: 'runtime', historyLoaded: false, lastUserMessageAt: 10,
+    })).toBe(false);
+    expect(bindings.isFreshBeginnerGuideChatSession({ ...empty('renamed'), title: 'saved' })).toBe(false);
+  });
+
+  it('does not reuse unloaded runtime history without an explicit unused marker', () => {
+    const { run, bindings } = setup([{
+      ...empty('unknown'), runtimeSessionId: 'runtime', historyLoaded: false, lastUserMessageAt: undefined,
+    }]);
+    run();
+    expect(bindings.createEmptyChatSession).toHaveBeenCalledOnce();
+  });
+
+  it('quick skills reuse the shared empty chat before creating a workspace', async () => {
+    const { run, state, bindings } = setup([empty('unused')], { activeChatId: 'unused' });
+    const quickBody = home.split('  const prepareQuickSkillTargetSession = useCallback(async (workspaceStatusText) => {')[1]
+      .split('\n  }, [')[0];
+    const quickBindings = {
+      ...bindings,
+      handleCreateChatSession: run,
+      setChatWorkspaceStatus: vi.fn(),
+      AUTO_WORKSPACE_STATUS_TEXT: 'preparing',
+    };
+    const prepare = new Function(...Object.keys(quickBindings), `return async (workspaceStatusText) => {${quickBody}};`)(...Object.values(quickBindings));
+    const result = await prepare('preparing');
+    expect(result.session.id).toBe('unused');
+    expect(state.sessions).toHaveLength(1);
+    expect(bindings.createEmptyChatSession).not.toHaveBeenCalled();
+    expect(quickBindings.setChatWorkspaceStatus).toHaveBeenCalledWith('unused', 'preparing');
   });
 });

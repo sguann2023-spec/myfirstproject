@@ -66,6 +66,40 @@ describe('runtime gateway credential scoping', () => {
     expect(mocks.refresh).not.toHaveBeenCalled()
   })
 
+  it.each(['anthropic', 'openai'])('routes the built-in channel agent catalog %s model through the login gateway', async (type) => {
+    const provider = Object.freeze({ id: type, type, apiHost: `https://api.${type}.com/v1`, apiKey: 'placeholder-key' })
+    mocks.validate.mockResolvedValue({ valid: true, modelId: 'model', provider })
+    mocks.getModels.mockResolvedValue({ data: [{ id: `${type}:model`, provider: type, provider_model_id: 'model' }] })
+    const runtime = await buildClaudeRuntimeEnvironment({
+      session: { id: 'wechat-session', agent_id: 'vectcut_claw_default', model: `${type}:model`, configuration: {} } as any,
+      cwd: '/tmp', enableToolSearch: false
+    })
+    expect(runtime.modelInfo.provider?.apiHost).toBe('https://open.vectcut.com/llm/chat')
+    expect(runtime.modelInfo.provider?.anthropicApiHost).toBe('https://open.vectcut.com/llm/chat')
+    expect(runtime.env.ANTHROPIC_API_KEY).toBe('fresh-runtime-token')
+    expect(mocks.refresh).toHaveBeenCalledOnce()
+    expect(provider.apiHost).toBe(`https://api.${type}.com/v1`)
+  })
+
+  it.each([
+    ['another-agent', 'anthropic', true],
+    ['vectcut_claw_default', 'anthropic', false],
+    ['vectcut_claw_default', 'third-party', true],
+    ['vectcut_claw_default', 'custom-123', true]
+  ])('preserves explicit provider endpoints for agent=%s provider=%s catalog=%s', async (agentId, providerId, catalog) => {
+    mocks.validate.mockResolvedValue({ valid: true, modelId: 'model', provider: {
+      id: providerId, type: 'anthropic', apiHost: custom, apiKey: 'explicit-key'
+    } })
+    mocks.getModels.mockResolvedValue({ data: catalog ? [{ id: `${providerId}:model` }] : [] })
+    const runtime = await buildClaudeRuntimeEnvironment({
+      session: { id: 'session', agent_id: agentId, model: `${providerId}:model`, configuration: {} } as any,
+      cwd: '/tmp', enableToolSearch: false
+    })
+    expect(runtime.modelInfo.provider?.apiHost).toBe(custom)
+    expect(runtime.env.ANTHROPIC_API_KEY).toBe('explicit-key')
+    expect(mocks.refresh).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['anthropic', 'https://api.deepseek.com/anthropic', 'https://api.deepseek.com/anthropic/v1'],
     ['openai', 'https://custom.example/prefix', 'https://custom.example/prefix/v1'],

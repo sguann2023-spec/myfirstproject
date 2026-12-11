@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Pin, PinOff, Trash2, X } from 'lucide-react';
+import { WechatFilled } from '@ant-design/icons';
+import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Pin, PinOff, Plug, Plus, Unplug, Trash2, X } from 'lucide-react';
 import { isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import { compareChatSessionOrder, getChatSessionOrderTime } from '../../shared/chatSessionOrder';
 import NewChatIcon from '../../../public/new_chat.svg';
@@ -20,6 +21,8 @@ const getPathBasename = (value = '') => {
   return lastSlashIndex >= 0 ? normalizedPath.slice(lastSlashIndex + 1) : normalizedPath;
 };
 
+export const isWeChatWorkspace = (value) => getPathBasename(value).toLowerCase() === 'wechatclaw';
+
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
@@ -37,6 +40,23 @@ export const formatChatSessionTime = (timestamp, now = Date.now()) => {
 };
 
 const EMPTY_SESSIONS = [];
+
+const WECHAT_WORKSPACES_STORAGE_KEY = 'chat-history:wechat-workspaces';
+
+const loadWeChatWorkspaces = () => {
+  try {
+    const paths = JSON.parse(window.localStorage?.getItem(WECHAT_WORKSPACES_STORAGE_KEY) || '[]');
+    return Array.isArray(paths)
+      ? [...new Set(paths.filter((path) => typeof path === 'string' && isWeChatWorkspace(path)).map(normalizePath))]
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveWeChatWorkspaces = (paths) => {
+  try { window.localStorage?.setItem(WECHAT_WORKSPACES_STORAGE_KEY, JSON.stringify(paths)); } catch { /* ignore */ }
+};
 
 const MANUAL_ORDER_STORAGE_KEY = 'chat-history:manual-order';
 const TOP_LEVEL_CONTAINER = '__top__';
@@ -162,7 +182,7 @@ const getCollapsedGroupStatus = (sessions) => {
   return '';
 };
 
-const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = []) => {
+const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = [], weChatWorkspaces = []) => {
   const byId = new Map();
   for (const session of sessions) {
     const projected = projectSession(session);
@@ -178,6 +198,9 @@ const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = []) 
     if (!container) { container = { path, sessions: [] }; containers.set(path, container); }
     container.sessions.push(session);
   }
+  for (const path of weChatWorkspaces) {
+    if (!containers.has(path)) containers.set(path, { path, sessions: [] });
+  }
   for (const container of containers.values()) {
     const timeSorted = [...container.sessions].sort(compareChatSessionOrder);
     // Groups stay anchored to their newest session even after manual session reordering.
@@ -191,20 +214,20 @@ const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = []) 
     (container) => container.path,
     (a, b) => compareChatSessionOrder(a.head, b.head)
   );
-  // Ungrouped sessions stay above every workspace: rows share the group-child
+  // Ungrouped sessions stay above all workspaces: rows share the group-child
   // indentation, so a loose chat placed after a group would read as its child.
-  // Pins therefore only reorder workspace groups among themselves.
+  // The dedicated WeChat workspace precedes user pins and ordinary groups.
   const pinOrder = new Map(pinnedWorkspaces.map((path, index) => [path, index]));
   const pinnedContainers = orderedContainers
-    .filter((container) => container.path && pinOrder.has(container.path))
+    .filter((container) => container.path && !isWeChatWorkspace(container.path) && pinOrder.has(container.path))
     .sort((a, b) => pinOrder.get(a.path) - pinOrder.get(b.path));
   const finalContainers = [
     ...orderedContainers.filter((container) => !container.path),
+    ...orderedContainers.filter((container) => isWeChatWorkspace(container.path)),
     ...pinnedContainers,
-    ...orderedContainers.filter((container) => container.path && !pinOrder.has(container.path))
+    ...orderedContainers.filter((container) => container.path && !isWeChatWorkspace(container.path) && !pinOrder.has(container.path))
   ];
   const sorted = finalContainers.flatMap((container) => container.sessions);
-  if (previous && sameItems(previous.sorted, sorted)) return previous;
 
   const entries = [];
   for (const container of finalContainers) {
@@ -214,7 +237,8 @@ const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = []) 
     }
     entries.push({
       type: 'group', key: container.path,
-      label: getPathBasename(container.path) || container.path, sessions: container.sessions,
+      label: isWeChatWorkspace(container.path) ? '微信助手' : getPathBasename(container.path) || container.path,
+      sessions: container.sessions,
     });
   }
   const stableEntries = entries.map((entry) => {
@@ -226,6 +250,8 @@ const buildListModel = (sessions, previous, manualOrder, pinnedWorkspaces = []) 
       : cached.session === entry.session)) return cached;
     return entry;
   });
+  // Empty retained groups can change even when the projected session list does not.
+  if (previous && sameItems(previous.sorted, sorted) && sameItems(previous.entries, stableEntries)) return previous;
   const groups = new Map();
   const ungrouped = new Map();
   for (const entry of stableEntries) {
@@ -314,9 +340,37 @@ const SessionRow = memo(function SessionRow({ session, isActive, isDragging, dnd
 const IS_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32';
 const OPEN_IN_FILE_MANAGER_LABEL = IS_WINDOWS ? '在文件资源管理器中打开' : '在 Finder 中打开';
 
-const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, onClose, onRename, onOpenFolder, onTogglePin, onDelete }) => {
+const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, isWeChat, onClose, onRename, onOpenFolder, onTogglePin, onDelete, onConnect, onDisconnect }) => {
   const menuRef = useRef(null);
   const [position, setPosition] = useState({ x: 0, y: 0 });
+  const [weChatConnected, setWeChatConnected] = useState(null);
+  const [weChatStatusError, setWeChatStatusError] = useState('');
+  useEffect(() => {
+    if (!isWeChat) return;
+    let stopped = false;
+    let timer;
+    const poll = async () => {
+      try {
+        const api = window.electronAPI?.wechatSettings;
+        if (!api) throw new Error('微信连接服务不可用，请重启应用后重试');
+        const result = await api.getStatus();
+        if (!result?.ok) throw new Error(result?.error || '读取微信状态失败');
+        if (!stopped) {
+          setWeChatConnected(Boolean(result.data?.connected));
+          setWeChatStatusError('');
+        }
+      } catch (error) {
+        if (!stopped) {
+          setWeChatConnected(null);
+          setWeChatStatusError(error.message || String(error));
+        }
+      } finally {
+        if (!stopped) timer = setTimeout(poll, 1000);
+      }
+    };
+    void poll();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [isWeChat]);
   useLayoutEffect(() => {
     if (!menuRef.current) return;
     const { width, height } = menuRef.current.getBoundingClientRect();
@@ -324,7 +378,7 @@ const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, onClose, onR
       x: Math.max(8, Math.min(anchor.right - width, window.innerWidth - width - 8)),
       y: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - height - 8)),
     });
-    menuRef.current.querySelector('button')?.focus();
+    menuRef.current.querySelector('button:not(:disabled)')?.focus();
   }, [anchor]);
   useEffect(() => {
     const handleClose = (event) => {
@@ -365,21 +419,30 @@ const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, onClose, onR
         items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
       }}
     >
-      <button type="button" role="menuitem" aria-label="重命名" onClick={run(onRename)}>
+      {!isWeChat && <button type="button" role="menuitem" aria-label="重命名" onClick={run(onRename)}>
         <Pencil size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>重命名</span>
-      </button>
+      </button>}
       <button type="button" role="menuitem" aria-label={OPEN_IN_FILE_MANAGER_LABEL} onClick={run(onOpenFolder)}>
         <FolderOpen size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>{OPEN_IN_FILE_MANAGER_LABEL}</span>
       </button>
-      <button type="button" role="menuitem" aria-label={isPinned ? '取消置顶' : '置顶'} onClick={run(onTogglePin)}>
+      {isWeChat && <button type="button" role="menuitem"
+        aria-label={weChatConnected ? '取消连接' : '连接'}
+        disabled={weChatConnected === null || !(weChatConnected ? onDisconnect : onConnect)}
+        title={weChatStatusError || (weChatConnected === null ? '正在读取微信连接状态' : undefined)}
+        onClick={run(weChatConnected ? onDisconnect : onConnect)}>
+        {weChatConnected ? <Unplug size={13} strokeWidth={1.9} aria-hidden="true" />
+          : <Plug size={13} strokeWidth={1.9} aria-hidden="true" />}
+        <span>{weChatConnected ? '取消连接' : '连接'}</span>
+      </button>}
+      {!isWeChat && <button type="button" role="menuitem" aria-label={isPinned ? '取消置顶' : '置顶'} onClick={run(onTogglePin)}>
         {isPinned
           ? <PinOff size={13} strokeWidth={1.9} aria-hidden="true" />
           : <Pin size={13} strokeWidth={1.9} aria-hidden="true" />}
         <span>{isPinned ? '取消置顶' : '置顶'}</span>
-      </button>
-      <button
+      </button>}
+      {!isWeChat && <button
         type="button"
         role="menuitem"
         className="chat-history-list__group-menu-danger"
@@ -390,7 +453,7 @@ const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, onClose, onR
       >
         <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" />
         <span>删除</span>
-      </button>
+      </button>}
     </div>,
     document.body
   );
@@ -403,6 +466,7 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
   toggleGroup, onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace, onTogglePinWorkspace,
   dragKey, topIndex, rowDragStart, rowDragOver, rowDragDrop, rowDragEnd,
 }) {
+  const isWeChat = isWeChatWorkspace(entry.key);
   const headerDnd = {
     kind: 'group-header', key: entry.key, containerKey: TOP_LEVEL_CONTAINER,
     sessionCount: entry.sessions.length, index: topIndex,
@@ -422,17 +486,25 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
   return (
     <div key={entry.key} className="chat-history-list__group">
       <div
-        className={`chat-history-list__item chat-history-list__group-toggle ${collapsed ? 'is-collapsed' : 'is-expanded'} ${dragKey === entry.key ? 'is-dragging' : ''} ${menuAnchor ? 'is-menu-open' : ''}`}
-        draggable={!isRenameTarget}
-        onDragStart={(event) => headerDnd.onStart(headerDnd, event)}
+        className={`chat-history-list__item chat-history-list__group-toggle ${isWeChat ? 'is-wechat' : ''} ${collapsed ? 'is-collapsed' : 'is-expanded'} ${dragKey === entry.key ? 'is-dragging' : ''} ${menuAnchor ? 'is-menu-open' : ''}`}
+        draggable={!isRenameTarget && !isWeChat}
+        onDragStart={isWeChat ? undefined : (event) => headerDnd.onStart(headerDnd, event)}
         onDragOver={(event) => headerDnd.onOver(headerDnd, event)}
         onDrop={(event) => headerDnd.onDrop(headerDnd, event)}
         onDragEnd={headerDnd.onEnd}
-        onClick={() => toggleGroup(entry.key)}
+        onClick={() => {
+          if (isWeChat && entry.sessions.length === 0) {
+            onCreateSession?.({ source: 'wechat-connect', workspacePath: entry.key });
+          } else {
+            toggleGroup(entry.key);
+          }
+        }}
       >
         <div className="chat-history-list__item-top">
           <span className="chat-history-list__status-slot chat-history-list__group-icon-slot">
-              {isPinned
+              {isWeChat
+                ? <WechatFilled className="chat-history-list__group-icon chat-history-list__wechat-icon" aria-label="微信" />
+                : isPinned
                 ? <Pin size={14} strokeWidth={2} className="chat-history-list__group-icon" aria-label="已置顶工作空间" />
                 : collapsed
                   ? <Folder size={14} strokeWidth={2} className="chat-history-list__group-icon" />
@@ -479,7 +551,8 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
             </div>
           ) : (
             <div className="chat-history-list__item-title chat-history-list__group-title">
-              <span className="chat-history-list__group-title-text">{entry.label}</span>
+              <span className="chat-history-list__group-title-text"
+                title={isWeChat ? '通过微信直接下发指令，结果实时回传至微信聊天窗口。' : undefined}>{entry.label}</span>
               {collapsedStatus === 'awaiting' && (
                 <span className="chat-history-list__confirmation-badge">等待确认</span>
               )}
@@ -519,7 +592,7 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
               onClick={(event) => {
                 event.stopPropagation();
                 onCreateSession && onCreateSession({
-                  source: 'chat-history-group-new',
+                  source: isWeChat ? 'wechat-connect' : 'chat-history-group-new',
                   workspacePath: entry.key
                 });
               }}
@@ -528,15 +601,19 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
             </button>
           </div>
         </div>
+        {isWeChat && <div className="chat-history-list__wechat-hint">通过微信直接下发指令，结果实时回传至微信聊天窗口。</div>}
       </div>
       {menuAnchor && (
         <WorkspaceActionMenu
           anchor={menuAnchor}
           isActiveWorkspace={isActiveWorkspace}
           isPinned={isPinned}
+          isWeChat={isWeChat}
           onClose={closeMenu}
           onRename={(event) => handleRenameWorkspace(event, entry.key)}
           onOpenFolder={openInFileManager}
+          onConnect={onCreateSession ? () => onCreateSession({ source: 'wechat-menu-connect', workspacePath: entry.key }) : undefined}
+          onDisconnect={onCreateSession ? () => onCreateSession({ source: 'wechat-disconnect', workspacePath: entry.key }) : undefined}
           onTogglePin={() => onTogglePinWorkspace && onTogglePinWorkspace(entry.key)}
           onDelete={() => onDeleteWorkspace && onDeleteWorkspace(entry.key)}
         />
@@ -557,6 +634,7 @@ const WorkspaceGroup = memo(function WorkspaceGroup({
 const HistoryList = memo(function HistoryList({
   listEntries, activeWorkspacePath, activeSessionId, visible, pinnedWorkspaces,
   onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace, onRenameWorkspace, onTogglePinWorkspace, onReorder,
+  onCreateWorkspace,
 }) {
   const [drag, setDrag] = useState(null);
   const dragRef = useRef(null);
@@ -585,6 +663,7 @@ const HistoryList = memo(function HistoryList({
 
   const rowDragStart = useLatestCallback((descriptor, event) => {
     const kind = descriptor.kind === 'session' ? 'session' : 'entry';
+    if (kind === 'entry' && isWeChatWorkspace(descriptor.key)) return;
     dragRef.current = { kind, key: descriptor.key, containerKey: descriptor.containerKey };
     setDrag(dragRef.current);
     if (event?.dataTransfer) {
@@ -613,6 +692,7 @@ const HistoryList = memo(function HistoryList({
         insertIndex = before ? 0 : descriptor.sessionCount;
       }
     } else if (descriptor.kind === 'group-header' || descriptor.kind === 'entry') {
+      if (isWeChatWorkspace(descriptor.key)) { updateIndicator(null); return null; }
       containerKey = TOP_LEVEL_CONTAINER;
       insertIndex = before ? descriptor.index : descriptor.index + 1;
     }
@@ -691,7 +771,7 @@ const HistoryList = memo(function HistoryList({
 
   const saveRename = useLatestCallback(async () => {
     const target = renameTargetRef.current;
-    if (!target || renameSubmittingRef.current || composingRef.current) return;
+    if (!target || isWeChatWorkspace(target) || renameSubmittingRef.current || composingRef.current) return;
     const name = renameName.trim();
     if (!name) { setRenameError('请输入工作空间名称'); return; }
     if (Array.from(name).length > 20) { setRenameError('工作空间名称最多20字'); return; }
@@ -721,7 +801,7 @@ const HistoryList = memo(function HistoryList({
 
   const handleRenameWorkspace = useLatestCallback((event, workspacePath) => {
     event.stopPropagation();
-    if (renameSubmittingRef.current || renameTargetRef.current === workspacePath) return;
+    if (isWeChatWorkspace(workspacePath) || renameSubmittingRef.current || renameTargetRef.current === workspacePath) return;
     renameTargetRef.current = workspacePath;
     setRenameTarget(workspacePath);
     setRenameError('');
@@ -733,18 +813,31 @@ const HistoryList = memo(function HistoryList({
     <div className={`chat-history-list ${visible ? 'is-visible' : 'is-hidden'}`}>
       <div className="chat-history-list__header">
         <div className="chat-history-list__title">任务列表</div>
-        <button
-          type="button"
-          className="chat-history-list__toggle-all"
-          aria-label={allCollapsed ? '展开全部' : '折叠全部'}
-          title={allCollapsed ? '展开全部' : '折叠全部'}
-          onClick={toggleAllGroups}
-          disabled={groupKeys.length === 0}
-        >
-          {allCollapsed
-            ? <ListChevronsUpDown size={14} strokeWidth={1.9} aria-hidden="true" />
-            : <ListChevronsDownUp size={14} strokeWidth={1.9} aria-hidden="true" />}
-        </button>
+        <div className="chat-history-list__header-actions">
+          {onCreateWorkspace && (
+            <button
+              type="button"
+              className="chat-history-list__create-workspace"
+              aria-label="新建工作空间"
+              title="新建工作空间"
+              onClick={onCreateWorkspace}
+            >
+              <Plus size={16} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className="chat-history-list__toggle-all"
+            aria-label={allCollapsed ? '展开全部' : '折叠全部'}
+            title={allCollapsed ? '展开全部' : '折叠全部'}
+            onClick={toggleAllGroups}
+            disabled={groupKeys.length === 0}
+          >
+            {allCollapsed
+              ? <ListChevronsUpDown size={14} strokeWidth={1.9} aria-hidden="true" />
+              : <ListChevronsDownUp size={14} strokeWidth={1.9} aria-hidden="true" />}
+          </button>
+        </div>
       </div>
 
       <div
@@ -799,15 +892,33 @@ const HistoryList = memo(function HistoryList({
 const ChatHistoryList = ({
   sessions = EMPTY_SESSIONS, activeSessionId, visible = true,
   onCreateSession, onSelectSession, onDeleteSession, onDeleteWorkspace, onRenameWorkspace,
+  onCreateWorkspace,
+  weChatWorkspacePath = '',
 }) => {
   const cacheRef = useRef(null);
   const [manualOrder, setManualOrder] = useState(loadManualOrder);
   const [pinnedWorkspaces, setPinnedWorkspaces] = useState(loadPinnedWorkspaces);
-  const model = useMemo(
-    () => buildListModel(sessions, cacheRef.current, manualOrder, pinnedWorkspaces),
-    [sessions, manualOrder, pinnedWorkspaces]
-  );
-  useLayoutEffect(() => { cacheRef.current = model; }, [model]);
+  const [weChatWorkspaces, setWeChatWorkspaces] = useState(loadWeChatWorkspaces);
+  const model = useMemo(() => {
+    const reservedPath = normalizePath(weChatWorkspacePath);
+    const discoveredPaths = sessions.map(getSessionWorkspacePath).filter(isWeChatWorkspace);
+    // The initial logical key is not a filesystem path. Replace it once the app path is known.
+    const path = reservedPath === 'wechatclaw'
+      ? discoveredPaths[0] || weChatWorkspaces.find((item) => item !== 'wechatclaw') || reservedPath
+      : reservedPath;
+    const retainedPaths = path && isWeChatWorkspace(path)
+      ? [...new Set([path, ...weChatWorkspaces.filter((item) => item !== 'wechatclaw')])]
+      : weChatWorkspaces;
+    return buildListModel(sessions, cacheRef.current, manualOrder, pinnedWorkspaces, retainedPaths);
+  }, [sessions, manualOrder, pinnedWorkspaces, weChatWorkspaces, weChatWorkspacePath]);
+  useLayoutEffect(() => {
+    cacheRef.current = model;
+    const appeared = [...model.groups.keys()].filter(isWeChatWorkspace);
+    const next = [...new Set([...weChatWorkspaces, ...appeared])];
+    if (sameItems(weChatWorkspaces, next)) return;
+    saveWeChatWorkspaces(next);
+    setWeChatWorkspaces(next);
+  }, [model, weChatWorkspaces]);
   useEffect(() => {
     const handleWorkspaceRenamed = (event) => {
       const source = normalizePath(event.detail?.source);
@@ -825,6 +936,7 @@ const ChatHistoryList = ({
     return () => window.removeEventListener('workspace-renamed', handleWorkspaceRenamed);
   }, []);
   const togglePinWorkspace = useLatestCallback((workspacePath) => {
+    if (isWeChatWorkspace(workspacePath)) return;
     setPinnedWorkspaces((prev) => {
       const next = prev.includes(workspacePath)
         ? prev.filter((path) => path !== workspacePath)
@@ -842,17 +954,23 @@ const ChatHistoryList = ({
     });
   }, []);
   const createSession = useLatestCallback(onCreateSession);
+  const createWorkspace = useLatestCallback(onCreateWorkspace);
   const selectSession = useLatestCallback(onSelectSession);
   const deleteSession = useLatestCallback(onDeleteSession);
-  const deleteWorkspace = useLatestCallback(onDeleteWorkspace);
-  const renameWorkspace = useLatestCallback(onRenameWorkspace);
+  const deleteWorkspace = useLatestCallback((path) => {
+    if (!isWeChatWorkspace(path)) return onDeleteWorkspace?.(path);
+  });
+  const renameWorkspace = useLatestCallback((path, name) => {
+    if (!isWeChatWorkspace(path)) return onRenameWorkspace?.(path, name);
+  });
   return (
     <HistoryList listEntries={model.entries} activeSessionId={activeSessionId} visible={visible}
       activeWorkspacePath={model.byId.get(activeSessionId)?.workspacePath || ''}
       pinnedWorkspaces={pinnedWorkspaces}
       onCreateSession={createSession} onSelectSession={selectSession} onDeleteSession={deleteSession}
       onDeleteWorkspace={deleteWorkspace} onRenameWorkspace={renameWorkspace}
-      onTogglePinWorkspace={togglePinWorkspace} onReorder={reorderManualOrder} />
+      onTogglePinWorkspace={togglePinWorkspace} onReorder={reorderManualOrder}
+      onCreateWorkspace={onCreateWorkspace ? createWorkspace : undefined} />
   );
 };
 

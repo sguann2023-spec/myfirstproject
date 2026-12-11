@@ -10,6 +10,7 @@ import { compileCustomReasoningMap } from '../reasoning-map'
 import { resolveCustomReasoningMap } from '../../../../../../components/ModelSettings/modelCatalog.js'
 import { getProxyEnvironment } from '@main/services/proxy/nodeProxy'
 import { agentRuntimeAuthService } from '@main/services/agents/services/AgentRuntimeAuthService'
+import { CHERRY_CLAW_AGENT_ID } from '@main/services/agents/services/builtin/BuiltinAgentIds'
 import { getResourcePath } from '@main/utils'
 import { autoDiscoverGitBash, findBundledPython, getBinaryPath, prependPathEntry } from '@main/utils/process'
 import getLoginShellEnvironment from '@main/utils/shell-env'
@@ -102,6 +103,7 @@ export async function buildClaudeRuntimeEnvironment(input: {
 
   const isCustomProvider = provider.id?.startsWith('custom-') === true
   let modelTokenLimits: ClaudeRuntimeEnvironment['modelTokenLimits']
+  let isCatalogModel = false
   if (!isCustomProvider) {
     try {
       const listedModels = await modelsService.getModels({})
@@ -111,6 +113,7 @@ export async function buildClaudeRuntimeEnvironment(input: {
           (item.provider === provider.id && item.provider_model_id === modelInfo.modelId)
       )
       if (remoteModel) {
+        isCatalogModel = true
         modelTokenLimits = {
           contextWindowTokens: remoteModel.context_window_tokens,
           maxInputTokens: remoteModel.max_input_tokens,
@@ -176,6 +179,14 @@ export async function buildClaudeRuntimeEnvironment(input: {
   const gatewayAnthropicBaseUrl = String(
     sessionEnvVars?.VECTCUT_ANTHROPIC_API_BASE_URL || sessionEnvVars?.VECTCUT_API_BASE_URL || ''
   ).trim()
+
+  // Catalog provider IDs describe protocols, not direct vendor credentials.
+  // The built-in channel agent must use the same gateway as desktop chats.
+  if (session.agent_id === CHERRY_CLAW_AGENT_ID && isCatalogModel
+    && ['anthropic', 'openai', 'gemini'].includes(provider.id)) {
+    provider.apiHost = 'https://open.vectcut.com/llm/chat'
+    provider.anthropicApiHost = provider.apiHost
+  }
 
   if (!provider.apiHost?.trim() && gatewayAnthropicBaseUrl) {
     provider.apiHost = gatewayAnthropicBaseUrl

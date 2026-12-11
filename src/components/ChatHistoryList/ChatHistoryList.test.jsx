@@ -7,7 +7,7 @@ import permissionsReducer, { toolPermissionsActions as permissions } from '../..
 import { isChatSessionAwaitingConfirmation, isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import ChatHistoryList, { formatChatSessionTime } from './ChatHistoryList';
+import ChatHistoryList, { formatChatSessionTime, isWeChatWorkspace } from './ChatHistoryList';
 import { getWorkspaceActivityPaths, isWorkspaceRunning, workspaceActivity, workspacePathsOverlap } from '../../main/services/agents/services/workspaceRename';
 
 const renderCounts = vi.hoisted(() => ({ group: vi.fn(), row: vi.fn() }));
@@ -114,6 +114,7 @@ async function open() {
 }
 beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  window.localStorage.removeItem('chat-history:wechat-workspaces');
   window.toast = { error: vi.fn() };
   rename = vi.fn().mockResolvedValue(undefined);
   container = document.createElement('div'); document.body.appendChild(container);
@@ -526,7 +527,7 @@ function realRenameChain() {
   const version = { current: 0 };
   const callback = home.slice(home.indexOf('  const handleRenameWorkspace = async'), home.indexOf('  const handleDeleteWorkspace = async'));
   const handle = vm.runInNewContext(`${callback}; handleRenameWorkspace`, {
-    window, CustomEvent, workspaceRenameVersionRef: version, chatSessionSendingMap: map, chatSessionInFlightMap: inFlightMap,
+    window, CustomEvent, isWeChatWorkspace, workspaceRenameVersionRef: version, chatSessionSendingMap: map, chatSessionInFlightMap: inFlightMap,
     chatSessionsRef: { get current() { return state.sessions; } }, normalizeLocalPath: value => value || '',
     getSessionWorkspacePath: item => item.configuration?.selected_workspace_path || item.accessible_paths?.[0] || '',
     setChatSessions: (update) => { state.sessions = update(state.sessions); },
@@ -887,5 +888,263 @@ describe('toggle all groups', () => {
     expect(button().getAttribute('aria-label')).toBe('展开全部');
     await click(button());
     expect(visibleRows()).toEqual(['one', '任务一', 'two', '任务二']);
+  });
+});
+
+describe('create workspace header button', () => {
+  it('invokes the callback from the plus button and hides it without a handler', async () => {
+    const create = vi.fn();
+    const button = () => container.querySelector('.chat-history-list__create-workspace');
+    await act(async () => root.render(<ChatHistoryList sessions={[]} onCreateWorkspace={create} />));
+    expect(button().getAttribute('aria-label')).toBe('新建工作空间');
+    await click(button());
+    expect(create).toHaveBeenCalledOnce();
+    await act(async () => root.render(<ChatHistoryList sessions={[]} />));
+    expect(button()).toBeNull();
+  });
+});
+
+describe('WeChat dedicated workspace UI', () => {
+  const path = '/work/wechatclaw';
+  const wechat = { id: 'wechat', title: '微信对话', lastUserMessageAt: 1, accessible_paths: [path] };
+  const header = () => [...container.querySelectorAll('.chat-history-list__group-toggle')]
+    .find((node) => node.querySelector('.chat-history-list__group-title-text')?.textContent === '微信助手');
+  const item = (label) => document.querySelector(`.chat-history-list__group-menu [aria-label="${label}"]`);
+  const fireDrag = (element, type) => act(async () => {
+    element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+  });
+
+  beforeEach(() => window.localStorage.clear());
+  afterEach(() => { window.localStorage.clear(); delete window.api; });
+
+  it.each(['/work/wechatclaw/', 'C:\\work\\WeChatClaw\\', 'wechatclaw'])('recognizes the exact workspace basename: %s', (value) => {
+    expect(isWeChatWorkspace(value)).toBe(true);
+    expect(isWeChatWorkspace(`${value.replace(/[\\/]+$/, '')}/child`)).toBe(false);
+    expect(isWeChatWorkspace('/work/my-wechatclaw')).toBe(false);
+  });
+
+  it('keeps fresh loose chats first and WeChat above pinned folders despite stored manual order', async () => {
+    window.localStorage.setItem('chat-history:pinned-workspaces', JSON.stringify(['/work/pinned', path]));
+    window.localStorage.setItem('chat-history:manual-order', JSON.stringify({ groups: ['/work/pinned', '', path] }));
+    const sessions = [wechat,
+      { id: 'pinned', title: '置顶对话', lastUserMessageAt: 2000, accessible_paths: ['/work/pinned'] },
+      { id: 'fresh', title: '新对话', createdAt: 3000 },
+    ];
+    await act(async () => root.render(<ChatHistoryList key="wechat-order" sessions={sessions} />));
+    const titles = () => [...container.querySelectorAll('.chat-history-list__item-title')].map((node) => node.textContent);
+    expect(titles()).toEqual(['新对话', '微信助手', '微信对话', 'pinned', '置顶对话']);
+    expect(header().querySelector('[aria-label="微信"]')).not.toBeNull();
+    expect(header().querySelector('[aria-label="已置顶工作空间"]')).toBeNull();
+    await act(async () => root.render(<ChatHistoryList key="wechat-restored" sessions={sessions} />));
+    expect(titles()).toEqual(['新对话', '微信助手', '微信对话', 'pinned', '置顶对话']);
+  });
+
+  it('shows the WeChat instruction hint at the workspace name even when collapsed', async () => {
+    await act(async () => root.render(<ChatHistoryList key="wechat-hint" sessions={[wechat, session]} />));
+    const text = '通过微信直接下发指令，结果实时回传至微信聊天窗口。';
+    expect(header().querySelector('.chat-history-list__wechat-hint').textContent).toBe(text);
+    expect(header().querySelector('.chat-history-list__group-title-text').title).toBe(text);
+    await click(header());
+    expect(header().classList.contains('is-collapsed')).toBe(true);
+    expect(header().querySelector('.chat-history-list__wechat-hint').textContent).toBe(text);
+    expect(container.querySelectorAll('.chat-history-list__wechat-hint')).toHaveLength(1);
+  });
+
+  it('hides rename/delete and pin toggling while retaining reveal and new chat', async () => {
+    const remove = vi.fn(), create = vi.fn(), openPath = vi.fn().mockResolvedValue(undefined);
+    window.api = { file: { openPath } };
+    await act(async () => root.render(<ChatHistoryList key="wechat-actions" sessions={[wechat]}
+      onRenameWorkspace={rename} onDeleteWorkspace={remove} onCreateSession={create} />));
+    await click(header().querySelector('[aria-label="更多工作空间操作"]'));
+    expect(item('重命名')).toBeNull();
+    expect(item('删除')).toBeNull();
+    expect(item('置顶')).toBeNull();
+    expect(item('取消置顶')).toBeNull();
+    expect(document.activeElement).toBe(item('在 Finder 中打开'));
+    expect(input()).toBeNull(); expect(rename).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
+    await click(item('在 Finder 中打开'));
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(path);
+    await click(header().querySelector('[aria-label="在当前工作空间新建对话"]'));
+    expect(create).toHaveBeenCalledExactlyOnceWith({ source: 'wechat-connect', workspacePath: path });
+  });
+
+  it.each(['连接', '取消连接'])('routes the WeChat menu action %s without collapsing or deleting chats', async label => {
+    const create = vi.fn(), remove = vi.fn();
+    window.electronAPI = { wechatSettings: {
+      getStatus: vi.fn().mockResolvedValue({ ok: true, data: { connected: label === '取消连接' } }),
+    } };
+    await act(async () => root.render(<ChatHistoryList key={`wechat-menu-${label}`} sessions={[wechat, session]}
+      onCreateSession={create} onDeleteWorkspace={remove} />));
+    await click(header().querySelector('[aria-label="更多工作空间操作"]'));
+    expect(item(label)).not.toBeNull();
+    expect(item(label === '连接' ? '取消连接' : '连接')).toBeNull();
+    await click(item(label));
+    expect(create).toHaveBeenCalledExactlyOnceWith({
+      source: label === '连接' ? 'wechat-menu-connect' : 'wechat-disconnect', workspacePath: path,
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(header().classList.contains('is-expanded')).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    const ordinary = [...container.querySelectorAll('.chat-history-list__group-toggle')].find(node => node !== header());
+    await click(ordinary.querySelector('[aria-label="更多工作空间操作"]'));
+    expect(item('连接')).toBeNull();
+    expect(item('取消连接')).toBeNull();
+    delete window.electronAPI;
+  });
+
+  it('refreshes the single connection action when the WeChat menu is reopened', async () => {
+    const getStatus = vi.fn().mockResolvedValue({ ok: true, data: { connected: false } });
+    window.electronAPI = { wechatSettings: { getStatus } };
+    await act(async () => root.render(<ChatHistoryList key="wechat-menu-state" sessions={[wechat]}
+      onCreateSession={vi.fn()} />));
+    const more = () => header().querySelector('[aria-label="更多工作空间操作"]');
+    await click(more());
+    expect(item('连接')).not.toBeNull();
+    expect(item('取消连接')).toBeNull();
+    await key('Escape', {}, document.querySelector('[role="menu"]'));
+    getStatus.mockResolvedValue({ ok: true, data: { connected: true } });
+    await click(more());
+    expect(item('连接')).toBeNull();
+    expect(item('取消连接')).not.toBeNull();
+    await key('Escape', {}, document.querySelector('[role="menu"]'));
+    getStatus.mockResolvedValue({ ok: true, data: { connected: false } });
+    await click(more());
+    expect(item('连接')).not.toBeNull();
+    expect(item('取消连接')).toBeNull();
+    delete window.electronAPI;
+  });
+
+  it('prevents dragging the dedicated group or dropping another folder ahead of it', async () => {
+    await act(async () => root.render(<ChatHistoryList key="wechat-drag" sessions={[wechat, session]} />));
+    expect(header().draggable).toBe(false);
+    await fireDrag(header(), 'dragstart');
+    expect(header().classList.contains('is-dragging')).toBe(false);
+    const other = [...container.querySelectorAll('.chat-history-list__group-toggle')].find((node) => node !== header());
+    await fireDrag(other, 'dragstart'); await fireDrag(header(), 'dragover'); await fireDrag(header(), 'drop');
+    expect(window.localStorage.getItem('chat-history:manual-order')).toBeNull();
+    expect(container.querySelector('.chat-history-list__drop-indicator')).toBeNull();
+    await fireDrag(other, 'dragend');
+    await click(header());
+    expect(header().classList.contains('is-collapsed')).toBe(true);
+    await click(header());
+    expect(header().classList.contains('is-expanded')).toBe(true);
+  });
+
+  it('retains the last deleted chat workspace below loose chats and above pins after remount', async () => {
+    const create = vi.fn();
+    const others = [session, { id: 'fresh', title: '新对话', createdAt: 3000 }];
+    window.localStorage.setItem('chat-history:pinned-workspaces', JSON.stringify(['/work/old']));
+    const render = (sessions, key = 'wechat-retained') => act(async () => root.render(
+      <ChatHistoryList key={key} sessions={sessions} onCreateSession={create}
+        onDeleteSession={(id) => { expect(id).toBe('wechat'); root.render(
+          <ChatHistoryList key={key} sessions={others} onCreateSession={create} />
+        ); }} />
+    ));
+    const titles = () => [...container.querySelectorAll('.chat-history-list__item-title')].map((node) => node.textContent);
+    await render([wechat, ...others]);
+    expect(JSON.parse(window.localStorage.getItem('chat-history:wechat-workspaces'))).toEqual([path]);
+    await click(header().parentElement.querySelector('[aria-label="删除会话"]'));
+    expect(titles()).toEqual(['新对话', '微信助手', 'old', '会话']);
+    await render(others, 'wechat-empty-restored');
+    expect(titles()).toEqual(['新对话', '微信助手', 'old', '会话']);
+    await click(header().querySelector('[aria-label="在当前工作空间新建对话"]'));
+    expect(create).toHaveBeenCalledExactlyOnceWith({ source: 'wechat-connect', workspacePath: path });
+    await click(header().querySelector('[aria-label="更多工作空间操作"]'));
+    expect(item('重命名')).toBeNull();
+    expect(item('删除')).toBeNull();
+    await click(item('在 Finder 中打开'));
+    await render([wechat, ...others], 'wechat-empty-restored');
+    expect(container.querySelectorAll('.chat-history-list__group-title-text')).toHaveLength(2);
+    expect(titles()).toEqual(['新对话', '微信助手', '微信对话', 'old', '会话']);
+  });
+
+  it('keeps a completely empty dedicated group without retaining ordinary workspaces', async () => {
+    await act(async () => root.render(<ChatHistoryList key="wechat-only" sessions={[wechat, session]} />));
+    await act(async () => root.render(<ChatHistoryList key="wechat-only" sessions={[]} />));
+    expect(header()).toBeDefined();
+    expect(container.querySelectorAll('.chat-history-list__group')).toHaveLength(1);
+    expect(container.querySelector('.chat-history-list__empty')).toBeNull();
+    expect(header().draggable).toBe(false);
+    await click(container.querySelector('[aria-label="折叠全部"]'));
+    await click(container.querySelector('[aria-label="展开全部"]'));
+    expect(header().classList.contains('is-expanded')).toBe(true);
+    await act(async () => root.render(<ChatHistoryList key="wechat-only-remount" sessions={[]} />));
+    expect(header()).toBeDefined();
+    expect(container.querySelectorAll('.chat-history-list__group')).toHaveLength(1);
+  });
+
+  it('shows the reserved WeChat entry on first launch without messages or stored paths', async () => {
+    const create = vi.fn();
+    await act(async () => root.render(<ChatHistoryList sessions={[
+      { id: 'fresh', title: '新对话', createdAt: 3000 }, session,
+    ]} weChatWorkspacePath="wechatclaw" onCreateSession={create} />));
+    expect(container.querySelector('.chat-history-list__item-title').textContent).toBe('新对话');
+    expect(header().querySelector('[aria-label="微信"]')).not.toBeNull();
+    await click(header());
+    expect(create).toHaveBeenCalledExactlyOnceWith({ source: 'wechat-connect', workspacePath: 'wechatclaw' });
+    expect(header().classList.contains('is-expanded')).toBe(true);
+    create.mockClear();
+    await click(header().querySelector('[aria-label="在当前工作空间新建对话"]'));
+    expect(create).toHaveBeenCalledExactlyOnceWith({ source: 'wechat-connect', workspacePath: 'wechatclaw' });
+  });
+
+  it('only toggles the WeChat group header when it already contains chats', async () => {
+    const create = vi.fn();
+    await act(async () => root.render(<ChatHistoryList key="wechat-header-with-chats"
+      sessions={[wechat]} onCreateSession={create} />));
+    await click(header());
+    expect(header().classList.contains('is-collapsed')).toBe(true);
+    await click(header());
+    expect(header().classList.contains('is-expanded')).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('replaces the logical WeChat entry with the resolved path without duplicate groups', async () => {
+    const render = (workspace, sessions = []) => act(async () => root.render(
+      <ChatHistoryList sessions={sessions} weChatWorkspacePath={workspace} />
+    ));
+    await render('wechatclaw');
+    await render(path, [wechat]);
+    expect(container.querySelectorAll('[aria-label="微信"]')).toHaveLength(1);
+    expect(header().parentElement.textContent).toContain('微信对话');
+    await render(path);
+    expect(container.querySelectorAll('[aria-label="微信"]')).toHaveLength(1);
+    expect(header().querySelector('[aria-label="在当前工作空间新建对话"]')).not.toBeNull();
+  });
+
+  it.each(['invalid json', '{}', '[null,42,"/work/old","/work/wechatclaw/child"]'])('ignores invalid retained paths: %s', async (stored) => {
+    window.localStorage.setItem('chat-history:wechat-workspaces', stored);
+    await act(async () => root.render(<ChatHistoryList key={stored} sessions={[]} />));
+    expect(header()).toBeUndefined();
+    expect(container.querySelector('.chat-history-list__empty')).not.toBeNull();
+  });
+
+  it('normalizes stored paths and retains multiple previously seen dedicated groups without duplicates', async () => {
+    window.localStorage.setItem('chat-history:wechat-workspaces', JSON.stringify([path, `${path}/`, 'C:\\work\\wechatclaw\\']));
+    await act(async () => root.render(<ChatHistoryList key="wechat-paths" sessions={[wechat]} />));
+    expect(container.querySelectorAll('.chat-history-list__group')).toHaveLength(2);
+    await act(async () => root.render(<ChatHistoryList key="wechat-paths" sessions={[]} />));
+    expect(container.querySelectorAll('.chat-history-list__group')).toHaveLength(2);
+  });
+
+  it('retains the empty group in memory when persistence is unavailable', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage unavailable'); });
+    await act(async () => root.render(<ChatHistoryList key="wechat-storage-error" sessions={[wechat]} />));
+    await act(async () => root.render(<ChatHistoryList key="wechat-storage-error" sessions={[]} />));
+    expect(header()).toBeDefined();
+  });
+
+  it('blocks direct HomePage workspace operations before invoking APIs or confirmation', async () => {
+    const chain = realRenameChain();
+    await expect(chain.handle(path, 'renamed')).rejects.toThrow('微信助手专用空间无法重命名');
+    expect(chain.service.renameWorkspace).not.toHaveBeenCalled();
+    const home = fs.readFileSync(`${process.cwd()}/src/page/HomePage/HomePage.jsx`, 'utf8');
+    const start = home.indexOf('  const handleDeleteWorkspace = async');
+    const guard = home.slice(start, home.indexOf('    const normalizedWorkspacePath', start));
+    const warning = vi.fn();
+    const remove = vm.runInNewContext(`${guard}\n}; handleDeleteWorkspace`, { isWeChatWorkspace, window: { toast: { warning } } });
+    await remove('C:\\work\\wechatclaw\\');
+    expect(warning).toHaveBeenCalledExactlyOnceWith('微信助手专用空间无法删除');
+    delete window.electronAPI;
   });
 });

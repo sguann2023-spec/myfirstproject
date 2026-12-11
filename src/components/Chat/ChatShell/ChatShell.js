@@ -883,6 +883,18 @@ const ChatShell = ({
     onAddWorkspaceFile
   });
 
+  React.useEffect(() => {
+    const handleCreateWorkspaceRequest = () => {
+      if (workspaceController.hasLockedWorkspace) {
+        window.toast.warning('当前对话已绑定工作空间，请新建对话后再选择');
+        return;
+      }
+      void workspaceController.createWorkspace();
+    };
+    window.addEventListener('workspace-create-requested', handleCreateWorkspaceRequest);
+    return () => window.removeEventListener('workspace-create-requested', handleCreateWorkspaceRequest);
+  }, [workspaceController.hasLockedWorkspace, workspaceController.createWorkspace]);
+
   const handlePreviewTabClose = React.useCallback((tab) => {
     if (String(tab?.type || '').trim() !== 'file') return;
 

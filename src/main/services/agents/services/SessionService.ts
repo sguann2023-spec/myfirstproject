@@ -25,6 +25,10 @@ import { remapArtifactPaths } from '../../artifactIndex'
 import type { AgentModelField } from '../errors'
 import { builtinSlashCommands } from './claudecode/commands'
 import { remapWorkspacePath, validateWorkspaceRename, workspaceRenameError } from './workspaceRename'
+import {
+  getWechatWorkspacePath, hasWechatWorkspaceBinding, isProtectedWechatSession,
+  overlapsWechatWorkspace, protectWechatWorkspaceUpdate, WECHAT_WORKSPACE_ERROR
+} from './wechatWorkspaceProtection'
 
 const logger = loggerService.withContext('SessionService')
 
@@ -237,6 +241,15 @@ export class SessionService extends BaseService {
       ...req
     }
 
+    if (hasWechatWorkspaceBinding(sessionData)) {
+      const workspace = getWechatWorkspacePath(getDataPath())
+      req = {
+        ...req, accessible_paths: [workspace],
+        configuration: { ...sessionData.configuration, selected_workspace_path: workspace } as CreateSessionRequest['configuration']
+      }
+      Object.assign(sessionData, req)
+    }
+
     const requestedAccessiblePaths = Array.isArray(req.accessible_paths)
       ? req.accessible_paths.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
       : []
@@ -371,6 +384,7 @@ export class SessionService extends BaseService {
   async renameWorkspace(source: string, name: string, isBusy: () => boolean) {
     const database = await this.getDatabase()
     return this.workspaceRenameQueue.run(async () => {
+      if (overlapsWechatWorkspace(source, getDataPath())) throw new Error(WECHAT_WORKSPACE_ERROR)
       // The caller holds the execution gate while paths are moved and persisted.
       // Only filesystem compensation belongs here; SQL atomicity belongs to persistence.
       let movedTarget = ''
@@ -385,6 +399,7 @@ export class SessionService extends BaseService {
         })
         if (!associated) throw new Error('工作空间信息已过期，请刷新后重试')
         const target = validateWorkspaceRename(source, name)
+        if (overlapsWechatWorkspace(target, getDataPath())) throw new Error(WECHAT_WORKSPACE_ERROR)
         if (isBusy()) throw new Error('存在运行中的会话，请等待该工作空间的任务结束后重命名')
         if (target === path.resolve(source)) return { source, target, sessions: [] }
         const affected = rows.flatMap((row) => {
@@ -399,6 +414,7 @@ export class SessionService extends BaseService {
             ? [{ session, accessible_paths, configuration }] : []
         })
         if (!affected.length) throw new Error('工作空间未关联任何会话')
+        if (affected.some(({ session }) => hasWechatWorkspaceBinding(session))) throw new Error(WECHAT_WORKSPACE_ERROR)
         fs.renameSync(source, target)
         movedTarget = target
         await persistWorkspaceSessionPaths(database, affected.map((item) => ({
@@ -424,6 +440,7 @@ export class SessionService extends BaseService {
             throw new Error('重命名失败且目录恢复失败，请停止操作并联系支持人员')
           }
         }
+        if (error instanceof Error && error.message === WECHAT_WORKSPACE_ERROR) throw error
         throw workspaceRenameError(error)
       }
     })
@@ -450,7 +467,7 @@ export class SessionService extends BaseService {
     // We'll skip this validation for now to avoid circular dependencies
 
     const now = new Date().toISOString()
-    const normalizedUpdates: UpdateSessionRequest = { ...updates }
+    const normalizedUpdates = protectWechatWorkspaceUpdate(existing, { ...updates }, getDataPath()) as UpdateSessionRequest
 
     if (normalizedUpdates.accessible_paths !== undefined) {
       if (normalizedUpdates.accessible_paths.length === 0) {
@@ -696,7 +713,8 @@ export class SessionService extends BaseService {
     if (result.rowsAffected > 0) {
       this.tokenStats.delete(id)
       const sessionWorkspace = existing?.accessible_paths?.[0]
-      if (sessionWorkspace && this.isManagedSessionWorkspace(sessionWorkspace)) {
+      if (sessionWorkspace && existing && !isProtectedWechatSession(existing, getDataPath())
+        && this.isManagedSessionWorkspace(sessionWorkspace)) {
         try {
           await fs.promises.rm(sessionWorkspace, { recursive: true, force: true })
         } catch (error) {

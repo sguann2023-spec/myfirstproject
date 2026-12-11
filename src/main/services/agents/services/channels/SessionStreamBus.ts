@@ -6,7 +6,7 @@ export type SessionStreamChunk = {
   sessionId: string
   agentId: string
   requestId?: string
-  type: 'started' | 'user-message' | 'chunk' | 'stream-finished' | 'complete' | 'error' | 'cancelled'
+  type: 'started' | 'user-message' | 'chunk' | 'stream-finished' | 'complete' | 'error' | 'cancelled' | 'delivery-error'
   chunk?: TextStreamPart<Record<string, any>>
   userMessage?: {
     chatId: string
@@ -15,6 +15,7 @@ export type SessionStreamChunk = {
     text: string
     images?: Array<{ data: string; media_type: string }>
   }
+  /** delivery-error is non-terminal and may arrive after complete; keep it visible by requestId. */
   error?: { message: string; code?: string }
 }
 

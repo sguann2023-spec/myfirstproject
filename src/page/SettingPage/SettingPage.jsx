@@ -1,7 +1,7 @@
 // SettingPage.jsx
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Modal, Spin } from 'antd';
-import { Package } from 'lucide-react';
+import { Package, MessageCircle } from 'lucide-react';
 import './SettingPage.css';
 
 import AccountSecurityIcon from '../../../public/account_security.svg';
@@ -15,6 +15,7 @@ const HelpSettings = lazy(() => import('../../components/HelpSettings/HelpSettin
 const AccountSecurity = lazy(() => import('../../components/AccountSecurity/AccountSecurity'));
 const AboutUs = lazy(() => import('../../components/AboutUs/AboutUs'));
 const PolicyAgreement = lazy(() => import('../../components/PolicyAgreement/PolicyAgreement'));
+const WeChatSettings = lazy(() => import('../../components/WeChatSettings/WeChatSettings'));
 const CURRENT_CHANNEL_BRAND_CONFIG = getCurrentChannelBrandConfig();
 const ABOUT_TITLE = CURRENT_CHANNEL_BRAND_CONFIG.ui.aboutTitle;
 
@@ -23,6 +24,7 @@ const settingMenuItems = [
   { key: 'account-security', icon: <img src={AccountSecurityIcon} alt="Account Security" className="setting-icon" />, title: '账号与安全', component: AccountSecurity },
   { key: 'general', icon: <img src={GeneralSettingIcon} alt="General Settings" className="setting-icon" />, title: '通用', component: GeneralSettings },
   { key: 'models', icon: <Package className="setting-icon" />, title: '模型设置', component: ModelSettings },
+  { key: 'wechat', icon: <MessageCircle className="setting-icon" />, title: '微信连接', component: WeChatSettings },
   { key: 'help', icon: <QuestionCircleOutlined />, title: '使用帮助', component: HelpSettings },
   { key: 'about', icon: <InfoCircleOutlined />, title: ABOUT_TITLE, component: AboutUs },
   { key: 'policy', icon: <img src={PrivacyIcon} alt="Policy Agreement" className="setting-icon" />, title: '政策与协议', component: PolicyAgreement }

@@ -174,6 +174,7 @@ class ChannelManager {
           })
         })
         this.adapters.delete(key)
+        this.channelStatuses.delete(channelId)
       }
     }
   }

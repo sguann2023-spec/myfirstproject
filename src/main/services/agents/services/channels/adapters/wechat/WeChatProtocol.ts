@@ -556,6 +556,7 @@ interface LoginOptions {
   force?: boolean
   signal?: AbortSignal
   onQrUrl?: (url: string) => void
+  onQrExpired?: (url: string) => void
 }
 
 /** Maximum number of expired QR codes before giving up. */
@@ -613,7 +614,14 @@ async function loginFlow(options: LoginOptions): Promise<Credentials> {
         return credentials
       }
 
-      if (status.status === 'expired') break
+      if (status.status === 'expired') {
+        if (options.onQrExpired) {
+          // Interactive clients let the user request the next QR instead of silently replacing it.
+          options.onQrExpired(qr.qrcode_img_content)
+          throw new Error('QR code expired')
+        }
+        break
+      }
 
       await delay(QR_POLL_INTERVAL_MS)
     }
@@ -633,6 +641,7 @@ export interface WeixinBotOptions {
   tokenPath?: string
   onError?: (error: unknown) => void
   onQrUrl?: (url: string) => void
+  onQrExpired?: (url: string) => void
 }
 
 /** Normalize a base URL to origin form (no trailing slash). */
@@ -647,6 +656,7 @@ export class WeixinBot {
   private readonly contextTokenPath?: string
   private readonly onErrorCallback?: (error: unknown) => void
   private readonly onQrUrlCallback?: (url: string) => void
+  private readonly onQrExpiredCallback?: (url: string) => void
   private readonly handlers: MessageHandler[] = []
   private readonly contextTokens = new Map<string, string>()
   private credentials?: Credentials
@@ -663,6 +673,7 @@ export class WeixinBot {
     this.contextTokenPath = options.tokenPath ? options.tokenPath.replace(/\.json$/, '.context-tokens.json') : undefined
     this.onErrorCallback = options.onError
     this.onQrUrlCallback = options.onQrUrl
+    this.onQrExpiredCallback = options.onQrExpired
     this.restoreContextTokens()
   }
 
@@ -682,7 +693,8 @@ export class WeixinBot {
       tokenPath: this.tokenPath!,
       force: options.force,
       signal,
-      onQrUrl: this.onQrUrlCallback
+      onQrUrl: this.onQrUrlCallback,
+      onQrExpired: this.onQrExpiredCallback
     })
     this.loginAbort = null
 

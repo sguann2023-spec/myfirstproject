@@ -24,7 +24,36 @@ function render(props = {}) {
   return Array.from(host.querySelectorAll('button'));
 }
 
+function dispatchDrag(target, type, dataTransfer, relatedTarget = null) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    dataTransfer: { value: dataTransfer },
+    relatedTarget: { value: relatedTarget },
+  });
+  act(() => target.dispatchEvent(event));
+  return event;
+}
+
 describe('AttachmentUploadCards', () => {
+  it.each(['添加文件', '添加文件夹'])('offers %s when clicking material without opening a picker immediately', async (label) => {
+    const onSelect = vi.fn();
+    const onSelectFolder = vi.fn();
+    const [, material] = render({ onSelect, onSelectFolder });
+    await act(async () => material.click());
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onSelectFolder).not.toHaveBeenCalled();
+    const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
+    expect(items.map((item) => item.textContent)).toEqual(['添加文件', '添加文件夹']);
+    await act(async () => items.find((item) => item.textContent === label).click());
+    if (label === '添加文件夹') {
+      expect(onSelectFolder).toHaveBeenCalledOnce();
+      expect(onSelect).not.toHaveBeenCalled();
+    } else {
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith('material');
+      expect(onSelectFolder).not.toHaveBeenCalled();
+    }
+  });
+
   it('renders exactly two accessible upload buttons with matching decorative plus icons', () => {
     const buttons = render();
 
@@ -99,5 +128,62 @@ describe('AttachmentUploadCards', () => {
   it('can render and be clicked without an optional selection handler', () => {
     const buttons = render();
     expect(() => act(() => buttons.forEach((button) => button.click()))).not.toThrow();
+  });
+
+  it.each(['reference', 'material'])('drops a batch onto %s without opening the picker or bubbling to the input', (purpose) => {
+    const onDropFiles = vi.fn();
+    const onSelect = vi.fn();
+    const parentDrop = vi.fn();
+    act(() => root.render(
+      <div onDrop={parentDrop}>
+        <AttachmentUploadCards onDropFiles={onDropFiles} onSelect={onSelect} />
+      </div>
+    ));
+    const buttons = Array.from(host.querySelectorAll('button'));
+    const card = buttons[purpose === 'reference' ? 0 : 1];
+    const files = [new File(['image'], 'image.png', { type: 'image/png' }), new File(['video'], 'video.mp4', { type: 'video/mp4' })];
+    const transfer = { types: ['Files'], files, dropEffect: 'none' };
+
+    expect(dispatchDrag(card, 'dragenter', transfer).defaultPrevented).toBe(true);
+    expect(dispatchDrag(card, 'dragover', transfer).defaultPrevented).toBe(true);
+    expect(transfer.dropEffect).toBe('copy');
+    expect(card.classList.contains('chat-panel__attachment-upload-cards__card--drag-active')).toBe(true);
+    expect(dispatchDrag(card.querySelector('span'), 'drop', transfer).defaultPrevented).toBe(true);
+
+    expect(onDropFiles).toHaveBeenCalledExactlyOnceWith(files, purpose);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(parentDrop).not.toHaveBeenCalled();
+    expect(card.classList.contains('chat-panel__attachment-upload-cards__card--drag-active')).toBe(false);
+  });
+
+  it('keeps highlighting over child elements and clears it when leaving the card', () => {
+    const [card] = render();
+    const transfer = { types: ['Files'], files: [] };
+    dispatchDrag(card, 'dragenter', transfer);
+    dispatchDrag(card, 'dragleave', transfer, card.querySelector('span'));
+    expect(card.classList.contains('chat-panel__attachment-upload-cards__card--drag-active')).toBe(true);
+    dispatchDrag(card, 'dragleave', transfer, host);
+    expect(card.classList.contains('chat-panel__attachment-upload-cards__card--drag-active')).toBe(false);
+  });
+
+  it('ignores text drags and does not import files while disabled', () => {
+    const onDropFiles = vi.fn();
+    const [card] = render({ onDropFiles });
+    const textTransfer = { types: ['text/plain'], files: [] };
+    expect(dispatchDrag(card, 'dragover', textTransfer).defaultPrevented).toBe(false);
+    expect(dispatchDrag(card, 'drop', textTransfer).defaultPrevented).toBe(false);
+    const [disabledCard] = render({ onDropFiles, disabled: true });
+    const transfer = { types: ['Files'], files: [new File(['video'], 'video.mp4')] };
+    dispatchDrag(disabledCard, 'dragenter', transfer);
+    dispatchDrag(disabledCard, 'drop', transfer);
+    expect(disabledCard.classList.contains('chat-panel__attachment-upload-cards__card--drag-active')).toBe(false);
+    expect(onDropFiles).not.toHaveBeenCalled();
+  });
+
+  it('forwards empty file drops so the input can reset its drag overlay', () => {
+    const onDropFiles = vi.fn();
+    const [card] = render({ onDropFiles });
+    dispatchDrag(card, 'drop', { types: ['Files'], files: [] });
+    expect(onDropFiles).toHaveBeenCalledExactlyOnceWith([], 'reference');
   });
 });

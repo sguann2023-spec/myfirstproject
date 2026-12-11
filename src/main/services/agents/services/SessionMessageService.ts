@@ -118,6 +118,16 @@ type ContextPreparation = {
   foreground: boolean
 }
 
+export class WechatSessionBusyError extends Error {
+  readonly code = 'WECHAT_SESSION_BUSY'
+  readonly retryable = true
+
+  constructor() {
+    super('微信会话正在处理另一端的消息，请稍后重试')
+    this.name = 'WechatSessionBusyError'
+  }
+}
+
 export class SessionMessageService extends BaseService {
   private static instance: SessionMessageService | null = null
   private readonly activeSessions = new Map<string, number>()
@@ -306,6 +316,9 @@ export class SessionMessageService extends BaseService {
     abortController: AbortController,
     options?: CreateMessageOptions
   ): Promise<SessionStreamResult> {
+    // Reserve synchronously before any await so desktop and channel starts cannot overlap.
+    if ((session.configuration as Record<string, unknown> | undefined)?.wechat_channel
+      && this.activeSessions.has(session.id)) throw new WechatSessionBusyError()
     if (workspaceActivity.renaming) throw new Error('工作空间正在重命名，请稍后重试')
     const run = Symbol(session.id)
     workspaceActivity.runPaths.set(run, getWorkspaceActivityPaths(session))

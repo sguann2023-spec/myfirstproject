@@ -160,6 +160,8 @@ describe('VideoGenerateServer', () => {
     expect(properties.content.description).toContain('uploaded internally before submission')
     expect(properties.action).toBeUndefined()
     expect(properties.taskId).toBeUndefined()
+    expect(properties.generate_audio).toBeUndefined()
+    expect(properties.generateAudio).toBeUndefined()
     expect(generateVideoTool.description).not.toContain('backward compatibility')
     expect(properties.prompt).toBeUndefined()
     expect(properties.images).toBeUndefined()
@@ -167,6 +169,18 @@ describe('VideoGenerateServer', () => {
     expect(properties.referenceVideos).toBeUndefined()
     expect(properties.referenceAudios).toBeUndefined()
   })
+
+  it.each([{}, { generate_audio: false }, { generateAudio: false }, { generate_audio: true, generateAudio: true }])(
+    'omits removed audio generation controls from submission: %j', async (audioArgs) => {
+      const server = createServer() as any
+      const { payload } = await server.buildVideoSubmitPayload({
+        content: [{ type: 'text', text: 'A moving camera shot' }],
+        ...audioArgs
+      })
+      expect(payload).not.toHaveProperty('generate_audio')
+      expect(payload).not.toHaveProperty('generateAudio')
+    }
+  )
 
   it.each(['submit', 'status'])('does not let stale action=%s bypass internal waiting', async (action) => {
     const server = createServer() as any
@@ -533,7 +547,6 @@ describe('VideoGenerateServer', () => {
       model: 'seedance-1.5-pro',
       resolution: '1080x1920',
       gen_duration: 10,
-      generate_audio: true
     })
 
     expect(JSON.parse(result.content[0].text)).toMatchObject({
@@ -626,7 +639,6 @@ describe('VideoGenerateServer', () => {
       resolution: '864x496',
       gen_duration: 5,
       super_resolve: true,
-      generate_audio: true
     })
   })
 
@@ -676,7 +688,6 @@ describe('VideoGenerateServer', () => {
         }
       ],
       model: 'seedance-2.0',
-      generate_audio: true
     })
     expect(JSON.parse(result.content[0].text)).toMatchObject({
       requested_model: 'doubao-seedance-2-0',
@@ -783,7 +794,6 @@ describe('VideoGenerateServer', () => {
         }
       ],
       gen_duration: 8,
-      generate_audio: true
     })
     expect(JSON.parse(result.content[0].text)).toMatchObject({
       prepared_references: [
@@ -864,7 +874,6 @@ describe('VideoGenerateServer', () => {
       ],
       resolution: '720x1280',
       gen_duration: 5,
-      generate_audio: true
     })
   })
 
@@ -946,7 +955,6 @@ describe('VideoGenerateServer', () => {
         }
       ],
       gen_duration: 8,
-      generate_audio: false,
       resolution: '1280x720'
     })
   })
@@ -1033,7 +1041,6 @@ describe('VideoGenerateServer', () => {
       gen_duration: 5,
       resolution: '720p',
       ratio: '16:9',
-      generate_audio: true
     })
   })
 
@@ -1115,7 +1122,6 @@ describe('VideoGenerateServer', () => {
       ],
       resolution: '1280x720',
       gen_duration: 4,
-      generate_audio: true
     })
   })
 
@@ -1209,7 +1215,6 @@ describe('VideoGenerateServer', () => {
           role: 'reference_video'
         }
       ],
-      generate_audio: true
     })
   })
 
@@ -1297,7 +1302,6 @@ describe('VideoGenerateServer', () => {
       ],
       resolution: '720x1280',
       gen_duration: 15,
-      generate_audio: true
     })
   })
 

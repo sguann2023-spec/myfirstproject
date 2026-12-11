@@ -47,6 +47,13 @@
   transform: rotate(var(--card-rotation)) scale(1.1);
 }
 
+.chat-panel__attachment-upload-cards .chat-panel__attachment-upload-cards__card:not(:disabled).chat-panel__attachment-upload-cards__card--drag-active {
+  background: #e0e0e0;
+  outline: 2px dashed #697386;
+  outline-offset: 3px;
+  transform: rotate(var(--card-rotation)) scale(1.1);
+}
+
 .chat-panel__attachment-upload-cards .chat-panel__attachment-upload-cards__card:focus-visible {
   outline: 2px solid #697386;
   outline-offset: 3px;

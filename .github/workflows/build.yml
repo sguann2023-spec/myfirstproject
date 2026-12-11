@@ -117,7 +117,9 @@ jobs:
           node --test util/portable-ffprobe.test.js util/portable-ffmpeg.test.js util/ffmpeg-builder-hooks.test.js
           node util/prepare-portable-ffprobe.js --target-platform darwin --target-arches "$(node -p 'process.arch')" --check-only --smoke-test
           PORTRAIT_REQUIRE_BUNDLED=1 PORTRAIT_TEST_FFPROBE="$PWD/resources/ffmpeg/darwin/$(node -p 'process.arch')/ffprobe" node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-4 pnpm exec vitest run src/main/utils/__tests__/prepare-portrait-mov.integration.test.ts src/main/utils/__tests__/portrait-ffmpeg-path.test.ts
-          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-5 pnpm exec electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true
+          MAC_DMG_INTEGRATION=1 node --test util/create-mac-dmg.test.cjs
+          node util/ci-run.cjs build-build-and-deploy-mac-arch-dev-build-mac-applications-x64-arm64-5 pnpm exec electron-builder --config electron-builder.config.cjs --mac zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true
+          node util/ci-run.cjs build-mac-native-dmg node util/create-mac-dmg.cjs
         shell: bash
         env:
           CHANNEL_BRAND: ${{ matrix.channel_brand }}
@@ -207,6 +209,10 @@ jobs:
                     --apple-id "$APPLE_ID" \
                     --password "$APPLE_APP_SPECIFIC_PASSWORD" \
                     --team-id "$APPLE_TEAM_ID" || true
+                fi
+                if [ "$SUB_STATUS" = "Invalid" ] || [ "$SUB_STATUS" = "Rejected" ]; then
+                  echo "Notarization rejected this artifact; resubmitting unchanged bytes cannot fix validation errors."
+                  exit 1
                 fi
               else
                 echo "$NOTARY_JSON"

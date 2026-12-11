@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect, type AddressInfo, type Socket } from 'node:net'
 import { setImmediate } from 'node:timers/promises'
-import { Agent, ProxyAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Agent, ProxyAgent, MockAgent, Request as UndiciRequest, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveClientType } from '@shared/network/clientMeta'
 import { resolvePiFetch, sharedPiFetch } from '../harness/pi-fetch'
 
 const originalDispatcher = getGlobalDispatcher()
@@ -211,5 +212,119 @@ describe('pi fetch real TCP transport', () => {
     await rejected
     await closed.promise
     reader.releaseLock()
+  })
+})
+
+describe('Pi default transport client metadata', () => {
+  let agent: MockAgent
+  let previousDispatcher: ReturnType<typeof getGlobalDispatcher>
+  const path = '/llm/chat/v1/chat/completions'
+  const officialOrigin = 'https://open.vectcut.com'
+  const body = JSON.stringify({ model: 'qwen4-35b', messages: [{ role: 'user', content: 'hello' }] })
+
+  beforeEach(() => {
+    previousDispatcher = getGlobalDispatcher()
+    agent = new MockAgent()
+    agent.disableNetConnect()
+    setGlobalDispatcher(agent)
+  })
+
+  afterEach(async () => {
+    setGlobalDispatcher(previousDispatcher)
+    vi.unstubAllGlobals()
+    await agent.close()
+  })
+
+  const intercept = (origin = officialOrigin) => {
+    const received = vi.fn(async (options: { headers: Record<string, string>; body: unknown }) => {
+      let requestBody = options.body
+      if (requestBody && typeof requestBody === 'object' && Symbol.asyncIterator in requestBody) {
+        let text = ''
+        const decoder = new TextDecoder()
+        for await (const chunk of requestBody as AsyncIterable<Uint8Array>) text += decoder.decode(chunk, { stream: true })
+        requestBody = text + decoder.decode()
+      }
+      return JSON.stringify({
+        headers: Object.fromEntries(Object.entries(options.headers).map(([key, value]) => [key.toLowerCase(), value])),
+        body: requestBody
+      })
+    })
+    agent.get(origin).intercept({ path, method: 'POST' }).reply(200, received)
+    return received
+  }
+
+  it('tags official requests without using global fetch or mutating caller headers', async () => {
+    const received = intercept()
+    const globalFetch = vi.fn()
+    vi.stubGlobal('fetch', globalFetch)
+    const headers = new Headers({ Authorization: 'Bearer test-token', 'Content-Type': 'application/json' })
+    const response = await sharedPiFetch(officialOrigin + path, { method: 'POST', headers, body })
+    const payload = await response.json()
+
+    expect(payload.headers['x-client-type']).toBe(resolveClientType())
+    expect(payload.headers.authorization).toBe('Bearer test-token')
+    expect(payload.body).toBe(body)
+    expect(headers.has('X-Client-Type')).toBe(false)
+    expect(globalFetch).not.toHaveBeenCalled()
+    expect(received).toHaveBeenCalledOnce()
+    agent.assertNoPendingInterceptors()
+  })
+
+  it.each(['native', 'undici'])('preserves %s Request headers and body', async kind => {
+    intercept()
+    const RequestClass = kind === 'native' ? Request : UndiciRequest
+    const request = new RequestClass(officialOrigin + path, {
+      method: 'POST', headers: { Authorization: 'Bearer request-token', 'X-Client-Type': 'desktop' }, body
+    })
+    const response = await sharedPiFetch(request as Request)
+    const payload = await response.json()
+
+    expect(payload.headers['x-client-type']).toBe('desktop')
+    expect(payload.headers.authorization).toBe('Bearer request-token')
+    expect(payload.body).toBe(body)
+    agent.assertNoPendingInterceptors()
+  })
+
+  it('respects init header overrides and an explicit client type', async () => {
+    intercept()
+    const request = new Request(officialOrigin + path, {
+      method: 'POST', headers: { Authorization: 'Bearer old-token' }, body
+    })
+    const response = await sharedPiFetch(request, {
+      headers: { Authorization: 'Bearer override-token', 'X-Client-Type': 'pc' }
+    })
+    const payload = await response.json()
+
+    expect(payload.headers.authorization).toBe('Bearer override-token')
+    expect(payload.headers['x-client-type']).toBe('pc')
+    expect(payload.body).toBe(body)
+    agent.assertNoPendingInterceptors()
+  })
+
+  it('does not tag third-party requests', async () => {
+    const origin = 'https://provider.example'
+    intercept(origin)
+    const response = await sharedPiFetch(origin + path, { method: 'POST', body })
+    const payload = await response.json()
+
+    expect(payload.headers['x-client-type']).toBeUndefined()
+    agent.assertNoPendingInterceptors()
+  })
+
+  it.each(['request', 'init'])('preserves cancellation from the %s signal', async source => {
+    const controller = new AbortController()
+    const reason = new Error('cancelled by caller')
+    controller.abort(reason)
+    const request = new Request(officialOrigin + path, {
+      method: 'POST', body, ...(source === 'request' ? { signal: controller.signal } : {})
+    })
+
+    await expect(sharedPiFetch(request, source === 'init' ? { signal: controller.signal } : undefined)).rejects.toBe(reason)
+  })
+
+  it('leaves caller-owned transports unchanged', () => {
+    const customFetch = vi.fn<typeof globalThis.fetch>()
+    expect(resolvePiFetch(customFetch)).toBe(customFetch)
+    expect(resolvePiFetch()).toBe(sharedPiFetch)
   })
 })

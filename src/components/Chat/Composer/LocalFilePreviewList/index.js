@@ -1,11 +1,12 @@
 import React from 'react';
 import MediaPreviewModal from '../../MediaPreviewModal';
 import { Popover } from 'antd';
-import { AudioLines, File, FileAudio, FileVideo, LoaderCircle, X } from 'lucide-react';
+import { AudioLines, File, FileAudio, FileVideo, Folder, LoaderCircle, X } from 'lucide-react';
 import FirstFrameIcon from '../../../../../public/first_frame.svg';
 import MaterialPlusIcon from '../../../../../public/material-plus.svg';
 import MaterialPlusErrorIcon from '../../../../../public/material-plus-error.svg';
 import { getAttachmentPurposeLabel } from '../attachmentPurpose';
+import MaterialSourceMenu from '../MaterialSourceMenu';
 import './index.css';
 
 const getFileDisplayName = (file = {}) => file.name || '文件';
@@ -26,6 +27,7 @@ const getFileKindFromType = (fileType = '') => {
   return 'file';
 };
 const getFileMetaLabel = (file = {}) => {
+  if (file.fileType === 'inode/directory') return '文件夹';
   if (isVoiceIdFile(file)) {
     const voiceId = String(file?.voiceId || '').trim();
     return voiceId ? `voice_id: ${voiceId}` : 'VOICE ID';
@@ -124,7 +126,8 @@ const renderFileThumb = (file = {}) => {
 
   return (
     <span className="chat-panel__local-file-preview-thumb-icon" aria-hidden="true">
-      {kind === 'audio' ? <FileAudio size={18} /> : kind === 'file' ? <File size={18} /> : <FileVideo size={18} />}
+      {file.fileType === 'inode/directory' ? <Folder size={18} />
+        : kind === 'audio' ? <FileAudio size={18} /> : kind === 'file' ? <File size={18} /> : <FileVideo size={18} />}
     </span>
   );
 };
@@ -195,7 +198,7 @@ const getPreviewKind = (file) => isVoiceIdFile(file) ? 'file' : getFileKindFromT
 const getMediaPreviewUrl = (file) => getPreviewKind(file) === 'image' ? getPreviewUrl(file) : getMediaUrl(file);
 
 const LocalFilePreviewList = ({ files = [], placeholders = [], slotOrder = [], fileGroups = null, activeGroupKey,
-  onActiveGroupChange, onRemove, onAddFile }) => {
+  onActiveGroupChange, onRemove, onAddFile, onAddFolder }) => {
   const [localGroupKey, setLocalGroupKey] = React.useState('');
   const [modalFile, setModalFile] = React.useState(null);
   const resolvedFiles = Array.isArray(files) ? files : [];
@@ -228,12 +231,14 @@ const LocalFilePreviewList = ({ files = [], placeholders = [], slotOrder = [], f
   };
   if (resolvedFiles.length === 0 && resolvedPlaceholders.length === 0 && (resolvedFileGroups?.length || 0) === 0) return null;
 
-  const renderPlaceholderChip = (placeholder, templateGroup = null) => (
+  const renderPlaceholderChip = (placeholder, templateGroup = null) => {
+    const hasSourceMenu = placeholder.purpose === 'material' && Boolean(onAddFolder);
+    const chip = (
     <button
       type="button"
       className={`chat-panel__local-file-preview-placeholder${templateGroup ? ' is-template' : ''}`}
       aria-invalid={templateGroup ? Boolean(templateGroup.invalid) : undefined}
-      onClick={(event) => onAddFile && onAddFile(placeholder, event.currentTarget)}
+      onClick={hasSourceMenu ? undefined : (event) => onAddFile?.(placeholder, event.currentTarget)}
     >
       <span className="chat-panel__local-file-preview-placeholder-thumb">
         {templateGroup ? (
@@ -246,7 +251,16 @@ const LocalFilePreviewList = ({ files = [], placeholders = [], slotOrder = [], f
         </span>
       </span>
     </button>
-  );
+    );
+    return hasSourceMenu ? (
+      <MaterialSourceMenu
+        onSelectFile={() => onAddFile?.(placeholder)}
+        onSelectFolder={onAddFolder}
+      >
+        {chip}
+      </MaterialSourceMenu>
+    ) : chip;
+  };
 
   const renderFileChip = (file, isToolSlot = false) => {
     const isImage = !isVoiceIdFile(file) && getFileKindFromType(file.fileType) === 'image';

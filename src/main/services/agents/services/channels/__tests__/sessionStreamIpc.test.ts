@@ -20,6 +20,15 @@ const { updateContextMock, tokenStatsMock, contextGenerationMock, mainWebContent
 const { digitalHumanCall, packagingCall, exportCall, persistDirect, saveTurn } = vi.hoisted(() => ({
   digitalHumanCall: vi.fn(), packagingCall: vi.fn(), exportCall: vi.fn(), persistDirect: vi.fn(), saveTurn: vi.fn()
 }))
+const { wechatSend, wechatGetChannel, wechatGetAdapter } = vi.hoisted(() => ({
+  wechatSend: vi.fn(), wechatGetChannel: vi.fn(), wechatGetAdapter: vi.fn()
+}))
+const { activateWechat, updateSessionMock } = vi.hoisted(() => ({
+  activateWechat: vi.fn(), updateSessionMock: vi.fn()
+}))
+
+vi.mock('../../ChannelService', () => ({ channelService: { getChannel: wechatGetChannel } }))
+vi.mock('../ChannelManager', () => ({ channelManager: { getAdapter: wechatGetAdapter } }))
 
 vi.mock('@logger', () => ({
   loggerService: {
@@ -113,7 +122,7 @@ vi.mock('../../SessionService', () => ({
     getTokenContextGeneration: contextGenerationMock,
     invalidateTokenContext: vi.fn(),
     listSessions: listSessionsMock,
-    updateSession: vi.fn(),
+    updateSession: updateSessionMock,
     createSession: vi.fn()
   }
 }))
@@ -127,7 +136,8 @@ vi.mock('../../SessionMessageService', () => ({
 
 vi.mock('../ChannelMessageHandler', () => ({
   channelMessageHandler: {
-    abortSession: vi.fn(() => false)
+    abortSession: vi.fn(() => false),
+    activateWechatSession: activateWechat
   }
 }))
 
@@ -176,6 +186,8 @@ describe('sessionStreamIpc abort handling', () => {
       configuration: {}
     })
     listSessionsMock.mockResolvedValue({ sessions: [], total: 0 })
+    activateWechat.mockReset().mockResolvedValue(undefined)
+    updateSessionMock.mockReset()
   })
 
   afterEach(async () => {
@@ -341,6 +353,173 @@ describe('sessionStreamIpc abort handling', () => {
     sessionLookup.resolve({ id: 'session-1', agent_id: 'agent-1', model: 'claude-3', configuration: {} })
     expect(await pending).toEqual({ ok: true, requestId: 'guard-request' })
     expect(createSessionMessageMock.mock.calls[0][3].invocationIds.traceId).toBe('guard-request')
+  })
+
+  it.each(['success', 'send-failure', 'wrong-agent', 'cancelled', 'stream-error', 'activation-failure'])
+    ('relays desktop WeChat text without repeating Agent execution: %s', async outcome => {
+      const handlers = new Map<string, any>()
+      handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+      getSessionMock.mockResolvedValue({ id: 'session-1', agent_id: 'agent-1', model: 'claude-3',
+        configuration: { wechat_channel: { channelId: 'wechat-1', chatId: 'bound-chat' } } })
+      wechatGetChannel.mockResolvedValue({ id: 'wechat-1', agentId: outcome === 'wrong-agent' ? 'other' : 'agent-1',
+        type: 'wechat', isActive: true, sessionId: 'another-chat-session' })
+      wechatGetAdapter.mockReturnValue({ channelId: 'wechat-1', agentId: 'agent-1', channelType: 'wechat',
+        connected: true, sendMessage: wechatSend })
+      wechatSend.mockReset().mockResolvedValue(undefined)
+      if (outcome === 'send-failure') wechatSend.mockRejectedValue(new Error('fetch failed token=private-secret'))
+      if (outcome === 'activation-failure') activateWechat.mockRejectedValue(new Error('private activation error'))
+      let controller!: ReadableStreamDefaultController<any>
+      createSessionMessageMock.mockResolvedValue(createMockStream(new ReadableStream({ start(c) { controller = c } })))
+      const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+      registerSessionStreamIpc()
+      const result = await handlers.get('CherryChatStream_MessageCreate')(null, {
+        sessionId: 'session-1', content: 'hello https://example.com', requestId: 'wechat-turn'
+      })
+      if (['wrong-agent', 'activation-failure'].includes(outcome)) {
+        expect(result).toMatchObject({ ok: false, code: 'WECHAT_SESSION_ACTIVATION_FAILED' })
+        expect(createSessionMessageMock).not.toHaveBeenCalled()
+        expect(wechatSend).not.toHaveBeenCalled()
+        expect(activateWechat).toHaveBeenCalledTimes(outcome === 'wrong-agent' ? 0 : 1)
+        return
+      }
+      expect(result).toEqual({ ok: true, requestId: 'wechat-turn' })
+      await flushMicrotasks(80)
+      if (outcome === 'cancelled') await handlers.get('CherryChatStream_Abort')(null, { sessionId: 'session-1' })
+      controller.enqueue({ type: 'text-delta', text: 'final ' })
+      controller.enqueue({ type: 'text-delta', text: 'sk-ant-abcdefghijklmnopqrstuvwxyz' })
+      controller.enqueue({ type: 'text-end' })
+      if (outcome === 'stream-error') controller.error(new Error('stream failed'))
+      else controller.close()
+      await flushMicrotasks(60)
+      expect(createSessionMessageMock).toHaveBeenCalledTimes(1)
+      expect(activateWechat).toHaveBeenCalledTimes(1)
+      expect(activateWechat.mock.invocationCallOrder[0]).toBeLessThan(createSessionMessageMock.mock.invocationCallOrder[0])
+      expect(wechatSend).toHaveBeenCalledTimes(['wrong-agent', 'activation-failure'].includes(outcome) ? 0 : ['cancelled', 'stream-error'].includes(outcome) ? 1 : 2)
+      const events = publishMock.mock.calls.map(([, event]) => event)
+      if (outcome === 'send-failure') {
+        expect(events).toContainEqual(expect.objectContaining({ type: 'delivery-error',
+          error: { code: 'WECHAT_DELIVERY_FAILED', message: expect.stringContaining('Agent 不会因此重新执行') } }))
+        expect(events.filter(event => event.type === 'complete')).toHaveLength(1)
+        expect(events.some(event => event.type === 'error')).toBe(false)
+        expect(JSON.stringify(events)).not.toContain('private-secret')
+      } else if (outcome === 'success') {
+        expect(wechatSend.mock.calls).toEqual([['bound-chat', 'hello https://example.com'], ['bound-chat', 'final [REDACTED]']])
+        expect(events).toContainEqual(expect.objectContaining({ type: 'complete' }))
+      } else expect(events.some(event => event.type === 'complete')).toBe(false)
+    })
+
+  it('completes the UI and persists history before delayed WeChat delivery settles', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const session = { id: 'session-1', agent_id: 'agent-1', model: 'claude-3',
+      configuration: { wechat_channel: { channelId: 'wechat-1', chatId: 'bound-chat' } } }
+    getSessionMock.mockResolvedValue(session)
+    wechatGetChannel.mockResolvedValue({ id: 'wechat-1', agentId: 'agent-1', type: 'wechat', isActive: true })
+    wechatGetAdapter.mockReturnValue({ channelId: 'wechat-1', agentId: 'agent-1', channelType: 'wechat',
+      connected: true, sendMessage: wechatSend })
+    const delivery = deferred<void>()
+    wechatSend.mockReset().mockReturnValueOnce(delivery.promise).mockResolvedValue(undefined)
+    const history = deferred<any>()
+    createSessionMessageMock.mockResolvedValue(createMockStream(new ReadableStream({ start(c) {
+      c.enqueue({ type: 'text-delta', text: 'final' }); c.close()
+    } }), Promise.resolve(), history.promise))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    await handlers.get('CherryChatStream_MessageCreate')(null, { sessionId: 'session-1', content: 'hello', requestId: 'slow-relay' })
+    await flushMicrotasks(60)
+    expect(publishMock.mock.calls.filter(([, event]) => event.type === 'complete')).toHaveLength(1)
+    expect(wechatSend).toHaveBeenCalledTimes(1)
+    expect(activateWechat).toHaveBeenCalledWith(session)
+    // A later desktop selection must not be overwritten by this turn's delayed delivery.
+    const laterSession = { ...session, id: 'later-session' }
+    await activateWechat(laterSession)
+    history.resolve({ assistantMessage: { id: 'saved' } })
+    await flushMicrotasks(20)
+    expect(sessionChangedMock).toHaveBeenCalled()
+    delivery.reject(new Error('private transport error'))
+    await flushMicrotasks(60)
+    expect(wechatSend).toHaveBeenCalledTimes(2)
+    expect(publishMock.mock.calls.filter(([, event]) => event.type === 'delivery-error')).toHaveLength(1)
+    expect(publishMock.mock.calls.filter(([, event]) => event.type === 'complete')).toHaveLength(1)
+    expect(createSessionMessageMock).toHaveBeenCalledTimes(1)
+    expect(activateWechat.mock.calls.map(([value]) => value.id)).toEqual(['session-1', 'later-session'])
+  })
+
+  it('awaits activation before Agent startup and does not reactivate during startup retries', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const session = { id: 'session-1', agent_id: 'agent-1', model: 'claude-3',
+      configuration: { wechat_channel: { channelId: 'wechat-1', chatId: 'bound-chat' } } }
+    getSessionMock.mockResolvedValue(session)
+    wechatGetChannel.mockResolvedValue({ id: 'wechat-1', agentId: 'agent-1', type: 'wechat', isActive: true })
+    wechatGetAdapter.mockReturnValue({ channelId: 'wechat-1', agentId: 'agent-1', channelType: 'wechat',
+      connected: true, sendMessage: wechatSend })
+    wechatSend.mockReset().mockResolvedValue(undefined)
+    const activation = deferred<void>()
+    activateWechat.mockReturnValueOnce(activation.promise)
+    createSessionMessageMock.mockRejectedValueOnce(new Error('database is locked'))
+      .mockResolvedValue(createMockStream(new ReadableStream({ start(c) { c.close() } })))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const pending = handlers.get('CherryChatStream_MessageCreate')(null, {
+      sessionId: 'session-1', content: 'hello', requestId: 'activation-first'
+    })
+    await flushMicrotasks(80)
+    expect(activateWechat).toHaveBeenCalledTimes(1)
+    expect(createSessionMessageMock).not.toHaveBeenCalled()
+    expect(wechatSend).not.toHaveBeenCalled()
+    activation.resolve()
+    await vi.runAllTimersAsync()
+    expect(await pending).toEqual({ ok: true, requestId: 'activation-first' })
+    await flushMicrotasks(80)
+    expect(createSessionMessageMock).toHaveBeenCalledTimes(2)
+    expect(activateWechat).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['valid', 'wrong-agent', 'wrong-channel-agent', 'wrong-channel-type', 'activation-failure', 'ordinary', 'false', 'invalid-update'])
+    ('validates and activates session updates without persisting special fields: %s', async outcome => {
+      const handlers = new Map<string, any>()
+      handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+      const session = { id: 'session-1', agent_id: 'agent-1', model: 'claude-3',
+        configuration: outcome === 'ordinary' ? {} : { wechat_channel: { channelId: 'wechat-1', chatId: 'bound-chat' } } }
+      getSessionMock.mockResolvedValue(session)
+      wechatGetChannel.mockResolvedValue({ id: 'wechat-1', agentId: outcome === 'wrong-channel-agent' ? 'other' : 'agent-1',
+        type: outcome === 'wrong-channel-type' ? 'telegram' : 'wechat', isActive: true })
+      updateSessionMock.mockResolvedValue({ ...session, name: 'updated' })
+      if (outcome === 'activation-failure') activateWechat.mockRejectedValue(new Error('activation failed'))
+      const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+      registerSessionStreamIpc()
+      const result = await handlers.get('CherryChatStream_SessionUpdate')(null, {
+        sessionId: 'session-1', agent_id: outcome === 'wrong-agent' ? 'other' : 'agent-1',
+        activateWechat: outcome !== 'false', name: 'updated',
+        ...(outcome === 'invalid-update' ? { configuration: { wechat_channel: { channelId: '', chatId: '' } } } : {})
+      })
+      expect(result.ok).toBe(['valid', 'false'].includes(outcome))
+      if (['valid', 'false', 'activation-failure'].includes(outcome)) {
+        expect(updateSessionMock).toHaveBeenCalledWith('agent-1', 'session-1', { name: 'updated' })
+        expect(activateWechat).toHaveBeenCalledTimes(outcome === 'false' ? 0 : 1)
+        if (outcome === 'valid') expect(activateWechat).toHaveBeenCalledWith(result.session)
+      } else {
+        expect(updateSessionMock).not.toHaveBeenCalled()
+        expect(activateWechat).not.toHaveBeenCalled()
+      }
+    })
+
+  it('activates without a metadata write when activateWechat is the only update', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const session = { id: 'session-1', agent_id: 'agent-1', model: 'claude-3',
+      configuration: { wechat_channel: { channelId: 'wechat-1', chatId: 'bound-chat' } } }
+    getSessionMock.mockResolvedValue(session)
+    wechatGetChannel.mockResolvedValue({ id: 'wechat-1', agentId: 'agent-1', type: 'wechat', isActive: true })
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const result = await handlers.get('CherryChatStream_SessionUpdate')(null, {
+      sessionId: 'session-1', agent_id: 'agent-1', activateWechat: true
+    })
+    expect(result).toEqual({ ok: true, session })
+    expect(updateSessionMock).not.toHaveBeenCalled()
+    expect(activateWechat).toHaveBeenCalledWith(session)
   })
 
   it('gets a session by ID without listing or enriching unrelated sessions', async () => {

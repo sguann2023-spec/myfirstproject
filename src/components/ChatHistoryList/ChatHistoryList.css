@@ -54,6 +54,29 @@
   color: #5a95f0;
 }
 
+.chat-history-list__header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chat-history-list__create-workspace {
+  border: none;
+  background: transparent;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #666;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.chat-history-list__create-workspace:hover {
+  color: #333;
+  background: #e2e2e2;
+}
+
 .chat-history-list__toggle-all {
   border: none;
   background: transparent;
@@ -138,6 +161,24 @@
   color: #666;
   margin-left: -4px;
   flex-shrink: 0;
+}
+
+.chat-history-list__wechat-icon {
+  color: #07c160;
+  font-size: 14px;
+}
+
+.chat-history-list__wechat-hint {
+  margin: 5px 0 0 28px;
+  color: #888;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chat-history-list__group-toggle.is-wechat .chat-history-list__group-actions {
+  top: 20px;
 }
 
 .chat-history-list__item-title.chat-history-list__group-title {

@@ -3,6 +3,7 @@ import useAttachmentPrompt from './useAttachmentPrompt';
 import useUploadCardVisibility from './useUploadCardVisibility';
 import { getConversationPlaceholder } from './conversationPlaceholder';
 import { buildAttachmentPurposeGroups, buildPurposeAttachmentReferences, normalizeAttachmentPurpose } from './attachmentPurpose';
+import { createDirectoryUpload, isDirectoryUpload, isLocalDirectory } from './directoryAttachment';
 import ThinkingLevelSlider from './ThinkingLevelSlider';
 import { thinkingSendOptions } from './thinkingLevels';
 import { useAgent } from '@renderer/hooks/agents/useAgent';
@@ -1127,12 +1128,11 @@ const tryGetNativeFilePath = (value) => {
     return '';
   }
 };
-const createLocalAttachmentEntry = async (rawFile = {}, { validateMusicAudio = false, purpose = '' } = {}) => {
-  const targetFile = isFileLike(rawFile) ? rawFile : rawFile?.originFileObj;
+const createLocalAttachmentEntry = async (rawFile = {}, { validateMusicAudio = false, purpose = '', allowDirectories = false } = {}) => {
+  const targetFile = isFileLike(rawFile) || isDirectoryUpload(rawFile) ? rawFile : rawFile?.originFileObj;
   const uid = rawFile?.uid || targetFile?.uid || `${Date.now()}_${Math.random().toString(36).slice(2)}`;
   if (!targetFile) return null;
 
-  const localObjectUrl = createLocalObjectUrl(targetFile);
   const sourcePath = normalizePath(
     targetFile?.path
     || rawFile?.path
@@ -1142,6 +1142,22 @@ const createLocalAttachmentEntry = async (rawFile = {}, { validateMusicAudio = f
     || rawFile?.webkitRelativePath
     || ''
   ).trim();
+  if (await isLocalDirectory(targetFile, sourcePath, window?.api?.file)) {
+    if (!allowDirectories) {
+      message.error('当前模式不支持文件夹，请选择文件');
+      return null;
+    }
+    const fileMeta = createLocalReferenceFile({
+      rootPath: sourcePath,
+      node: { name: targetFile.name, type: 'directory' },
+      sourceType: 'local',
+    });
+    return {
+      uploadItem: { uid, name: fileMeta.name, type: fileMeta.fileType, size: 0, status: 'done' },
+      fileMeta: { ...fileMeta, uid, purpose: normalizeAttachmentPurpose(purpose) },
+    };
+  }
+  const localObjectUrl = createLocalObjectUrl(targetFile);
   const fileType = getResolvedUploadFileType(rawFile);
   const kind = getFileKindFromType(fileType);
   let mediaMetadata = localObjectUrl && (kind === 'video' || kind === 'audio')
@@ -4392,7 +4408,7 @@ const Composer = ({
 
   const queueFilesForUpload = React.useCallback(async (files = [], { purpose = '', followActivePurpose = false } = {}) => {
     if (skillExampleLoading) return;
-    // Drag/drop and paste only follow a purpose tab when the dual reference/material
+    // Generic input drops and paste only follow a purpose tab when the dual reference/material
     // input already exists; otherwise attach plainly so the tabs are never auto-opened.
     const requestedPurpose = followActivePurpose
       ? (attachmentPurposeGroups
@@ -4404,7 +4420,7 @@ const Composer = ({
     const attachmentPurpose = !activeTool && !skillExample && skillExampleGroups.length === 0
       ? normalizeAttachmentPurpose(requestedPurpose)
       : '';
-    const normalizedFiles = files.filter((item) => isFileLike(item));
+    const normalizedFiles = files.filter((item) => isFileLike(item) || isDirectoryUpload(item));
     if (normalizedFiles.length === 0) return;
     const pendingSlotId = attachmentPurpose ? '' : String(pendingTemplateSlotAutoReferenceRef.current || '').trim();
     const exampleSlotId = pendingSlotId || activeSkillExampleSlot;
@@ -4579,7 +4595,10 @@ const Composer = ({
     }
     const createdEntries = (await Promise.all(
       (activeTool === 'music-generate' ? musicValidatedFiles : uploadableFiles).map((file) => createLocalAttachmentEntry(
-        file, { validateMusicAudio: activeTool === 'music-generate', purpose: attachmentPurpose }
+        file, {
+          validateMusicAudio: activeTool === 'music-generate', purpose: attachmentPurpose,
+          allowDirectories: !activeTool && !skillExample && skillExampleGroups.length === 0,
+        }
       ))
     )).filter(Boolean);
     const nextEntries = isDigitalHumanPendingSlot
@@ -4663,6 +4682,27 @@ const Composer = ({
   React.useEffect(() => {
     queueFilesForUploadRef.current = queueFilesForUpload;
   }, [queueFilesForUpload]);
+
+  const folderPickerContextRef = React.useRef(null);
+  folderPickerContextRef.current = { runtimeSessionId, activeTool, skillExample };
+  const handleSelectMaterialFolder = React.useCallback(async () => {
+    const context = folderPickerContextRef.current;
+    try {
+      const selectFolder = window?.api?.file?.selectFolder;
+      if (typeof selectFolder !== 'function') {
+        message.error('当前环境不支持选择本地文件夹');
+        return;
+      }
+      const path = await selectFolder({ title: '添加素材文件夹' });
+      const current = folderPickerContextRef.current;
+      if (!path || current.runtimeSessionId !== context.runtimeSessionId
+        || current.activeTool !== context.activeTool || current.skillExample !== context.skillExample) return;
+      const directory = createDirectoryUpload(path);
+      if (directory) await queueFilesForUploadRef.current([directory], { purpose: 'material' });
+    } catch (error) {
+      message.error(error?.message || '添加素材文件夹失败，请重试');
+    }
+  }, []);
 
   const hasDraggedFiles = React.useCallback((event) => {
     const dataTransferTypes = Array.from(event?.dataTransfer?.types || []);
@@ -5706,7 +5746,22 @@ const Composer = ({
   }, [activeTool, exitTextAddMode]);
 
   return (
-    <div className="chat-panel__composer" data-active-tool={skillExample ? 'skill-example' : activeTool || 'chat'}>
+    <div
+      className={`chat-panel__composer${isDragActive ? ' drag-active' : ''}`}
+      data-active-tool={skillExample ? 'skill-example' : activeTool || 'chat'}
+      onDragEnter={handleInputDragEnter}
+      onDragOver={handleInputDragOver}
+      onDragLeave={handleInputDragLeave}
+      onDrop={handleInputDrop}
+    >
+      {isDragActive ? (
+        <div className="chat-panel__drag-upload-overlay" aria-hidden="true">
+          <div className="chat-panel__drag-upload-card">
+            <UploadIcon className="chat-panel__drag-upload-icon" />
+            <div className="chat-panel__drag-upload-text">将文件拖放到此处以添加到你的消息中</div>
+          </div>
+        </div>
+      ) : null}
       <TemplatePickerDialog open={templatePickerOpen} onClose={() => setTemplatePickerOpen(false)}
         onSelect={(selection) => {
           window.ipc.send('open-template-edit-window', selection);
@@ -5768,6 +5823,7 @@ const Composer = ({
             setActiveSkillExampleSlot(slotId);
           }}
           onRemove={(file) => removeLocalFile(file?.uid)}
+          onAddFolder={attachmentPurposeGroups ? handleSelectMaterialFolder : undefined}
           onAddFile={(placeholder, anchorElement) => {
             const purpose = normalizeAttachmentPurpose(placeholder?.purpose);
             if (purpose) {
@@ -6121,11 +6177,7 @@ const Composer = ({
               beginnerGuideInputAreaRef.current = node;
             }
           }}
-          className={`chat-panel__input-wrap ${showAttachmentUploadCards ? 'chat-panel__input-wrap--with-upload-cards' : ''} ${inputEditorHidden ? 'chat-panel__input-wrap--hidden' : ''} ${isDragActive ? 'drag-active' : ''} ${mentionState.open && (mentionState.symbol === '#' || mentionState.symbol === '@') ? 'chat-panel__input-wrap--mention-open' : ''}`}
-          onDragEnter={handleInputDragEnter}
-          onDragOver={handleInputDragOver}
-          onDragLeave={handleInputDragLeave}
-          onDrop={handleInputDrop}
+          className={`chat-panel__input-wrap ${showAttachmentUploadCards ? 'chat-panel__input-wrap--with-upload-cards' : ''} ${inputEditorHidden ? 'chat-panel__input-wrap--hidden' : ''} ${mentionState.open && (mentionState.symbol === '#' || mentionState.symbol === '@') ? 'chat-panel__input-wrap--mention-open' : ''}`}
         >
           {mentionState.open && (
             (mentionState.symbol === '@')
@@ -6298,21 +6350,18 @@ const Composer = ({
           ) : null}
           {showAttachmentUploadCards ? (
             <AttachmentUploadCards
+              onSelectFolder={handleSelectMaterialFolder}
               onSelect={(purpose) => {
                 const trigger = purpose === 'reference' ? referenceUploadTriggerRef : materialUploadTriggerRef;
                 trigger.current?.click();
               }}
+              onDropFiles={(files, purpose) => {
+                resetDragState();
+                queueFilesForUpload(files, { purpose });
+              }}
             />
           ) : null}
           <div className={`chat-panel__input-editor${inputEditorHidden ? ' chat-panel__input-editor--hidden' : ''}${showVoiceSquareTextTemplates ? ' chat-panel__input-editor--with-voice-templates' : ''}`}>
-            {isDragActive ? (
-              <div className="chat-panel__drag-upload-overlay" aria-hidden="true">
-                <div className="chat-panel__drag-upload-card">
-                  <UploadIcon className="chat-panel__drag-upload-icon" />
-                  <div className="chat-panel__drag-upload-text">将文件拖放到此处以添加到你的消息中</div>
-                </div>
-              </div>
-            ) : null}
             <EditorContent
               editor={editor}
               className="chat-panel__input chat-panel__input--tiptap"

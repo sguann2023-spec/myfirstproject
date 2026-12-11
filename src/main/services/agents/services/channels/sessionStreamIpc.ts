@@ -54,6 +54,7 @@ import { getWorkspaceActivityPaths, isWorkspaceRunning, workspaceActivity, works
 import { CHERRY_CLAW_AGENT_ID } from '../builtin/BuiltinAgentIds'
 import { conversationSegmentService } from '../claudecode/session-architecture/ConversationSegmentService'
 import { sessionStreamBus, type SessionStreamChunk } from './SessionStreamBus'
+import { activateWechatDesktopSession, createWechatDesktopRelay, validateWechatDesktopSession } from './wechatDesktopRelay'
 
 const activeSubscriptions = new Map<string, () => void>()
 const activeAbortControllers = new Map<string, { controller: AbortController; requestId: string }>()
@@ -2738,18 +2739,26 @@ export function registerSessionStreamIpc(): void {
       const sessionId = String(payload?.sessionId || payload?.id || '').trim()
       if (!sessionId) return { ok: false, error: 'sessionId is required' }
       const existing = await resolveSessionById(sessionId, payload?.agent_id)
-      if (!existing) return { ok: false, error: 'session not found' }
+      if (!existing || (payload?.agent_id && payload.agent_id !== existing.agent_id)) {
+        return { ok: false, error: 'session not found' }
+      }
 
-      const { sessionId: _sessionId, id: _id, ...updates } = payload || {}
+      const { sessionId: _sessionId, id: _id, agent_id: _agentId, activateWechat, ...updates } = payload || {}
       if (existing.agent_id === DEFAULT_RUNTIME_AGENT_ID) {
         const ensured = await ensureDefaultAgentExists(String(updates?.model || '').trim())
         if (!ensured) return { ok: false, error: 'Agent not found' }
       }
-      const session = await sessionService.updateSession(existing.agent_id, sessionId, updates)
+      if (activateWechat === true) await validateWechatDesktopSession({ ...existing, ...updates })
+      const session = Object.keys(updates).length
+        ? await sessionService.updateSession(existing.agent_id, sessionId, updates) : existing
       if (!session) return { ok: false, error: 'session not found' }
+      if (activateWechat === true) await activateWechatDesktopSession(session)
       broadcastSessionChanged(existing.agent_id, sessionId, true, { reason: 'metadata' })
       return { ok: true, session }
     } catch (error) {
+      if (payload?.activateWechat === true) return {
+        ok: false, code: 'WECHAT_SESSION_ACTIVATION_FAILED', error: '微信会话激活失败，请检查 Agent 和渠道绑定。'
+      }
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -2823,7 +2832,9 @@ export function registerSessionStreamIpc(): void {
       if (!content) return { ok: false, error: 'content is required' }
 
       let session = await resolveSessionById(sessionId, payload?.agent_id)
-      if (!session) return { ok: false, error: 'session not found' }
+      if (!session || (payload?.agent_id && payload.agent_id !== session.agent_id)) {
+        return { ok: false, error: 'session not found' }
+      }
       if (content === '/clear') await sessionService.invalidateTokenContext(session.agent_id, sessionId)
       const sessionMessageService = await getSessionMessageService()
       const rawModel = String(payload?.model || '').trim()
@@ -2839,6 +2850,16 @@ export function registerSessionStreamIpc(): void {
         })
         if (updatedSession) {
           session = updatedSession
+        }
+      }
+
+      if (Object.prototype.hasOwnProperty.call(session.configuration ?? {}, 'wechat_channel')) {
+        try {
+          // Activate once before Agent startup, never from delayed channel delivery.
+          await activateWechatDesktopSession(session)
+        } catch {
+          return { ok: false, code: 'WECHAT_SESSION_ACTIVATION_FAILED',
+            error: '微信会话激活失败，请检查 Agent 和渠道绑定。' }
         }
       }
 
@@ -2977,6 +2998,14 @@ export function registerSessionStreamIpc(): void {
       if (!stream || !streamFinished || !completion) {
         throw new Error('Session message stream did not initialize after retries')
       }
+      let relayCancelled = false
+      const wechatRelay = createWechatDesktopRelay(session,
+        () => relayCancelled || isRequestCancelled(requestId), undefined, (message) => {
+          sessionStreamBus.publish(sessionId, { sessionId, agentId: session.agent_id, requestId,
+            type: 'delivery-error', error: { message, code: 'WECHAT_DELIVERY_FAILED' } })
+          logger.warn('[SessionStreamIpc] WeChat desktop delivery failed', { sessionId, requestId })
+        })
+      wechatRelay?.sendUser(content)
       void streamFinished.then(() => {
         if (isRequestCancelled(requestId)) {
           return
@@ -3009,6 +3038,7 @@ export function registerSessionStreamIpc(): void {
             if (isRequestCancelled(requestId)) {
               break
             }
+            wechatRelay?.collect(value)
             if (!firstChunkLogged) {
               firstChunkLogged = true
               clearTimeout(firstChunkWarnTimer)
@@ -3032,15 +3062,20 @@ export function registerSessionStreamIpc(): void {
           }
           clearTimeout(firstChunkWarnTimer)
           if (isRequestCancelled(requestId)) {
+            relayCancelled = true
             await completion.catch(() => undefined)
             return
           }
+          const deliveryError = wechatRelay?.error
+          // Transport delivery is independent of UI completion and history persistence.
+          void wechatRelay?.finish()
           // Finish the UI after all chunks have been delivered, not after DB writes.
           sessionStreamBus.publish(sessionId, {
             sessionId,
             agentId: session.agent_id,
             requestId,
-            type: 'complete'
+            type: 'complete',
+            ...(deliveryError ? { error: { message: deliveryError, code: 'WECHAT_DELIVERY_FAILED' } } : {})
           })
           void historyPersisted?.then((completionResult) => {
             if (!completionResult?.assistantMessage || isRequestCancelled(requestId)) {
@@ -3056,6 +3091,7 @@ export function registerSessionStreamIpc(): void {
             })
           })
         } catch (error) {
+          relayCancelled = true
           if (isRequestCancelled(requestId)) {
             return
           }

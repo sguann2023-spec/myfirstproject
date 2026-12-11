@@ -12,6 +12,7 @@ vi.mock('../../components/HelpSettings/HelpSettings', () => ({ default: () => <d
 vi.mock('../../components/AccountSecurity/AccountSecurity', () => ({ default: () => <div>Account</div> }));
 vi.mock('../../components/AboutUs/AboutUs', () => ({ default: () => <div>About</div> }));
 vi.mock('../../components/PolicyAgreement/PolicyAgreement', () => ({ default: () => <div>Policy</div> }));
+vi.mock('../../components/WeChatSettings/WeChatSettings', () => ({ default: () => <div data-testid="wechat">WeChat</div> }));
 
 let root, container, ipc, navigate;
 beforeEach(() => {
@@ -27,6 +28,19 @@ afterEach(async () => {
   delete window.require; delete globalThis.IS_REACT_ACT_ENVIRONMENT;
 });
 const header = () => container.querySelector('.setting-content-header').textContent;
+it('reaches WeChat from the URL, sidebar and existing-window navigation', async () => {
+  window.history.replaceState({}, '', '/?view=settings&tab=wechat');
+  await act(async () => root.render(<SettingPage />));
+  expect(header()).toBe('微信连接');
+  expect(container.querySelector('[data-testid="wechat"]')).not.toBeNull();
+  await act(async () => navigate({}, { tab: 'general' }));
+  const menu = [...container.querySelectorAll('.setting-menu-item')].find(item => item.textContent === '微信连接');
+  await act(async () => menu.click());
+  expect(header()).toBe('微信连接');
+  await act(async () => navigate({}, { tab: 'help' }));
+  await act(async () => navigate({}, { tab: 'wechat' }));
+  expect(header()).toBe('微信连接');
+});
 it('opens the lazy models tab from the URL and responds to navigation events', async () => {
   window.history.replaceState({}, '', '/?view=settings&tab=models');
   await act(async () => root.render(<SettingPage />));
@@ -47,7 +61,8 @@ it('removes switch from the sidebar while retaining models and ignores legacy IP
   const menus = [...container.querySelectorAll('.setting-menu-item')];
   const modelsIndex = menus.findIndex(item => item.textContent === '模型设置');
   expect(modelsIndex).toBeGreaterThanOrEqual(0);
-  expect(menus[modelsIndex + 1].textContent).toBe('使用帮助');
+  expect(menus[modelsIndex + 1].textContent).toBe('微信连接');
+  expect(menus[modelsIndex + 2].textContent).toBe('使用帮助');
   expect(menus.some(item => item.textContent === 'switch')).toBe(false);
   expect(container.querySelector('.lucide-arrow-left-right')).toBeNull();
   await act(async () => menus[modelsIndex].click());

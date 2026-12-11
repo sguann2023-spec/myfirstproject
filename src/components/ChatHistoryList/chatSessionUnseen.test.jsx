@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { hasActiveChatRequest } from '../../page/HomePage/chatStreamLifecycle';
+import { createWeChatSessionDiscovery } from '../../page/HomePage/weChatSessionDiscovery';
 const home = fs.readFileSync(`${process.cwd()}/src/page/HomePage/HomePage.jsx`, 'utf8');
 function setup() {
   const state = { unread: {}, focused: true };
@@ -21,12 +23,17 @@ function sessionChanged(c, pending = false) {
   let listener;
   const hydrate = vi.fn();
   const deferred = new Map(), settled = new Map([['s1:runtime-1', true]]);
-  const start = home.indexOf('    return api.onSessionChanged((payload) => {');
-  const end = home.indexOf('\n  }, [canUseAgentRuntime, hydratePersistedChatSessionFromHistory]);', start);
+  const start = home.indexOf('    const unsubscribe = api?.onSessionChanged?.((payload) => {');
+  const end = home.indexOf('\n    return () => {', start);
   vm.runInNewContext(`(() => { ${home.slice(start, end)} })()`, {
     api: { onSessionChanged: callback => { listener = callback; } },
+    disposed: false,
+    discovery: createWeChatSessionDiscovery({ bridge: {}, importSession: () => undefined }),
+    reportDiscoveryError: error => { throw error; },
+    hasActiveChatRequest,
     chatIdByAgentSessionIdRef: { current: new Map([['runtime-1', 's1']]) },
-    chatPendingByRequestIdRef: { current: new Map(pending ? [['req', { agentSessionId: 'runtime-1' }]] : []) },
+    chatPendingByRequestIdRef: { current: new Map(pending ? [['req', { chatId: 's1', agentSessionId: 'runtime-1' }]] : []) },
+    queueCompletionRef: { current: new Map() },
     chatDeferredSessionChangeHydrateRef: { current: deferred },
     chatHistoryHydrateSettledRef: { current: settled },
     recordTaskFinished: c.recordTaskFinished, hydratePersistedChatSessionFromHistory: hydrate

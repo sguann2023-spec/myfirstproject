@@ -109,6 +109,11 @@ const shellBridge = { // ⚠️ 统一使用一个名字
 
 // 暴露一个安全的 API 给渲染进程
 const electronBridge = {
+    wechatSettings: {
+        getStatus: () => ipcRenderer.invoke('legacy-wechat:status'),
+        connect: () => ipcRenderer.invoke('legacy-wechat:connect'),
+        disconnect: () => ipcRenderer.invoke('legacy-wechat:disconnect')
+    },
     // 用于打开下载目录
     openDownloadDirectory: (directoryPath) => ipcRenderer.send('open-download-directory', directoryPath),
     // 用于启动文件监控

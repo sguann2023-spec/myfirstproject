@@ -55,6 +55,33 @@ afterEach(async () => {
 });
 
 describe('toolbar attachment media previews', () => {
+  it('shows directory materials with a folder icon and label rather than a media preview', async () => {
+    const folder = { uid: 'folder', name: 'assets', fileType: 'inode/directory', sourcePath: '/tmp/assets', url: 'file:///tmp/assets', purpose: 'material' };
+    await render({ files: [], fileGroups: buildAttachmentPurposeGroups([folder]), activeGroupKey: 'attachment-purpose:material' });
+    expect(container.querySelector('svg.lucide-folder')).not.toBeNull();
+    expect(container.textContent).toContain('assets');
+    expect(container.textContent).toContain('文件夹');
+    expect(container.querySelector('[aria-label="预览 assets"]')).toBeNull();
+  });
+
+  it.each(['添加文件', '添加文件夹'])('offers %s from the material group add tile', async (label) => {
+    const onAddFile = vi.fn();
+    const onAddFolder = vi.fn();
+    await render({ files: [], fileGroups: buildAttachmentPurposeGroups([{ ...files[1], purpose: 'reference' }]),
+      activeGroupKey: 'attachment-purpose:material', onAddFile, onAddFolder });
+    await click(container.querySelector('.chat-panel__local-file-preview-placeholder'));
+    expect(onAddFile).not.toHaveBeenCalled();
+    expect(onAddFolder).not.toHaveBeenCalled();
+    await click(Array.from(document.querySelectorAll('[role="menuitem"]')).find((item) => item.textContent === label));
+    if (label === '添加文件夹') {
+      expect(onAddFolder).toHaveBeenCalledOnce();
+      expect(onAddFile).not.toHaveBeenCalled();
+    } else {
+      expect(onAddFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ purpose: 'material' }));
+      expect(onAddFolder).not.toHaveBeenCalled();
+    }
+  });
+
   it('reuses skill group tabs for reference/material and routes add actions with purpose', async () => {
     const onAddFile = vi.fn();
     const reference = { ...files[1], purpose: 'reference' };

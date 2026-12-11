@@ -947,6 +947,11 @@ const shellBridge = {
 // Legacy bridge used by old HomePage runtime (pre-vite migration path).
 // Keep this until renderer side fully migrates from `window.electronAPI` to `window.api`.
 const legacyElectronAPI = {
+  wechatSettings: {
+    getStatus: () => ipcRenderer.invoke('legacy-wechat:status'),
+    connect: () => ipcRenderer.invoke('legacy-wechat:connect'),
+    disconnect: () => ipcRenderer.invoke('legacy-wechat:disconnect')
+  },
   customChatModels: api.customChatModels,
   officialChatModels: api.officialChatModels,
   // 根因修复：openExternal 实际定义在 api.shell 下，此前误引 api.openExternal（undefined），

@@ -6,6 +6,8 @@ vi.mock('@logger', () => ({
   }
 }))
 
+vi.mock('@main/utils', () => ({ getDataPath: () => '/mock/Channels' }))
+
 vi.mock('../../ChannelManager', () => ({
   registerAdapterFactory: vi.fn()
 }))
@@ -40,13 +42,14 @@ const mockBot = {
 }
 
 vi.mock('../wechat/WeChatProtocol', () => ({
-  WeixinBot: vi.fn().mockImplementation(() => mockBot)
+  WeixinBot: vi.fn().mockImplementation(function () { return mockBot })
 }))
 
 // Import the module to trigger self-registration side effect
 import '../wechat/WeChatAdapter'
 
 import { registerAdapterFactory } from '../../ChannelManager'
+import { clearWeChatLoginState, getWeChatLoginState } from '../../wechatLoginState'
 
 function getFactory() {
   const call = vi.mocked(registerAdapterFactory).mock.calls.find((c) => c[0] === 'wechat')
@@ -56,6 +59,7 @@ function getFactory() {
 
 describe('WeChatAdapter', () => {
   beforeEach(() => {
+    clearWeChatLoginState('ch-1')
     messageHandler = null
     mockBot.hasCredentials.mockClear().mockResolvedValue(true)
     mockBot.login.mockClear().mockResolvedValue({ userId: 'test-user' })
@@ -98,6 +102,55 @@ describe('WeChatAdapter', () => {
     expect(mockBot.login).toHaveBeenCalledTimes(1)
     expect(mockBot.onMessage).toHaveBeenCalledTimes(1)
     expect(mockBot.run).toHaveBeenCalledTimes(1)
+    expect(getWeChatLoginState('ch-1')).toEqual({ status: 'confirmed', url: '', userId: 'test-user' })
+  })
+
+  it('caches QR login state even without a main window', async () => {
+    const adapter = createAdapter()
+    const { WeixinBot } = await import('../wechat/WeChatProtocol')
+    mockBot.hasCredentials.mockResolvedValue(false)
+    let finishLogin: (value: any) => void = () => undefined
+    mockBot.login.mockImplementationOnce(async () => {
+      const options = vi.mocked(WeixinBot).mock.calls.at(-1)?.[0] as any
+      options.onQrUrl('https://wechat.test/qr')
+      return new Promise(resolve => { finishLogin = resolve })
+    })
+    await adapter.connect()
+    expect(getWeChatLoginState('ch-1')).toEqual({ status: 'pending', url: 'https://wechat.test/qr', userId: undefined })
+    finishLogin({ userId: 'scan-user' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(getWeChatLoginState('ch-1')?.status).toBe('confirmed')
+    await adapter.disconnect()
+    expect(getWeChatLoginState('ch-1')?.status).toBe('disconnected')
+  })
+
+  it('emits failure status when credential readiness or cached login fails', async () => {
+    for (const phase of ['readiness', 'login']) {
+      const adapter = createAdapter()
+      const status = vi.fn()
+      adapter.on('statusChange', status)
+      if (phase === 'readiness') mockBot.hasCredentials.mockRejectedValueOnce(new Error('credential read failed'))
+      else mockBot.login.mockRejectedValueOnce(new Error('cached login failed'))
+      await expect(adapter.connect()).rejects.toThrow('failed')
+      expect(status).toHaveBeenLastCalledWith(expect.objectContaining({ connected: false, error: expect.stringContaining('failed') }))
+    }
+  })
+
+  it('publishes expired QR state for the inline retry overlay', async () => {
+    const adapter = createAdapter()
+    const { WeixinBot } = await import('../wechat/WeChatProtocol')
+    mockBot.hasCredentials.mockResolvedValue(false)
+    mockBot.login.mockImplementationOnce(async () => {
+      const options = vi.mocked(WeixinBot).mock.calls.at(-1)?.[0] as any
+      options.onQrUrl('expired-qr')
+      options.onQrExpired('expired-qr')
+      throw new Error('QR code expired')
+    })
+    await adapter.connect()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(getWeChatLoginState('ch-1')).toMatchObject({ status: 'expired', url: 'expired-qr' })
+    expect(adapter.connected).toBe(false)
+    await adapter.disconnect()
   })
 
   it('disconnect() stops the bot', async () => {

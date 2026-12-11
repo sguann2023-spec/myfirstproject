@@ -1,0 +1,77 @@
+.wechat-connect-dialog .ant-modal-content {
+  border-radius: 28px !important;
+  padding: 32px;
+}
+.wechat-connect-dialog .ant-modal-header {
+  border-radius: 28px !important;
+}
+
+.wechat-connect-dialog .ant-modal-title {
+  font-size: 16px;
+  font-weight: 500;
+  margin-top: 8px;
+  margin-left: 8px;
+}
+
+.wechat-connect-dialog .ant-modal-body {
+  min-height: 380px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 28px 0;
+}
+
+.wechat-connect-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+  text-align: center;
+}
+
+.wechat-connect-dialog .ant-modal-mask {
+  backdrop-filter: blur(6px);
+}
+
+.wechat-connect-qr {
+  position: relative;
+  width: 260px;
+  height: 260px;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.wechat-connect-qr__retry,
+.wechat-connect-qr__loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.wechat-connect-qr__retry {
+  width: 100%;
+  border: 0;
+  padding: 20px;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.wechat-connect-qr__retry svg {
+  margin-bottom: 20px;
+}
+
+.wechat-connect-qr__retry:focus-visible {
+  outline: 3px solid #1677ff;
+  outline-offset: -3px;
+}
+
+.wechat-connect-qr__loading {
+  background: rgb(255 255 255 / 85%);
+}

@@ -31,7 +31,11 @@ import DownloadList from '../../components/DownloadList/DownloadList';
 import DraftDownloadSuccessPreview from '../../components/DraftDownloadSuccessPreview/DraftDownloadSuccessPreview';
 import PresetList from '../../components/PresetList/PresetList';
 import Preset from '../../components/Preset/Preset';
-import ChatHistoryList from '../../components/ChatHistoryList/ChatHistoryList';
+import ChatHistoryList, { isWeChatWorkspace } from '../../components/ChatHistoryList/ChatHistoryList';
+import { canReuseWeChatWorkspaceSession, createWeChatSessionDiscovery, getWeChatSessionBinding, getWeChatWorkspaceInheritance, isBackendWeChatSession, mergeBackendWeChatSession } from './weChatSessionDiscovery';
+import { activateWeChatSession, createWeChatDeliveryNotifier } from './weChatDesktopActions';
+import { disconnectWeChat, openWeChatChat } from './weChatConnect';
+import WeChatConnectDialog from '../../components/WeChatSettings/WeChatConnectDialog';
 import Chat from '../../components/Chat/Chat';
 import { sendQueue } from '../../components/Chat/sendQueue';
 import composerDraftCache from '../../components/Chat/Composer/composerDraftCache';
@@ -1588,6 +1592,7 @@ const createEmptyChatSession = (options = {}) => {
     updatedAt: now,
     lastUserMessageAt: 0,
     runtimeSessionId: '',
+    runtimeAgentId: String(options?.runtimeAgentId || '').trim(),
     pinnedAudios: [],
     pinnedImages: [],
     pinnedVideos: [],
@@ -1612,9 +1617,11 @@ const shouldRestoreBeginnerGuideInFreshChat = () => (
 );
 
 const isFreshBeginnerGuideChatSession = (session) => {
-  const messageCount = Array.isArray(session?.messages) ? session.messages.length : 0;
-  const runtimeSessionId = String(session?.runtimeSessionId || '').trim();
-  return messageCount === 0 && !runtimeSessionId;
+  // Runtime prewarming is not user activity, including after history is restored lazily.
+  return Array.isArray(session?.messages) && session.messages.length === 0
+    && (!session.title || session.title === DEFAULT_CHAT_TITLE)
+    && !session.lastUserMessageAt
+    && (!session.runtimeSessionId || session.historyLoaded === true || session.lastUserMessageAt === 0);
 };
 
 const sortChatSessions = (sessions) => {
@@ -2545,6 +2552,17 @@ const HomePage = () => {
   const [creditsBalance, setCreditsBalance] = useState(null);
   const [creditsLoading, setCreditsLoading] = useState(true);
   const [selectedPane, setSelectedPane] = useState('chat');
+  const [weChatWorkspacePath, setWeChatWorkspacePath] = useState('wechatclaw');
+  const [weChatConnectOpen, setWeChatConnectOpen] = useState(false);
+  useEffect(() => {
+    let disposed = false;
+    Promise.resolve().then(() => window.api?.getAppInfo?.()).then((info) => {
+      if (!disposed && info?.appDataPath) {
+        setWeChatWorkspacePath(joinLocalPath(info.appDataPath, 'Data', 'wechatclaw'));
+      }
+    }).catch((error) => logger.warn('[HomePage] WeChat workspace path unavailable', error));
+    return () => { disposed = true; };
+  }, []);
   const selectedPaneRef = useRef(selectedPane);
   useLayoutEffect(() => { selectedPaneRef.current = selectedPane; }, [selectedPane]);
   const isChatPane = selectedPane === 'chat';
@@ -2682,7 +2700,7 @@ const HomePage = () => {
     setChatDraftInput('请帮我创建一个可以实现「xxx」的 skill');
   }, []);
   const chatHistoryAnimTimerRef = useRef(null);
-  const chatSessionsRef = useRef([]);
+  const chatSessionsRef = useRef(chatSessions);
   const chatSessionsRestoredRef = useRef(false);
   const chatTitleGeneratingSessionIdsRef = useRef(new Set());
   const chatAgentSessionIdByChatIdRef = useRef(new Map());
@@ -2711,6 +2729,13 @@ const HomePage = () => {
   const chatEnsuringAgentSessionByChatIdRef = useRef(new Map());
   const chatHistoryHydratingRef = useRef(new Set());
   const chatHistoryHydrateSettledRef = useRef(new Set());
+  const chatHistoryRefreshQueuedRef = useRef(new Map());
+  const weChatDeliveryNotifierRef = useRef(null);
+  if (!weChatDeliveryNotifierRef.current) {
+    weChatDeliveryNotifierRef.current = createWeChatDeliveryNotifier((message) => window.toast?.warning?.(message));
+  }
+  const weChatActivatingRef = useRef(false);
+  const [weChatActivating, setWeChatActivating] = useState(false);
   const chatWorkspaceMetaHydratingRef = useRef(new Set());
   const chatWorkspaceHydrationSuppressedRef = useRef(new Set());
   const chatDeferredSessionChangeHydrateRef = useRef(new Map());
@@ -2785,7 +2810,15 @@ const HomePage = () => {
     }
 
     const hydrateKey = `${normalizedChatId}:${normalizedSessionId}`;
-    if (chatHistoryHydratingRef.current.has(hydrateKey)) return;
+    if (chatHistoryHydratingRef.current.has(hydrateKey)) {
+      chatHistoryRefreshQueuedRef.current.set(hydrateKey, { chatId: normalizedChatId, sessionId: normalizedSessionId, reason });
+      return;
+    }
+    if (hasActiveChatRequest(normalizedChatId, chatPendingByRequestIdRef.current, queueCompletionRef.current)) {
+      chatDeferredSessionChangeHydrateRef.current.set(normalizedChatId, { chatId: normalizedChatId, sessionId: normalizedSessionId, reason });
+      chatHistoryHydrateSettledRef.current.delete(hydrateKey);
+      return;
+    }
 
     chatHistoryHydrateSettledRef.current.delete(hydrateKey);
     chatHistoryHydratingRef.current.add(hydrateKey);
@@ -2938,6 +2971,11 @@ const HomePage = () => {
         delete next[normalizedChatId];
         return next;
       });
+      const queuedRefresh = chatHistoryRefreshQueuedRef.current.get(hydrateKey);
+      chatHistoryRefreshQueuedRef.current.delete(hydrateKey);
+      if (queuedRefresh && chatSessionsRef.current.some((session) => session.id === normalizedChatId)) {
+        void hydratePersistedChatSessionFromHistory(queuedRefresh);
+      }
     }
   }, []);
 
@@ -3287,6 +3325,7 @@ const HomePage = () => {
               updatedAt: Number(item.updatedAt) || Date.now(),
               lastUserMessageAt: item.lastUserMessageAt === 0 ? 0 : getChatSessionOrderTime(item),
               runtimeSessionId,
+              runtimeAgentId: String(item.runtimeAgentId || item.agent_id || '').trim(),
               accessible_paths: accessiblePaths,
               configuration,
               historyLoaded: runtimeSessionId ? false : true,
@@ -3337,6 +3376,7 @@ const HomePage = () => {
               lastPersistedRuntimeSessionIdsRef.current.add(runtimeSessionId);
             }
           });
+          chatSessionsRef.current = nextSessions;
           setChatSessions(nextSessions);
           setActiveChatId(nextActiveChatId);
           return;
@@ -3428,7 +3468,7 @@ const HomePage = () => {
     };
   }, [chatSessions, activeChatId, chatModelOptions]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const nextChatToAgent = new Map();
     const nextAgentToChat = new Map();
     for (const session of chatSessions) {
@@ -3656,14 +3696,45 @@ const HomePage = () => {
 
   useEffect(() => {
     const api = window?.electronAPI?.agentSessionStream;
-    if (!canUseAgentRuntime || typeof api?.onSessionChanged !== 'function') return undefined;
+    if (!canUseAgentRuntime) return undefined;
+    let disposed = false;
+    const discovery = createWeChatSessionDiscovery({
+      bridge: window.electronAPI.cherryChatStream,
+      isActive: () => !disposed,
+      importSession: (backendSession) => {
+        const next = mergeBackendWeChatSession(chatSessionsRef.current, backendSession);
+        const session = next.find((item) => item.runtimeSessionId === String(backendSession.id || '').trim());
+        if (!session) return undefined;
+        chatSessionsRef.current = next;
+        chatAgentSessionIdByChatIdRef.current.set(session.id, session.runtimeSessionId);
+        chatIdByAgentSessionIdRef.current.set(session.runtimeSessionId, session.id);
+        setChatSessions((prev) => sortChatSessions(mergeBackendWeChatSession(prev, backendSession)));
+        void hydratePersistedChatSessionFromHistory({
+          chatId: session.id, sessionId: session.runtimeSessionId, reason: 'wechat-discovery'
+        });
+        return session.id;
+      },
+    });
+    const reportDiscoveryError = (error) => {
+      if (!disposed) logger.warn('[HomePage] WeChat session discovery failed', error);
+    };
+    void discovery.discoverAll().catch(reportDiscoveryError);
 
-    return api.onSessionChanged((payload) => {
-      if (payload?.reason === 'token-stats') return;
+    const unsubscribe = api?.onSessionChanged?.((payload) => {
       const runtimeSessionId = String(payload?.sessionId || '').trim();
       if (!runtimeSessionId) return;
       const chatId = chatIdByAgentSessionIdRef.current.get(runtimeSessionId);
-      if (!chatId) return;
+      if (!chatId) {
+        void discovery.discoverSession(runtimeSessionId).then((discoveredChatId) => {
+          if (disposed || !discoveredChatId) return;
+          if (payload?.headless && payload?.reason === 'turn-completed'
+            && ['success', 'error', 'cancelled'].includes(payload?.outcome)) {
+            recordTaskFinished(discoveredChatId, payload.outcome, payload.requestId || payload.turnId);
+          }
+        }).catch(reportDiscoveryError);
+        return;
+      }
+      if (payload?.reason === 'token-stats') return;
 
       // Headless also covers metadata updates (e.g. workspace rename), not just finished turns.
       if (payload?.headless && payload?.reason === 'turn-completed'
@@ -3688,6 +3759,10 @@ const HomePage = () => {
         reason: payload?.headless ? 'session-changed.headless' : 'session-changed'
       });
     });
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
   }, [canUseAgentRuntime, hydratePersistedChatSessionFromHistory]);
 
   useEffect(() => {
@@ -3819,6 +3894,11 @@ const HomePage = () => {
           delete next[activeChatSession.id];
           return next;
         });
+        const queuedRefresh = chatHistoryRefreshQueuedRef.current.get(hydrateKey);
+        chatHistoryRefreshQueuedRef.current.delete(hydrateKey);
+        if (queuedRefresh && chatSessionsRef.current.some((session) => session.id === activeChatSession.id)) {
+          void hydratePersistedChatSessionFromHistory(queuedRefresh);
+        }
       }
     })();
 
@@ -4071,7 +4151,7 @@ const HomePage = () => {
     [chatSessions, chatSessionInFlightMap, chatSessionFulfilledMap, chatSessionUnreadMap, toolPermissionRequests]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     chatSessionsRef.current = chatSessions;
   }, [chatSessions]);
 
@@ -4332,10 +4412,11 @@ const HomePage = () => {
       };
 
       const created = await window.electronAPI.cherryChatStream.createSession({
-        agent_id: DEFAULT_RUNTIME_AGENT_ID,
+        agent_id: targetChatSession?.runtimeAgentId || DEFAULT_RUNTIME_AGENT_ID,
         model: chatModel,
         accessible_paths: preferredWorkspacePath ? [preferredWorkspacePath] : [],
         configuration: {
+          ...targetChatSession?.configuration,
           permission_mode: 'bypassPermissions',
           ...(preferredWorkspacePath ? { selected_workspace_path: preferredWorkspacePath } : {}),
           env_vars: {
@@ -4363,6 +4444,23 @@ const HomePage = () => {
       return await ensurePromise;
     } finally {
       chatEnsuringAgentSessionByChatIdRef.current.delete(chatId);
+    }
+  };
+
+  const handleActivateWeChatSession = async () => {
+    const session = activeChatSession;
+    if (!getWeChatSessionBinding(session) || weChatActivatingRef.current) return;
+    weChatActivatingRef.current = true;
+    setWeChatActivating(true);
+    try {
+      const sessionId = session.runtimeSessionId || await ensureAgentSessionForChat(session.id);
+      await activateWeChatSession(window.electronAPI?.cherryChatStream, sessionId);
+      window.toast?.success?.('已设为微信当前会话，微信后续消息将进入此会话');
+    } catch (error) {
+      window.toast?.warning?.(error?.message || '设置微信当前会话失败');
+    } finally {
+      weChatActivatingRef.current = false;
+      setWeChatActivating(false);
     }
   };
 
@@ -4459,6 +4557,11 @@ const HomePage = () => {
     const offChunk = window.electronAPI.cherryChatStream.onChunk((payload) => {
       const agentSessionId = payload?.sessionId;
       const requestId = String(payload?.requestId || '').trim();
+      // Delivery can fail after complete has already retired the pending request.
+      if (payload?.type === 'delivery-error') {
+        weChatDeliveryNotifierRef.current(payload);
+        return;
+      }
       if (!agentSessionId) {
         logger.warn('[HomePage][StreamTrace] drop payload without sessionId', {
           requestId,
@@ -4469,6 +4572,9 @@ const HomePage = () => {
         return;
       }
       const pending = requestId ? chatPendingByRequestIdRef.current.get(requestId) : undefined;
+      if (pending || chatIdByAgentSessionIdRef.current.has(agentSessionId)) {
+        weChatDeliveryNotifierRef.current(payload);
+      }
       if (!pending) {
         const payloadType = String(payload?.type || '');
         const chunkType = String(payload?.chunk?.type || '');
@@ -4893,20 +4999,48 @@ const HomePage = () => {
   }, [canUseAgentRuntime]);
 
   const handleCreateChatSession = (metadata = {}) => {
-    const normalizedWorkspacePath = normalizeLocalPath(metadata?.workspacePath || '').trim();
+    if (metadata?.source === 'wechat-menu-connect') {
+      setWeChatConnectOpen(true);
+      return;
+    }
+    if (metadata?.source === 'wechat-disconnect') {
+      return disconnectWeChat(window.electronAPI?.wechatSettings, {
+        onDisconnected: () => {
+          setWeChatConnectOpen(false);
+          window.toast?.success?.('已取消微信连接');
+        },
+        onError: (message) => window.toast?.warning?.(message)
+      });
+    }
+    if (metadata?.source === 'wechat-connect') {
+      return openWeChatChat(window.electronAPI?.wechatSettings, {
+        openDialog: () => setWeChatConnectOpen(true),
+        createChat: (connectedChannel) => handleCreateChatSession({
+          ...metadata, source: 'chat-history-group-new', connectedChannel,
+        }),
+        onError: (message) => window.toast?.warning?.(message)
+      });
+    }
+    const normalizeWorkspacePath = (value) => {
+      const path = normalizeLocalPath(value || '').trim();
+      return path.replace(/\/+$/, '') || (path.startsWith('/') ? '/' : '');
+    };
+    const normalizedWorkspacePath = normalizeWorkspacePath(metadata?.workspacePath);
     const sessions = chatSessionsRef.current.length ? chatSessionsRef.current : chatSessions;
+    let weChatInheritance;
+    try {
+      weChatInheritance = getWeChatWorkspaceInheritance(sessions, normalizedWorkspacePath, activeChatId, metadata?.connectedChannel);
+    } catch (error) {
+      window.toast?.warning?.(error.message);
+      return;
+    }
     const canReuseSession = (session) => (
-      // Displaying an empty chat prewarms its runtime; that does not mean it has been used.
-      // lastUserMessageAt 持久化且在首次发送时立即写入，为 0 即从未使用过；
-      // 重启后这类会话会被恢复为 historyLoaded=false（runtime 历史未加载），
-      // 不能因此拒绝复用，否则每次重启后点「新建对话」都会多出一个空「新对话」。
-      Array.isArray(session.messages) && session.messages.length === 0
-      && (!session.title || session.title === DEFAULT_CHAT_TITLE)
-      && !session.lastUserMessageAt
+      isFreshBeginnerGuideChatSession(session)
       && !chatSessionSendingMap[session.id]
       && !chatSessionInFlightMap[session.id]
       && !chatWorkspaceStatusMap[session.id]
-      && getSessionWorkspacePath(session) === normalizedWorkspacePath
+      && normalizeWorkspacePath(getSessionWorkspacePath(session)) === normalizedWorkspacePath
+      && canReuseWeChatWorkspaceSession(session, weChatInheritance)
     );
     const reusableSession = sessions.find((session) => session.id === activeChatId && canReuseSession(session))
       || sessions.find(canReuseSession);
@@ -4918,10 +5052,11 @@ const HomePage = () => {
       chatSessionsRef.current = sessions.map(resetIntro);
       setChatSessions((prev) => prev.map(resetIntro));
       setActiveChatId(reusableSession.id);
-      return;
+      return reusableSession;
     }
     const session = createEmptyChatSession({
       workspacePath: normalizedWorkspacePath,
+      ...weChatInheritance,
       model: activeChatSession?.model,
       modelThinkingLevels: activeChatSession?.modelThinkingLevels
     });
@@ -4932,6 +5067,7 @@ const HomePage = () => {
     setChatSessionSending(session.id, false, 'create-session');
     setChatSessionInFlight(session.id, false, 'create-session');
     setChatSessionFulfilled(session.id, false, 'create-session');
+    return session;
   };
 
   const prepareQuickSkillTargetSession = useCallback(async (workspaceStatusText) => {
@@ -4976,12 +5112,7 @@ const HomePage = () => {
       };
     }
 
-    const session = createEmptyChatSession({
-      model: activeChatSession?.model,
-      modelThinkingLevels: activeChatSession?.modelThinkingLevels
-    });
-    setChatSessions((prev) => [session, ...prev]);
-    setActiveChatId(session.id);
+    const session = handleCreateChatSession({ source: 'quick-bootstrap' });
     setChatSessionSending(session.id, false, 'quick-bootstrap');
     setChatSessionInFlight(session.id, false, 'quick-bootstrap');
     setChatSessionFulfilled(session.id, false, 'quick-bootstrap');
@@ -4993,6 +5124,7 @@ const HomePage = () => {
     };
   }, [
     activeChatSession,
+    handleCreateChatSession,
     setChatSessionFulfilled,
     setChatSessionInFlight,
     setChatSessionSending,
@@ -5655,6 +5787,7 @@ const HomePage = () => {
   };
 
   const handleRenameWorkspace = async (source, name) => {
+    if (isWeChatWorkspace(source)) throw new Error('微信助手专用空间无法重命名');
     const normalizedSource = normalizeLocalPath(source).replace(/\/$/, '');
     const isRelatedPath = (value) => {
       const normalized = normalizeLocalPath(value).replace(/\/$/, '');
@@ -5710,6 +5843,10 @@ const HomePage = () => {
   };
 
   const handleDeleteWorkspace = async (workspacePath) => {
+    if (isWeChatWorkspace(workspacePath)) {
+      window.toast?.warning?.('微信助手专用空间无法删除');
+      return;
+    }
     const normalizedWorkspacePath = normalizeLocalPath(workspacePath).trim();
     if (!normalizedWorkspacePath) return;
 
@@ -5977,13 +6114,8 @@ const HomePage = () => {
       if (recoveredSession?.id) {
         targetSessionId = recoveredSession.id;
       } else {
-        const created = createEmptyChatSession({
-          model: activeChatSession?.model,
-          modelThinkingLevels: activeChatSession?.modelThinkingLevels
-        });
+        const created = handleCreateChatSession({ source: 'send-without-active-chat' });
         targetSessionId = created.id;
-        setChatSessions((prev) => [created, ...prev]);
-        setActiveChatId(created.id);
       }
     }
     options.onQueueSession?.(targetSessionId);
@@ -7299,6 +7431,11 @@ const HomePage = () => {
 
   return (
     <div className="home-container" style={{ WebkitAppRegion: 'no-drag' }}>
+        <WeChatConnectDialog open={weChatConnectOpen} onClose={() => setWeChatConnectOpen(false)}
+          onConnected={() => {
+            setWeChatConnectOpen(false);
+            void handleCreateChatSession({ source: 'wechat-connect', workspacePath: weChatWorkspacePath });
+          }} />
         <DailyCheckin onClaimed={refreshRechargeBalance} />
         <div className="home-header">
             <div className="header-avatar-wrapper">
@@ -7380,12 +7517,14 @@ const HomePage = () => {
             {isChatPane && (
               <ChatHistoryList
                 sessions={chatSessionsWithStatus}
+                weChatWorkspacePath={weChatWorkspacePath}
                 activeSessionId={activeChatId}
                 onCreateSession={handleCreateChatSession}
                 onSelectSession={handleSelectChatSession}
                 onDeleteSession={handleDeleteChatSession}
                 onDeleteWorkspace={handleDeleteWorkspace}
                 onRenameWorkspace={handleRenameWorkspace}
+                onCreateWorkspace={() => window.dispatchEvent(new CustomEvent('workspace-create-requested'))}
                 visible={chatHistoryVisible}
               />
             )}
@@ -7422,9 +7561,23 @@ const HomePage = () => {
               />
             ) : null}
             {isChatPane ? (
+              <div className="home-chat-panel">
+              {isBackendWeChatSession(activeChatSession) && (
+                <div className="home-wechat-return-notice" role="note">
+                  <span>微信会话：桌面端发送的文本与 Agent 回复会回传微信；回传失败不影响 Agent 任务完成。</span>
+                  <button
+                    type="button"
+                    className="home-wechat-activate-button"
+                    disabled={weChatActivating || !getWeChatSessionBinding(activeChatSession)}
+                    onClick={handleActivateWeChatSession}
+                  >
+                    {weChatActivating ? '正在设置...' : '设为微信当前会话'}
+                  </button>
+                </div>
+              )}
               <Chat
                 session={activeChatSession}
-                agentId={DEFAULT_RUNTIME_AGENT_ID}
+                agentId={activeChatSession?.runtimeAgentId || DEFAULT_RUNTIME_AGENT_ID}
                 runtimeSessionId={activeChatSession?.runtimeSessionId || ''}
                 sessionFulfilled={activeChatSessionCompleted}
                 input={chatDraftInput}
@@ -7496,6 +7649,7 @@ const HomePage = () => {
                 beginnerGuideDownloadPaneRef={beginnerGuideDownloadPaneRef}
                 beginnerGuideSettingsPaneRef={beginnerGuideSettingsPaneRef}
               />
+              </div>
             ) : null}
             {/* 已完成视图：仅在选中具体项后展示右侧内容 */}
             {rightPanel}

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
+import { getDataPath } from '@main/utils'
 import type { GetAgentSessionResponse, PermissionMode } from '@types'
 
 import { agentService } from '../AgentService'
@@ -10,6 +11,7 @@ import { channelService } from '../ChannelService'
 import { sanitizeChannelOutput, wrapExternalContent } from '../security'
 import { sessionMessageService } from '../SessionMessageService'
 import { sessionService } from '../SessionService'
+import { OrderedTaskQueue } from '../../database/orderedTaskQueue'
 import type {
   ChannelAdapter,
   ChannelCommandEvent,
@@ -21,11 +23,16 @@ import { SLASH_COMMANDS } from './constants'
 import { sessionStreamBus } from './SessionStreamBus'
 import { broadcastSessionChanged } from './sessionStreamIpc'
 import { splitMessage } from './utils'
+import { buildWechatSessionBinding, compareWechatSessions, getWechatActiveAt, isWechatChannel, matchesWechatSession } from './wechatSessionBinding'
 
 const logger = loggerService.withContext('ChannelMessageHandler')
 
 const MAX_MESSAGE_LENGTH = 4096
 const TYPING_INTERVAL_MS = 4000
+const WECHAT_BUSY_REPLY = '当前会话正在处理消息，请稍后重新发送。'
+
+const isWechatSessionBusy = (error: unknown): boolean =>
+  !!error && typeof error === 'object' && (error as { code?: unknown }).code === 'WECHAT_SESSION_BUSY'
 
 /** Max number of entries in the session tracker before evicting oldest entries. */
 const SESSION_TRACKER_MAX_SIZE = 500
@@ -55,6 +62,7 @@ export class ChannelMessageHandler {
   // TODO: in v2 use cacheService
   private readonly sessionTracker = new Map<string, string>() // `${agentId}:${channelId}:${chatId}` -> sessionId
   private readonly pendingResolutions = new Map<string, Promise<GetAgentSessionResponse | null>>()
+  private readonly wechatSessionQueue = new OrderedTaskQueue()
   /** Per-chat debounce buffer — accumulates rapid messages before flushing */
   private readonly pendingBatches = new Map<string, PendingBatch>()
   /** Per-chat serial queue — ensures only one stream runs at a time per chat */
@@ -257,7 +265,9 @@ export class ChannelMessageHandler {
       // 3. Whether stream chunks / complete events are forwarded
       // Checking once eliminates the race where subscribe() IPC completes
       // between the user-message publish and the persist decision.
-      const rendererIsWatching = sessionStreamBus.hasSubscribers(session.id)
+      // WeChat history belongs to main even when the renderer subscribes. Do not
+      // forward live events that would make the renderer persist the same turn.
+      const rendererIsWatching = !isWechatChannel(adapter.channelType) && sessionStreamBus.hasSubscribers(session.id)
 
       if (rendererIsWatching) {
         sessionStreamBus.publish(session.id, {
@@ -305,6 +315,10 @@ export class ChannelMessageHandler {
           }
         }
       } catch (streamError) {
+        if (isWechatChannel(adapter.channelType) && isWechatSessionBusy(streamError)) {
+          await adapter.sendMessage(message.chatId, WECHAT_BUSY_REPLY)
+          return
+        }
         // Notify adapter of the error so it can update streaming UI
         adapter
           .onStreamError(message.chatId, streamError instanceof Error ? streamError.message : String(streamError))
@@ -331,23 +345,38 @@ export class ChannelMessageHandler {
           const agent = await agentService.getAgent(agentId)
           const channelRow = await channelService.getChannel(adapter.channelId)
           const permMode = channelRow?.permissionMode as PermissionMode | undefined
+          const previousSession = isWechatChannel(adapter.channelType)
+            ? await this.findExistingSession(agentId, adapter.channelId, adapter.channelType, command.chatId, channelRow?.sessionId)
+            : null
+          const binding = isWechatChannel(adapter.channelType)
+            ? buildWechatSessionBinding(getDataPath(), adapter.channelId, command.chatId, previousSession ?? undefined)
+            : undefined
 
           const newSession = await sessionService.createSession(agentId, {
-            ...(agent?.configuration
+            ...(binding ? { accessible_paths: binding.accessible_paths } : {}),
+            ...(agent?.configuration || binding
               ? {
                   configuration: {
-                    ...agent.configuration,
+                    ...agent?.configuration,
+                    ...(binding ? {
+                      selected_workspace_path: (binding.configuration as Record<string, unknown>).selected_workspace_path,
+                      wechat_channel: (binding.configuration as Record<string, unknown>).wechat_channel
+                    } : {}),
                     ...(permMode ? { permission_mode: permMode } : {})
                   }
                 }
               : {})
           })
           if (newSession) {
-            // Update channel's session_id to point to the new session
-            await channelService.updateChannel(adapter.channelId, { sessionId: newSession.id })
-            const trackerKey = `${agentId}:${adapter.channelId}:${command.chatId}`
-            this.sessionTracker.set(trackerKey, newSession.id)
-            this.evictSessionTracker()
+            if (isWechatChannel(adapter.channelType)) {
+              await this.wechatSessionQueue.run(() => this.persistWechatActivation(newSession, adapter.channelId, command.chatId))
+            } else {
+              await channelService.updateChannel(adapter.channelId, { sessionId: newSession.id })
+              const trackerKey = `${agentId}:${adapter.channelId}:${command.chatId}`
+              this.sessionTracker.set(trackerKey, newSession.id)
+              this.evictSessionTracker()
+            }
+            broadcastSessionChanged(agentId, newSession.id, true, { reason: 'metadata' })
             await adapter.sendMessage(command.chatId, 'New session created.')
           }
           break
@@ -407,6 +436,10 @@ export class ChannelMessageHandler {
         }
       }
     } catch (error) {
+      if (isWechatChannel(adapter.channelType) && isWechatSessionBusy(error)) {
+        await adapter.sendMessage(command.chatId, WECHAT_BUSY_REPLY).catch(() => {})
+        return
+      }
       logger.error('Error handling command', {
         agentId,
         command: command.command,
@@ -472,6 +505,53 @@ export class ChannelMessageHandler {
     return false
   }
 
+  /** Desktop callers must await activation before sending a turn to this session. */
+  public activateWechatSession(session: GetAgentSessionResponse): Promise<GetAgentSessionResponse> {
+    return this.wechatSessionQueue.run(async () => {
+      const binding = (session.configuration as Record<string, unknown> | undefined)?.wechat_channel as
+        | { channelId?: unknown; chatId?: unknown } | undefined
+      if (!session.id || !session.agent_id || typeof binding?.channelId !== 'string' || !binding.channelId.trim()
+        || typeof binding.chatId !== 'string' || !binding.chatId.trim()) {
+        throw new Error('Invalid WeChat session binding')
+      }
+      const channel = await channelService.getChannel(binding.channelId)
+      if (!channel || channel.id !== binding.channelId || channel.type !== 'wechat' || channel.agentId !== session.agent_id) {
+        throw new Error('WeChat channel does not belong to session agent')
+      }
+      const persisted = await sessionService.getSession(session.agent_id, session.id)
+      if (!persisted || persisted.agent_id !== session.agent_id
+        || !matchesWechatSession(persisted, binding.channelId, binding.chatId)) {
+        throw new Error('WeChat session chat binding does not match persisted session')
+      }
+      const activated = await this.persistWechatActivation(persisted, binding.channelId, binding.chatId)
+      Object.assign(session, activated)
+      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'metadata' })
+      return activated
+    })
+  }
+
+  private async persistWechatActivation(
+    session: GetAgentSessionResponse, channelId: string, chatId: string
+  ): Promise<GetAgentSessionResponse> {
+    const { sessions } = await sessionService.listSessions(session.agent_id)
+    const previousActiveAt = sessions.filter((item) => matchesWechatSession(item, channelId, chatId))
+      .reduce((latest, item) => Math.max(latest, getWechatActiveAt(item)), getWechatActiveAt(session))
+    const activeAt = Math.max(Date.now(), previousActiveAt + 1)
+    if (!Number.isSafeInteger(activeAt)) throw new Error('Invalid WeChat activation timestamp')
+    const binding = buildWechatSessionBinding(getDataPath(), channelId, chatId, session)
+    binding.configuration = { ...binding.configuration, wechat_active_at: activeAt } as GetAgentSessionResponse['configuration']
+    const updated = await sessionService.updateSession(session.agent_id, session.id, binding)
+    if (!updated) throw new Error('Failed to persist WeChat session activation')
+    // Per-chat configuration is authoritative; the channel pointer is only a compatibility hint.
+    Object.assign(session, updated, binding)
+    this.sessionTracker.set(`${session.agent_id}:${channelId}:${chatId}`, session.id)
+    this.evictSessionTracker()
+    await channelService.updateChannel(channelId, { sessionId: session.id }).catch((error) => {
+      logger.warn('Failed to update WeChat channel compatibility pointer', { channelId, error: error as Error })
+    })
+    return session
+  }
+
   private async resolveSession(
     agentId: string,
     channelId: string,
@@ -484,7 +564,8 @@ export class ChannelMessageHandler {
     const pending = this.pendingResolutions.get(trackerKey)
     if (pending) return pending
 
-    const resolution = this.doResolveSession(agentId, channelId, channelType, chatId, trackerKey)
+    const resolve = () => this.doResolveSession(agentId, channelId, channelType, chatId, trackerKey)
+    const resolution = isWechatChannel(channelType) ? this.wechatSessionQueue.run(resolve) : resolve()
     this.pendingResolutions.set(trackerKey, resolution)
     try {
       return await resolution
@@ -493,38 +574,68 @@ export class ChannelMessageHandler {
     }
   }
 
-  private async doResolveSession(
+  private async findExistingSession(
     agentId: string,
     channelId: string,
-    _channelType: string,
-    _chatId: string,
-    trackerKey: string
+    channelType: string,
+    chatId: string,
+    channelSessionId?: string | null
   ): Promise<GetAgentSessionResponse | null> {
-    const channelRow = await channelService.getChannel(channelId)
-
-    // Check tracker first
+    const trackerKey = `${agentId}:${channelId}:${chatId}`
+    const accepts = (session: GetAgentSessionResponse) => !isWechatChannel(channelType)
+      || matchesWechatSession(session, channelId, chatId)
     const trackedId = this.sessionTracker.get(trackerKey)
     if (trackedId) {
       const session = await sessionService.getSession(agentId, trackedId)
-      if (session) {
-        // Ensure channel's session_id stays in sync
-        if (channelRow && channelRow.sessionId !== session.id) {
-          channelService.updateChannel(channelId, { sessionId: session.id }).catch(() => {})
-        }
-        return session
-      }
-      // Tracked session gone, clear it
+      if (session && accepts(session)) return session
       this.sessionTracker.delete(trackerKey)
     }
-
-    // Look up existing session via channel's session_id
-    if (channelRow?.sessionId) {
-      const existingSession = await sessionService.getSession(agentId, channelRow.sessionId)
-      if (existingSession) {
-        this.sessionTracker.set(trackerKey, existingSession.id)
-        this.evictSessionTracker()
-        return existingSession
+    // The channel pointer may be stale or belong to another chat. Persisted activation wins.
+    if (isWechatChannel(channelType)) {
+      const { sessions } = await sessionService.listSessions(agentId)
+      const candidates = sessions.filter((session) => matchesWechatSession(session, channelId, chatId)).sort(compareWechatSessions)
+      for (const match of candidates) {
+        const session = await sessionService.getSession(agentId, match.id)
+        if (session && matchesWechatSession(session, channelId, chatId)) return session
       }
+    }
+    if (channelSessionId) {
+      const session = await sessionService.getSession(agentId, channelSessionId)
+      if (session && accepts(session)) return session
+    }
+    return null
+  }
+
+  private async doResolveSession(
+    agentId: string,
+    channelId: string,
+    channelType: string,
+    chatId: string,
+    trackerKey: string
+  ): Promise<GetAgentSessionResponse | null> {
+    const channelRow = await channelService.getChannel(channelId)
+    const existingSession = await this.findExistingSession(agentId, channelId, channelType, chatId, channelRow?.sessionId)
+    if (existingSession) {
+      if (isWechatChannel(channelType)) {
+        const binding = buildWechatSessionBinding(getDataPath(), channelId, chatId, existingSession)
+        if (JSON.stringify(binding.accessible_paths) !== JSON.stringify(existingSession.accessible_paths)
+          || JSON.stringify(binding.configuration) !== JSON.stringify(existingSession.configuration)) {
+          const updated = await sessionService.updateSession(agentId, existingSession.id, binding)
+          if (!updated) throw new Error('Failed to persist WeChat session binding')
+          Object.assign(existingSession, binding)
+        }
+      }
+      if (isWechatChannel(channelType) && !getWechatActiveAt(existingSession)) {
+        return this.persistWechatActivation(existingSession, channelId, chatId)
+      }
+      if (channelRow && channelRow.sessionId !== existingSession.id) {
+        const update = channelService.updateChannel(channelId, { sessionId: existingSession.id })
+        if (isWechatChannel(channelType)) await update
+        else void update.catch(() => {})
+      }
+      this.sessionTracker.set(trackerKey, existingSession.id)
+      this.evictSessionTracker()
+      return existingSession
     }
 
     // No existing session found — create a new one
@@ -536,18 +647,24 @@ export class ChannelMessageHandler {
     })
     const agent = await agentService.getAgent(agentId)
     const channelPermissionMode = channelRow?.permissionMode as PermissionMode | undefined
+    const binding = isWechatChannel(channelType)
+      ? buildWechatSessionBinding(getDataPath(), channelId, chatId)
+      : undefined
 
     const newSession = await sessionService.createSession(agentId, {
-      ...(agent?.configuration
+      ...(binding ? { accessible_paths: binding.accessible_paths } : {}),
+      ...(agent?.configuration || binding
         ? {
             configuration: {
-              ...agent.configuration,
+              ...agent?.configuration,
+              ...binding?.configuration,
               ...(channelPermissionMode ? { permission_mode: channelPermissionMode } : {})
             }
           }
         : {})
     })
     if (newSession) {
+      if (isWechatChannel(channelType)) return this.persistWechatActivation(newSession, channelId, chatId)
       // Link channel to the new session
       await channelService.updateChannel(channelId, { sessionId: newSession.id })
       this.sessionTracker.set(trackerKey, newSession.id)
@@ -568,6 +685,7 @@ export class ChannelMessageHandler {
     images?: ImageAttachment[],
     rendererIsWatching: boolean = false
   ): Promise<string> {
+    rendererIsWatching = rendererIsWatching && !isWechatChannel(adapter.channelType)
     // Use the pre-computed rendererIsWatching flag from processIncoming.
     // When renderer is watching: persist=false (renderer handles rich block persistence),
     //   stream chunks and events are forwarded to the renderer via the bus.
@@ -609,9 +727,9 @@ export class ChannelMessageHandler {
 
         switch (value.type) {
           case 'text-delta':
-            // text-delta values are cumulative within a block
+            // PI emits incremental text; adapters receive the accumulated reply.
             if (value.text) {
-              currentBlockText = value.text
+              currentBlockText += value.text
               // Notify adapter of text update — adapter owns its own throttle/flush
               const fullText = completedText + currentBlockText
               adapter.onTextUpdate(chatId, fullText).catch(() => {})

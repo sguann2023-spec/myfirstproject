@@ -153,16 +153,6 @@ const VIDEO_GENERATE_TOOL: Tool = {
         type: 'number',
         description: 'Optional generation duration in seconds for video generation.'
       },
-      generateAudio: {
-        type: 'boolean',
-        description:
-          'Alias of generate_audio. Defaults to true: videos are generated WITH audio unless the user explicitly asks for a silent video. Set false only when the user explicitly wants silence AND get_video_capabilities returns silent_video_supported=true. silent_video_supported=false does not mean the model cannot output audio. The upstream legacy field generate_audio_supported has the same silent-output meaning, NOT audio-generation support.'
-      },
-      generate_audio: {
-        type: 'boolean',
-        description:
-          'Whether to generate audio. Defaults to true: videos are generated WITH audio unless the user explicitly asks for a silent video. Set false only when the user explicitly wants silence AND get_video_capabilities returns silent_video_supported=true. silent_video_supported=false does not mean the model cannot output audio. The upstream legacy field generate_audio_supported has the same silent-output meaning, NOT audio-generation support.'
-      },
       super_resolve: {
         type: 'boolean',
         description: 'Whether to enable video super-resolution when the chosen model supports it.'
@@ -347,7 +337,6 @@ type PreparedReferenceAsset = {
 }
 
 const VIDEO_SUBMIT_FIELD_ALIASES: Record<string, string> = {
-  generateAudio: 'generate_audio',
   draftId: 'draft_id',
   composeDraft: 'compose_draft',
   trackName: 'track_name',
@@ -960,17 +949,15 @@ class VideoGenerateServer {
       if (
         rawKey === 'action' ||
         rawKey === 'taskId' ||
-        rawKey === 'task_id'
+        rawKey === 'task_id' ||
+        rawKey === 'generate_audio' ||
+        rawKey === 'generateAudio'
       ) {
         continue
       }
 
       const key = VIDEO_SUBMIT_FIELD_ALIASES[rawKey] ?? rawKey
       payload[key] = value
-    }
-
-    if (payload.generate_audio === undefined) {
-      payload.generate_audio = true
     }
 
     const rawModel = typeof payload.model === 'string' ? payload.model.trim() : ''
