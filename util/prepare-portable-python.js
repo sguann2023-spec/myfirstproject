@@ -156,7 +156,7 @@ async function main() {
   await require('./prepare-slimsam').prepare(repoRoot)
 
   console.log('[prepare-portable-python] Verifying bundled runtime')
-  run(pythonExePath, ['-c', 'import requests, sys; print(sys.version); print(requests.__version__)'], {
+  run(pythonExePath, ['-c', 'import requests, numpy, PIL, sys; print(sys.version); print("requests", requests.__version__); print("numpy", numpy.__version__); print("Pillow", PIL.__version__)'], {
     cwd: targetDir
   })
 
