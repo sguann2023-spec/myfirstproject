@@ -146,6 +146,7 @@ export async function buildClaudeCodeInvokeContext(input: {
   mountedRuntimeMcpServers: string[]
   promptSnapshot: {
     systemPrompt: string
+    dynamicSystemPrompt?: string
     currentUserPrompt: string
     activeSegmentId?: string
     currentTurnId?: string
@@ -206,6 +207,7 @@ export async function buildClaudeCodeInvokeContext(input: {
   const promptRuntime = buildPromptRuntimeSnapshot({
     sdkPrompt,
     systemPrompt: promptSnapshot.systemPrompt,
+    dynamicSystemPrompt: promptSnapshot.dynamicSystemPrompt,
     skillInvocationContext,
     assistantSystemPrompt: promptSnapshot.assistantSystemPrompt,
     clawSystemPrompt: promptSnapshot.clawSystemPrompt
@@ -358,6 +360,7 @@ function buildToolRuntimeSnapshot(input: {
 function buildPromptRuntimeSnapshot(input: {
   sdkPrompt: string
   systemPrompt: string
+  dynamicSystemPrompt?: string
   skillInvocationContext?: SkillInvocationContextInput
   assistantSystemPrompt?: string
   clawSystemPrompt?: string
@@ -377,6 +380,7 @@ function buildPromptRuntimeSnapshot(input: {
 
   return {
     systemPrompt,
+    dynamicSystemPrompt: input.dynamicSystemPrompt,
     initialMessages: [
       {
         role: 'user',

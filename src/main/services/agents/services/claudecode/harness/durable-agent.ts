@@ -1,6 +1,7 @@
 import type { Agent, AgentEvent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, ImageContent, Model, Models } from '@earendil-works/pi-ai'
 import { convertToLlm, DurableSession } from './durable-session'
+import { isPromptCacheOptimizationEnabled, normalizePiHistoryToolSchemas, normalizePiToolSchemas } from './prompt-cache'
 
 export interface AgentResource { name: string; description?: string; content: string; filePath?: string }
 export function formatSkillInvocation(skill: AgentResource, prompt = '') {
@@ -33,7 +34,13 @@ export class DurableAgentAdapter {
     resources?: { skills?: AgentResource[]; promptTemplates?: AgentResource[] }
   }) { this.activeNames = options.activeToolNames ?? options.tools?.map(tool => tool.name) ?? [] }
   getModel() { return this.options.model }
-  getActiveTools() { return (this.options.tools ?? []).filter(tool => this.activeNames.includes(tool.name)) }
+  getActiveTools() {
+    const tools = (this.options.tools ?? []).filter(tool => this.activeNames.includes(tool.name))
+    return isPromptCacheOptimizationEnabled() ? normalizePiToolSchemas(tools) : tools
+  }
+  private prepareHistory(messages: AgentMessage[]): AgentMessage[] {
+    return isPromptCacheOptimizationEnabled() ? normalizePiHistoryToolSchemas(messages) : messages
+  }
   subscribe(listener: Listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   on(name: string, hook: Hook) {
     let hooks = this.hooks.get(name)
@@ -55,14 +62,23 @@ export class DurableAgentAdapter {
     const Agent = agentConstructor ?? (await nativeImport('@earendil-works/pi-agent-core')).Agent
     const history = await this.options.session.buildContext()
     this.agent = new Agent({
-      initialState: { model: this.options.model, systemPrompt: this.options.systemPrompt ?? '', tools: this.getActiveTools(), messages: history.messages, thinkingLevel: 'off' },
+      initialState: { model: this.options.model, systemPrompt: this.options.systemPrompt ?? '', tools: this.getActiveTools(), messages: this.prepareHistory(history.messages), thinkingLevel: 'off' },
       streamFn: this.options.models.streamSimple.bind(this.options.models),
       convertToLlm,
       prepareRequest: async (request, signal) => {
         try {
-          const system = request.context.messages.filter(message => message.role === 'system')
-          const update = await this.apply('context', { messages: request.context.messages.filter(message => message.role !== 'system') }, signal)
-          return update ? { context: { ...request.context, messages: [...system, ...update.messages] } } : undefined
+          const original = request.context.messages
+          const system = original.filter(message => message.role === 'system')
+          const conversation = original.filter(message => message.role !== 'system')
+          const update = await this.apply('context', { messages: conversation }, signal)
+          if (!update) return undefined
+          let index = 0
+          // Content-only projections must not hoist mid-conversation tool declarations.
+          // Compaction changes the history length and retains its original reset behavior.
+          const messages = !update.resetHistory && update.messages.length === conversation.length
+            ? original.map(message => message.role === 'system' ? message : update.messages[index++])
+            : [...system, ...update.messages]
+          return { context: { ...request.context, messages } }
         } catch (error) { this.hookFailure = error; throw error }
       },
       beforeToolCall: async (context, signal) => this.apply('tool_call', {
@@ -102,7 +118,7 @@ export class DurableAgentAdapter {
       if (!this.agent) await this.initialize()
       else {
         const system = this.agent.state.messages.find(message => message.role === 'system')
-        const messages = (await this.options.session.buildContext()).messages
+        const messages = this.prepareHistory((await this.options.session.buildContext()).messages)
         // PI stores its system instruction in messages, not a separate mutable field.
         this.agent.state.messages = messages[0]?.role === 'system' || !system ? messages : [system, ...messages]
       }

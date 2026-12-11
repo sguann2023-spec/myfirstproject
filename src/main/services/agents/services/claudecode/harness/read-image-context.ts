@@ -57,6 +57,24 @@ function normalizeHistoricalImageResult(message: AgentMessage): AgentMessage {
   return changed ? { ...message, content } : message
 }
 
+function sameImageResult(left: AgentMessage, right: AgentMessage): boolean {
+  if (left.role !== 'toolResult' || right.role !== 'toolResult'
+    || left.toolCallId !== right.toolCallId || left.toolName !== right.toolName
+    || left.timestamp !== right.timestamp || left.isError !== right.isError
+    || left.content.length !== right.content.length) return false
+  return left.content.every((part, index) => {
+    const other = right.content[index]
+    if (part.type !== other.type) return false
+    if (part.type === 'text' && other.type === 'text') return part.text === other.text
+    return part.type === 'image' && other.type === 'image'
+      && part.data === other.data && part.mimeType === other.mimeType
+  })
+}
+
+function imageResultKey(message: Extract<AgentMessage, { role: 'toolResult' }>): string {
+  return `${message.toolName}\0${message.toolCallId}\0${message.timestamp}`
+}
+
 async function saveImageReference(image: ImageContent, workspacePath: string): Promise<string> {
   const hash = createHash('sha256').update(image.data).digest('hex')
   const directory = path.resolve(workspacePath, '.tool-results')
@@ -80,13 +98,28 @@ export function buildImageInputGuidance(supportsImageInput: boolean): string {
 export function createReadImageContextProjector(
   workspacePath: string,
   onSummary?: (summary: Record<string, number>) => void,
-  options: { supportsImageInput?: boolean } = {}
+  options: { supportsImageInput?: boolean; preserveWithinInvocation?: boolean } = {}
 ) {
   const cached = new WeakMap<object, Promise<AgentMessage>>()
   const normalized = new WeakMap<object, AgentMessage>()
   const historicalImageCalls = new Set<string>()
-  return async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
+  const pinnedResults = new Map<string, { original: AgentMessage; projected: AgentMessage }>()
+  const pinnedReferences = new Map<string, string>()
+  const project = async (messages: AgentMessage[], commit = true): Promise<AgentMessage[]> => {
+    const validPins = new Set<string>()
     const restored = messages.map(message => {
+      if (options.preserveWithinInvocation && message.role === 'toolResult') {
+        const pinned = pinnedResults.get(message.toolCallId)
+        if (pinned && (sameImageResult(message, pinned.original) || sameImageResult(message, pinned.projected))) {
+          validPins.add(message.toolCallId)
+          return pinned.projected
+        }
+        validPins.delete(message.toolCallId)
+        if (pinned && commit) {
+          pinnedResults.delete(message.toolCallId)
+          pinnedReferences.delete(message.toolCallId)
+        }
+      }
       let result = normalized.get(message)
       if (!result) {
         result = normalizeHistoricalImageResult(message)
@@ -106,11 +139,11 @@ export function createReadImageContextProjector(
       for (let i = 0; i < lastUserIndex; i++) {
         const message = restored[i]
         if (message.role === 'toolResult' && isReadImageTool(message.toolName)) {
-          historicalImageCalls.add(message.toolCallId)
+          if (commit) historicalImageCalls.add(imageResultKey(message))
         }
       }
     }
-    const retiredCalls = new Map<string, string>()
+    const retiredCalls = new Map<string, string>([...pinnedReferences].filter(([id]) => validPins.has(id)))
     let seenSuccessfulResponse = false
     for (let index = restored.length - 1; index >= 0; index--) {
       const message = restored[index]
@@ -118,7 +151,9 @@ export function createReadImageContextProjector(
         seenSuccessfulResponse = true
       }
       if (message.role !== 'toolResult'
-        || (!seenSuccessfulResponse && !historicalImageCalls.has(message.toolCallId))
+        || (options.preserveWithinInvocation && validPins.has(message.toolCallId))
+        || (!seenSuccessfulResponse && !historicalImageCalls.has(imageResultKey(message))
+          && !(index < lastUserIndex))
         || !isReadImageTool(message.toolName) || message.isError
         || !message.content.some(part => part.type === 'image')) continue
       let pending = cached.get(message)
@@ -180,6 +215,16 @@ export function createReadImageContextProjector(
       })
       return changed ? { ...message, content } : message
     })
+    if (options.preserveWithinInvocation && commit) {
+      for (const [index, message] of output.entries()) {
+        if (message.role !== 'toolResult' || !isReadImageTool(message.toolName)) continue
+        if (message.content.some(part => part.type === 'image') || retiredCalls.has(message.toolCallId)) {
+          if (!validPins.has(message.toolCallId)) pinnedResults.set(message.toolCallId, { original: messages[index], projected: message })
+          const reference = retiredCalls.get(message.toolCallId)
+          if (reference) pinnedReferences.set(message.toolCallId, reference)
+        }
+      }
+    }
     if (onSummary) {
       let remainingReadImageBase64Bytes = 0
       let remainingOtherImageBase64Bytes = 0
@@ -209,4 +254,8 @@ export function createReadImageContextProjector(
     }
     return output
   }
+  return Object.assign(project, {
+    preview: (messages: AgentMessage[]) => project(messages, false),
+    reset: () => { pinnedResults.clear(); pinnedReferences.clear(); historicalImageCalls.clear() }
+  })
 }

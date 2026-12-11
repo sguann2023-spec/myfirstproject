@@ -424,7 +424,8 @@ class ClaudeCodeService implements AgentServiceInterface {
       promptEnvelope,
       composedPrompt,
       clawSystemPrompt,
-      assistantSystemPrompt
+      assistantSystemPrompt,
+      dynamicSystemPrompt
     } = await startupStep(() => buildInvocationPromptState({
       session,
       cwd,
@@ -607,6 +608,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       mountedRuntimeMcpServers,
       promptSnapshot: {
         systemPrompt: promptEnvelope.systemPrompt,
+        dynamicSystemPrompt,
         currentUserPrompt: composedPrompt,
         activeSegmentId: activeSegment?.id,
         currentTurnId: currentTurn?.id,

@@ -97,6 +97,22 @@ describe('PromptBuilder', () => {
     expect(result).not.toContain('token-telemetry')
   })
 
+  it('keeps the Sol static prompt identical across dates without removing workspace instructions', async () => {
+    setupFiles({ '/workspace/CLAUDE.md': 'Keep this complete workspace rule' })
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-12-11T12:00:00Z'))
+      const first = await builder.buildSystemPrompt('/workspace', undefined, {}, true)
+      vi.setSystemTime(new Date('2026-12-12T12:00:00Z'))
+      const second = await builder.buildSystemPrompt('/workspace', undefined, {}, true)
+      expect(second).toBe(first)
+      expect(first).toContain('Keep this complete workspace rule')
+      expect(first).toContain('- Platform:')
+      expect(first).not.toContain('Date/platform:')
+      expect(await builder.buildSystemPrompt('/workspace')).toContain('2026-12-12')
+    } finally { vi.useRealTimers() }
+  })
+
   it('includes web verification rules even without capability-scoped guidance', async () => {
     setupFiles({})
 

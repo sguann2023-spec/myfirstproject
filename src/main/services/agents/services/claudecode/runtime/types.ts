@@ -64,6 +64,8 @@ export type ToolRuntimeSnapshot = {
 
 export type PromptRuntimeSnapshot = {
   systemPrompt: string
+  // Runtime facts only: serialized after history, never as replacement policy.
+  dynamicSystemPrompt?: string
   initialMessages: Array<{
     role: 'user' | 'assistant' | 'tool'
     content: string

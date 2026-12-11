@@ -11,6 +11,7 @@ import { channelService } from '../../ChannelService'
 import { PromptBuilder, type ToolGuidanceOptions } from '../../cherryclaw/prompt'
 import { buildAssistantContext } from './assistant-context'
 import { getPromptTokenSources, registerPromptTokenSources } from './prompt-provenance'
+import { isPromptCacheOptimizationEnabled } from '../harness/prompt-cache'
 import { conversationSegmentService } from '../session-architecture/ConversationSegmentService'
 import { promptViewBuilder } from '../session-architecture/PromptViewBuilder'
 import { segmentPromptService } from '../session-architecture/SegmentPromptService'
@@ -63,6 +64,7 @@ export type InvocationPromptState = {
   composedPrompt: string
   clawSystemPrompt?: string
   assistantSystemPrompt?: string
+  dynamicSystemPrompt?: string
 }
 
 export async function buildInvocationPromptState(input: {
@@ -108,11 +110,18 @@ export async function buildInvocationPromptState(input: {
   const linkedChannel = await step('channel', () => channelService.findBySessionId(session.id))
   const channelSecurityBlock = linkedChannel ? CHANNEL_SECURITY_PROMPT : ''
 
+  const stableCachePrefix = isPromptCacheOptimizationEnabled()
+  let dynamicSystemPrompt: string | undefined
   let assistantSystemPrompt: string | undefined
   if (isAssistant) {
     try {
       const context = await step('assistant_context', () => buildAssistantContext())
-      assistantSystemPrompt = session.instructions ? `${session.instructions}\n\n${context}` : context
+      if (stableCachePrefix) {
+        assistantSystemPrompt = session.instructions
+        dynamicSystemPrompt = context
+      } else {
+        assistantSystemPrompt = session.instructions ? `${session.instructions}\n\n${context}` : context
+      }
     } catch {
       assistantSystemPrompt = session.instructions
     }
@@ -121,8 +130,11 @@ export async function buildInvocationPromptState(input: {
   if (isAssistant) assistantSystemPrompt = [assistantSystemPrompt, USER_INTERACTION_GUIDANCE].filter(Boolean).join('\n\n')
 
   const clawSystemPrompt = !isAssistant
-    ? [await step('workspace_instructions', () => promptBuilder.buildSystemPrompt(cwd, agentConfig, toolGuidanceOptions)), USER_INTERACTION_GUIDANCE].join('\n\n')
+    ? [await step('workspace_instructions', () => promptBuilder.buildSystemPrompt(cwd, agentConfig, toolGuidanceOptions, stableCachePrefix)), USER_INTERACTION_GUIDANCE].join('\n\n')
     : undefined
+  if (stableCachePrefix && !isAssistant) {
+    dynamicSystemPrompt = `# Current environment\n- Date: ${new Date().toISOString().slice(0, 10)}`
+  }
 
   const finalSystemPrompt = assistantSystemPrompt
     ? assistantSystemPrompt
@@ -209,6 +221,7 @@ export async function buildInvocationPromptState(input: {
     promptEnvelope,
     composedPrompt,
     clawSystemPrompt,
-    assistantSystemPrompt
+    assistantSystemPrompt,
+    dynamicSystemPrompt
   }
 }

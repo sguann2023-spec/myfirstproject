@@ -210,7 +210,10 @@ function ToolContent({
   return (
     <StreamingContext value={isStreaming}>
       <TransparentCollapse
-        className={`w-max max-w-full has-[.ant-collapse-item-active]:w-full${isStreaming ? ' tool-call-running' : ''}`}
+        // 类名必须独立成完整字符串：紧跟 ${} 插值会被 Tailwind 扫描器并入候选词而静默丢弃
+        className={['w-max max-w-full has-[.ant-collapse-item-active]:w-full', isStreaming ? 'tool-call-running' : '']
+          .filter(Boolean)
+          .join(' ')}
         $running={isStreaming}
         $completed={!isStreaming}
         size="small"

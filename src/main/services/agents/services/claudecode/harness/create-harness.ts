@@ -40,6 +40,8 @@ import { createModelImageContextProjector, modelReadImageProcessor, normalizeMod
 import { createContextCompactor, type ContextCompactionProgress } from './context-compaction'
 import { createTokenTelemetryCollector, type TokenTelemetryCollector } from './token-telemetry'
 import { getPromptTokenSources } from '../runtime/prompt-provenance'
+import { resolvePiFetch } from './pi-fetch'
+import { isPromptCacheOptimizationEnabled, isPromptCacheLoggingEnabled, normalizePromptCachePayload, promptCachePayloadSummary, promptCacheUsageSummary } from './prompt-cache'
 
 const logger = loggerService.withContext('ClaudeCodeHarness')
 
@@ -1081,6 +1083,7 @@ function normalizeProviderPayload(input: {
   invokeContext: ClaudeCodeInvokeContext
   baseUrl?: string
   customReasoning?: CustomReasoningSnapshot
+  cacheRequestSequence?: number
 }): void {
   const { payload } = input
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return
@@ -1124,6 +1127,13 @@ function normalizeProviderPayload(input: {
   if (input.providerApiType === 'openai-completions' && Array.isArray(record.messages)) {
     record.messages = normalizeOpenAiMessages(record.messages)
   }
+  if (isPromptCacheOptimizationEnabled()) {
+    normalizePromptCachePayload(record, input.invokeContext.prompt?.dynamicSystemPrompt)
+    if (isPromptCacheLoggingEnabled()) {
+      logger.info('PromptCachePrepared', { model: input.invokeContext.runtime.model?.id,
+        traceId: input.invokeContext.runtime.traceId, requestSequence: input.cacheRequestSequence, ...promptCachePayloadSummary(record) })
+    }
+  }
 
   const tools = Array.isArray(record.tools) ? record.tools : []
   if (tools.length === 0) return
@@ -1141,10 +1151,11 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
   tokenTelemetry?: TokenTelemetryCollector
 }): PiApiModule {
   const { apiModule, invokeContext, providerApiType, baseUrl, customReasoning } = input
-  const normalizeOptions = (options: unknown, observation?: ReturnType<TokenTelemetryCollector['begin']>) => {
+  let requestSequence = 0
+  const normalizeOptions = (options: unknown, observation?: ReturnType<TokenTelemetryCollector['begin']>, cacheRequestSequence?: number) => {
     let fetchAttempts = 0
     const typedOptions = ((options && typeof options === 'object' ? options : {}) as Record<string, unknown>)
-    const originalFetch = typeof typedOptions.fetch === 'function' ? typedOptions.fetch as typeof globalThis.fetch : globalThis.fetch
+    const originalFetch = resolvePiFetch(typeof typedOptions.fetch === 'function' ? typedOptions.fetch as typeof globalThis.fetch : undefined)
     return {
       ...typedOptions,
       fetch: async (...args: Parameters<typeof globalThis.fetch>) => {
@@ -1157,7 +1168,7 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
         const effectivePayload = replacement ?? payload
         const isCompaction = (typedOptions.metadata as Record<string, unknown> | undefined)?.context_compaction === 'true'
         const payloadContext = isCompaction ? { ...invokeContext, thinkingLevel: 'off' } : invokeContext
-        normalizeProviderPayload({ payload: effectivePayload, providerApiType, invokeContext: payloadContext, baseUrl, customReasoning: isCompaction ? undefined : customReasoning })
+        normalizeProviderPayload({ payload: effectivePayload, providerApiType, invokeContext: payloadContext, baseUrl, customReasoning: isCompaction ? undefined : customReasoning, cacheRequestSequence })
         observation?.prepared(effectivePayload)
         return replacement
       }
@@ -1166,12 +1177,21 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
   const observe = (method: 'stream' | 'streamSimple', model: unknown, context: unknown, options: unknown) => {
     const operation = (options as any)?.metadata?.context_compaction === 'true' ? 'compaction' : 'model'
     const observation = input.tokenTelemetry?.begin(model, operation)
+    const cacheRequestSequence = ++requestSequence
     try {
-      const stream = (apiModule[method] as any)(model, context, normalizeOptions(options, observation))
+      const stream = (apiModule[method] as any)(model, context, normalizeOptions(options, observation, cacheRequestSequence))
       // result() is an independent promise in pi's EventStream. Never iterate/tee
       // the stream: doing so would steal events from the harness consumer.
-      if (observation && typeof stream?.result === 'function') {
-        void Promise.resolve(stream.result()).then(result => observation.finish(result), error => observation.finish(undefined, error))
+      if (typeof stream?.result === 'function' && (observation || (isPromptCacheOptimizationEnabled()
+        && isPromptCacheLoggingEnabled()))) {
+        void Promise.resolve(stream.result()).then(result => {
+          observation?.finish(result)
+          if (isPromptCacheOptimizationEnabled() && isPromptCacheLoggingEnabled()) {
+            const summary = promptCacheUsageSummary(result?.usage)
+            if (summary) logger.info('PromptCacheUsage', { model: (model as any)?.id,
+              traceId: invokeContext.runtime.traceId, requestSequence: cacheRequestSequence, operation, ...summary })
+          }
+        }, error => observation?.finish(undefined, error))
       }
       return stream
     } catch (error) {
@@ -1421,7 +1441,8 @@ export async function buildPiRuntimeBridge(input: {
 
     const mcpToolNames = new Set([...mcpTools.tools.map((tool) => tool.name), codemodeTool.name])
     const projectReadImageContext = createReadImageContextProjector(invokeContext.runtime.workspacePath, undefined, {
-      supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
+      supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true,
+      preserveWithinInvocation: isPromptCacheOptimizationEnabled() && invokeContext.runtime.model?.supportsImageInput === true
     })
     const projectModelImages = createModelImageContextProjector(input.signal)
     const compactionListeners = new Set<(event: ContextCompactionProgress) => void>()
@@ -1444,7 +1465,10 @@ export async function buildPiRuntimeBridge(input: {
     let compactionCompleted = false
     compactionListeners.add(event => {
       if (event.phase === 'start') tokenTelemetry.observeContext({}, 'invalidated', model.id, telemetryProviderId, 'context-compaction-in-progress')
-      if (event.phase === 'complete') compactionCompleted = true
+      if (event.phase === 'complete') {
+        projectReadImageContext.reset()
+        compactionCompleted = true
+      }
     })
     const contextPayload = (messages: unknown[]) => ({
       system: systemPrompt,
@@ -1454,15 +1478,17 @@ export async function buildPiRuntimeBridge(input: {
       tools: harness.getActiveTools().map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
     })
     harness.on('context', async (context: any, signal?: AbortSignal) => {
-      const messages = await compactor.project(await projectModelImages(await projectReadImageContext(context.messages)), signal)
-      if (compactionCompleted) {
+      let messages = await compactor.project(await projectModelImages(await projectReadImageContext(context.messages)), signal)
+      const resetHistory = compactionCompleted
+      if (resetHistory) {
+        messages = await projectModelImages(await projectReadImageContext(messages))
         tokenTelemetry.observeContext(contextPayload(messages), 'post-compaction')
         compactionCompleted = false
       }
-      return { messages }
+      return { messages, resetHistory }
     })
     const runtimeTelemetryObserver = createRuntimeTelemetryObserver({
-      harness, session, projectReadImageContext, contextPayload, tokenTelemetry,
+      harness, session, projectReadImageContext: projectReadImageContext.preview, contextPayload, tokenTelemetry,
       modelId: model.id, providerId: telemetryProviderId
     })
     const unsubscribeRuntimeTelemetry = harness.subscribe(event => {

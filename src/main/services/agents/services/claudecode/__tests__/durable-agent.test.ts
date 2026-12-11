@@ -1,7 +1,9 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { AssistantMessage, Model } from '@earendil-works/pi-ai'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai'
 import { DurableAgentAdapter, DurableSession, InMemorySessionStorage } from '../harness/pi-runtime'
+
+afterEach(() => vi.unstubAllEnvs())
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void
@@ -98,6 +100,51 @@ it('reloads externally appended durable history without duplicating the system t
   expect(systems).toHaveLength(1)
   expect(systems[0]).toMatchObject({ content: 'SYSTEM_INSTRUCTION', toolsAdded: [{ name: 'local' }] })
   expect((await session.buildContext()).messages.filter(message => message.role === 'user' && JSON.stringify(message.content).includes('first'))).toHaveLength(1)
+})
+
+it.each([true, false])('avoids spurious restored tool updates from schema key order when optimization=%s', async enabled => {
+  vi.stubEnv('CAPCUT_PROMPT_CACHE_ENABLED', enabled ? '1' : '0')
+  const session = new DurableSession(new InMemorySessionStorage())
+  const previousSchema = { type: 'object', properties: { z: { type: 'number' }, a: { type: 'string' } } }
+  const currentSchema = { properties: { a: { type: 'string' }, z: { type: 'number' } }, type: 'object' }
+  await session.appendMessage({ role: 'system', content: 'Rules', timestamp: 1,
+    toolsAdded: [{ name: 'bash', description: 'Execute commands', parameters: previousSchema }] } as any)
+  const original = JSON.stringify((await session.buildContext()).messages)
+  const requests: any[] = []
+  const harness = new DurableAgentAdapter({ session, model, systemPrompt: 'Rules',
+    models: { streamSimple: async (_model: unknown, context: any) => {
+      requests.push(structuredClone(context))
+      const message = fauxAssistantMessage('done')
+      return { async *[Symbol.asyncIterator]() { yield { type: 'done', reason: message.stopReason, message } }, result: async () => message }
+    } } as any,
+    tools: [{ name: 'bash', label: 'Bash', description: 'Execute commands', parameters: currentSchema, execute: vi.fn() }] })
+  await harness.prompt('run')
+  expect(requests[0].messages.filter((message: any) => message.role === 'system')).toHaveLength(enabled ? 1 : 2)
+  expect(JSON.stringify((await session.buildContext()).messages[0])).toBe(JSON.stringify(JSON.parse(original)[0]))
+})
+
+it.each([false, true])('distinguishes content-only projection from explicit history reset=%s for genuine tool changes', async resetHistory => {
+  const session = new DurableSession(new InMemorySessionStorage())
+  const parameters = { type: 'object', properties: {} }
+  await session.appendMessage({ role: 'system', content: 'Rules', timestamp: 1,
+    toolsAdded: [{ name: 'bash', description: 'Old behavior', parameters }] } as any)
+  await session.appendMessage({ role: 'user', content: 'Old request', timestamp: 1 })
+  await session.appendMessage(fauxAssistantMessage('old answer'))
+  const requests: any[] = []
+  const harness = new DurableAgentAdapter({ session, model, systemPrompt: 'Rules',
+    models: { streamSimple: async (_model: unknown, context: any) => {
+      requests.push(structuredClone(context))
+      const message = fauxAssistantMessage('done')
+      return { async *[Symbol.asyncIterator]() { yield { type: 'done', reason: message.stopReason, message } }, result: async () => message }
+    } } as any,
+    tools: [{ name: 'bash', label: 'Bash', description: 'New behavior', parameters, execute: vi.fn() }] })
+  harness.on('context', context => ({ messages: context.messages.map((message: any) => ({ ...message })), resetHistory }))
+  await harness.prompt('new request')
+  const messages = requests[0].messages
+  expect(messages.slice(0, 3).map((message: any) => message.role)).toEqual(resetHistory ? ['system', 'system', 'user'] : ['system', 'user', 'assistant'])
+  const update = messages.findIndex((message: any, index: number) => index > 0 && message.role === 'system')
+  expect(update).toBe(resetHistory ? 1 : 3)
+  expect(messages[update].toolsAdded[0].description).toBe('New behavior')
 })
 
 it.each(['before', 'reject', 'resolve'] as const)('preserves a successful tool result when abort occurs %s projection', async mode => {

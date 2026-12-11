@@ -7,6 +7,7 @@ import { net } from 'electron'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici'
 
 import * as agentCore from '../harness/pi-runtime'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -832,24 +833,31 @@ describe('model fetch delegation', () => {
     expect(logMocks.error).not.toHaveBeenCalled()
   })
 
-  it.each(['stream', 'streamSimple'] as const)('%s delegates to global fetch when omitted', async method => {
-    const response = new Response('private-body')
-    const globalFetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response)
+  it.each(['stream', 'streamSimple'] as const)('%s delegates to the shared dispatcher when fetch is omitted', async method => {
+    const dispatcher = getGlobalDispatcher()
+    const mockAgent = new MockAgent()
+    mockAgent.disableNetConnect()
+    mockAgent.get('https://example.test').intercept({ path: '/private' }).reply(200, 'private-body').times(3)
+    setGlobalDispatcher(mockAgent)
+    const globalFetch = vi.fn<typeof globalThis.fetch>()
     vi.stubGlobal('fetch', globalFetch)
-    const first = createWrapper('first-invoke')
-    const second = createWrapper('second-invoke')
-    const request = new Request('https://example.test/private')
-    const options = normalize(first, method)
-    expect(globalFetch).not.toHaveBeenCalled()
-    expect(await options.fetch(request)).toBe(response)
-    expect(await options.fetch(request)).toBe(response)
-    expect(await normalize(second, method, {}).fetch(request)).toBe(response)
-    expect(globalFetch).toHaveBeenCalledTimes(3)
-    for (const args of globalFetch.mock.calls) {
-      expect(args).toHaveLength(1)
-      expect(args[0]).toBe(request)
+    try {
+      const first = createWrapper('first-invoke')
+      const second = createWrapper('second-invoke')
+      const request = new Request('https://example.test/private')
+      const options = normalize(first, method)
+      for (const fetch of [options.fetch, options.fetch, normalize(second, method, {}).fetch]) {
+        const response = await fetch(request)
+        expect(response.bodyUsed).toBe(false)
+        expect(await response.text()).toBe('private-body')
+      }
+      expect(globalFetch).not.toHaveBeenCalled()
+      mockAgent.assertNoPendingInterceptors()
+    } finally {
+      setGlobalDispatcher(dispatcher)
+      vi.unstubAllGlobals()
+      await mockAgent.close()
     }
-    expect(response.bodyUsed).toBe(false)
   })
 })
 
@@ -1099,6 +1107,147 @@ describe('OpenAI tool message normalization', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(logMocks.info).not.toHaveBeenCalled()
     expect(logMocks.warn).not.toHaveBeenCalled()
+  })
+
+  it.each(['gpt-6.2-sol', 'gpt-6.1-sol', 'deepseek-v4', 'qwen3.8-flash'])('preserves a growing long prefix for %s through the installed PI adapter', async modelId => {
+    const apiModule = await import('@earendil-works/pi-ai/api/openai-completions')
+    const invokeContext = { runtime: { model: { id: modelId } }, prompt: { dynamicSystemPrompt: 'Current date: 2026-12-11' }, projection: {} } as any
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule, invokeContext, providerApiType: 'openai-completions' })
+    const model = { id: modelId, name: modelId, api: 'openai-completions', provider: 'capcuthelper', baseUrl: 'https://open.vectcut.com/llm/chat/v1', reasoning: false, input: ['text'],
+      compat: { supportsDeveloperRole: false }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_050_000, maxTokens: 32 }
+    const tools = [{ name: 'z', description: 'Z', parameters: { type: 'object', properties: { b: { type: 'number' }, a: { type: 'string' } } } },
+      { name: 'a', description: 'A', parameters: { type: 'object', properties: {} } }]
+    const history: any[] = [{ role: 'system', content: 'Static rules', timestamp: 1, toolsAdded: tools },
+      { role: 'user', content: 'x'.repeat(2_000_000), timestamp: 1 }]
+    const original = JSON.stringify(history)
+    const bodies: any[] = []
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return new Response(`data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: modelId, choices: [{ index: 0, delta: { content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    for (let turn = 0; turn < 2; turn++) {
+      const messages = turn === 0 ? history : [...history, { role: 'user', content: 'Follow-up', timestamp: 2 }]
+      invokeContext.prompt.dynamicSystemPrompt = `Current date: 2026-12-${11 + turn}`
+      const stream = (wrapper.streamSimple as any)(model, { messages }, { apiKey: 'local-test', fetch, maxRetries: 0 })
+      const events = []
+      for await (const event of stream) events.push(event)
+      expect(events.some(event => event.type === 'done')).toBe(true)
+    }
+    expect(bodies[1].messages.slice(0, -2)).toEqual(bodies[0].messages.slice(0, -1))
+    expect(bodies[0].messages.find((message: any) => message.role === 'user').content).toHaveLength(2_000_000)
+    expect(bodies[0].tools.map((tool: any) => tool.function.name)).toEqual(['a', 'z'])
+    expect(bodies[1].tools).toEqual(bodies[0].tools)
+    expect(bodies[1].messages.at(-1)).toEqual({ role: 'user', content: expect.stringContaining('Current date: 2026-12-12') })
+    expect(JSON.stringify(history)).toBe(original)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(bodies[0]).not.toHaveProperty('prompt_cache_retention')
+    expect(bodies[0]).not.toHaveProperty('prompt_cache_key')
+  })
+
+  it('keeps Anthropic policy and cache breakpoints ahead of changing runtime facts through the installed PI adapter', async () => {
+    const apiModule = await import('@earendil-works/pi-ai/api/anthropic-messages')
+    const invokeContext = { runtime: { model: { id: 'claude-sonnet-4-5' } }, prompt: { dynamicSystemPrompt: 'Current date: 2026-12-11' }, projection: {} } as any
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule, invokeContext, providerApiType: 'anthropic-messages' })
+    const model = { id: 'claude-sonnet-4-5', name: 'Claude', api: 'anthropic-messages', provider: 'anthropic', baseUrl: 'https://example.test', reasoning: false, input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200_000, maxTokens: 32 }
+    const history = [{ role: 'system', content: 'Static security policy', timestamp: 1,
+      toolsAdded: [{ name: 'z', description: 'Z', parameters: { type: 'object', properties: {} } }, { name: 'a', description: 'A', parameters: { type: 'object', properties: {} } }] },
+      { role: 'user', content: 'Stable history', timestamp: 1 }]
+    const original = JSON.stringify(history)
+    const bodies: any[] = []
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      const events = [{ type: 'message_start', message: { id: 'local', type: 'message', role: 'assistant', model: model.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'OK' } },
+        { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }, { type: 'message_stop' }]
+      return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    for (let turn = 0; turn < 2; turn++) {
+      invokeContext.prompt.dynamicSystemPrompt = `Current date: 2026-12-${11 + turn}`
+      const stream = (wrapper.streamSimple as any)(model, { messages: history }, { apiKey: 'local-test', fetch, maxRetries: 0 })
+      const events = []
+      for await (const event of stream) events.push(event)
+      expect(events.some(event => event.type === 'done')).toBe(true)
+      expect(events.some(event => event.type === 'error')).toBe(false)
+    }
+    expect(bodies[0].system).toEqual(bodies[1].system)
+    expect(JSON.stringify(bodies[0].system)).toContain('Static security policy')
+    expect(bodies[0].tools).toEqual(bodies[1].tools)
+    expect(bodies[0].tools.map((tool: any) => tool.name)).toEqual(['a', 'z'])
+    expect(bodies[0].tools.at(-1).cache_control).toBeDefined()
+    expect(bodies[0].messages.slice(0, -1)).toEqual(bodies[1].messages.slice(0, -1))
+    expect(bodies[0].messages[0].content.at(-1).cache_control).toBeDefined()
+    expect(bodies[1].messages.at(-1)).toEqual({ role: 'user', content: expect.stringContaining('Current date: 2026-12-12') })
+    expect(JSON.stringify(history)).toBe(original)
+  })
+
+  it.each(['anthropic-messages', 'openai-completions'] as const)('%s bypasses prefix changes when the generic switch is off', async providerApiType => {
+    vi.stubEnv('CAPCUT_PROMPT_CACHE_ENABLED', '0')
+    const underlying = vi.fn((_model, _context, options) => options)
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule: { stream: underlying, streamSimple: underlying } as any,
+      invokeContext: { runtime: { model: { id: 'any-model' } }, prompt: { dynamicSystemPrompt: 'Runtime facts' } } as any, providerApiType })
+    const payload = { messages: [{ role: 'user', content: 'Original' }], tools: [{ name: 'z' }, { name: 'a' }] }
+    await (wrapper.streamSimple as any)({}, {}, {}).onPayload(payload, {})
+    expect(payload.tools.map(tool => tool.name)).toEqual(['z', 'a'])
+    expect(payload.messages).toEqual([{ role: 'user', content: 'Original' }])
+  })
+
+  it('correlates tool payload metadata and actual cache usage by model request without exposing tool output', async () => {
+    vi.stubEnv('CAPCUT_PROMPT_CACHE_LOG_ENABLED', '1')
+    const usage = { input: 2, cacheRead: 95, cacheWrite: 3 }
+    const underlying = vi.fn((_model, _context, options) => {
+      void options.onPayload({ system: 'Static policy', messages: [
+        { role: 'assistant', tool_calls: [{ id: 'call-1', function: { name: 'Bash', arguments: 'private-command' } }] },
+        { role: 'tool', tool_call_id: 'call-1', content: 'private-output' }
+      ] }, _model)
+      return { result: async () => ({ usage }) }
+    })
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule: { stream: underlying, streamSimple: underlying } as any,
+      invokeContext: { runtime: { traceId: 'trace-tools', model: { id: 'any-model' } } } as any, providerApiType: 'openai-completions' })
+    for (let index = 0; index < 2; index++) {
+      await (wrapper.streamSimple as any)({ id: 'any-model' }, {}, {}).result()
+    }
+    const prepared = logMocks.info.mock.calls.filter(([label]) => label === 'PromptCachePrepared')
+    const finished = logMocks.info.mock.calls.filter(([label]) => label === 'PromptCacheUsage')
+    expect(prepared).toHaveLength(2)
+    expect(finished).toHaveLength(2)
+    for (let index = 0; index < 2; index++) {
+      expect(prepared[index][1]).toMatchObject({ traceId: 'trace-tools', requestSequence: index + 1, toolResultCount: 1, recentToolNames: ['Bash'] })
+      expect(finished[index][1]).toMatchObject({ traceId: 'trace-tools', requestSequence: index + 1, cacheHitRate: 0.95 })
+    }
+    expect(JSON.stringify(logMocks.info.mock.calls)).not.toContain('private')
+  })
+
+  it.each([
+    ['Bash', 'stdout '.repeat(20_000)],
+    ['codemode', '{"files":["image.png","speech.wav","clip.mp4"]}']
+  ])('appends %s results without changing the prior wire prefix through native PI execution', async (toolName, output) => {
+    const apiModule = await import('@earendil-works/pi-ai/api/openai-completions')
+    const bodies: any[] = []
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      const delta = bodies.length === 1
+        ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: toolName, arguments: '{}' } }] }
+        : { role: 'assistant', content: 'done' }
+      return new Response(`data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: 'gpt-6.2-sol', choices: [{ index: 0, delta, finish_reason: bodies.length === 1 ? 'tool_calls' : 'stop' }] })}\n\ndata: [DONE]\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    const wrapped = wrapPiApiModuleWithPayloadNormalization({
+      apiModule: { stream: apiModule.stream, streamSimple: (model: any, context: any, options: any) => apiModule.streamSimple(model, context, { ...options, fetch, apiKey: 'local-test', maxRetries: 0 }) } as any,
+      invokeContext: { runtime: { model: { id: 'gpt-6.2-sol' } } } as any, providerApiType: 'openai-completions'
+    })
+    const model = { id: 'gpt-6.2-sol', name: 'GPT', api: 'openai-completions', provider: 'capcuthelper', baseUrl: 'https://example.test/v1', reasoning: false, input: ['text'],
+      compat: { supportsDeveloperRole: false }, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1_050_000, maxTokens: 32 }
+    const execute = vi.fn(async () => ({ content: [{ type: 'text', text: output }] }))
+    const session = new agentCore.DurableSession(new agentCore.InMemorySessionStorage())
+    const harness = new agentCore.DurableAgentAdapter({ session, model, systemPrompt: 'Static policy', models: { streamSimple: wrapped.streamSimple },
+      tools: [{ name: toolName, label: toolName, description: 'Fixed tool definition', parameters: { type: 'object', properties: {} }, execute }] } as any)
+    expect((await harness.prompt('Continue the task')).stopReason).toBe('stop')
+    expect(execute).toHaveBeenCalledTimes(1)
+    expect(bodies).toHaveLength(2)
+    expect(bodies[1].messages.slice(0, bodies[0].messages.length)).toEqual(bodies[0].messages)
+    expect(bodies[1].tools).toEqual(bodies[0].tools)
+    expect(bodies[1].messages.find((message: any) => message.role === 'tool')).toMatchObject({ tool_call_id: 'call-1', content: output })
   })
 
   it.each(['stream', 'streamSimple'] as const)('%s uses protocol-specific tool_choice defaults and preserves callback replacements', async method => {

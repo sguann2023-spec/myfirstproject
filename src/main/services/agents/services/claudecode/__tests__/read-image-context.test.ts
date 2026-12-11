@@ -57,6 +57,51 @@ it('keeps images for the immediately following model call', async () => {
   expect(await readdir(directory)).toEqual([])
 })
 
+it('pins the first image projection across sequential tool calls and fresh-object context rebuilds', async () => {
+  const dataUrl = `data:image/png;base64,${base64}`
+  const call = assistant('toolUse', [{ type: 'toolCall', name: 'ReadImageAsContent', id: 'image-1', arguments: { data_url: dataUrl } }])
+  const result = imageResult()
+  const history = [call, result]
+  const project = createReadImageContextProjector(directory, undefined, { supportsImageInput: true, preserveWithinInvocation: true })
+  const first = await project(history)
+  const next = await project(structuredClone([...history, assistant('toolUse'), imageResult('other', 'Bash')]))
+  expect(next.slice(0, 2)).toEqual(first)
+  expect((next[1] as any).content[1].data).toBe(base64)
+  expect((next[0] as any).content[0].arguments.data_url).toBe(dataUrl)
+  expect(await readdir(directory)).toEqual([])
+  // A new invocation has a new projector and can retire older images as before.
+  const later = await createReadImageContextProjector(directory, undefined, { supportsImageInput: true, preserveWithinInvocation: true })([...history, assistant(), { role: 'user', content: 'next task', timestamp: 2 } as any])
+  expect(JSON.stringify(later)).not.toContain(base64)
+  expect(await readFile((later[1] as any).details.source)).toEqual(Buffer.from(base64, 'base64'))
+})
+
+it.each(['new-image', 'error', 'other-tool'] as const)('does not reuse a pinned result for the same call ID with %s', async change => {
+  const original = imageResult()
+  const project = createReadImageContextProjector(directory, undefined, { preserveWithinInvocation: true })
+  await project([original])
+  const updated = { ...imageResult(), timestamp: 2,
+    ...(change === 'error' ? { isError: true, content: [{ type: 'text', text: 'new failure' }] }
+      : change === 'other-tool' ? { toolName: 'Bash', content: [{ type: 'text', text: 'fresh stdout' }] }
+        : { content: [{ type: 'image', data: Buffer.from('new image').toString('base64'), mimeType: 'image/png' }] }) }
+  const result = await project([updated])
+  expect(result[0]).toBe(updated)
+  expect(result[0]).not.toBe(original)
+  if (change === 'new-image') {
+    expect((await project(structuredClone([updated, assistant()])))[0]).toEqual(updated)
+  }
+})
+
+it('does not commit pins from telemetry preview and clears pins at a compaction boundary', async () => {
+  const original = imageResult()
+  const project = createReadImageContextProjector(directory, undefined, { preserveWithinInvocation: true })
+  expect(JSON.stringify(await project.preview([original, assistant()]))).not.toContain(base64)
+  // A preview of an already-consumed snapshot must not select the request's pin.
+  expect((await project([original]))[0]).toBe(original)
+  expect((await project.preview(structuredClone([original, assistant()])))[0]).toEqual(original)
+  project.reset()
+  expect(JSON.stringify(await project([original, assistant()]))).not.toContain(base64)
+})
+
 it.each(['error', 'aborted'])('retires historical images on %s retries with reloadable file references', async reason => {
   const result = imageResult()
   const messages = [result, assistant(reason), { role: 'user', content: 'retry', timestamp: 1 } as any]

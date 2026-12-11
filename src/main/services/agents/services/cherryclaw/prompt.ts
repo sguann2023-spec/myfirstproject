@@ -66,7 +66,8 @@ export class PromptBuilder {
   async buildSystemPrompt(
     workspacePath: string,
     _config?: CherryClawConfiguration,
-    toolGuidance?: ToolGuidanceOptions
+    toolGuidance?: ToolGuidanceOptions,
+    stableEnvironment = false
   ): Promise<string> {
     const instructionFiles = await this.discoverInstructionFiles(workspacePath)
     const sections = [
@@ -74,7 +75,7 @@ export class PromptBuilder {
       getSystemSection(),
       getExecutionSection(),
       getEditingSection(),
-      getEnvironmentSection(workspacePath),
+      getEnvironmentSection(workspacePath, stableEnvironment),
       instructionFiles.length > 0 ? renderInstructionFiles(instructionFiles) : '',
       this.buildToolGuidance(workspacePath, toolGuidance)
     ].filter(Boolean)
@@ -262,12 +263,14 @@ function getEditingSection(): string {
   ].join('\n')
 }
 
-function getEnvironmentSection(workspacePath: string): string {
+function getEnvironmentSection(workspacePath: string, stableEnvironment = false): string {
   const date = new Date().toISOString().slice(0, 10)
   return [
     '# Environment',
     `- Workspace: ${workspacePath}`,
-    `- Date/platform: ${date}, ${os.platform()} ${os.release()}`
+    stableEnvironment
+      ? `- Platform: ${os.platform()} ${os.release()}`
+      : `- Date/platform: ${date}, ${os.platform()} ${os.release()}`
   ].join('\n')
 }
 

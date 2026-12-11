@@ -45,8 +45,8 @@ describe('CaptionTemplateServer MCP protocol', () => {
   it('discovers three tools and 51 source-backed templates without launching a renderer', async () => {
     const tools = (await client.listTools({})).tools
     expect(tools.map((tool) => tool.name)).toEqual(['list_caption_templates', 'preview_caption_template', 'render_caption_template'])
-    expect(tools[0].description).toContain('explore returned fonts and animation families')
-    expect(tools[1].description).toContain('compare 2-3 meaningfully different')
+    expect(tools[0].description).toContain('DEFAULT DESIGN RULE')
+    expect(tools[1].description).toContain('Preview 2-3 meaningfully different')
     expect(tools[2].description).toContain('do not invent per-cue styling parameters')
     expect(tools[2].description).not.toContain('Use only when a finished captioned video is requested')
     expect(tools[2].description).toContain('Default to finished direct-output video')
@@ -54,6 +54,10 @@ describe('CaptionTemplateServer MCP protocol', () => {
     for (const tool of tools) {
       expect(tool.description).toContain('exclusively for adding timestamped animated subtitles')
       expect(tool.description).toContain('never implement it through Remocn')
+      expect(tool.description.startsWith('DEFAULT DESIGN RULE:')).toBe(true)
+      expect(tool.description).toContain('varied fonts and animation effects')
+      expect(tool.description).toContain('remocn keyword emphasis')
+      expect(tool.description).toContain('never the plain white noto-sans-cjk-sc default')
     }
     const result = await client.callTool({ name: 'list_caption_templates', arguments: {} })
     const templates = result.structuredContent?.templates as Array<{ id: string }>
