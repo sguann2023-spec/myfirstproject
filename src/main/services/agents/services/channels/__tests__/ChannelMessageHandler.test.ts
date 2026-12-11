@@ -44,7 +44,7 @@ vi.mock('../../SessionMessageService', () => ({
 
 vi.mock('../../ChannelService', () => ({
   channelService: {
-    getChannel: vi.fn().mockResolvedValue({ id: 'channel-1', sessionId: null, permissionMode: null }),
+    getChannel: vi.fn().mockResolvedValue({ id: 'channel-1', sessionId: null }),
     updateChannel: vi.fn().mockResolvedValue(null),
     findBySessionId: vi.fn().mockResolvedValue(null)
   }
@@ -467,7 +467,6 @@ describe('ChannelMessageHandler', () => {
     vi.mocked(channelService.getChannel).mockResolvedValueOnce({
       id: 'channel-1',
       sessionId: 'session-1',
-      permissionMode: null
     } as any)
     vi.mocked(sessionService.getSession).mockResolvedValueOnce(session1 as any)
     vi.mocked(sessionMessageService.createSessionMessage).mockResolvedValueOnce(

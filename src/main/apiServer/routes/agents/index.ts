@@ -23,11 +23,6 @@ const agentsRouter = express.Router()
  * @swagger
  * components:
  *   schemas:
- *     PermissionMode:
- *       type: string
- *       enum: [default, acceptEdits, bypassPermissions, plan]
- *       description: Permission mode for agent operations
- *
  *     AgentType:
  *       type: string
  *       enum: [claude-code, cherry-claw]
@@ -36,9 +31,6 @@ const agentsRouter = express.Router()
  *     AgentConfiguration:
  *       type: object
  *       properties:
- *         permission_mode:
- *           $ref: '#/components/schemas/PermissionMode'
- *           default: default
  *         max_turns:
  *           type: integer
  *           default: 10
@@ -76,11 +68,6 @@ const agentsRouter = express.Router()
  *           items:
  *             type: string
  *           description: Array of MCP tool IDs
- *         allowed_tools:
- *           type: array
- *           items:
- *             type: string
- *           description: Array of allowed tool IDs (whitelist)
  *         configuration:
  *           $ref: '#/components/schemas/AgentConfiguration'
  *       required:
@@ -161,11 +148,6 @@ const agentsRouter = express.Router()
  *           items:
  *             type: string
  *           description: Array of MCP tool IDs
- *         allowed_tools:
- *           type: array
- *           items:
- *             type: string
- *           description: Array of allowed tool IDs (whitelist)
  *         configuration:
  *           $ref: '#/components/schemas/AgentConfiguration'
  *       description: Partial update - all fields are optional
@@ -244,11 +226,6 @@ const agentsRouter = express.Router()
  *           items:
  *             type: string
  *           description: Array of MCP tool IDs
- *         allowed_tools:
- *           type: array
- *           items:
- *             type: string
- *           description: Array of allowed tool IDs (whitelist)
  *         configuration:
  *           $ref: '#/components/schemas/AgentConfiguration'
  *       description: Partial update - all fields are optional

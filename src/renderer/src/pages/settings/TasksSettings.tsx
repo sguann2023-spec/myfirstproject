@@ -801,9 +801,6 @@ const TasksSettings: FC = () => {
       setTasks(tasksRes.data)
       setAgents(
         agentsRes.data
-          .filter((a) => {
-            return a.configuration?.soul_enabled === true || a.configuration?.permission_mode === 'bypassPermissions'
-          })
           .map((a) => ({ id: a.id, name: a.name ?? a.id }))
       )
     } finally {

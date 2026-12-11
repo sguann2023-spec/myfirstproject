@@ -464,10 +464,6 @@ export const updateAgent = async (req: Request, res: Response): Promise<Response
  *                 items:
  *                   type: string
  *                 description: Accessible directory paths
- *               permission_mode:
- *                 type: string
- *                 enum: [readOnly, acceptEdits, bypassPermissions]
- *                 description: Permission mode
  *               max_steps:
  *                 type: integer
  *                 description: Maximum steps the agent can take

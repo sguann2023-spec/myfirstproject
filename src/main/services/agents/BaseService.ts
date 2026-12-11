@@ -3,7 +3,7 @@ import { mcpApiService } from '@main/apiServer/services/mcp'
 import type { ModelValidationError } from '@main/apiServer/utils'
 import { validateModelId } from '@main/apiServer/utils'
 import { getDataPath } from '@main/utils'
-import { buildFunctionCallToolName, normalizeVectcutMcpToolName } from '@shared/mcp'
+import { buildFunctionCallToolName } from '@shared/mcp'
 import type { AgentType, MCPTool, SlashCommand, SystemProviderId, Tool } from '@types'
 import { objectKeys } from '@types'
 import fs from 'fs'
@@ -45,7 +45,6 @@ export abstract class BaseService {
     'mcps',
     'configuration',
     'accessible_paths',
-    'allowed_tools',
     'slash_commands'
   ]
 
@@ -78,8 +77,7 @@ export abstract class BaseService {
                 id: canonicalId,
                 name: tool.name,
                 type: 'mcp',
-                description: tool.description || '',
-                requirePermissions: true
+                description: tool.description || ''
               })
               legacyIdMap.set(serverIdBasedId, canonicalId)
               if (legacyId) {
@@ -97,48 +95,6 @@ export abstract class BaseService {
     }
 
     return { tools, legacyIdMap, tools_loading, tools_error }
-  }
-
-  /**
-   * Normalize MCP tool IDs in allowed_tools to the current format.
-   *
-   * Legacy formats:
-   * - "mcp__<serverId>__<toolName>" (double underscore separators, server ID based)
-   * - "mcp_<serverId>_<toolName>" (single underscore separators)
-   * Current format: "mcp__<serverName>__<toolName>" (double underscore separators).
-   *
-   * This keeps persisted data compatible without requiring a database migration.
-   */
-  protected normalizeAllowedTools(
-    allowedTools: string[] | undefined,
-    tools: Tool[],
-    legacyIdMap?: Map<string, string>
-  ): string[] | undefined {
-    if (!allowedTools || allowedTools.length === 0) {
-      return allowedTools
-    }
-
-    const resolvedLegacyIdMap = new Map<string, string>()
-
-    if (legacyIdMap) {
-      for (const [legacyId, canonicalId] of legacyIdMap) {
-        resolvedLegacyIdMap.set(legacyId, canonicalId)
-      }
-    }
-
-    for (const tool of tools) {
-      if (tool.type !== 'mcp') {
-        continue
-      }
-      const legacyId = toLegacyMcpToolId(tool.id)
-      if (!legacyId) {
-        continue
-      }
-      resolvedLegacyIdMap.set(legacyId, tool.id)
-    }
-
-    const normalized = allowedTools.map((toolId) => normalizeVectcutMcpToolName(resolvedLegacyIdMap.get(toolId) ?? toolId))
-    return Array.from(new Set(normalized))
   }
 
   public async listSlashCommands(agentType: AgentType): Promise<SlashCommand[]> {

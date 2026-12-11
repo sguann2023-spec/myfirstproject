@@ -11,8 +11,6 @@ import type { Message, MessageBlock } from './newMessage'
 import { PluginMetadataSchema } from './plugin'
 
 // ------------------ Core enums and helper types ------------------
-export const PermissionModeSchema = z.enum(['default', 'acceptEdits', 'bypassPermissions', 'plan'])
-export type PermissionMode = z.infer<typeof PermissionModeSchema>
 
 export type SessionMessageRole = ModelMessage['role']
 
@@ -52,8 +50,7 @@ export const ToolSchema = z.object({
   id: z.string(),
   name: z.string(),
   type: z.enum(['builtin', 'mcp', 'custom']),
-  description: z.string().optional(),
-  requirePermissions: z.boolean().optional()
+  description: z.string().optional()
 })
 
 export type Tool = z.infer<typeof ToolSchema>
@@ -71,8 +68,6 @@ export const AgentConfigurationSchema = z
     avatar: z.string().optional(), // agent type as mark of default avatar; single emoji; URL or path to avatar image.
     slash_commands: z.array(z.string()).optional(), // Array of slash commands to trigger the agent, this is from agent init response
 
-    // https://docs.claude.com/en/docs/claude-code/sdk/sdk-permissions#mode-specific-behaviors
-    permission_mode: PermissionModeSchema.optional().default('default'), // Permission mode, default to 'default'
     max_turns: z.number().optional().default(100), // Maximum number of interaction turns, default to 100
     env_vars: z.record(z.string(), z.string()).optional().default({}), // Custom environment variables for the agent runtime
 
@@ -156,7 +151,6 @@ export const AgentBaseSchema = z.object({
 
   // Tools
   mcps: z.array(z.string()).optional(), // Array of MCP tool IDs
-  allowed_tools: z.array(z.string()).optional(), // Array of allowed tool IDs (whitelist)
   slash_commands: z.array(SlashCommandSchema).optional(), // Array of slash commands merged from builtin and SDK
 
   // Configuration
@@ -279,7 +273,6 @@ export type BaseAgentForm = {
   instructions?: string
   model: string
   accessible_paths: string[]
-  allowed_tools: string[]
   mcps?: string[]
   configuration?: AgentConfiguration
 }
@@ -517,13 +510,3 @@ export const CreateSessionMessageRequestSchema = z.object({
   thinking: AgentThinkingConfigSchema.optional(),
   thinkingLevel: z.string().optional()
 })
-
-export type PermissionModeCard = {
-  mode: PermissionMode
-  titleKey: string
-  titleFallback: string
-  descriptionKey: string
-  descriptionFallback: string
-  caution?: boolean
-  unsupported?: boolean
-}

@@ -29,7 +29,6 @@ export class ChannelService extends BaseService {
     agentId?: string
     config: ChannelConfig
     isActive?: boolean
-    permissionMode?: string
   }): Promise<ChannelRow> {
     const database = await this.getDatabase()
 
@@ -38,8 +37,7 @@ export class ChannelService extends BaseService {
       name: data.name,
       agentId: data.agentId,
       config: data.config,
-      isActive: data.isActive ?? true,
-      permissionMode: data.permissionMode
+      isActive: data.isActive ?? true
     }
 
     const result = await database.insert(channelsTable).values(insertData).returning()
@@ -95,7 +93,7 @@ export class ChannelService extends BaseService {
   async updateChannel(
     id: string,
     updates: Partial<
-      Pick<ChannelRow, 'name' | 'agentId' | 'sessionId' | 'config' | 'isActive' | 'activeChatIds' | 'permissionMode'>
+      Pick<ChannelRow, 'name' | 'agentId' | 'sessionId' | 'config' | 'isActive' | 'activeChatIds'>
     >
   ): Promise<ChannelRow | null> {
     const database = await this.getDatabase()

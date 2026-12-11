@@ -193,9 +193,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             providerUrl: manifest.homepage || manifest.repository?.url,
             tags: manifest.keywords,
             installSource: 'manual',
-            isTrusted: true,
             installedAt: installTimestamp,
-            trustedAt: installTimestamp
           }
 
           onSuccess(newServer)
@@ -268,9 +266,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
           baseUrl: serverToAdd.baseUrl ?? serverToAdd.url ?? '',
           isActive: false, // 初始狀態為非啟用
           installSource: 'manual',
-          isTrusted: true,
           installedAt: installTimestamp,
-          trustedAt: installTimestamp
         }
 
         onSuccess(newServer)

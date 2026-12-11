@@ -22,7 +22,6 @@ export function logPromptBudgetProbe(args: {
   prompt: string
   systemPrompt: unknown
   builtinTools: string[]
-  autoAllowedTools: string[]
   mcpServerNames: string[]
   activeSkills: string[]
   promptLengths?: Record<string, number>

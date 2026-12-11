@@ -1,6 +1,5 @@
 /// <reference types="vite/client" />
 
-import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 import type KeyvStorage from '@kangfenmao/keyv-storage'
 import type { HookAPI } from 'antd/es/modal/useModal'
 import type { NavigateFunction } from 'react-router-dom'
@@ -46,12 +45,10 @@ declare global {
       loading: typeof loading
     }
     agentTools: {
-      respondToPermission: (payload: {
+      answerQuestion: (payload: {
         requestId: string
-        behavior: 'allow' | 'deny'
         updatedInput?: Record<string, unknown>
         message?: string
-        updatedPermissions?: PermissionUpdate[]
       }) => Promise<{ success: boolean }>
     }
   }

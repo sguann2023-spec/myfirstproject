@@ -92,9 +92,7 @@
           "whoamiTip": "💡 Mẹo: Gửi /whoami cho bot để lấy ID cuộc trò chuyện của bạn ở định dạng chính xác."
         },
         "security": {
-          "inheritFromAgent": "Kế thừa từ agent",
-          "permissionMode": "Chế độ Quyền của Kênh",
-          "permissionModeHint": "Ghi đè chế độ quyền của agent cho tin nhắn từ kênh này. \"Kế thừa\" sử dụng mặc định của agent."
+          "inheritFromAgent": "Kế thừa từ agent"
         },
         "selectAgent": "Chọn một đại lý để liên kết",
         "slack": {
@@ -268,7 +266,6 @@
         "title": "Các Tác Vụ Đã Lên Lịch"
       },
       "warning": {
-        "bypassPermissions": "Các tác nhân VectcutClaw hoạt động ở chế độ Tự động hoàn toàn theo mặc định. Mọi công cụ đều thực thi mà không yêu cầu phê duyệt."
       }
     },
     "delete": {
@@ -352,12 +349,6 @@
       "add": {
         "title": "Thêm một phiên"
       },
-      "allowed_tools": {
-        "empty": "Không có công cụ nào khả dụng cho tác nhân này.",
-        "helper": "Các công cụ được phê duyệt trước chạy mà không cần phê duyệt thủ công. Các công cụ không được chọn yêu cầu phê duyệt trước khi sử dụng.",
-        "label": "Công cụ được phê duyệt trước",
-        "placeholder": "Chọn công cụ được phê duyệt trước"
-      },
       "create": {
         "error": {
           "failed": "Không thể thêm phiên"
@@ -405,24 +396,9 @@
           "helper": "Giá trị cao hơn cho phép các phiên hoạt động tự động kéo dài hơn; giá trị thấp hơn giữ cho các phiên ngắn.",
           "label": "Giới hạn lượt hội thoại"
         },
-        "permissionMode": {
-          "description": "Kiểm soát cách tác nhân xử lý các hành động cần phê duyệt.",
-          "label": "Chế độ cấp quyền",
-          "options": {
-            "acceptEdits": "Tự động chấp nhận chỉnh sửa",
-            "bypassPermissions": "Vượt qua kiểm tra quyền",
-            "default": "Mặc định (hỏi trước khi tiếp tục)",
-            "plan": "Chế độ lập kế hoạch (yêu cầu phê duyệt kế hoạch)"
-          },
-          "placeholder": "Chọn một hành vi cấp quyền"
-        },
         "title": "Cài đặt nâng cao"
       },
       "essential": "Cài đặt thiết yếu",
-      "permissionMode": {
-        "tab": "Chế độ cấp quyền",
-        "title": "Chế độ quyền truy cập"
-      },
       "plugins": {
         "available": {
           "title": "Plugin Có Sẵn"
@@ -511,42 +487,6 @@
           "inactiveTooltip": "MCP server này không hoạt động. Vui lòng khởi động trước.",
           "manageHint": "Cần cấu hình nâng cao? Truy cập Cài đặt → Máy chủ MCP.",
           "toggle": "Chuyển đổi {{name}}"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "Có thể đọc và chỉnh sửa tập tin tự do. Hỏi trước khi chạy lệnh.",
-            "title": "Chế độ tự động chỉnh sửa"
-          },
-          "bypassPermissions": {
-            "description": "Có thể làm mọi thứ mà không cần hỏi. Dùng một cách thận trọng.",
-            "title": "Chế độ Tự động Hoàn toàn",
-            "warning": "Sử dụng thận trọng — mọi công cụ sẽ chạy mà không yêu cầu phê duyệt."
-          },
-          "confirmChange": {
-            "description": "Chuyển đổi chế độ sẽ cập nhật các công cụ được phê duyệt tự động.",
-            "title": "Thay đổi chế độ quyền?"
-          },
-          "default": {
-            "description": "Có thể đọc tập tin tự do. Hỏi trước khi chỉnh sửa hoặc chạy lệnh.",
-            "title": "Chế độ Thường"
-          },
-          "helper": "Chọn cách tác nhân xử lý việc phê duyệt công cụ.",
-          "placeholder": "Chọn chế độ quyền",
-          "plan": {
-            "description": "Chỉ có thể đọc tệp và lập kế hoạch. Không thể chỉnh sửa tệp hoặc chạy lệnh.",
-            "title": "Chế độ Kế hoạch"
-          },
-          "title": "Chế độ quyền"
-        },
-        "preapproved": {
-          "autoBadge": "Được thêm bởi chế độ",
-          "autoDescription": "Công cụ này được tự động phê duyệt bởi chế độ quyền hiện tại.",
-          "autoDisabledTooltip": "Được tự động phê duyệt bởi \"{{mode}}\" và không thể bị vô hiệu hóa.",
-          "empty": "Không có công cụ nào phù hợp với bộ lọc của bạn.",
-          "mcpBadge": "Công cụ MCP",
-          "requiresApproval": "Yêu cầu phê duyệt khi bị vô hiệu hóa",
-          "search": "Công cụ tìm kiếm",
-          "toggle": "Chuyển đổi {{name}}"
         }
       },
       "tools": {
@@ -579,43 +519,6 @@
         "in_progress": "Đang tiến hành",
         "pending": "Đang chờ"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "Permite siempre esta herramienta",
-        "allowRequest": "Cho phép yêu cầu công cụ",
-        "denyRequest": "Từ chối yêu cầu công cụ",
-        "hideDetails": "Ẩn chi tiết công cụ",
-        "runWithOptions": "Chạy với các tùy chọn bổ sung",
-        "showDetails": "Hiển thị chi tiết công cụ"
-      },
-      "button": {
-        "allowAll": "Luôn Cho Phép",
-        "cancel": "Hủy",
-        "run": "Chạy"
-      },
-      "confirmation": "Bạn có chắc chắn muốn chạy công cụ Claude này không?",
-      "defaultDenyMessage": "Người dùng đã từ chối cấp quyền cho công cụ này.",
-      "defaultDescription": "Thực thi mã hoặc các hành động hệ thống trong môi trường của bạn. Hãy đảm bảo lệnh có vẻ an toàn trước khi chạy nó.",
-      "error": {
-        "sendFailed": "Không thể gửi quyết định của bạn. Vui lòng thử lại."
-      },
-      "executing": "Đang thực thi...",
-      "expired": "Hết hạn",
-      "inputPreview": "Xem trước đầu vào công cụ",
-      "pending": "Đang chờ phê duyệt",
-      "permissionExpired": "Yêu cầu quyền đã hết hạn. Đang chờ hướng dẫn mới...",
-      "requiresElevatedPermissions": "Công cụ này yêu cầu quyền truy cập nâng cao.",
-      "suggestion": {
-        "permissionUpdateMultiple": "Việc phê duyệt có thể cập nhật nhiều quyền của phiên nếu bạn chọn luôn cho phép công cụ này.",
-        "permissionUpdateSingle": "Việc phê duyệt có thể cập nhật quyền phiên làm việc của bạn nếu bạn chọn luôn cho phép công cụ này."
-      },
-      "toast": {
-        "denied": "Yêu cầu công cụ đã bị từ chối.",
-        "timeout": "Yêu cầu công cụ đã hết thời gian chờ trước khi nhận được phê duyệt."
-      },
-      "toolPendingFallback": "Công cụ",
-      "waiting": "Đang chờ quyết định cấp quyền cho công cụ..."
     },
     "tools": {
       "builtin": {
@@ -2481,7 +2384,6 @@
       "abort_failed": "Appel d'outil interrompu",
       "aborted": "Cuộc gọi công cụ đã bị hủy",
       "approvalRequired": "Werkzeug \"{{tool}}\" erfordert eine Genehmigung",
-      "autoApproveEnabled": "Tự động phê duyệt đã được bật cho công cụ này",
       "cancelled": "Đã hủy",
       "completed": "Hoàn thành",
       "error": "Đã xảy ra lỗi",
@@ -3321,7 +3223,6 @@
     "confirm_uninstall_package": "Bạn có chắc chắn muốn gỡ cài đặt gói {{name}} và tất cả các thành phần của nó không?",
     "content_saved": "Nội dung plugin đã được lưu thành công",
     "detail": {
-      "allowed_tools": "Công cụ được phép",
       "author": "Tác giả",
       "content": "Nội dung",
       "description": "Mô tả",
@@ -4958,15 +4859,6 @@
       "timeoutTooltip": "Thời gian chờ tính bằng giây cho các yêu cầu đến máy chủ này, mặc định là 60 giây",
       "title": "Máy chủ MCP",
       "tools": {
-        "autoApprove": {
-          "label": "Tự động phê duyệt",
-          "tooltip": {
-            "confirm": "Bạn có chắc chắn muốn chạy công cụ MCP này không?",
-            "disabled": "Công cụ sẽ cần phê duyệt thủ công trước khi chạy",
-            "enabled": "Công cụ sẽ chạy tự động mà không cần xác nhận",
-            "howToEnable": "Bật công cụ trước để sử dụng tự động phê duyệt"
-          }
-        },
         "availableTools": "Công cụ có sẵn",
         "enable": "Bật Công cụ",
         "inputSchema": {

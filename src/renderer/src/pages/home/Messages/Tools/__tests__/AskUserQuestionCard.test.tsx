@@ -112,7 +112,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.realTranslation = false
   mocks.state = {
-    toolPermissions: {
+    userQuestions: {
       requests: {
         request: {
           requestId: 'request',
@@ -127,7 +127,7 @@ beforeEach(() => {
   }
   mocks.respond.mockResolvedValue({ success: true })
   Object.assign(window, {
-    api: { agentTools: { respondToPermission: mocks.respond } }
+    api: { agentTools: { answerQuestion: mocks.respond } }
   })
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
   container = document.createElement('div')
@@ -148,7 +148,7 @@ it.each([undefined, 'single_select', 'multi_select', 'text'])(
   'uses the actual question as the sole top heading for %s fields',
   async (type) => {
     const questions = [{ ...input.questions[0], ...(type ? { type } : {}) }]
-    mocks.state.toolPermissions.requests.request.input = { questions }
+    mocks.state.userQuestions.requests.request.input = { questions }
     await render({ ...toolResponse, arguments: { questions } })
     const header = container.querySelector('.ask-user-question-header')!
     expect(header.querySelector('[role="heading"]')?.textContent).toBe('Original question?')
@@ -174,7 +174,7 @@ it('renders a hover-to-play sample video thumbnail for options that provide a lo
       { id: 'kling', label: 'Kling V3', description: '90 点/秒' }
     ]
   }]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render({ ...toolResponse, arguments: { questions } })
   const videos = container.querySelectorAll('video.ask-user-question-option-video')
   expect(videos).toHaveLength(1)
@@ -190,7 +190,7 @@ it('opens a fullscreen preview on thumbnail click without selecting the option',
       { id: 'wan', label: 'Wan3.0', description: '36 点/秒', video: '/samples/wan3.0.mp4' }
     ]
   }]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render({ ...toolResponse, arguments: { questions } })
   const thumb = container.querySelector('video.ask-user-question-option-video') as HTMLVideoElement
   await act(async () => thumb.click())
@@ -209,7 +209,7 @@ it('renders a remote https preview URL as a hover thumbnail and fullscreen previ
     id: 'model', type: 'single_select', header: '模型', question: '选择视频模型',
     options: [{ id: 'wan', label: 'Wan3.0', description: '36 点/秒', video: url }]
   }]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render({ ...toolResponse, arguments: { questions } })
   const thumb = container.querySelector('video.ask-user-question-option-video') as HTMLVideoElement
   expect(thumb).toBeTruthy()
@@ -300,7 +300,7 @@ it.each([undefined, 'single_select', 'multi_select'])(
       }
     })
     const questions = [{ ...input.questions[0], ...(type ? { type } : {}) }]
-    mocks.state.toolPermissions.requests.request.input = { questions }
+    mocks.state.userQuestions.requests.request.input = { questions }
     await act(async () => root.render(
       <I18nextProvider i18n={i18n} defaultNS="legacy">
         <AskUserQuestionCard toolResponse={{ ...toolResponse, arguments: { questions } }} />
@@ -391,40 +391,40 @@ it('hydrates empty running chats and chats paused for confirmation', () => {
 })
 
 it('restores request-only question input by alias and permits submitting the answer', async () => {
-  mocks.state.toolPermissions.requests.request.toolCallId = 'session:ask'
-  mocks.state.toolPermissions.requests.request.toolCallIdAliases = ['ask']
-  const restored = restorePendingAskUserQuestion({ ...toolResponse, arguments: undefined }, mocks.state.toolPermissions)
+  mocks.state.userQuestions.requests.request.toolCallId = 'session:ask'
+  mocks.state.userQuestions.requests.request.toolCallIdAliases = ['ask']
+  const restored = restorePendingAskUserQuestion({ ...toolResponse, arguments: undefined }, mocks.state.userQuestions)
   expect(restored.status).toBe('pending')
   expect(restored.arguments).toEqual(input)
   await render(restored)
   await act(async () => (container.querySelector('.ask-user-question-option') as HTMLElement).click())
   await act(async () => container.querySelector('button')!.click())
-  expect(mocks.respond).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'request', behavior: 'allow' }))
+  expect(mocks.respond).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'request' }))
 })
 
 it('does not restore ended, resolved, missing or unrelated permission requests', () => {
   for (const status of ['done', 'error', 'cancelled']) {
     const response = { ...toolResponse, status }
-    expect(restorePendingAskUserQuestion(response, mocks.state.toolPermissions)).toBe(response)
+    expect(restorePendingAskUserQuestion(response, mocks.state.userQuestions)).toBe(response)
   }
-  mocks.state.toolPermissions.requests.request.status = 'invoking'
-  expect(restorePendingAskUserQuestion(toolResponse, mocks.state.toolPermissions)).toBe(toolResponse)
-  mocks.state.toolPermissions.requests.request.status = 'pending'
-  mocks.state.toolPermissions.requests.request.toolCallId = 'other'
-  expect(restorePendingAskUserQuestion(toolResponse, mocks.state.toolPermissions)).toBe(toolResponse)
-  mocks.state.toolPermissions.requests = {}
-  expect(restorePendingAskUserQuestion(toolResponse, mocks.state.toolPermissions)).toBe(toolResponse)
+  mocks.state.userQuestions.requests.request.status = 'invoking'
+  expect(restorePendingAskUserQuestion(toolResponse, mocks.state.userQuestions)).toBe(toolResponse)
+  mocks.state.userQuestions.requests.request.status = 'pending'
+  mocks.state.userQuestions.requests.request.toolCallId = 'other'
+  expect(restorePendingAskUserQuestion(toolResponse, mocks.state.userQuestions)).toBe(toolResponse)
+  mocks.state.userQuestions.requests = {}
+  expect(restorePendingAskUserQuestion(toolResponse, mocks.state.userQuestions)).toBe(toolResponse)
 })
 
 it.each(['cancelled', 'error', 'done'])(
   'keeps %s cards read-only despite stale or unrelated active requests',
   async (status) => {
-    for (const requestStatus of ['pending', 'submitting-allow', 'invoking']) {
-      mocks.state.toolPermissions.requests.request.status = requestStatus
+    for (const requestStatus of ['pending', 'submitting', 'invoking']) {
+      mocks.state.userQuestions.requests.request.status = requestStatus
       await render({ ...toolResponse, status })
       expectQuestionOnly()
-      mocks.state.toolPermissions.requests.request.toolCallId = 'another-call'
-      mocks.state.toolPermissions.requests.request.input = {
+      mocks.state.userQuestions.requests.request.toolCallId = 'another-call'
+      mocks.state.userQuestions.requests.request.input = {
         questions: [{ ...input.questions[0], question: 'Unrelated question?' }]
       }
       await render({ ...toolResponse, status })
@@ -449,7 +449,6 @@ it('allows a live pending request to submit normally', async () => {
   await act(async () => container.querySelector('button')!.click())
   expect(mocks.respond).toHaveBeenCalledWith({
     requestId: 'request',
-    behavior: 'allow',
     updatedInput: {
       ...input,
       answers: { 'Original question?': 'Option A' },
@@ -469,18 +468,18 @@ it.each(['cancelled', 'error', 'done'])(
   async (status) => {
     await render({ ...toolResponse, status, arguments: {} })
     expectQuestionOnly()
-    mocks.state.toolPermissions.requests = {}
+    mocks.state.userQuestions.requests = {}
     await render({ ...toolResponse, status, arguments: {} })
     expectQuestionOnly()
   }
 )
 
 it('keeps request-only questions after cancellation and permission removal, including synthetic IDs', async () => {
-  mocks.state.toolPermissions.requests.request.toolCallId = 'provider-call'
+  mocks.state.userQuestions.requests.request.toolCallId = 'provider-call'
   const response = { ...toolResponse, arguments: {}, partialArguments: '' }
   await render(response)
   expect(container.textContent).toContain('Original question?')
-  mocks.state.toolPermissions.requests = {}
+  mocks.state.userQuestions.requests = {}
   await render({ ...response, status: 'cancelled' })
   expectQuestionOnly()
   await render({
@@ -493,8 +492,8 @@ it('keeps request-only questions after cancellation and permission removal, incl
 })
 
 it('recovers a request-only cancelled question by the exact streamed ID alias', async () => {
-  mocks.state.toolPermissions.requests.request.toolCallId = 'provider-call'
-  mocks.state.toolPermissions.requests.request.toolCallIdAliases = ['ask']
+  mocks.state.userQuestions.requests.request.toolCallId = 'provider-call'
+  mocks.state.userQuestions.requests.request.toolCallIdAliases = ['ask']
   await render({
     ...toolResponse,
     toolCallId: 'different-id',
@@ -505,7 +504,7 @@ it('recovers a request-only cancelled question by the exact streamed ID alias', 
 })
 
 it('does not borrow an unrelated request for an empty cancelled card', async () => {
-  mocks.state.toolPermissions.requests.request.toolCallId = 'unrelated-call'
+  mocks.state.userQuestions.requests.request.toolCallId = 'unrelated-call'
   await render({ ...toolResponse, status: 'cancelled', arguments: {} })
   expect(container.textContent).not.toContain('Original question?')
   expect(container.querySelector('input')).toBeNull()
@@ -550,7 +549,7 @@ it('selects each group independently and supports deselection', async () => {
       ]
     }
   ]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render()
   await act(async () => (container.querySelectorAll('.ask-user-question-option')[1] as HTMLElement).click())
   expect(container.querySelectorAll('.ask-user-question-option--selected').length).toBe(1)
@@ -574,7 +573,7 @@ it('selects each group independently and supports deselection', async () => {
 it('selects local metadata without uploading and removes files', async () => {
   const select = vi.fn().mockResolvedValue([{ path: '/tmp/a.png', name: 'a.png', size: 42 }])
   ;(window.api as any).file = { select }
-  mocks.state.toolPermissions.requests.request.input = {
+  mocks.state.userQuestions.requests.request.input = {
     questions: [
       {
         id: 'f',
@@ -603,7 +602,7 @@ it('selects local metadata without uploading and removes files', async () => {
 })
 
 it('keeps picture cards controlled and blocks native upload, thumbnails, drops and pathless files', async () => {
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
   const select = vi.fn().mockResolvedValue([
     { path: '/tmp/movie.mp4', name: 'movie.mp4', size: 42 },
     { path: '/tmp/movie.mp4', name: 'duplicate.mp4', size: 42 },
@@ -633,7 +632,7 @@ it('keeps picture cards controlled and blocks native upload, thumbnails, drops a
 it.each([['png', 'image'], ['mp4', 'video'], ['mp3', 'audio']])('previews local %s without changing submitted metadata', async (ext, kind) => {
   const path = `/tmp/a #中文%.${ext}`
   const file = { path, name: `a.${ext}`, size: 42 }
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
   ;(window.api as any).file = { select: vi.fn().mockResolvedValue([file]) }
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   await render()
@@ -651,11 +650,11 @@ it.each([['png', 'image'], ['mp4', 'video'], ['mp3', 'audio']])('previews local 
 })
 
 it('falls back on failed media and keeps submitting uploads read-only', async () => {
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
   ;(window.api as any).file = { select: vi.fn().mockResolvedValue([{ path: '/tmp/a.png', name: 'a.png', size: 1 }]) }
   await render()
   await act(async () => (container.querySelector('.ask-user-question-file-picker') as HTMLElement).click())
-  mocks.state.toolPermissions.requests.request.status = 'submitting-allow'
+  mocks.state.userQuestions.requests.request.status = 'submitting'
   await render()
   expect(mocks.uploadProps.showUploadList.showRemoveIcon).toBe(false)
   await act(async () => mocks.uploadProps.onPreview(mocks.uploadProps.fileList[0]))
@@ -720,7 +719,7 @@ it.each(['png', 'mp4', 'pdf'])('keeps %s preview separate from the full-title fi
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   const name = `a very long filename that must be truncated.${ext}`
   const path = `/tmp/${name}`
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick' }] }
   ;(window.api as any).file = { select: vi.fn().mockResolvedValue([{ path, name, size: 42 }]) }
   await render()
   await act(async () => (container.querySelector('.ask-user-question-file-picker') as HTMLElement).click())
@@ -744,15 +743,15 @@ it.each(['png', 'mp4', 'pdf'])('keeps %s preview separate from the full-title fi
   pause.mockRestore()
 })
 
-it.each(['done', 'cancelled', 'error', 'submitting-allow'])('ignores late selection after %s', async (status) => {
+it.each(['done', 'cancelled', 'error', 'submitting'])('ignores late selection after %s', async (status) => {
   let resolveSelection!: (files: any[]) => void
   ;(window.api as any).file = { select: vi.fn(() => new Promise((resolve) => { resolveSelection = resolve })) }
   const questions = [{ id: 'f', type: 'upload', header: 'File', question: 'Pick', required: false }]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render()
   await act(async () => (container.querySelector('.ask-user-question-file-picker') as HTMLElement).click())
-  if (status === 'submitting-allow') {
-    mocks.state.toolPermissions.requests.request.status = status
+  if (status === 'submitting') {
+    mocks.state.userQuestions.requests.request.status = status
     await render()
     expect(mocks.uploadProps.disabled).toBe(true)
   } else {
@@ -768,7 +767,7 @@ it.each([
   [{ path: '/tmp/a.png', name: 'a.png', size: 1 }, { path: '/tmp/b.png', name: 'b.png', size: 1 }]
 ])('preserves extension and count validation (%j)', async (...files) => {
   ;(window.api as any).file = { select: vi.fn().mockResolvedValue(Array.isArray(files) ? files : [files]) }
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ type: 'upload', header: 'File', question: 'Pick', extensions: ['png'], maxFiles: 1, maxFileSize: 5 }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ type: 'upload', header: 'File', question: 'Pick', extensions: ['png'], maxFiles: 1, maxFileSize: 5 }] }
   await render()
   await act(async () => (container.querySelector('.ask-user-question-file-picker') as HTMLElement).click())
   expect(container.querySelector('[role="alert"]')).not.toBeNull()
@@ -845,7 +844,7 @@ it('renders multiline text with placeholder and submits optional empty text', as
       required: false
     }
   ]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render()
   expect(container.querySelector('textarea')?.placeholder).toBe('Your notes')
   expect(container.querySelector('textarea')?.dataset.antdTextarea).toBe('true')
@@ -874,7 +873,7 @@ it.each(['single_select', 'multi_select', 'group_multi_check'])(
       options,
       groups: [{ id: 'g', label: 'Group', options }]
     }
-    mocks.state.toolPermissions.requests.request.input = {
+    mocks.state.userQuestions.requests.request.input = {
       questions: [question]
     }
     await render()
@@ -915,7 +914,7 @@ it('expands only selected option upload, validates and restores metadata on relo
       ]
     }
   ]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   await render()
   expect(container.textContent).not.toContain('agent.askUserQuestion.selectFiles')
   await act(async () => (container.querySelector('.ask-user-question-option') as HTMLElement).click())
@@ -933,7 +932,7 @@ it('expands only selected option upload, validates and restores metadata on relo
   expect(saved.answers['Material source?']).toContain('/tmp/source.png')
   await act(async () => root.unmount())
   root = createRoot(container)
-  mocks.state.toolPermissions.requests.request.input = saved
+  mocks.state.userQuestions.requests.request.input = saved
   await render()
   expect(container.querySelector('[title="/tmp/source.png"]')).not.toBeNull()
   await act(async () => (container.querySelectorAll('.ask-user-question-option')[1] as HTMLElement).click())
@@ -975,7 +974,7 @@ it('validates conditional text only when selected', () => {
 })
 
 it('restores the Other choice card and conditionally displays its styled input', async () => {
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ id: 'q', type: 'single_select', header: 'Q', question: 'Choose', options: [{ id: 'a', label: 'A' }] }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ id: 'q', type: 'single_select', header: 'Q', question: 'Choose', options: [{ id: 'a', label: 'A' }] }] }
   await render()
   expect(container.querySelector('[aria-label="agent.askUserQuestion.other"]')).toBeNull()
   await act(async () => (container.querySelectorAll('.ask-user-question-option')[1] as HTMLElement).click())
@@ -986,7 +985,7 @@ it('restores the Other choice card and conditionally displays its styled input',
 })
 
 it.each([undefined, 0, 10 ** 15])('selects and submits local paths with size %s despite historical maxFileSize', async (size) => {
-  mocks.state.toolPermissions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick', maxFileSize: 1, extensions: ['.mp4'] }] }
+  mocks.state.userQuestions.requests.request.input = { questions: [{ id: 'f', type: 'upload', header: 'File', question: 'Pick', maxFileSize: 1, extensions: ['.mp4'] }] }
   ;(window.api as any).file = { select: vi.fn().mockResolvedValue([{ path: '/tmp/large.mp4', name: 'large.mp4', size }]) }
   await render()
   await act(async () => (container.querySelector('.ask-user-question-file-picker') as HTMLElement).click())
@@ -1016,7 +1015,7 @@ it('renders a concrete Chinese extension error instead of the raw validation str
   const i18n = createInstance()
   await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } } })
   const questions = [{ type: 'upload', header: 'File', question: 'Pick', extensions: ['mp4'] }]
-  mocks.state.toolPermissions.requests.request.input = { questions }
+  mocks.state.userQuestions.requests.request.input = { questions }
   ;(window.api as any).file = { select: vi.fn().mockResolvedValue([{ path: '/tmp/a.txt', name: 'a.txt' }]) }
   await act(async () => root.render(<I18nextProvider i18n={i18n}><AskUserQuestionCard toolResponse={{ ...toolResponse, arguments: { questions } }} /></I18nextProvider>))
   await act(async () => (container.querySelector('.ask-user-question-file-picker') as HTMLElement).click())
@@ -1040,7 +1039,7 @@ it('normalizes compact questions for streaming and historical parsing without ch
 
 
 it.each(['streaming', 'done'])('renders raw compact arguments in %s cards', async (status) => {
-  mocks.state.toolPermissions.requests = {}
+  mocks.state.userQuestions.requests = {}
   await render({ ...toolResponse, status, arguments: { question: 'What next?' } })
   expect(container.querySelector('[role="heading"]')?.textContent).toBe('What next?')
   expect(container.textContent).not.toContain('Original question?')
@@ -1068,7 +1067,7 @@ it('normalizes a wrapped rich question without losing options or answer metadata
 it('renders wrapped question options while awaiting an answer, not permission', async () => {
   const input = { question: { question: 'What next?', header: 'Next', type: 'single_select',
     options: [{ id: 'a', label: 'First' }, { id: 'b', label: 'Second' }, { id: 'c', label: 'Third' }] } }
-  mocks.state.toolPermissions.requests.request.input = input
+  mocks.state.userQuestions.requests.request.input = input
   await render({ ...toolResponse, arguments: input })
   expect(container.querySelector('[role="heading"]')?.textContent).toBe('What next?')
   for (const label of ['First', 'Second', 'Third']) expect(container.textContent).toContain(label)
@@ -1082,7 +1081,7 @@ it.each([{}, { questions: [] }, { questions: [{ header: ' ', question: null }] }
   'reports complete invalid pending input without using stale arguments or retained input (%j)', async (invalid) => {
     await render()
     await act(async () => (container.querySelector('.ask-user-question-option') as HTMLElement).click())
-    mocks.state.toolPermissions.requests.request.input = invalid
+    mocks.state.userQuestions.requests.request.input = invalid
     await render()
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('agent.askUserQuestion.invalidInput')
     expect(container.textContent).not.toContain('agent.askUserQuestion.loading')
@@ -1093,14 +1092,14 @@ it.each([{}, { questions: [] }, { questions: [{ header: ' ', question: null }] }
 )
 
 it('keeps incomplete streamed arguments loading until a complete pending request arrives', async () => {
-  const request = mocks.state.toolPermissions.requests.request
-  mocks.state.toolPermissions.requests = {}
+  const request = mocks.state.userQuestions.requests.request
+  mocks.state.userQuestions.requests = {}
   const response = { ...toolResponse, arguments: {}, partialArguments: '{"questions":[{"header":"Next"' }
   await render(response)
   expect(container.textContent).toBe('agent.askUserQuestion.loading')
   expect(container.querySelector('[role="alert"]')).toBeNull()
   expect(container.querySelector('button')).toBeNull()
-  mocks.state.toolPermissions.requests = { request: { ...request, input: {} } }
+  mocks.state.userQuestions.requests = { request: { ...request, input: {} } }
   await render(response)
   expect(container.querySelector('[role="alert"]')?.textContent).toBe('agent.askUserQuestion.invalidInput')
   expect(mocks.respond).not.toHaveBeenCalled()
@@ -1109,7 +1108,7 @@ it('keeps incomplete streamed arguments loading until a complete pending request
 it('renders and submits mixed top-level question and nested options from logged input', async () => {
   const mixed = { question: 'Which direction?', questions: [{ header: 'Direction',
     multiSelect: false, options: [{ label: 'First' }, { label: 'Second' }] }], metadata: { source: 'log' } }
-  mocks.state.toolPermissions.requests.request.input = mixed
+  mocks.state.userQuestions.requests.request.input = mixed
   await render({ ...toolResponse, arguments: mixed })
   expect(container.querySelector('[role="heading"]')?.textContent).toBe('Which direction?')
   expect(container.textContent).toContain('Second')
@@ -1174,7 +1173,7 @@ it.each([['en-US', enUS], ['zh-CN', zhCN], ['zh-TW', zhTW]] as const)(
     mocks.realTranslation = true
     const i18n = createInstance()
     await i18n.init({ lng, resources: { [lng]: { translation: locale } } })
-    mocks.state.toolPermissions.requests.request.input = {}
+    mocks.state.userQuestions.requests.request.input = {}
     await act(async () => root.render(<I18nextProvider i18n={i18n}><AskUserQuestionCard toolResponse={toolResponse} /></I18nextProvider>))
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(locale.agent.askUserQuestion.invalidInput)
     expect(container.textContent).not.toContain(locale.agent.askUserQuestion.loading)

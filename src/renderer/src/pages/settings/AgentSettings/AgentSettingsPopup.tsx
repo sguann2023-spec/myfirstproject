@@ -7,7 +7,6 @@ import { useTranslation } from 'react-i18next'
 import { BaseSettingsPopup, type SettingsMenuItem, type SettingsPopupTab } from './BaseSettingsPopup'
 import AdvancedSettings from './components/AdvancedSettings'
 import EssentialSettings from './components/EssentialSettings'
-import PermissionModeSettings from './components/PermissionModeSettings'
 import PromptSettings from './components/PromptSettings'
 import { InstalledSkillsSettings } from './components/SkillsSettings/SkillsSettings'
 import ToolsSettings from './components/ToolsSettings'
@@ -34,7 +33,6 @@ const AgentSettingPopupContainer: React.FC<AgentSettingPopupParams> = ({ tab, ag
       [
         { key: 'essential', label: t('agent.settings.essential') },
         { key: 'prompt', label: t('agent.settings.prompt') },
-        !isSoul && { key: 'permission-mode', label: t('agent.settings.permissionMode.tab', 'Permission Mode') },
         { key: 'tools-mcp', label: t('agent.settings.toolsMcp.tab', 'Tools & MCP') },
         { key: 'installed', label: t('agent.settings.skills.tab', 'Skills') },
         { key: 'advanced', label: t('agent.settings.advance.title', 'Advanced Settings') }
@@ -50,8 +48,6 @@ const AgentSettingPopupContainer: React.FC<AgentSettingPopupParams> = ({ tab, ag
         return <EssentialSettings agentBase={agent} update={updateAgent} />
       case 'prompt':
         return <PromptSettings agentBase={agent} update={updateAgent} />
-      case 'permission-mode':
-        return <PermissionModeSettings agentBase={agent} update={updateAgent} />
       case 'tools-mcp':
         return (
           <ToolsSettings

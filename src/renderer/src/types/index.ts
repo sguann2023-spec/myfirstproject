@@ -747,7 +747,6 @@ export type WebSearchProvider = {
   basicAuthPassword?: string
   usingBrowser?: boolean
   topicId?: string
-  allowedTools?: string[]
   parentSpanId?: string
   modelName?: string
 }
@@ -842,8 +841,6 @@ export interface MCPServer {
   configSample?: MCPConfigSample
   /** List of tool names that are disabled for this server */
   disabledTools?: string[]
-  /** Whether to auto-approve tools for this server */
-  disabledAutoApproveTools?: string[]
 
   /** 用于标记内置 MCP 是否需要配置 */
   shouldConfig?: boolean
@@ -851,10 +848,6 @@ export interface MCPServer {
   isActive: boolean
   /** 标记 MCP 安装来源，例如 builtin/manual/protocol */
   installSource?: MCPServerInstallSource
-  /** 指示用户是否已信任该 MCP */
-  isTrusted?: boolean
-  /** 首次标记为信任的时间戳 */
-  trustedAt?: number
   /** 安装时间戳 */
   installedAt?: number
 }
@@ -1253,7 +1246,6 @@ type BaseParams = {
   requestOptions?: FetchChatCompletionRequestOptions
   onChunkReceived: (chunk: Chunk) => void
   topicId?: string // 添加 topicId 参数
-  allowedTools?: string[]
   uiMessages?: Message[]
 }
 

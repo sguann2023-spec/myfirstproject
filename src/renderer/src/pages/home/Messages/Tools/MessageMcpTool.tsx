@@ -7,19 +7,17 @@ import type { MCPToolResponse } from '@renderer/types'
 import type { ToolMessageBlock } from '@renderer/types/newMessage'
 import { MessageBlockType } from '@renderer/types/newMessage'
 import { useAppSelector } from '@renderer/store'
-import { isToolAutoApproved } from '@renderer/utils/mcp-tools'
 import type { MCPProgressEvent } from '@shared/config/types'
 import { IpcChannel } from '@shared/IpcChannel'
 import { Collapse, ConfigProvider, Flex, Progress, Tooltip } from 'antd'
 import { message } from 'antd'
-import { Check, ChevronRight, ShieldCheck } from 'lucide-react'
+import { Check, ChevronRight } from 'lucide-react'
 import { parse as parsePartialJson } from 'partial-json'
 import type { FC } from 'react'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 
-import { useToolApproval } from './hooks/useToolApproval'
 import {
   getEffectiveStatus,
   SkeletonSpan,
@@ -53,7 +51,6 @@ import { isMediaGenerationBillingToolName } from './MessageAgentTools/billingToo
 import { getMcpToolDisplayName, shouldHideSearchToolDetails } from './shared/mcpToolDisplay'
 import { extractPreviewContentFromToolResult } from './shared/callToolResult'
 import { truncateOutput } from './shared/truncateOutput'
-import ToolApprovalActionsComponent from './ToolApprovalActions'
 import { isKouboTemplateToolName, KouboTemplateToolBody } from './MessageAgentTools/KouboTemplateTool'
 import { isMediaGenerationToolName, MediaGenerationToolBody } from './MessageAgentTools/MediaGenerationTool'
 import {
@@ -220,8 +217,6 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
   const [progressMessage, setProgressMessage] = useState<string>('')
   const { setTimeoutTimer } = useTimer()
 
-  // Use the unified approval hook
-  const approval = useToolApproval(block)
 
   const toolResponse = block.metadata?.rawMcpToolResponse as MCPToolResponse
   const userReferencePreviewSources = useAppSelector((state) => {
@@ -377,11 +372,6 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
             <ToolNameRow align="center" gap={4}>
               <ToolName align="center" gap={4}>
                 {displayToolName}
-                {isToolAutoApproved(tool) && (
-                  <Tooltip title={t('message.tools.autoApproveEnabled')} mouseLeaveDelay={0}>
-                    <ShieldCheck size={14} color="var(--status-color-success)" />
-                  </Tooltip>
-                )}
               </ToolName>
             </ToolNameRow>
             {progressMessage && <ToolStepMessage>{progressMessage}</ToolStepMessage>}
@@ -390,7 +380,7 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
             {progress > 0 && !isDone && !isError ? (
               <Progress type="circle" size={14} percent={Number((progress * 100)?.toFixed(0))} />
             ) : (
-              <ToolStatusIndicator status={getEffectiveStatus(status, approval.isWaiting)} hasError={hasError} />
+              <ToolStatusIndicator status={getEffectiveStatus(status, false)} hasError={hasError} />
             )}
             {billingSummary && (isDone || isError) && (
               <span
@@ -475,7 +465,7 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
           }
         }}>
         <ToolContainer>
-          <ToolContentWrapper className={isPending || approval.isWaiting ? 'pending' : status}>
+          <ToolContentWrapper className={isPending ? 'pending' : status}>
             <CollapseContainer
               ghost
               activeKey={hideDetails ? [] : activeKeys}
@@ -488,19 +478,10 @@ const MessageMcpTool: FC<Props> = ({ block }) => {
                 <ExpandIcon $isActive={isActive} size={18} color="var(--color-text-3)" strokeWidth={1.5} />
               )}
             />
-            {(isPending || approval.isWaiting || approval.isExecuting) && (
+            {isPending && (
               <ActionsBar>
-                <ActionLabel>
-                  {approval.isWaiting
-                    ? t('settings.mcp.tools.autoApprove.tooltip.confirm')
-                    : progressMessage || t('message.tools.invoking')}
-                </ActionLabel>
-
-                <ToolApprovalActionsComponent
-                  {...approval}
-                  showAbort={approval.isExecuting && !!toolResponse?.id}
-                  onAbort={handleAbortTool}
-                />
+                <ActionLabel>{progressMessage || t('message.tools.invoking')}</ActionLabel>
+                {!!toolResponse?.id && <button type="button" onClick={handleAbortTool}>{t('chat.input.pause')}</button>}
               </ActionsBar>
             )}
           </ToolContentWrapper>

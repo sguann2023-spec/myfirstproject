@@ -140,9 +140,9 @@ export enum IpcChannel {
   AgentMessage_PersistExchange = 'agent-message:persist-exchange',
   AgentMessage_GetHistory = 'agent-message:get-history',
 
-  AgentToolPermission_Request = 'agent-tool-permission:request',
-  AgentToolPermission_Response = 'agent-tool-permission:response',
-  AgentToolPermission_Result = 'agent-tool-permission:result',
+  UserQuestion_Request = 'user-question:request',
+  UserQuestion_Response = 'user-question:response',
+  UserQuestion_Result = 'user-question:result',
 
   // Agent session stream (IM channel -> renderer real-time)
   AgentSessionStream_Subscribe = 'agent-session-stream:subscribe',

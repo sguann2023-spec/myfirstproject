@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
-import type { CanUseTool, Options } from '@anthropic-ai/claude-agent-sdk'
+import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -30,6 +30,7 @@ import { applyCustomReasoningPatch } from '../reasoning-map'
 import { isVectcutGatewayUrl } from '../../../gatewayAuth'
 import type { ClaudeCodeInvokeContext } from '../runtime/types'
 import type { PendingFileChangeSnapshot } from '../tools/runtime-file-helpers'
+import { attachInternalToolContext } from '../tools/tool-context'
 import { createOfficialCodemodeBridge, projectOfficialCodemodeRecord } from './official-codemode'
 import { resolveMcpProgressCallIds } from './mcp-progress-call-id-map'
 import { preserveMcpResult, projectMcpArtifactForContext } from './mcp-result-storage'
@@ -674,9 +675,8 @@ export function buildBuiltinTools(input: {
   packageBridge: PiPackageBridge
   invokeContext: ClaudeCodeInvokeContext
   runtimeEnvironment: ClaudeRuntimeEnvironment
-  interactiveUpdatedInputs: Map<string, Record<string, unknown>>
 }): PiAgentHarnessTool[] {
-  const { packageBridge, invokeContext, runtimeEnvironment, interactiveUpdatedInputs } = input
+  const { packageBridge, invokeContext, runtimeEnvironment } = input
   const cwd = invokeContext.runtime.workspacePath
 
   const readTool = wrapPiNativeFileTool({
@@ -938,13 +938,15 @@ export async function buildMcpTools(input: {
             signal?: AbortSignal,
             onUpdate?: (value: { content: Array<PiTextContent | PiImageContent>; details: unknown }) => void
           ) {
-            const originalParams = (rawParams ?? {}) as Record<string, unknown>
+            const originalParams = { ...attachInternalToolContext(namespacedName, (rawParams ?? {}) as Record<string, unknown>, toolCallId),
+              ...(namespacedName === 'mcp__vectcut__user-interaction__AskUserQuestion' ? { __toolCallId: toolCallId } : {}) }
             const params =
               namespacedName === WORKSPACE_UPLOAD_TOOL_NAME
                 ? resolveWorkspaceUploadArguments(invokeContext, originalParams)
                 : normalizeImageGenerationArguments(namespacedName, originalParams)
             const requestTimeoutMs =
-              namespacedName === WORKSPACE_UPLOAD_TOOL_NAME ? WORKSPACE_UPLOAD_TIMEOUT_MS : bridge.timeoutMs
+              namespacedName === 'mcp__vectcut__user-interaction__AskUserQuestion' ? 24 * 60 * 60 * 1000 :
+                namespacedName === WORKSPACE_UPLOAD_TOOL_NAME ? WORKSPACE_UPLOAD_TIMEOUT_MS : bridge.timeoutMs
             let result
             try {
               result = await bridge.client.callTool(
@@ -1250,10 +1252,9 @@ export async function buildPiRuntimeBridge(input: {
   runtimeEnvironment: ClaudeRuntimeEnvironment
   options: Options
   signal?: AbortSignal
-  canUseTool?: CanUseTool
   pendingFileChanges: Map<string, PendingFileChangeSnapshot[]>
 }): Promise<PiRuntimeBridge> {
-  const { packageBridge, invokeContext, runtimeEnvironment, options, canUseTool, pendingFileChanges } = input
+  const { packageBridge, invokeContext, runtimeEnvironment, options, pendingFileChanges } = input
   throwIfCancelled(input.signal)
   const providerApiType = mapProviderApiType(runtimeEnvironment)
   const providerId = `capcuthelper-claudecode-${providerApiType}`
@@ -1368,7 +1369,6 @@ export async function buildPiRuntimeBridge(input: {
     throw new Error(`Failed to resolve pi model ${providerId}/${modelId}`)
   }
 
-  const interactiveUpdatedInputs = new Map<string, Record<string, unknown>>()
   const nestedToolListeners = new Set<(event: PiNestedToolEvent) => void | Promise<void>>()
   const emitNestedToolEvent = async (event: PiNestedToolEvent): Promise<void> => {
     await Promise.allSettled(Array.from(nestedToolListeners, (listener) => listener(event)))
@@ -1377,8 +1377,7 @@ export async function buildPiRuntimeBridge(input: {
   const builtinTools = buildBuiltinTools({
     packageBridge,
     invokeContext,
-    runtimeEnvironment,
-    interactiveUpdatedInputs
+    runtimeEnvironment
   })
   const mcpTools = await buildMcpTools({
     packageBridge,
@@ -1394,7 +1393,7 @@ export async function buildPiRuntimeBridge(input: {
       Agent: packageBridge.agentCore.Agent,
       createAssistantMessageEventStream: packageBridge.piAi.createAssistantMessageEventStream,
       models, model, cwd: invokeContext.runtime.workspacePath, session,
-      tools: mcpTools.tools, canUseTool, emitNestedToolEvent,
+      tools: mcpTools.tools, emitNestedToolEvent,
       beforeToolCall: async (toolName, toolInput, toolCallId) => capturePendingFileChangeSnapshots({
         toolName, toolInput, toolCallId, cwd: invokeContext.runtime.workspacePath, pendingFileChanges
       })
@@ -1518,33 +1517,6 @@ export async function buildPiRuntimeBridge(input: {
         pendingFileChanges
       })
 
-      if (!canUseTool) return undefined
-
-      const decision = await canUseTool(context.toolName, context.input, {
-        signal: signal ?? input.signal ?? new AbortController().signal,
-        suggestions: [],
-        toolUseID: context.toolCallId
-      })
-
-      if (decision.behavior === 'deny') {
-        return {
-          block: true,
-          reason: decision.message
-        }
-      }
-
-      if (
-        decision.behavior === 'allow' &&
-        decision.updatedInput &&
-        typeof decision.updatedInput === 'object' &&
-        !Array.isArray(decision.updatedInput)
-      ) {
-        interactiveUpdatedInputs.set(context.toolCallId, decision.updatedInput as Record<string, unknown>)
-        if (decision.updatedInput !== context.input) {
-          for (const key of Object.keys(context.input)) delete context.input[key]
-          Object.assign(context.input, decision.updatedInput)
-        }
-      }
 
       return undefined
     })
@@ -1615,7 +1587,6 @@ export async function createClaudeCodeHarness(input: {
   runtimeEnvironment: ClaudeRuntimeEnvironment
   options: Options
   signal?: AbortSignal
-  canUseTool?: CanUseTool
   pendingFileChanges: Map<string, PendingFileChangeSnapshot[]>
 }): Promise<ClaudeCodeHarnessAdapter> {
   const { invokeContext } = input
@@ -1708,7 +1679,6 @@ export async function createClaudeCodeHarness(input: {
       invokeContext,
       runtimeEnvironment: input.runtimeEnvironment,
       options: input.options,
-      canUseTool: input.canUseTool,
       signal: input.signal,
       pendingFileChanges: input.pendingFileChanges
     })

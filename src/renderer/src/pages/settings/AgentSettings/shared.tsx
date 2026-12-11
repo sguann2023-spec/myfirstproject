@@ -7,8 +7,6 @@ import type {
   AgentSessionEntity,
   GetAgentResponse,
   GetAgentSessionResponse,
-  PermissionMode,
-  Tool,
   UpdateAgentFunction,
   UpdateAgentSessionFunction
 } from '@renderer/types'
@@ -38,33 +36,6 @@ export type AgentOrSessionSettingsProps =
       agentBase: GetAgentSessionResponse | undefined | null
       update: UpdateAgentSessionFunction
     }
-
-/**
- * Computes the list of tool IDs that should be automatically approved for a given permission mode.
- */
-export const computeModeDefaults = (mode: PermissionMode, tools: Tool[]): string[] => {
-  const defaultToolIds = tools.filter((tool) => !tool.requirePermissions).map((tool) => tool.id)
-  switch (mode) {
-    case 'acceptEdits':
-      return [
-        ...defaultToolIds,
-        'Edit',
-        'MultiEdit',
-        'NotebookEdit',
-        'Write',
-        'Bash(mkdir:*)',
-        'Bash(touch:*)',
-        'Bash(rm:*)',
-        'Bash(mv:*)',
-        'Bash(cp:*)'
-      ]
-    case 'bypassPermissions':
-      return tools.map((tool) => tool.id)
-    case 'default':
-    case 'plan':
-      return defaultToolIds
-  }
-}
 
 export interface SettingsTitleProps extends React.ComponentPropsWithRef<'div'> {
   contentAfter?: ReactNode

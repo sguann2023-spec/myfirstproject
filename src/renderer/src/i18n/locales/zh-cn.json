@@ -172,9 +172,7 @@
           "whoamiTip": "💡 提示：发送 /whoami 给机器人即可获取正确格式的会话 ID。"
         },
         "security": {
-          "inheritFromAgent": "继承智能体设置",
-          "permissionMode": "频道权限模式",
-          "permissionModeHint": "覆盖此频道消息的智能体权限模式。选择「继承」则使用智能体默认设置。"
+          "inheritFromAgent": "继承智能体设置"
         },
         "selectAgent": "选择要绑定的 Agent",
         "slack": {
@@ -348,7 +346,6 @@
         "title": "定时任务"
       },
       "warning": {
-        "bypassPermissions": "VectcutClaw Agent 默认以全自动模式运行。所有工具执行时不会请求批准。"
       }
     },
     "delete": {
@@ -432,12 +429,6 @@
       "add": {
         "title": "添加会话"
       },
-      "allowed_tools": {
-        "empty": "当前智能体暂无可用工具。",
-        "helper": "选择预先授权的工具，未选中的工具在使用时需要手动审批。",
-        "label": "预先授权工具",
-        "placeholder": "选择预先授权的工具"
-      },
       "create": {
         "error": {
           "failed": "添加会话失败"
@@ -485,24 +476,9 @@
           "helper": "数值越高可自主运行越久；数值越低更易控制。",
           "label": "会话轮次数上限"
         },
-        "permissionMode": {
-          "description": "控制代理在需要授权时的处理方式。",
-          "label": "权限模式",
-          "options": {
-            "acceptEdits": "自动接受编辑",
-            "bypassPermissions": "跳过权限检查",
-            "default": "默认（继续前询问）",
-            "plan": "规划模式（需审批计划）"
-          },
-          "placeholder": "选择权限模式"
-        },
         "title": "高级设置"
       },
       "essential": "基础设置",
-      "permissionMode": {
-        "tab": "权限模式",
-        "title": "权限模式"
-      },
       "plugins": {
         "available": {
           "title": "可用插件"
@@ -591,42 +567,6 @@
           "inactiveTooltip": "该 MCP 服务器未激活，请先启动它。",
           "manageHint": "需要更多配置？前往 设置 → MCP 服务器。",
           "toggle": "切换 {{name}}"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "可自由读取和编辑文件，执行命令前会询问。",
-            "title": "自动编辑模式"
-          },
-          "bypassPermissions": {
-            "description": "可执行任何操作，无需询问。请谨慎使用。",
-            "title": "全自动模式",
-            "warning": "危险：所有工具都会在无审批情况下执行。"
-          },
-          "confirmChange": {
-            "description": "切换模式会更新自动预先授权的工具。",
-            "title": "确认切换权限模式？"
-          },
-          "default": {
-            "description": "可自由读取文件，编辑或执行命令前会询问。",
-            "title": "普通模式"
-          },
-          "helper": "指定智能体如何处理工具使用授权",
-          "placeholder": "选择权限模式",
-          "plan": {
-            "description": "只能读取文件和制定计划，不能编辑文件或执行命令。",
-            "title": "计划模式"
-          },
-          "title": "权限模式"
-        },
-        "preapproved": {
-          "autoBadge": "模式自动添加",
-          "autoDescription": "该工具由当前权限模式自动预先授权。",
-          "autoDisabledTooltip": "由「{{mode}}」自动授权，无法禁用。",
-          "empty": "没有符合筛选条件的工具。",
-          "mcpBadge": "MCP 工具",
-          "requiresApproval": "禁用时需要人工审批",
-          "search": "搜索工具",
-          "toggle": "切换 {{name}}"
         }
       },
       "tools": {
@@ -659,43 +599,6 @@
         "in_progress": "进行中",
         "pending": "待处理"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "总是允许此工具",
-        "allowRequest": "允许工具请求",
-        "denyRequest": "拒绝工具请求",
-        "hideDetails": "隐藏工具详情",
-        "runWithOptions": "带选项运行",
-        "showDetails": "显示工具详情"
-      },
-      "button": {
-        "allowAll": "总是允许",
-        "cancel": "取消",
-        "run": "运行"
-      },
-      "confirmation": "确定要运行此 Claude 工具吗?",
-      "defaultDenyMessage": "用户拒绝了该工具的权限。",
-      "defaultDescription": "在您的环境中执行代码或系统操作。运行前请确保命令安全。",
-      "error": {
-        "sendFailed": "发送您的决定失败，请重试。"
-      },
-      "executing": "正在执行...",
-      "expired": "已过期",
-      "inputPreview": "工具输入预览",
-      "pending": "等待审批",
-      "permissionExpired": "权限请求已过期。等待新指令...",
-      "requiresElevatedPermissions": "此工具需要更高权限。",
-      "suggestion": {
-        "permissionUpdateMultiple": "如果您选择总是允许此工具,批准可能会更新多个会话权限。",
-        "permissionUpdateSingle": "如果您选择总是允许此工具,批准可能会更新您的会话权限。"
-      },
-      "toast": {
-        "denied": "工具请求已被拒绝。",
-        "timeout": "工具请求在收到批准前超时。"
-      },
-      "toolPendingFallback": "工具",
-      "waiting": "等待工具权限决定..."
     },
     "tools": {
       "builtin": {
@@ -2590,7 +2493,6 @@
       "abort_failed": "工具调用中断失败",
       "aborted": "工具调用已中断",
       "approvalRequired": "工具 \"{{tool}}\" 需要审批",
-      "autoApproveEnabled": "此工具已启用自动批准",
       "cancelled": "已取消",
       "completed": "已完成",
       "error": "发生错误",
@@ -4792,7 +4694,6 @@
     "confirm_uninstall_package": "确定要卸载插件包 {{name}} 及其所有组件吗？",
     "content_saved": "插件内容保存成功",
     "detail": {
-      "allowed_tools": "允许的工具",
       "author": "作者",
       "content": "内容",
       "description": "描述",
@@ -6440,15 +6341,6 @@
       "timeoutTooltip": "对该服务器请求的超时时间（秒），默认为 60 秒",
       "title": "MCP 服务器",
       "tools": {
-        "autoApprove": {
-          "label": "自动批准",
-          "tooltip": {
-            "confirm": "是否运行该MCP工具？",
-            "disabled": "工具运行前需要手动批准",
-            "enabled": "工具将自动运行而无需批准",
-            "howToEnable": "启用工具后才能使用自动批准"
-          }
-        },
         "availableTools": "可用工具",
         "enable": "启用工具",
         "inputSchema": {

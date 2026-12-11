@@ -1,4 +1,3 @@
-import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { SpanEntity, TokenUsage } from '@mcp-trace/trace-core'
 import type { SpanContext } from '@opentelemetry/api'
@@ -628,13 +627,11 @@ const api = {
     getLinuxEnvInfo: () => ipcRenderer.invoke(IpcChannel.Selection_GetLinuxEnvInfo)
   },
   agentTools: {
-    respondToPermission: (payload: {
+    answerQuestion: (payload: {
       requestId: string
-      behavior: 'allow' | 'deny'
       updatedInput?: Record<string, unknown>
       message?: string
-      updatedPermissions?: PermissionUpdate[]
-    }) => ipcRenderer.invoke(IpcChannel.AgentToolPermission_Response, payload)
+    }) => ipcRenderer.invoke(IpcChannel.UserQuestion_Response, payload)
   },
   agentSessionStream: {
     subscribe: (sessionId: string) => ipcRenderer.invoke(IpcChannel.AgentSessionStream_Subscribe, { sessionId }),
@@ -1028,25 +1025,23 @@ const legacyElectronAPI = {
       ipcRenderer.on(IpcChannel.CherryChatStream_Chunk, listener)
       return () => ipcRenderer.off(IpcChannel.CherryChatStream_Chunk, listener)
     },
-    onPermissionRequest: (callback: (payload: any) => void): (() => void) => {
+    onQuestionRequest: (callback: (payload: any) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload)
-      ipcRenderer.on(IpcChannel.AgentToolPermission_Request, listener)
-      return () => ipcRenderer.off(IpcChannel.AgentToolPermission_Request, listener)
+      ipcRenderer.on(IpcChannel.UserQuestion_Request, listener)
+      return () => ipcRenderer.off(IpcChannel.UserQuestion_Request, listener)
     },
-    onPermissionResult: (callback: (payload: any) => void): (() => void) => {
+    onQuestionResult: (callback: (payload: any) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload)
-      ipcRenderer.on(IpcChannel.AgentToolPermission_Result, listener)
-      return () => ipcRenderer.off(IpcChannel.AgentToolPermission_Result, listener)
+      ipcRenderer.on(IpcChannel.UserQuestion_Result, listener)
+      return () => ipcRenderer.off(IpcChannel.UserQuestion_Result, listener)
     }
   },
   agentTools: {
-    respondToPermission: (payload: {
+    answerQuestion: (payload: {
       requestId: string
-      behavior: 'allow' | 'deny'
       updatedInput?: Record<string, unknown>
       message?: string
-      updatedPermissions?: PermissionUpdate[]
-    }) => ipcRenderer.invoke(IpcChannel.AgentToolPermission_Response, payload)
+    }) => ipcRenderer.invoke(IpcChannel.UserQuestion_Response, payload)
   },
   agentSkills: {
     list: async ({ agentId = 'vectcut_claw_default' }: { agentId?: string } = {}) => {

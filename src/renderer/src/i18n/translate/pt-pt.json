@@ -92,9 +92,7 @@
           "whoamiTip": "💡 Dica: Envie /whoami ao bot para obter o seu ID de chat no formato correto."
         },
         "security": {
-          "inheritFromAgent": "Herdar do agente",
-          "permissionMode": "Modo de Permissão do Canal",
-          "permissionModeHint": "Substitua o modo de permissão do agente para mensagens deste canal. \"Herdar\" utiliza o padrão do agente."
+          "inheritFromAgent": "Herdar do agente"
         },
         "selectAgent": "Selecione um agente para vincular",
         "slack": {
@@ -268,7 +266,6 @@
         "title": "Tarefas agendadas"
       },
       "warning": {
-        "bypassPermissions": "Os agentes VectcutClaw funcionam em modo automático completo por predefinição. Todas as ferramentas são executadas sem pedir aprovação."
       }
     },
     "delete": {
@@ -352,12 +349,6 @@
       "add": {
         "title": "Adicionar uma sessão"
       },
-      "allowed_tools": {
-        "empty": "Não há ferramentas disponíveis para este agente.",
-        "helper": "Escolha quais ferramentas ficam pré-autorizadas. As não selecionadas exigirão aprovação antes do uso.",
-        "label": "Ferramentas pré-aprovadas",
-        "placeholder": "Selecionar ferramentas pré-aprovadas"
-      },
       "create": {
         "error": {
           "failed": "Falha ao adicionar uma sessão"
@@ -405,24 +396,9 @@
           "helper": "Quanto maior o valor, mais tempo pode funcionar de forma autônoma; quanto menor o valor, mais fácil de controlar.",
           "label": "Limite máximo de turnos de conversação"
         },
-        "permissionMode": {
-          "description": "Como o agente de controle lida com situações que exigem autorização.",
-          "label": "Modo de permissão",
-          "options": {
-            "acceptEdits": "Aceitar edições automaticamente",
-            "bypassPermissions": "Ignorar verificações de permissão",
-            "default": "Padrão (perguntar antes de continuar)",
-            "plan": "Modo de planejamento (plano sujeito a aprovação)"
-          },
-          "placeholder": "Selecionar modo de permissão"
-        },
         "title": "Configurações avançadas"
       },
       "essential": "Configurações Essenciais",
-      "permissionMode": {
-        "tab": "Modo de Permissão",
-        "title": "Modo de Permissão"
-      },
       "plugins": {
         "available": {
           "title": "Plugins disponíveis"
@@ -511,42 +487,6 @@
           "inactiveTooltip": "Este servidor MCP não está ativo. Por favor, inicie-o primeiro.",
           "manageHint": "Precisa de configuração avançada? Visite Configurações → Servidores MCP.",
           "toggle": "Alternar {{name}}"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "As edições de arquivos e operações do sistema de arquivos são aprovadas automaticamente.",
-            "title": "Aceitar automaticamente edições de arquivos"
-          },
-          "bypassPermissions": {
-            "description": "Todos os pedidos de permissão são ignorados — use com cautela.",
-            "title": "Ignorar verificações de permissão",
-            "warning": "Use com cautela — todas as ferramentas serão executadas sem solicitar aprovação."
-          },
-          "confirmChange": {
-            "description": "Alternar modos atualiza as ferramentas aprovadas automaticamente.",
-            "title": "Alterar modo de permissão?"
-          },
-          "default": {
-            "description": "Verificações normais de permissão aplicam-se.",
-            "title": "Padrão (perguntar antes de continuar)"
-          },
-          "helper": "Especifica como o agente lida com a autorização de uso de ferramentas",
-          "placeholder": "Selecionar modo de permissões",
-          "plan": {
-            "description": "Claude só pode usar ferramentas de leitura e apresenta um plano antes da execução.",
-            "title": "Modo de planejamento (em breve)"
-          },
-          "title": "Modo de permissões"
-        },
-        "preapproved": {
-          "autoBadge": "Adicionado por modo",
-          "autoDescription": "Esta ferramenta é aprovada automaticamente pelo modo de permissão atual.",
-          "autoDisabledTooltip": "Aprovado automaticamente por \"{{mode}}\" e não pode ser desativado.",
-          "empty": "Nenhuma ferramenta corresponde aos seus filtros.",
-          "mcpBadge": "Ferramenta MCP",
-          "requiresApproval": "Requer aprovação quando desativado",
-          "search": "Ferramentas de pesquisa",
-          "toggle": "Alternar {{name}}"
         }
       },
       "tools": {
@@ -579,43 +519,6 @@
         "in_progress": "Em Andamento",
         "pending": "Pendente"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "Sempre permitir esta ferramenta",
-        "allowRequest": "Permitir solicitação de ferramenta",
-        "denyRequest": "Negar solicitação de ferramenta",
-        "hideDetails": "Ocultar detalhes da ferramenta",
-        "runWithOptions": "Executar com opções adicionais",
-        "showDetails": "Mostrar detalhes da ferramenta"
-      },
-      "button": {
-        "allowAll": "Sempre Permitir",
-        "cancel": "Cancelar",
-        "run": "Correr"
-      },
-      "confirmation": "Tem certeza de que quer executar esta ferramenta Claude?",
-      "defaultDenyMessage": "Usuário negou permissão para esta ferramenta.",
-      "defaultDescription": "Executa código ou ações do sistema no seu ambiente. Certifique-se de que o comando parece seguro antes de executá-lo.",
-      "error": {
-        "sendFailed": "Falha ao enviar sua decisão. Por favor, tente novamente."
-      },
-      "executing": "Executando...",
-      "expired": "Expirado",
-      "inputPreview": "Pré-visualização da entrada da ferramenta",
-      "pending": "Pendente ({{seconds}}s)",
-      "permissionExpired": "Solicitação de permissão expirou. Aguardando novas instruções...",
-      "requiresElevatedPermissions": "Esta ferramenta requer permissões elevadas.",
-      "suggestion": {
-        "permissionUpdateMultiple": "Aprovar pode atualizar várias permissões de sessão se você escolheu sempre permitir esta ferramenta.",
-        "permissionUpdateSingle": "Aprovar pode atualizar as permissões da sua sessão se você escolheu sempre permitir esta ferramenta."
-      },
-      "toast": {
-        "denied": "Solicitação de ferramenta foi negada.",
-        "timeout": "A solicitação da ferramenta expirou antes de receber aprovação."
-      },
-      "toolPendingFallback": "Ferramenta",
-      "waiting": "Aguardando decisão de permissão da ferramenta..."
     },
     "tools": {
       "builtin": {
@@ -2481,7 +2384,6 @@
       "abort_failed": "Falha ao interromper a chamada da ferramenta",
       "aborted": "Chamada da ferramenta foi interrompida",
       "approvalRequired": "Ferramenta \"{{tool}}\" requer aprovação",
-      "autoApproveEnabled": "Esta ferramenta tem aprovação automática ativada",
       "cancelled": "Cancelado",
       "completed": "Completo",
       "error": "Ocorreu um erro",
@@ -3321,7 +3223,6 @@
     "confirm_uninstall_package": "Tem certeza de que deseja desinstalar o pacote {{name}} e todos os seus componentes?",
     "content_saved": "Conteúdo do plugin salvo com sucesso",
     "detail": {
-      "allowed_tools": "Ferramentas Permitidas",
       "author": "Autor",
       "content": "Conteúdo",
       "description": "Descrição",
@@ -4958,15 +4859,6 @@
       "timeoutTooltip": "Tempo limite (em segundos) para as requisições deste servidor; o padrão é 60 segundos",
       "title": "Configurações do MCP",
       "tools": {
-        "autoApprove": {
-          "label": "Aprovação Automática",
-          "tooltip": {
-            "confirm": "Deseja executar esta ferramenta MCP?",
-            "disabled": "A aprovação manual é necessária antes da execução da ferramenta",
-            "enabled": "A ferramenta será executada automaticamente sem necessidade de aprovação",
-            "howToEnable": "A aprovação automática só pode ser usada após a ferramenta ser habilitada"
-          }
-        },
         "availableTools": "Ferramentas Disponíveis",
         "enable": "Habilitar Ferramenta",
         "inputSchema": {

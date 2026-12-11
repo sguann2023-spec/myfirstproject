@@ -347,7 +347,6 @@ function buildToolRuntimeSnapshot(input: {
   return {
     allTools: [...toolSurface.builtinTools],
     activeToolNames: [...toolSurface.builtinTools],
-    autoAllowTools: Array.from(toolSurface.autoAllowedTools).sort(),
     toolLayer: toolSurface.layer,
     mountedMcpServers: mountedRuntimeMcpServers.map((serverName) => ({
       key: serverName,

@@ -92,9 +92,7 @@
           "whoamiTip": "💡 Tipp: Senden Sie /whoami an den Bot, um Ihre Chat-ID im richtigen Format zu erhalten."
         },
         "security": {
-          "inheritFromAgent": "Von Agent erben",
-          "permissionMode": "Kanalberechtigungsmodus",
-          "permissionModeHint": "Überschreibe den Berechtigungsmodus des Agenten für Nachrichten aus diesem Kanal. „Vererben“ verwendet die Standardeinstellung des Agenten."
+          "inheritFromAgent": "Von Agent erben"
         },
         "selectAgent": "Wählen Sie einen Agenten zum Binden aus",
         "slack": {
@@ -268,7 +266,6 @@
         "title": "Geplante Aufgaben"
       },
       "warning": {
-        "bypassPermissions": "VectcutClaw-Agenten laufen standardmäßig im Vollautomatikmodus. Alle Tools werden ohne Genehmigungsanfrage ausgeführt."
       }
     },
     "delete": {
@@ -352,12 +349,6 @@
       "add": {
         "title": "Sitzung hinzufügen"
       },
-      "allowed_tools": {
-        "empty": "Für diesen Agent sind derzeit keine Tools verfügbar.",
-        "helper": "Wählen Sie vorab autorisierte Tools aus. Nicht ausgewählte Tools erfordern bei der Verwendung eine manuelle Genehmigung.",
-        "label": "Vorab autorisierte Tools",
-        "placeholder": "Vorab autorisierte Tools auswählen"
-      },
       "create": {
         "error": {
           "failed": "Sitzung hinzufügen fehlgeschlagen"
@@ -405,24 +396,9 @@
           "helper": "Höhere Werte ermöglichen längere autonome Ausführung; niedrigere Werte bieten bessere Kontrolle.",
           "label": "Maximale Anzahl der Sitzungsrunden"
         },
-        "permissionMode": {
-          "description": "Steuert, wie der Agent mit Autorisierungsanfragen umgeht.",
-          "label": "Berechtigungsmodus",
-          "options": {
-            "acceptEdits": "Bearbeitungen automatisch akzeptieren",
-            "bypassPermissions": "Berechtigungsprüfung überspringen",
-            "default": "Standard (vor Fortsetzung fragen)",
-            "plan": "Planungsmodus (Plan muss genehmigt werden)"
-          },
-          "placeholder": "Berechtigungsmodus auswählen"
-        },
         "title": "Erweiterte Einstellungen"
       },
       "essential": "Grundeinstellungen",
-      "permissionMode": {
-        "tab": "Berechtigungsmodus",
-        "title": "Berechtigungsmodus"
-      },
       "plugins": {
         "available": {
           "title": "Verfügbare Plugins"
@@ -511,42 +487,6 @@
           "inactiveTooltip": "Dieser MCP-Server ist nicht aktiv. Bitte starten Sie ihn zuerst.",
           "manageHint": "Benötigen Sie weitere Konfigurationen? Gehen Sie zu Einstellungen → MCP-Server.",
           "toggle": "{{name}} umschalten"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "Dateibearbeitungen und Dateisystemoperationen werden automatisch genehmigt.",
-            "title": "Dateibearbeitungen automatisch akzeptieren"
-          },
-          "bypassPermissions": {
-            "description": "Alle Berechtigungsabfragen werden übersprungen. Bitte verwenden Sie diese Option mit Vorsicht.",
-            "title": "Alle Berechtigungsprüfungen überspringen",
-            "warning": "Gefahr: Alle Tools werden ohne Genehmigung ausgeführt."
-          },
-          "confirmChange": {
-            "description": "Das Wechseln des Modus aktualisiert die automatisch vorab autorisierten Tools.",
-            "title": "Berechtigungsmodus-Wechsel bestätigen?"
-          },
-          "default": {
-            "description": "Nur-Lese-Tools werden automatisch vorab autorisiert, andere Vorgänge erfordern weiterhin Berechtigungen.",
-            "title": "Standard (vor Fortsetzung fragen)"
-          },
-          "helper": "Legen Sie fest, wie der Agent Tool-Autorisierungen verwaltet",
-          "placeholder": "Berechtigungsmodus auswählen",
-          "plan": {
-            "description": "Erbt die Standard-Nur-Lese-Tools und zeigt einen Plan vor der Ausführung an.",
-            "title": "Planungsmodus"
-          },
-          "title": "Berechtigungsmodus"
-        },
-        "preapproved": {
-          "autoBadge": "Automatisch vom Modus hinzugefügt",
-          "autoDescription": "Dieses Tool wird vom aktuellen Berechtigungsmodus automatisch vorab autorisiert.",
-          "autoDisabledTooltip": "Automatisch genehmigt durch „{{mode}}“ und kann nicht deaktiviert werden.",
-          "empty": "Keine Tools entsprechen den Filterkriterien.",
-          "mcpBadge": "MCP-Tool",
-          "requiresApproval": "Erfordert bei Deaktivierung manuelle Genehmigung",
-          "search": "Tools suchen",
-          "toggle": "{{name}} umschalten"
         }
       },
       "tools": {
@@ -579,43 +519,6 @@
         "in_progress": "In Bearbeitung",
         "pending": "Ausstehend"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "Dieses Tool immer erlauben",
-        "allowRequest": "Werkzeuganfrage zulassen",
-        "denyRequest": "Werkzeuganfrage ablehnen",
-        "hideDetails": "Werkzeugdetails ausblenden",
-        "runWithOptions": "Mit zusätzlichen Optionen ausführen",
-        "showDetails": "Zeige Werkzeugdetails"
-      },
-      "button": {
-        "allowAll": "Immer erlauben",
-        "cancel": "Abbrechen",
-        "run": "Laufen"
-      },
-      "confirmation": "Bist du sicher, dass du dieses Claude-Tool ausführen möchtest?",
-      "defaultDenyMessage": "Der Benutzer hat die Berechtigung für dieses Tool verweigert.",
-      "defaultDescription": "Führt Code oder Systemaktionen in Ihrer Umgebung aus. Vergewissern Sie sich, dass der Befehl sicher aussieht, bevor Sie ihn ausführen.",
-      "error": {
-        "sendFailed": "Ihre Entscheidung konnte nicht gesendet werden. Bitte versuchen Sie es erneut."
-      },
-      "executing": "Ausführen...",
-      "expired": "Abgelaufen",
-      "inputPreview": "Vorschau der Werkzeugeingabe",
-      "pending": "Ausstehend ({{seconds}}s)",
-      "permissionExpired": "Berechtigungsanfrage abgelaufen. Warte auf neue Anweisungen...",
-      "requiresElevatedPermissions": "Dieses Tool erfordert erhöhte Berechtigungen.",
-      "suggestion": {
-        "permissionUpdateMultiple": "Das Genehmigen kann mehrere Sitzungsberechtigungen aktualisieren, wenn Sie sich entschieden haben, dieses Tool immer zuzulassen.",
-        "permissionUpdateSingle": "Das Genehmigen kann Ihre Sitzungsberechtigungen aktualisieren, wenn Sie sich entschieden haben, dieses Tool immer zuzulassen."
-      },
-      "toast": {
-        "denied": "Tool-Anfrage wurde abgelehnt.",
-        "timeout": "Tool-Anfrage ist abgelaufen, bevor eine Genehmigung eingegangen ist."
-      },
-      "toolPendingFallback": "Werkzeug",
-      "waiting": "Warten auf Entscheidung über Tool-Berechtigung..."
     },
     "tools": {
       "builtin": {
@@ -2481,7 +2384,6 @@
       "abort_failed": "Tool-Aufruf abbrechen fehlgeschlagen",
       "aborted": "Tool-Aufruf abgebrochen",
       "approvalRequired": "Das Tool \"{{tool}}\" erfordert eine Genehmigung",
-      "autoApproveEnabled": "Automatische Genehmigung für dieses Tool aktiviert",
       "cancelled": "Abgebrochen",
       "completed": "Abgeschlossen",
       "error": "Fehler aufgetreten",
@@ -3321,7 +3223,6 @@
     "confirm_uninstall_package": "Sind Sie sicher, dass Sie das Paket {{name}} und alle seine Komponenten deinstallieren möchten?",
     "content_saved": "Plugin-Inhalt erfolgreich gespeichert",
     "detail": {
-      "allowed_tools": "Erlaubte Werkzeuge",
       "author": "Autor",
       "content": "Inhalt",
       "description": "Beschreibung",
@@ -4958,15 +4859,6 @@
       "timeoutTooltip": "Timeout für Anfragen an den Server in Sekunden. Standardmäßig 60 Sekunden.",
       "title": "MCP-Server",
       "tools": {
-        "autoApprove": {
-          "label": "Automatische Genehmigung",
-          "tooltip": {
-            "confirm": "MCP-Tool ausführen?",
-            "disabled": "Manuelle Genehmigung vor Tool-Ausführung erforderlich",
-            "enabled": "Tool wird automatisch ohne Genehmigung ausgeführt",
-            "howToEnable": "Tool muss aktiviert sein für Auto-Genehmigung"
-          }
-        },
         "availableTools": "Verfügbare Tools",
         "enable": "Tool aktivieren",
         "inputSchema": {

@@ -1,6 +1,4 @@
 import { isAskUserQuestionTool } from '@shared/userInteraction'
-import { useAppSelector } from '@renderer/store'
-import { selectPendingPermission } from '@renderer/store/toolPermissions'
 import type { NormalToolResponse } from '@renderer/types'
 import type { MCPProgressEvent } from '@shared/config/types'
 import { IpcChannel } from '@shared/IpcChannel'
@@ -18,7 +16,6 @@ export * from './types'
 
 // 导入所有渲染器
 import { AskUserQuestionCard } from '../AskUserQuestionCard'
-import ToolPermissionRequestCard from '../ToolPermissionRequestCard'
 import { BashOutputTool } from './BashOutputTool'
 import { BashTool } from './BashTool'
 import { CodemodeTool } from './CodemodeTool'
@@ -232,10 +229,6 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
   const [progress, setProgress] = useState(0)
   const [progressMessage, setProgressMessage] = useState('')
 
-  const pendingPermission = useAppSelector((state) =>
-    selectPendingPermission(state.toolPermissions, resolvedToolCallId)
-  )
-
   const parsedPartialArgs = useMemo(() => {
     if (!partialArguments) return undefined
     try {
@@ -305,7 +298,7 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
   }
 
   const displayStatus = getDisplayToolStatus(toolResponse, status)
-  const effectiveStatus = getEffectiveStatus(displayStatus, !!pendingPermission)
+  const effectiveStatus = getEffectiveStatus(displayStatus, false)
 
   useEffect(() => {
     if (effectiveStatus === 'done' || effectiveStatus === 'error' || effectiveStatus === 'cancelled') {
@@ -314,9 +307,6 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
     }
   }, [effectiveStatus, resolvedToolCallId])
 
-  if (effectiveStatus === 'waiting') {
-    return <ToolPermissionRequestCard toolResponse={toolResponse} />
-  }
 
   const isLoading = effectiveStatus === 'streaming' || effectiveStatus === 'invoking'
   const toolName = tool?.name || ''

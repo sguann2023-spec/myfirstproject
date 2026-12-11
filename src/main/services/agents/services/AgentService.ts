@@ -128,7 +128,6 @@ export class AgentService extends BaseService {
     const agent = this.deserializeJsonFields(row) as GetAgentResponse
     const { tools, legacyIdMap, tools_loading, tools_error } = await this.listMcpTools(agent.type, agent.mcps, 'metadata')
     Object.assign(agent, { tools, tools_loading, tools_error })
-    agent.allowed_tools = this.normalizeAllowedTools(agent.allowed_tools, agent.tools, legacyIdMap)
 
     return agent
   }
@@ -168,7 +167,6 @@ export class AgentService extends BaseService {
       agents.map(async (agent) => {
         const { tools, legacyIdMap, tools_loading, tools_error } = await this.listMcpTools(agent.type, agent.mcps, 'metadata')
         Object.assign(agent, { tools, tools_loading, tools_error })
-        agent.allowed_tools = this.normalizeAllowedTools(agent.allowed_tools, agent.tools, legacyIdMap)
       })
     )
 
@@ -234,7 +232,6 @@ export class AgentService extends BaseService {
 
       const now = new Date().toISOString()
       const configuration: CreateAgentRequest['configuration'] = {
-        permission_mode: 'default',
         max_turns: 100,
         env_vars: {},
         ...agentConfig?.configuration
@@ -315,7 +312,6 @@ export class AgentService extends BaseService {
       const now = new Date().toISOString()
       const configuration: CreateAgentRequest['configuration'] = {
         avatar: '🦞',
-        permission_mode: 'bypassPermissions',
         max_turns: 100,
         soul_enabled: true,
         scheduler_enabled: true,
@@ -430,7 +426,6 @@ export class AgentService extends BaseService {
 
     const database = await this.getDatabase()
 
-    // Read the raw agent row before updating — getAgent() normalizes allowed_tools
     // (legacy ID → canonical ID), but sessions store the original format. We need
     // the raw DB values so string comparison against sessions is accurate.
     const rawRows = await database
@@ -465,7 +460,7 @@ export class AgentService extends BaseService {
     rawOldAgent: Record<string, unknown>,
     serializedUpdates: Record<string, unknown>
   ): Promise<void> {
-    const syncFields = ['model', 'plan_model', 'small_model', 'allowed_tools', 'configuration', 'mcps', 'instructions']
+    const syncFields = ['model', 'plan_model', 'small_model', 'configuration', 'mcps', 'instructions']
 
     // rawOldAgent is already in DB-serialized form (JSON strings), so we can
     // compare directly against session rows without normalization mismatch.

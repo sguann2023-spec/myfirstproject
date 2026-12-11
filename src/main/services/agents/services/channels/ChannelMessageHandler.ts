@@ -3,7 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { loggerService } from '@logger'
-import type { GetAgentSessionResponse, PermissionMode } from '@types'
+import type { GetAgentSessionResponse } from '@types'
 
 import { agentService } from '../AgentService'
 import { channelService } from '../ChannelService'
@@ -184,11 +184,6 @@ export class ChannelMessageHandler {
         return
       }
 
-      // Apply channel-level permission mode override on every message (not just session creation).
-      // This ensures changes to the channel's permission_mode take effect immediately,
-      // even for sessions created before the setting was changed.
-      await this.applyChannelPermissionMode(session, adapter.channelId)
-
       const workDir = session.accessible_paths[0]
 
       // Save images to agent workspace so the agent can read them via the Read tool
@@ -330,14 +325,12 @@ export class ChannelMessageHandler {
         case 'new': {
           const agent = await agentService.getAgent(agentId)
           const channelRow = await channelService.getChannel(adapter.channelId)
-          const permMode = channelRow?.permissionMode as PermissionMode | undefined
 
           const newSession = await sessionService.createSession(agentId, {
             ...(agent?.configuration
               ? {
                   configuration: {
                     ...agent.configuration,
-                    ...(permMode ? { permission_mode: permMode } : {})
                   }
                 }
               : {})
@@ -412,22 +405,6 @@ export class ChannelMessageHandler {
         command: command.command,
         error: error instanceof Error ? error.message : String(error)
       })
-    }
-  }
-
-  /**
-   * Look up the channel's current permission_mode from the agent config and
-   * override the session's configuration in-place. This ensures that changes
-   * to the channel permission mode take effect immediately — even for sessions
-   * that were created before the setting was changed.
-   */
-  private async applyChannelPermissionMode(session: GetAgentSessionResponse, channelId: string): Promise<void> {
-    const channel = await channelService.getChannel(channelId)
-    if (channel?.permissionMode && session.configuration) {
-      session.configuration = {
-        ...session.configuration,
-        permission_mode: channel.permissionMode as PermissionMode
-      }
     }
   }
 
@@ -535,14 +512,12 @@ export class ChannelMessageHandler {
       trackerKey
     })
     const agent = await agentService.getAgent(agentId)
-    const channelPermissionMode = channelRow?.permissionMode as PermissionMode | undefined
 
     const newSession = await sessionService.createSession(agentId, {
       ...(agent?.configuration
         ? {
             configuration: {
               ...agent.configuration,
-              ...(channelPermissionMode ? { permission_mode: channelPermissionMode } : {})
             }
           }
         : {})

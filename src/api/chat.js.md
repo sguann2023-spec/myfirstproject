@@ -630,7 +630,6 @@ const ensureAgentSession = async ({ model }) => {
     model,
     instructions: AGENT_SKILL_CORE_INSTRUCTIONS,
     configuration: {
-      permission_mode: 'bypassPermissions',
       skill_policy_version: SKILL_POLICY_VERSION,
       env_vars: {
         VECTCUT_API_KEY: vectcutApiKey,

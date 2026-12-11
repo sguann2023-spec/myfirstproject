@@ -172,9 +172,7 @@
           "whoamiTip": "💡 提示：發送 /whoami 給機器人即可獲取正確格式的對話 ID。"
         },
         "security": {
-          "inheritFromAgent": "繼承智能體設定",
-          "permissionMode": "頻道權限模式",
-          "permissionModeHint": "覆寫此頻道訊息的智能體權限模式。選擇「繼承」則使用智能體預設設定。"
+          "inheritFromAgent": "繼承智能體設定"
         },
         "selectAgent": "選擇要綁定的代理",
         "slack": {
@@ -348,7 +346,6 @@
         "title": "排程任務"
       },
       "warning": {
-        "bypassPermissions": "VectcutClaw Agent 預設以全自動模式執行。所有工具執行時不會請求批准。"
       }
     },
     "delete": {
@@ -432,12 +429,6 @@
       "add": {
         "title": "新增工作階段"
       },
-      "allowed_tools": {
-        "empty": "目前此代理沒有可用的工具。",
-        "helper": "預先核准的工具可直接執行；未選取的工具在使用前需要手動核准。",
-        "label": "預先授權工具",
-        "placeholder": "選擇預先授權的工具"
-      },
       "create": {
         "error": {
           "failed": "無法新增工作階段"
@@ -485,24 +476,9 @@
           "helper": "數值越高可自動運作越久；數值越低更容易掌控。",
           "label": "會話輪次上限"
         },
-        "permissionMode": {
-          "description": "控制代理在需要授權時的處理方式。",
-          "label": "權限模式",
-          "options": {
-            "acceptEdits": "自動接受編輯",
-            "bypassPermissions": "略過權限檢查",
-            "default": "預設（繼續前先詢問）",
-            "plan": "規劃模式（需核准計畫）"
-          },
-          "placeholder": "選擇權限模式"
-        },
         "title": "進階設定"
       },
       "essential": "必要設定",
-      "permissionMode": {
-        "tab": "權限模式",
-        "title": "權限模式"
-      },
       "plugins": {
         "available": {
           "title": "可用外掛"
@@ -591,42 +567,6 @@
           "inactiveTooltip": "此 MCP 伺服器未啟用，請先啟動它。",
           "manageHint": "需要進階設定？前往 設定 → MCP 伺服器。",
           "toggle": "切換 {{name}}"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "檔案編輯與檔案系統操作會自動核准。",
-            "title": "自動接受檔案編輯"
-          },
-          "bypassPermissions": {
-            "description": "所有權限提示都會被略過，請務必謹慎使用。",
-            "title": "略過所有權限檢查",
-            "warning": "警告：所有工具都會在無核准情況下執行。"
-          },
-          "confirmChange": {
-            "description": "切換模式會更新自動預先授權的工具。",
-            "title": "確認切換權限模式？"
-          },
-          "default": {
-            "description": "唯讀工具會自動預先授權，其它操作仍需核准。",
-            "title": "預設（繼續前先詢問）"
-          },
-          "helper": "指定助手如何處理工具使用授權",
-          "placeholder": "選擇權限模式",
-          "plan": {
-            "description": "沿用預設的唯讀工具集，並會在執行前先呈現計畫。",
-            "title": "規劃模式"
-          },
-          "title": "權限模式"
-        },
-        "preapproved": {
-          "autoBadge": "模式自動新增",
-          "autoDescription": "此工具由目前的權限模式自動預先授權。",
-          "autoDisabledTooltip": "由「{{mode}}」自動授權，無法停用。",
-          "empty": "沒有符合篩選條件的工具。",
-          "mcpBadge": "MCP 工具",
-          "requiresApproval": "停用時需要人工核准",
-          "search": "搜尋工具",
-          "toggle": "切換 {{name}}"
         }
       },
       "tools": {
@@ -659,43 +599,6 @@
         "in_progress": "進行中",
         "pending": "待處理"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "總是允許此工具",
-        "allowRequest": "允許工具請求",
-        "denyRequest": "拒絕工具請求",
-        "hideDetails": "隱藏工具詳細資訊",
-        "runWithOptions": "帶選項執行",
-        "showDetails": "顯示工具詳細資訊"
-      },
-      "button": {
-        "allowAll": "總是允許",
-        "cancel": "取消",
-        "run": "執行"
-      },
-      "confirmation": "確定要執行此 Claude 工具嗎？",
-      "defaultDenyMessage": "使用者拒絕了該工具的權限。",
-      "defaultDescription": "在您的環境中執行程式碼或系統操作。執行前請確保指令安全。",
-      "error": {
-        "sendFailed": "傳送您的決定失敗，請重試。"
-      },
-      "executing": "執行中...",
-      "expired": "已過期",
-      "inputPreview": "工具輸入預覽",
-      "pending": "等待審批",
-      "permissionExpired": "權限請求已過期。等待新指令...",
-      "requiresElevatedPermissions": "此工具需要提升的權限。",
-      "suggestion": {
-        "permissionUpdateMultiple": "如果您選擇總是允許此工具，核准可能會更新多個工作階段權限。",
-        "permissionUpdateSingle": "如果您選擇總是允許此工具，核准可能會更新您的工作階段權限。"
-      },
-      "toast": {
-        "denied": "工具請求已被拒絕。",
-        "timeout": "工具請求在收到核准前逾時。"
-      },
-      "toolPendingFallback": "工具",
-      "waiting": "等待工具權限決定..."
     },
     "tools": {
       "builtin": {
@@ -2590,7 +2493,6 @@
       "abort_failed": "工具呼叫中斷失敗",
       "aborted": "工具呼叫已中斷",
       "approvalRequired": "工具 \"{{tool}}\" 需要審批",
-      "autoApproveEnabled": "此工具已啟用自動批准",
       "cancelled": "已取消",
       "completed": "已完成",
       "error": "發生錯誤",
@@ -4783,7 +4685,6 @@
     "confirm_uninstall_package": "確定要解除安裝套件 {{name}} 及其所有組件嗎？",
     "content_saved": "外掛內容已成功儲存",
     "detail": {
-      "allowed_tools": "允許的工具",
       "author": "作者",
       "content": "內容",
       "description": "描述",
@@ -6431,15 +6332,6 @@
       "timeoutTooltip": "對該伺服器請求的逾時時間（秒），預設為 60 秒",
       "title": "MCP 伺服器",
       "tools": {
-        "autoApprove": {
-          "label": "自動核准",
-          "tooltip": {
-            "confirm": "是否運作該 MCP 工具？",
-            "disabled": "工具運作前需要手動核准",
-            "enabled": "工具將自動運作而無需手動核准",
-            "howToEnable": "啟用工具後才能使用自動核准"
-          }
-        },
         "availableTools": "可用工具",
         "enable": "啟用工具",
         "inputSchema": {

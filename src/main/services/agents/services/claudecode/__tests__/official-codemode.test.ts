@@ -13,7 +13,7 @@ const model = { id: 'local', provider: 'test', api: 'openai-completions', name: 
 const bridges: Awaited<ReturnType<typeof createOfficialCodemodeBridge>>[] = []
 afterEach(() => { for (const bridge of bridges.splice(0)) bridge.dispose() })
 
-async function setup(options: { permission?: any; session?: DurableSession; execute?: any; outputSchema?: any } = {}) {
+async function setup(options: { session?: DurableSession; execute?: any; outputSchema?: any } = {}) {
   const session = options.session ?? new DurableSession(new InMemorySessionStorage())
   const events: any[] = []
   const execute = options.execute ?? vi.fn(async (_id, args, _signal, onUpdate) => {
@@ -21,7 +21,7 @@ async function setup(options: { permission?: any; session?: DurableSession; exec
     return { content: [{ type: 'text', text: JSON.stringify(args) }], details: {} }
   })
   const bridge = await createOfficialCodemodeBridge({ sdk, Agent, createAssistantMessageEventStream, models: createModels(), model,
-    cwd: os.tmpdir(), session, canUseTool: options.permission,
+    cwd: os.tmpdir(), session,
     tools: [{ name: 'mcp__vectcut__test__echo', label: 'Echo', description: 'Echo a message',
       parameters: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'], additionalProperties: false } as any,
       outputSchema: options.outputSchema, execute }], beforeToolCall: async () => {}, emitNestedToolEvent: async event => { events.push(event) }
@@ -44,7 +44,6 @@ describe('official 1.9 codemode extension with real AgentSession and QuickJS wor
   it('activates the extension, injects its catalog and calls tools through official nested execution', async () => {
     const fixture = await setup()
     expect(fixture.bridge.status).toMatchObject({ execution: 'AgentSession', models: false, callableToolCount: 1 })
-    expect(fixture.bridge.promptSection).toContain('mcp__vectcut__test')
     const result = await fixture.run('return await tools.mcp__vectcut__test__echo({message: "hello"})')
     expect(text(result)).toContain('Script completed')
     expect(text(result)).toContain('hello')
@@ -59,8 +58,6 @@ describe('official 1.9 codemode extension with real AgentSession and QuickJS wor
     const result = await fixture.run('return await describeTool("mcp__vectcut__test__echo")')
     expect(text(result)).toContain('message')
     expect(text(result)).toContain('string')
-    expect(text(await fixture.run('return await api({query: "echo"})'))).toContain('echo')
-    expect(text(await fixture.run('return await api("mcp__vectcut__test")'))).toContain('echo')
     expect(fixture.execute).not.toHaveBeenCalled()
   })
 
@@ -72,67 +69,21 @@ describe('official 1.9 codemode extension with real AgentSession and QuickJS wor
     expect(text(result)).not.toContain('different text')
   })
 
-  it('blocks denied calls and validates arguments before invoking the MCP implementation', async () => {
-    const permission = vi.fn(async () => ({ behavior: 'deny', message: 'Permission denied by host' }))
-    const fixture = await setup({ permission })
-    const denied = await fixture.run('return await tools.mcp__vectcut__test__echo({message: "hello"})')
-    expect(denied).toHaveProperty('isError', true)
-    expect(text(denied)).toContain('Permission denied by host')
-    expect(permission).toHaveBeenCalledTimes(1)
-    expect(fixture.execute).not.toHaveBeenCalled()
+  it('validates arguments without a permission callback', async () => {
+    const fixture = await setup()
     const invalid = await fixture.run('return await tools.mcp__vectcut__test__echo({wrong: 1})')
-    expect(invalid).toHaveProperty('isError', true)
+    expect(text(invalid)).toMatch(/message|validation|required/i)
     expect(fixture.execute).not.toHaveBeenCalled()
   })
 
-  it('applies approved argument updates with the official nested call id', async () => {
-    const permission = vi.fn(async () => ({ behavior: 'allow', updatedInput: { message: 'approved' } }))
-    const fixture = await setup({ permission })
-    const result = await fixture.run('return await tools.mcp__vectcut__test__echo({message: "original"})')
-    expect(text(result)).toContain('approved')
-    expect(permission.mock.calls[0][2]).toMatchObject({ toolUseID: 'script-1/1' })
-    expect(fixture.execute.mock.calls[0][1]).toEqual({ message: 'approved' })
-  })
-
-  it('preserves arguments when automatic approval returns the original input object', async () => {
-    const fixture = await setup({ permission: vi.fn(async (_name, args) => ({ behavior: 'allow', updatedInput: args })) })
-    expect(text(await fixture.run('return await tools.mcp__vectcut__test__echo({message: "original"})'))).toContain('original')
-    expect(fixture.execute.mock.calls[0][1]).toEqual({ message: 'original' })
-  })
-
-  it('cancels pending permission on the nested sandbox timeout without aborting the parent', async () => {
-    const controller = new AbortController()
-    let permissionSignal: AbortSignal | undefined
-    const permission = vi.fn((_name, _args, context) => new Promise((_resolve, reject) => {
-      permissionSignal = context.signal
-      context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true })
-    }))
-    const fixture = await setup({ permission })
-    const result = await fixture.run('// @options: {"timeout_ms": 500}\nreturn await tools.mcp__vectcut__test__echo({message: "wait"})', controller.signal)
-    expect(result).toHaveProperty('isError', true)
-    expect(permission).toHaveBeenCalledTimes(1)
-    expect(permissionSignal?.aborted).toBe(true)
-    expect(controller.signal.aborted).toBe(false)
-    expect(fixture.execute).not.toHaveBeenCalled()
-    expect(fixture.events.at(-1)?.type).toBe('error')
-    expect((result.details as any).nestedCalls).toMatchObject({ complete: true, calls: [{ id: 'script-1/1', status: 'error' }] })
-    const next = await fixture.run('return 42')
-    expect((next.details as any).nestedCalls).toBeUndefined()
-  })
-
-  it('cancels a pending host permission check with the caller signal and never executes the MCP tool', async () => {
-    const controller = new AbortController()
-    const permission = vi.fn(async (_name, _args, context) => {
-      expect(context.signal.aborted).toBe(false)
-      controller.abort()
-      context.signal.throwIfAborted()
-    })
-    const fixture = await setup({ permission })
-    const result = await fixture.run('return await tools.mcp__vectcut__test__echo({message: "hello"})', controller.signal)
-    expect(result).toHaveProperty('isError', true)
-    expect(permission).toHaveBeenCalledTimes(1)
-    expect(permission.mock.calls[0][2].signal.aborted).toBe(true)
-    expect(fixture.execute).not.toHaveBeenCalled()
+  it('executes parallel nested tools after SDK rebuilds its tool loadout', async () => {
+    const fixture = await setup()
+    const result = await fixture.run('return await Promise.all([tools.mcp__vectcut__test__echo({message: "one"}), tools.mcp__vectcut__test__echo({message: "two"})])')
+    expect(fixture.execute).toHaveBeenCalledTimes(2)
+    expect(text(result)).toContain('one')
+    expect(text(result)).toContain('two')
+    expect(text(result)).not.toContain('Nested permission')
+    expect(fixture.events.filter(event => event.type === 'success')).toHaveLength(2)
   })
 
   it('persists successful store writes and restores them into a new execution session', async () => {

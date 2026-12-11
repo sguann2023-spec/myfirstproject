@@ -48,7 +48,6 @@ export const channelsTable = sqliteTable(
     config: text('config', { mode: 'json' }).$type<ChannelConfig>().notNull(),
     isActive: integer('is_active', { mode: 'boolean' }).notNull().default(true),
     activeChatIds: text('active_chat_ids', { mode: 'json' }).$type<string[]>().default([]),
-    permissionMode: text('permission_mode'),
     createdAt: integer('created_at').$defaultFn(() => Date.now()),
     updatedAt: integer('updated_at')
       .$defaultFn(() => Date.now())
@@ -58,11 +57,7 @@ export const channelsTable = sqliteTable(
     index('channels_agent_id_idx').on(t.agentId),
     index('channels_type_idx').on(t.type),
     index('channels_session_id_idx').on(t.sessionId),
-    check('channels_type_check', sql`${t.type} IN ('telegram', 'feishu', 'qq', 'wechat', 'discord', 'slack')`),
-    check(
-      'channels_permission_mode_check',
-      sql`${t.permissionMode} IS NULL OR ${t.permissionMode} IN ('default', 'acceptEdits', 'bypassPermissions', 'plan')`
-    )
+    check('channels_type_check', sql`${t.type} IN ('telegram', 'feishu', 'qq', 'wechat', 'discord', 'slack')`)
   ]
 )
 

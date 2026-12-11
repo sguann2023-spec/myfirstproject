@@ -15,9 +15,7 @@ function installMCPServer(server: MCPServer) {
     ...server,
     id: server.id ?? nanoid(),
     installSource: 'protocol',
-    isTrusted: false,
     isActive: false,
-    trustedAt: undefined,
     installedAt: server.installedAt ?? now
   }
 

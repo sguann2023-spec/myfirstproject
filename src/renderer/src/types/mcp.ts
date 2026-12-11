@@ -163,14 +163,6 @@ export const McpServerConfigSchema = z
      */
     disabledTools: z.array(z.string()).optional().describe('List of disabled tools for this server'),
     /**
-     * 禁用自动批准的工具列表
-     * 可选。用于指定该服务器上禁用自动批准的工具。
-     */
-    disabledAutoApproveTools: z
-      .array(z.string())
-      .optional()
-      .describe('List of tools that are disabled for auto-approval on this server'),
-    /**
      * 是否应该配置
      * 可选。用于标识服务器是否需要配置。
      */
@@ -181,8 +173,6 @@ export const McpServerConfigSchema = z
      */
     isActive: z.boolean().optional().describe('Whether the server is active'),
     installSource: MCPServerInstallSourceSchema.optional().describe('Where the MCP server was installed from'),
-    isTrusted: z.boolean().optional().describe('Whether the MCP server has been trusted by user'),
-    trustedAt: z.number().optional().describe('Timestamp when the server was trusted'),
     installedAt: z.number().optional().describe('Timestamp when the server was installed')
   })
   .strict()

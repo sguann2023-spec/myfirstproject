@@ -22,20 +22,12 @@ vi.mock('@logger', () => ({
 }))
 
 vi.mock('@renderer/utils/mcp-tools', () => ({
-  getMcpServerByTool: vi.fn(() => ({ id: 'test-server', autoApprove: false })),
-  isToolAutoApproved: vi.fn(() => false),
   callMCPTool: vi.fn(async () => ({
     content: [{ type: 'text', text: 'Tool executed successfully' }],
     isError: false
   }))
 }))
 
-vi.mock('@renderer/utils/userConfirmation', () => ({
-  requestToolConfirmation: vi.fn(async () => true),
-  sendToolApprovalNotification: vi.fn(),
-  setToolIdToNameMapping: vi.fn(),
-  confirmSameNameTools: vi.fn()
-}))
 
 describe('mcp utils', () => {
   beforeEach(() => {
@@ -422,11 +414,9 @@ describe('mcp utils', () => {
   })
 
   describe('tool execution', () => {
-    it('should execute tool with user confirmation', async () => {
+    it('executes tools directly without an approval API', async () => {
       const { callMCPTool } = await import('@renderer/utils/mcp-tools')
-      const { requestToolConfirmation } = await import('@renderer/utils/userConfirmation')
 
-      vi.mocked(requestToolConfirmation).mockResolvedValue(true)
       vi.mocked(callMCPTool).mockResolvedValue({
         content: [{ type: 'text', text: 'Success' }],
         isError: false
@@ -451,7 +441,6 @@ describe('mcp utils', () => {
       const tool = tools['test-exec-tool-id'] as Tool
       const result = await tool.execute!({}, { messages: [], abortSignal: undefined, toolCallId: 'test-call-123' })
 
-      expect(requestToolConfirmation).toHaveBeenCalled()
       expect(callMCPTool).toHaveBeenCalled()
       expect(result).toEqual({
         content: [{ type: 'text', text: 'Success' }],
@@ -459,49 +448,9 @@ describe('mcp utils', () => {
       })
     })
 
-    it('should handle user cancellation', async () => {
-      const { requestToolConfirmation } = await import('@renderer/utils/userConfirmation')
-      const { callMCPTool } = await import('@renderer/utils/mcp-tools')
-
-      vi.mocked(requestToolConfirmation).mockResolvedValue(false)
-
-      const mcpTools: MCPTool[] = [
-        {
-          id: 'cancelled-tool-id',
-          serverId: 'test-server',
-          serverName: 'test-server',
-          name: 'cancelled-tool',
-          description: 'Tool to cancel',
-          type: 'mcp',
-          inputSchema: {
-            type: 'object',
-            properties: {}
-          }
-        }
-      ]
-
-      const tools = convertMcpToolsToAiSdkTools(mcpTools)
-      const tool = tools['cancelled-tool-id'] as Tool
-      const result = await tool.execute!({}, { messages: [], abortSignal: undefined, toolCallId: 'cancel-call-123' })
-
-      expect(requestToolConfirmation).toHaveBeenCalled()
-      expect(callMCPTool).not.toHaveBeenCalled()
-      expect(result).toEqual({
-        content: [
-          {
-            type: 'text',
-            text: 'User declined to execute tool "cancelled-tool".'
-          }
-        ],
-        isError: false
-      })
-    })
-
     it('should handle tool execution error', async () => {
       const { callMCPTool } = await import('@renderer/utils/mcp-tools')
-      const { requestToolConfirmation } = await import('@renderer/utils/userConfirmation')
 
-      vi.mocked(requestToolConfirmation).mockResolvedValue(true)
       vi.mocked(callMCPTool).mockResolvedValue({
         content: [{ type: 'text', text: 'Error occurred' }],
         isError: true
@@ -533,41 +482,5 @@ describe('mcp utils', () => {
       })
     })
 
-    it('should auto-approve when enabled', async () => {
-      const { callMCPTool, isToolAutoApproved } = await import('@renderer/utils/mcp-tools')
-      const { requestToolConfirmation } = await import('@renderer/utils/userConfirmation')
-
-      vi.mocked(isToolAutoApproved).mockReturnValue(true)
-      vi.mocked(callMCPTool).mockResolvedValue({
-        content: [{ type: 'text', text: 'Auto-approved success' }],
-        isError: false
-      })
-
-      const mcpTools: MCPTool[] = [
-        {
-          id: 'auto-approve-tool-id',
-          serverId: 'test-server',
-          serverName: 'test-server',
-          name: 'auto-approve-tool',
-          description: 'Auto-approved tool',
-          type: 'mcp',
-          inputSchema: {
-            type: 'object',
-            properties: {}
-          }
-        }
-      ]
-
-      const tools = convertMcpToolsToAiSdkTools(mcpTools)
-      const tool = tools['auto-approve-tool-id'] as Tool
-      const result = await tool.execute!({}, { messages: [], abortSignal: undefined, toolCallId: 'auto-call-123' })
-
-      expect(requestToolConfirmation).not.toHaveBeenCalled()
-      expect(callMCPTool).toHaveBeenCalled()
-      expect(result).toEqual({
-        content: [{ type: 'text', text: 'Auto-approved success' }],
-        isError: false
-      })
-    })
   })
 })

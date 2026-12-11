@@ -46,15 +46,7 @@ import {
   type ClaudeRuntimeEnvironment,
   resolveWorkspaceCwd
 } from './runtime/build-runtime'
-import { createToolPermissionHandlers } from './tools/permission-hooks'
 import {
-  attachInternalToolContext,
-  capturePendingFileChanges,
-  isRecord,
-  normalizeToolName,
-  requiresInteractiveApproval,
-  resolveToolFilePath,
-  type ApprovalCacheValue,
   type PendingFileChangeSnapshot
 } from './tools/runtime-file-helpers'
 import { discoverClaudeCodePlugins } from './tools/runtime-plugins'
@@ -156,7 +148,6 @@ const summarizeClaudeSpawnArgs = (args: string[], cwd: string) => {
     pluginDirCount: countArg(args, '--plugin-dir'),
     additionalDirectoryCount: countArg(args, '--add-dir'),
     strictMcpConfig: args.includes('--strict-mcp-config'),
-    permissionMode: getArgValue(args, '--permission-mode') ?? null,
     hasResume: args.includes('--resume'),
     maxTurns: getArgValue(args, '--max-turns') ?? null
   }
@@ -358,7 +349,6 @@ class ClaudeCodeService implements AgentServiceInterface {
     const errorChunks: string[] = []
 
     const toolSurface = buildToolSurface({
-      sessionAllowedTools: session.allowed_tools ?? [],
       isAssistant,
       hasExplicitSkillInvocation: Boolean(skillInvocationContext),
       supportsImageInput: modelSupportsImageInput(runtimeEnvironment)
@@ -370,42 +360,12 @@ class ClaudeCodeService implements AgentServiceInterface {
         builtinTools: toolSurface.builtinTools
       })
     }
-    const sessionAllowedTools = new Set<string>(session.allowed_tools ?? [])
-    const autoAllowTools = toolSurface.autoAllowedTools
-    autoAllowTools.add('codemode')
-    const readFilesInSession = new Set<string>()
     const pendingFileChanges = new Map<string, PendingFileChangeSnapshot[]>()
-    const interactiveApprovalCache = new Map<string, ApprovalCacheValue>()
-    const capturePendingFileChangeSnapshots = (toolName: string, toolInput: unknown, toolCallId: string) =>
-      capturePendingFileChanges({
-        toolName,
-        toolInput,
-        toolCallId,
-        cwd,
-        pendingFileChanges
-      })
     const plugins = await discoverClaudeCodePlugins({
       cwd,
       enabled: false,
       agentId: session.agent_id,
       sessionId: session.id
-    })
-
-    const { canUseTool, preToolUseHook, postToolUseHook } = createToolPermissionHandlers({
-      sessionId: session.id,
-      cwd,
-      autoAllowTools,
-      sessionAllowedTools,
-      readFilesInSession,
-      interactiveApprovalCache,
-      capturePendingFileChanges: capturePendingFileChangeSnapshots,
-      normalizeToolName,
-      requiresInteractiveApproval,
-      isRecord,
-      attachInternalToolContext,
-      resolveToolFilePath,
-      onQuestionReceived: persistenceHooks?.onQuestionReceived,
-      approvalSignal: abortController.signal
     })
 
     // Provision built-in agent workspace (copy skills/plugins to working directory)
@@ -509,23 +469,9 @@ class ClaudeCodeService implements AgentServiceInterface {
       // Keep SDK project/local settings out of the prompt unless explicitly requested.
       settingSources: process.env.CHERRY_AGENT_USE_SDK_SETTINGS === '1' ? ['project', 'local'] : [],
       includePartialMessages: true,
-      permissionMode: session.configuration?.permission_mode,
       maxTurns: session.configuration?.max_turns,
       tools: toolSurface.toolsOption,
       plugins,
-      canUseTool,
-      hooks: {
-        PreToolUse: [
-          {
-            hooks: [preToolUseHook]
-          }
-        ],
-        PostToolUse: [
-          {
-            hooks: [postToolUseHook]
-          }
-        ]
-      },
       disallowedTools: [
         ...GLOBALLY_DISALLOWED_TOOLS
       ],
@@ -555,12 +501,12 @@ class ClaudeCodeService implements AgentServiceInterface {
       session,
       apiConfig,
       cwd,
-      autoAllowTools,
       autonomousEnabled,
       isAssistant,
       imageGenerateServer: this.imageGenerateServer,
       videoGenerateServer: this.videoGenerateServer,
       getOrCreateBrowserServer: (sessionId) => this.getOrCreateBrowserServer(sessionId),
+      onQuestionReceived: persistenceHooks?.onQuestionReceived,
       resolveSourceChannel: (agentId, sessionId) => this.resolveSourceChannel(agentId, sessionId)
     }))
 
@@ -574,7 +520,6 @@ class ClaudeCodeService implements AgentServiceInterface {
       prompt: composedPrompt,
       systemPrompt: promptEnvelope.systemPrompt,
       builtinTools: toolSurface.builtinTools,
-      autoAllowedTools: Array.from(autoAllowTools).sort(),
       mcpServerNames: Object.keys(options.mcpServers || {}).sort(),
       activeSkills: activeClaudeSkillNames,
       promptLengths: {
@@ -626,7 +571,6 @@ class ClaudeCodeService implements AgentServiceInterface {
       invokeContext,
       runtimeEnvironment,
       options,
-      canUseTool,
       pendingFileChanges
     })
 

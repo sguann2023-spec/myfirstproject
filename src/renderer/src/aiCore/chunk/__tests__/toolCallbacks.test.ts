@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createToolCallbacks } from '../../../services/messageStreaming/callbacks/toolCallbacks'
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), error: vi.fn() }) } }))
-vi.mock('@renderer/store/toolPermissions', async (importOriginal) => ({
+vi.mock('@renderer/store/userQuestions', async (importOriginal) => ({
   ...await importOriginal<any>(),
-  selectUniqueActivePermissionByToolName: () => undefined,
-  toolPermissionsActions: { removeByToolCallId: (payload: unknown) => ({ type: 'remove', payload }) }
+  selectUniqueActiveQuestionByToolName: () => undefined,
+  userQuestionsActions: { removeByToolCallId: (payload: unknown) => ({ type: 'remove', payload }) }
 }))
 vi.mock('@renderer/utils/messageUtils/create', () => ({
   createToolBlock: (messageId: string, id: string, rest: object) => ({ id: `block-${id}`, messageId, ...rest }),
@@ -18,7 +18,7 @@ describe('tool callback terminal lifecycle', () => {
       handleBlockTransition: vi.fn((block) => { entities[block.id] = block }),
       smartBlockUpdate: vi.fn((id, changes) => { entities[id] = { ...entities[id], ...changes } })
     }
-    const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user', dispatch: vi.fn(), getState: () => ({ messageBlocks: { entities }, toolPermissions: { requests: {}, resolvedInputs: {} } }) })
+    const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user', dispatch: vi.fn(), getState: () => ({ messageBlocks: { entities }, userQuestions: { requests: {}, resolvedInputs: {} } }) })
     const response = { id: 'bash', toolCallId: 'bash', tool: { name: 'Bash' }, arguments: {}, status, response: { content: [] } } as any
     callbacks.onToolCallComplete(response)
     callbacks.onToolCallPending({ ...response, status: 'pending' })
@@ -34,7 +34,7 @@ describe('tool callback terminal lifecycle', () => {
   const response = { id: 'recover', toolCallId: 'recover', tool: { name: 'Bash' }, arguments: {}, status: 'pending' } as any
   const entities: Record<string, any> = { old: { id: 'old', messageId: 'assistant', metadata: { rawMcpToolResponse: response } } }
   const manager = { hasInitialPlaceholder: false, handleBlockTransition: vi.fn(), smartBlockUpdate: vi.fn((id, changes) => { entities[id] = { ...entities[id], ...changes } }) }
-  const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user', dispatch: vi.fn(), getState: () => ({ messageBlocks: { entities }, toolPermissions: { requests: {}, resolvedInputs: {} } }) })
+  const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user', dispatch: vi.fn(), getState: () => ({ messageBlocks: { entities }, userQuestions: { requests: {}, resolvedInputs: {} } }) })
   callbacks.onToolCallComplete({ ...response, status: 'done', response: { content: [] } })
   callbacks.onToolCallPending(response)
   expect(manager.handleBlockTransition).not.toHaveBeenCalled()
@@ -58,7 +58,7 @@ it.each(['error', 'cancelled'])('retains request-only questions after %s and req
     handleBlockTransition: vi.fn((block) => { entities[block.id] = block }),
     smartBlockUpdate: vi.fn((id, changes) => { entities[id] = { ...entities[id], ...changes } }) }
   const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user',
-    dispatch: () => { permissions.requests = {} }, getState: () => ({ messageBlocks: { entities }, toolPermissions: permissions }) })
+    dispatch: () => { permissions.requests = {} }, getState: () => ({ messageBlocks: { entities }, userQuestions: permissions }) })
   callbacks.onToolCallComplete({ id: 'ask', tool: { name: 'AskUserQuestion' }, arguments: {}, status } as any)
   const saved = entities['block-ask'].metadata.rawMcpToolResponse
   expect(permissions.requests).toEqual({})
@@ -73,7 +73,7 @@ it('writes request-only questions into streaming tool messages and keeps them on
     handleBlockTransition: vi.fn((block) => { entities[block.id] = block }),
     smartBlockUpdate: vi.fn((id, changes) => { entities[id] = { ...entities[id], ...changes } }) }
   const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user', dispatch: vi.fn(),
-    getState: () => ({ messageBlocks: { entities }, toolPermissions: permissions }) })
+    getState: () => ({ messageBlocks: { entities }, userQuestions: permissions }) })
   const response = { id: 'ask', tool: { name: 'AskUserQuestion' }, arguments: {}, status: 'streaming' } as any
   callbacks.onToolArgumentStreaming(response)
   permissions.requests = {}
@@ -95,7 +95,7 @@ it.each([false, true])('resolves streaming questions before Redux freezes the re
     smartBlockUpdate: vi.fn((id, changes) => saveBlock({ ...entities[id], id, ...changes }))
   }
   const callbacks = createToolCallbacks({ blockManager: manager as any, assistantMsgId: 'assistant', userMessageId: 'user', dispatch: vi.fn(),
-    getState: () => ({ messageBlocks: { entities }, toolPermissions: permissions }) })
+    getState: () => ({ messageBlocks: { entities }, userQuestions: permissions }) })
   const response = Object.freeze({ id: 'ask', tool: { name: 'AskUserQuestion' }, arguments: {}, status: 'streaming' }) as any
   expect(() => callbacks.onToolArgumentStreaming(response)).not.toThrow()
   const blockId = hasInitialPlaceholder ? 'placeholder' : 'block-ask'

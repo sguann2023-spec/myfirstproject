@@ -1,11 +1,9 @@
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
-import { permissionModeCards } from '@renderer/config/agent'
 import { useMCPServers } from '@renderer/hooks/useMCPServers'
 import type { UpdateAgentBaseForm } from '@renderer/types'
 import { GLOBALLY_DISALLOWED_TOOLS, SOUL_MODE_DISALLOWED_TOOLS } from '@shared/agents/claudecode/constants'
 import type { CardProps } from 'antd'
 import { Alert, Button, Card, Spin, Switch, Tag, Tooltip } from 'antd'
-import { uniq } from 'lodash'
 import { Wrench } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useMemo, useState } from 'react'
@@ -13,8 +11,6 @@ import { useTranslation } from 'react-i18next'
 
 import {
   type AgentOrSessionSettingsProps,
-  computeModeDefaults,
-  defaultConfiguration,
   isSoulModeEnabled,
   SettingsContainer,
   SettingsItem,
@@ -75,7 +71,6 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
   const getBuiltinToolDescription = useBuiltinToolDescription()
   const { mcpServers: allServers } = useMCPServers()
   const [searchTerm, setSearchTerm] = useState('')
-  const [isUpdatingTools, setIsUpdatingTools] = useState(false)
   const [isUpdatingMcp, setIsUpdatingMcp] = useState(false)
   const [isRetrying, setIsRetrying] = useState(false)
   const metadata = agentBase as { tools_loading?: boolean; tools_error?: boolean } | null | undefined
@@ -94,19 +89,7 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
     }
   }
 
-  const selectedMode = useMemo(
-    () => agentBase?.configuration?.permission_mode ?? defaultConfiguration.permission_mode,
-    [agentBase?.configuration?.permission_mode]
-  )
-  const selectedModeCard = useMemo(() => permissionModeCards.find((card) => card.mode === selectedMode), [selectedMode])
   const availableTools = useMemo(() => agentBase?.tools ?? [], [agentBase?.tools])
-  const autoToolIds = useMemo(() => computeModeDefaults(selectedMode, availableTools), [availableTools, selectedMode])
-  const approvedToolIds = useMemo(() => {
-    const allowed = agentBase?.allowed_tools ?? []
-    // Discovery can omit offline MCP tools; never discard persisted permissions.
-    const merged = uniq([...allowed, ...autoToolIds])
-    return merged
-  }, [agentBase?.allowed_tools, autoToolIds])
   const selectedMcpIds = useMemo(() => agentBase?.mcps ?? [], [agentBase?.mcps])
   const isSoulEnabled = isSoulModeEnabled(agentBase?.configuration)
 
@@ -129,28 +112,6 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
       )
     })
   }, [availableTools, searchTerm, isSoulEnabled])
-
-  const handleToggleTool = useCallback(
-    async (toolId: string, isApproved: boolean) => {
-      if (!agentBase || isUpdatingTools || toolsIncomplete) {
-        return
-      }
-
-      const exists = approvedToolIds.includes(toolId)
-      if (isApproved === exists) {
-        return
-      }
-      setIsUpdatingTools(true)
-      const next = isApproved ? [...approvedToolIds, toolId] : approvedToolIds.filter((id) => id !== toolId)
-      const sanitized = uniq(next.concat(autoToolIds))
-      try {
-        await update({ id: agentBase.id, allowed_tools: sanitized } satisfies UpdateAgentBaseForm)
-      } finally {
-        setIsUpdatingTools(false)
-      }
-    },
-    [agentBase, isUpdatingTools, approvedToolIds, autoToolIds, toolsIncomplete, update]
-  )
 
   const handleToggleMcp = useCallback(
     async (serverId: string, enabled: boolean) => {
@@ -184,12 +145,12 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
           contentAfter={
             <CollapsibleSearchBar
               onSearch={setSearchTerm}
-              placeholder={t('agent.settings.tooling.preapproved.search', 'Search tools')}
-              tooltip={t('agent.settings.tooling.preapproved.search', 'Search tools')}
+              placeholder={t('agent.settings.tooling.catalog.search', 'Search tools')}
+              tooltip={t('agent.settings.tooling.catalog.search', 'Search tools')}
               style={{ borderRadius: 20 }}
             />
           }>
-          {t('agent.settings.toolsMcp.tools.title', 'Pre-approved Tools')}
+          {t('agent.settings.toolsMcp.catalogTitle', 'Tools')}
         </SettingsTitle>
         <div className="mt-2 flex flex-col gap-3">
           {toolsIncomplete && (
@@ -200,7 +161,7 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
               message={
                 toolsFailed
                   ? t('agent.settings.tooling.loadError', 'Unable to load tools. Please retry.')
-                  : t('agent.settings.tooling.loading', 'Loading tools… Permissions cannot be edited until loading finishes.')
+                  : t('agent.settings.tooling.loadingCatalog', 'Loading tools…')
               }
               action={
                 toolsFailed && retryTools ? (
@@ -213,12 +174,10 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
           )}
           {filteredTools.length === 0 && toolsIncomplete ? null : filteredTools.length === 0 ? (
             <div className="rounded-medium border border-default-200 border-dashed px-4 py-10 text-center text-foreground-500 text-sm">
-              {t('agent.settings.tooling.preapproved.empty', 'No tools match your filters.')}
+              {t('agent.settings.tooling.catalog.empty', 'No tools match your filters.')}
             </div>
           ) : (
             filteredTools.map((tool) => {
-              const isAuto = autoToolIds.includes(tool.id)
-              const isApproved = approvedToolIds.includes(tool.id)
               const toolDescription = tool.type === 'builtin' ? getBuiltinToolDescription(tool.id) : tool.description
               return (
                 <Card
@@ -234,46 +193,12 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
                           </span>
                         ) : null}
                         <div className="flex flex-wrap items-center gap-2">
-                          {isAuto ? (
-                            <Tag color="success">
-                              {t('agent.settings.tooling.preapproved.autoBadge', 'Added by mode')}
-                            </Tag>
-                          ) : null}
                           {tool.type === 'mcp' ? (
-                            <Tag color="default">{t('agent.settings.tooling.preapproved.mcpBadge', 'MCP tool')}</Tag>
-                          ) : null}
-                          {tool.requirePermissions ? (
-                            <Tag color="warning">
-                              {t(
-                                'agent.settings.tooling.preapproved.requiresApproval',
-                                'Requires approval when disabled'
-                              )}
-                            </Tag>
+                            <Tag color="default">{t('agent.settings.tooling.catalog.mcpBadge', 'MCP tool')}</Tag>
                           ) : null}
                         </div>
                       </div>
-                      <Tooltip
-                        title={
-                          isAuto
-                            ? t('agent.settings.tooling.preapproved.autoDisabledTooltip', {
-                                mode: selectedModeCard
-                                  ? t(selectedModeCard.titleKey, selectedModeCard.titleFallback)
-                                  : selectedMode
-                              })
-                            : undefined
-                        }
-                        open={isAuto ? undefined : false}>
-                        <Switch
-                          aria-label={t('agent.settings.tooling.preapproved.toggle', {
-                            defaultValue: `Toggle ${tool.name}`,
-                            name: tool.name
-                          })}
-                          checked={isApproved}
-                          disabled={isAuto || isUpdatingTools || toolsIncomplete}
-                          size="small"
-                          onChange={(checked) => handleToggleTool(tool.id, checked)}
-                        />
-                      </Tooltip>
+
                     </div>
                   }
                   styles={cardStyles}
@@ -289,8 +214,8 @@ export const ToolsSettings: FC<ToolsSettingsProps> = ({
         <div className="flex flex-col gap-3">
           <span className="text-foreground-500 text-sm">
             {t(
-              'agent.settings.tooling.mcp.description',
-              'Connect MCP servers to unlock additional tools you can approve above.'
+              'agent.settings.tooling.mcp.catalogDescription',
+              'Connect MCP servers to add tools.'
             )}
           </span>
           {availableServers.length === 0 ? (

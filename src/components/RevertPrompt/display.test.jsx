@@ -23,17 +23,12 @@ vi.mock('@renderer/components/Icons', () => ({ CopyIcon: () => null }));
 vi.mock('@renderer/context/CodeStyleProvider', () => ({ useCodeStyle: () => ({}) }));
 vi.mock('@renderer/hooks/useSettings', () => ({ useSettings: () => ({ fontSize: 14 }) }));
 vi.mock('@renderer/hooks/useTimer', () => ({ useTimer: () => ({ setTimeoutTimer: vi.fn() }) }));
-vi.mock('@renderer/utils/mcp-tools', () => ({ isToolAutoApproved: () => false }));
 vi.mock('@renderer/pages/home/Messages/MessageTokens', () => ({ default: () => null }));
 vi.mock('../Chat/MessagePane/MessageHeader/MessageHeader', () => ({ default: () => null }));
 vi.mock('../Chat/MessagePane/MessageContent/MessageContent', () => ({
   default: ({ message }) => <div data-testid="content">{message.content}</div>,
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key) => key }) }));
-vi.mock('@renderer/pages/home/Messages/Tools/hooks/useToolApproval', () => ({
-  useToolApproval: () => ({ isWaiting: false }),
-}));
-vi.mock('@renderer/pages/home/Messages/Tools/ToolApprovalActions', () => ({ default: () => null }));
 vi.mock('@renderer/pages/home/Messages/Tools/MessageAgentTools/GenericTools', () => ({
   getEffectiveStatus: (status) => status,
   SkeletonSpan: () => null, TruncatedIndicator: () => null,

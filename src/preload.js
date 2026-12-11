@@ -12,9 +12,9 @@ const AGENT_CHANNELS = Object.freeze({
     SessionStreamUnsubscribe: 'agent-session-stream:unsubscribe',
     SessionStreamChunk: 'agent-session-stream:chunk',
     SessionChanged: 'agent-session:changed',
-    ToolPermissionRequest: 'agent-tool-permission:request',
-    ToolPermissionResponse: 'agent-tool-permission:response',
-    ToolPermissionResult: 'agent-tool-permission:result',
+    UserQuestionRequest: 'user-question:request',
+    UserQuestionResponse: 'user-question:response',
+    UserQuestionResult: 'user-question:result',
     SkillList: 'skill:list',
     SkillToggle: 'skill:toggle',
     SkillInstallFromDirectory: 'skill:install-from-directory',
@@ -35,9 +35,9 @@ const CHERRY_CHAT_CHANNELS = Object.freeze({
     SessionStreamSubscribe: 'cherry-chat-stream:subscribe',
     SessionStreamUnsubscribe: 'cherry-chat-stream:unsubscribe',
     SessionStreamChunk: 'cherry-chat-stream:chunk',
-    ToolPermissionRequest: 'agent-tool-permission:request',
-    ToolPermissionResponse: 'agent-tool-permission:response',
-    ToolPermissionResult: 'agent-tool-permission:result'
+    UserQuestionRequest: 'user-question:request',
+    UserQuestionResponse: 'user-question:response',
+    UserQuestionResult: 'user-question:result'
 });
 
 const createAgentSessionBridge = (channels, { hasSubscription = true } = {}) => ({
@@ -68,15 +68,15 @@ const createAgentSessionBridge = (channels, { hasSubscription = true } = {}) => 
         ipcRenderer.on(channels.SessionStreamChunk, listener);
         return () => ipcRenderer.off(channels.SessionStreamChunk, listener);
     },
-    onPermissionRequest: (callback) => {
+    onQuestionRequest: (callback) => {
         const listener = (_event, payload) => callback(payload);
-        ipcRenderer.on(channels.ToolPermissionRequest, listener);
-        return () => ipcRenderer.off(channels.ToolPermissionRequest, listener);
+        ipcRenderer.on(channels.UserQuestionRequest, listener);
+        return () => ipcRenderer.off(channels.UserQuestionRequest, listener);
     },
-    onPermissionResult: (callback) => {
+    onQuestionResult: (callback) => {
         const listener = (_event, payload) => callback(payload);
-        ipcRenderer.on(channels.ToolPermissionResult, listener);
-        return () => ipcRenderer.off(channels.ToolPermissionResult, listener);
+        ipcRenderer.on(channels.UserQuestionResult, listener);
+        return () => ipcRenderer.off(channels.UserQuestionResult, listener);
     }
 });
 
@@ -141,7 +141,7 @@ const electronBridge = {
     agentSessionStreamV1: createAgentSessionStreamApi(AGENT_CHANNELS, { hasSubscription: true }),
     agentSessionStreamV2: createAgentSessionStreamApi(AGENT_CHANNELS, { hasSubscription: true }),
     agentTools: {
-        respondToPermission: (payload) => ipcRenderer.invoke(AGENT_CHANNELS.ToolPermissionResponse, payload)
+        answerQuestion: (payload) => ipcRenderer.invoke(AGENT_CHANNELS.UserQuestionResponse, payload)
     },
     agentSkills: {
         list: async ({ agentId = 'vectcut_claw_default' } = {}) => {
