@@ -21,7 +21,7 @@ import type {
 } from './ChannelAdapter'
 import { SLASH_COMMANDS } from './constants'
 import { sessionStreamBus } from './SessionStreamBus'
-import { broadcastSessionChanged } from './sessionStreamIpc'
+import { broadcastSessionChanged, broadcastSessionStreamEvent } from './sessionStreamIpc'
 import { splitMessage } from './utils'
 import { buildWechatSessionBinding, compareWechatSessions, getWechatActiveAt, isWechatChannel, matchesWechatSession } from './wechatSessionBinding'
 
@@ -184,6 +184,10 @@ export class ChannelMessageHandler {
 
   private async processIncoming(adapter: ChannelAdapter, message: ChannelMessageEvent): Promise<void> {
     const { agentId } = adapter
+    const isWechat = isWechatChannel(adapter.channelType)
+    let liveRequestId = ''
+    let liveSession: GetAgentSessionResponse | null = null
+    let liveTurnSettled = false
 
     try {
       const session = await this.resolveSession(agentId, adapter.channelId, adapter.channelType, message.chatId)
@@ -191,6 +195,7 @@ export class ChannelMessageHandler {
         logger.error('Failed to resolve session', { agentId })
         return
       }
+      liveSession = session
 
       // Apply channel-level permission mode override on every message (not just session creation).
       // This ensures changes to the channel's permission_mode take effect immediately,
@@ -265,9 +270,29 @@ export class ChannelMessageHandler {
       // 3. Whether stream chunks / complete events are forwarded
       // Checking once eliminates the race where subscribe() IPC completes
       // between the user-message publish and the persist decision.
-      // WeChat history belongs to main even when the renderer subscribes. Do not
-      // forward live events that would make the renderer persist the same turn.
+      // WeChat history belongs to main even when the renderer subscribes. Live
+      // events are still broadcast (mainPersisted) so the UI can render the turn
+      // without persisting it; main remains the single writer.
       const rendererIsWatching = !isWechatChannel(adapter.channelType) && sessionStreamBus.hasSubscribers(session.id)
+
+      if (isWechat) {
+        liveRequestId = randomUUID()
+        broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-started', requestId: liveRequestId })
+        broadcastSessionStreamEvent({
+          sessionId: session.id,
+          agentId: session.agent_id,
+          requestId: liveRequestId,
+          type: 'user-message',
+          mainPersisted: true,
+          userMessage: {
+            chatId: message.chatId,
+            userId: message.userId,
+            userName: message.userName,
+            text: displayText,
+            images: message.images
+          }
+        })
+      }
 
       if (rendererIsWatching) {
         sessionStreamBus.publish(session.id, {
@@ -301,10 +326,12 @@ export class ChannelMessageHandler {
           abortController,
           adapter,
           message.chatId,
-          message.text,
+          displayText,
           message.images,
-          rendererIsWatching
+          rendererIsWatching,
+          liveRequestId
         )
+        liveTurnSettled = true
 
         if (responseText) {
           // Sanitize output to prevent accidental secret leakage through channels
@@ -316,6 +343,15 @@ export class ChannelMessageHandler {
         }
       } catch (streamError) {
         if (isWechatChannel(adapter.channelType) && isWechatSessionBusy(streamError)) {
+          if (liveRequestId) {
+            broadcastSessionStreamEvent({
+              sessionId: session.id,
+              agentId: session.agent_id,
+              requestId: liveRequestId,
+              type: 'cancelled',
+              mainPersisted: true
+            })
+          }
           await adapter.sendMessage(message.chatId, WECHAT_BUSY_REPLY)
           return
         }
@@ -329,6 +365,16 @@ export class ChannelMessageHandler {
         clearInterval(typingInterval)
       }
     } catch (error) {
+      if (liveRequestId && liveSession && !liveTurnSettled) {
+        broadcastSessionStreamEvent({
+          sessionId: liveSession.id,
+          agentId: liveSession.agent_id,
+          requestId: liveRequestId,
+          type: 'error',
+          mainPersisted: true,
+          error: { message: error instanceof Error ? error.message : String(error) }
+        })
+      }
       logger.error('Error handling incoming message', {
         agentId,
         chatId: message.chatId,
@@ -683,15 +729,19 @@ export class ChannelMessageHandler {
     chatId: string,
     displayContent?: string,
     images?: ImageAttachment[],
-    rendererIsWatching: boolean = false
+    rendererIsWatching: boolean = false,
+    liveRequestId: string = ''
   ): Promise<string> {
-    rendererIsWatching = rendererIsWatching && !isWechatChannel(adapter.channelType)
+    const wechatLive = isWechatChannel(adapter.channelType)
+    rendererIsWatching = rendererIsWatching && !wechatLive
     // Use the pre-computed rendererIsWatching flag from processIncoming.
     // When renderer is watching: persist=false (renderer handles rich block persistence),
     //   stream chunks and events are forwarded to the renderer via the bus.
     // When renderer is NOT watching: persist=true (main persists via persistHeadlessExchange),
     //   stream events are NOT forwarded (no subscriber or subscriber arrived late).
-    const requestId = randomUUID()
+    // WeChat live display is the exception: main persists, but chunks are still
+    // broadcast (mainPersisted) so the renderer can render without persisting.
+    const requestId = liveRequestId || randomUUID()
     const { stream, historyPersisted } = await sessionMessageService.createSessionMessage(
       session,
       { content },
@@ -718,6 +768,15 @@ export class ChannelMessageHandler {
             requestId,
             type: 'chunk',
             chunk: value
+          })
+        } else if (wechatLive) {
+          broadcastSessionStreamEvent({
+            sessionId: session.id,
+            agentId: session.agent_id,
+            requestId,
+            type: 'chunk',
+            chunk: value,
+            mainPersisted: true
           })
         }
 
@@ -752,6 +811,14 @@ export class ChannelMessageHandler {
           agentId: session.agent_id,
             requestId,
           type: 'complete'
+        })
+      } else if (wechatLive) {
+        broadcastSessionStreamEvent({
+          sessionId: session.id,
+          agentId: session.agent_id,
+          requestId,
+          type: 'complete',
+          mainPersisted: true
         })
       }
       void historyPersisted?.then((result) => {

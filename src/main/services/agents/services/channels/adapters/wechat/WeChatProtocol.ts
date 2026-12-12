@@ -4,7 +4,7 @@
  * Inlined from @pinixai/weixin-bot to avoid the external dependency
  * and its fragile postinstall build step.
  */
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -41,6 +41,12 @@ enum MessageItemType {
   VIDEO = 5
 }
 
+enum UploadMediaType {
+  IMAGE = 1,
+  VIDEO = 2,
+  FILE = 3
+}
+
 interface CDNMedia {
   encrypt_query_param?: string
   aes_key?: string
@@ -59,13 +65,21 @@ interface ImageItem {
   hd_size?: number
 }
 
+interface VideoItem {
+  media?: CDNMedia
+  aeskey?: string
+  file_name?: string
+  video_size?: number
+  play_length?: number
+}
+
 interface MessageItem {
   type: MessageItemType
   text_item?: { text: string }
   image_item?: ImageItem
   voice_item?: { text?: string }
-  file_item?: { file_name?: string; file_size?: number; media?: CDNMedia; aeskey?: string }
-  video_item?: unknown
+  file_item?: { file_name?: string; file_size?: number; len?: string; media?: CDNMedia; aeskey?: string }
+  video_item?: VideoItem
   ref_msg?: unknown
 }
 
@@ -90,7 +104,9 @@ export interface IncomingMessage {
   /** Raw image items from WeChat CDN (encrypted, need download+decrypt). */
   _imageItems?: ImageItem[]
   /** Raw file items from WeChat CDN (encrypted, need download+decrypt). */
-  _fileItems?: Array<{ file_name?: string; file_size?: number; media?: CDNMedia; aeskey?: string }>
+  _fileItems?: Array<{ file_name?: string; file_size?: number; len?: string; media?: CDNMedia; aeskey?: string }>
+  /** Raw video items from WeChat CDN (encrypted, need download+decrypt). */
+  _videoItems?: VideoItem[]
 }
 
 // --------------- Zod response schemas ---------------
@@ -273,19 +289,41 @@ async function cdnDownloadFile(item: FileItem): Promise<Buffer | null> {
 // --------------- CDN upload ---------------
 
 const GetUploadUrlRespSchema = z.object({
-  upload_param: z.string()
+  upload_param: z.string().optional(),
+  upload_full_url: z.string().optional()
 })
 
-async function cdnUploadImage(
+interface UploadedMedia {
+  downloadEncryptedQueryParam: string
+  /** Hex-encoded AES-128 key; outbound aes_key is base64 of this ASCII hex string. */
+  aeskeyHex: string
+  ciphertextSize: number
+}
+
+/** AES-128-ECB with PKCS7 padding always grows the payload by 1..16 bytes. */
+function aesEcbPaddedSize(rawSize: number): number {
+  return rawSize + (16 - (rawSize % 16))
+}
+
+function buildCdnMedia(uploaded: UploadedMedia): CDNMedia {
+  return {
+    encrypt_query_param: uploaded.downloadEncryptedQueryParam,
+    aes_key: Buffer.from(uploaded.aeskeyHex).toString('base64'),
+    encrypt_type: 1
+  }
+}
+
+async function cdnUploadMedia(
   baseUrl: string,
   token: string,
   uin: string,
   toUserId: string,
-  imageData: Buffer
-): Promise<{ downloadEncryptedQueryParam: string; aeskey: Buffer; ciphertextSize: number } | null> {
+  data: Buffer,
+  mediaType: UploadMediaType
+): Promise<UploadedMedia | null> {
   const aeskey = randomBytes(16)
   const filekey = randomBytes(16).toString('hex')
-  const md5Hash = await import('node:crypto').then((c) => c.createHash('md5').update(imageData).digest('hex'))
+  const md5Hash = createHash('md5').update(data).digest('hex')
 
   // Step 1: get upload URL
   const raw = await apiFetch(
@@ -293,11 +331,11 @@ async function cdnUploadImage(
     '/ilink/bot/getuploadurl',
     {
       filekey,
-      media_type: 1,
+      media_type: mediaType,
       to_user_id: toUserId,
-      rawsize: imageData.length,
+      rawsize: data.length,
       rawfilemd5: md5Hash,
-      filesize: imageData.length,
+      filesize: aesEcbPaddedSize(data.length),
       no_need_thumb: true,
       aeskey: aeskey.toString('hex'),
       base_info: buildBaseInfo()
@@ -306,11 +344,18 @@ async function cdnUploadImage(
     uin,
     15_000
   )
-  const { upload_param } = GetUploadUrlRespSchema.parse(raw)
+  const { upload_param, upload_full_url } = GetUploadUrlRespSchema.parse(raw)
+  const fullUrl = upload_full_url?.trim()
+  if (!fullUrl && !upload_param) {
+    logger.error('getuploadurl returned neither upload_full_url nor upload_param')
+    return null
+  }
 
   // Step 2: encrypt and upload
-  const ciphertext = aesEcbEncrypt(imageData, aeskey)
-  const uploadUrl = `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(upload_param)}&filekey=${encodeURIComponent(filekey)}`
+  const ciphertext = aesEcbEncrypt(data, aeskey)
+  const uploadUrl =
+    fullUrl ||
+    `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(upload_param!)}&filekey=${encodeURIComponent(filekey)}`
   const uploadResp = await net.fetch(uploadUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -318,7 +363,7 @@ async function cdnUploadImage(
   })
 
   if (!uploadResp.ok) {
-    logger.error('CDN upload failed', { status: uploadResp.status })
+    logger.error('CDN upload failed', { status: uploadResp.status, mediaType })
     return null
   }
 
@@ -328,7 +373,7 @@ async function cdnUploadImage(
     return null
   }
 
-  return { downloadEncryptedQueryParam, aeskey, ciphertextSize: ciphertext.length }
+  return { downloadEncryptedQueryParam, aeskeyHex: aeskey.toString('hex'), ciphertextSize: ciphertext.length }
 }
 
 // --------------- API helpers ---------------
@@ -788,43 +833,74 @@ export class WeixinBot {
   }
 
   /**
+   * Download and decrypt a video from WeChat CDN.
+   * Videos share the file CDN scheme (AES key may be hex-in-base64).
+   */
+  async downloadVideo(videoItem: VideoItem): Promise<{ data: Buffer; filename: string } | null> {
+    try {
+      const data = await cdnDownloadFile(videoItem)
+      if (!data) return null
+      return { data, filename: videoItem.file_name ?? '' }
+    } catch (error) {
+      logger.error('Failed to download WeChat video', error instanceof Error ? error : { error: String(error) })
+      return null
+    }
+  }
+
+  /**
    * Send an image to a user by uploading to WeChat CDN.
    */
   async sendImage(userId: string, imageData: Buffer): Promise<void> {
+    const uploaded = await this.uploadMedia(userId, imageData, UploadMediaType.IMAGE)
+    await this.sendMediaItem(userId, {
+      type: MessageItemType.IMAGE,
+      image_item: { media: buildCdnMedia(uploaded), mid_size: uploaded.ciphertextSize }
+    })
+  }
+
+  /** Send a video to a user; video_size is the ciphertext byte count. */
+  async sendVideo(userId: string, videoData: Buffer): Promise<void> {
+    const uploaded = await this.uploadMedia(userId, videoData, UploadMediaType.VIDEO)
+    await this.sendMediaItem(userId, {
+      type: MessageItemType.VIDEO,
+      video_item: { media: buildCdnMedia(uploaded), video_size: uploaded.ciphertextSize }
+    })
+  }
+
+  /** Send a non-image, non-video attachment; len is the plaintext byte count as a string. */
+  async sendFile(userId: string, fileData: Buffer, fileName: string): Promise<void> {
+    const uploaded = await this.uploadMedia(userId, fileData, UploadMediaType.FILE)
+    await this.sendMediaItem(userId, {
+      type: MessageItemType.FILE,
+      file_item: { media: buildCdnMedia(uploaded), file_name: fileName, len: String(fileData.length) }
+    })
+  }
+
+  private async uploadMedia(userId: string, data: Buffer, mediaType: UploadMediaType): Promise<UploadedMedia> {
+    const credentials = await this.ensureCredentials()
+    const uploaded = await cdnUploadMedia(this.baseUrl, credentials.token, this.uin, userId, data, mediaType)
+    if (!uploaded) {
+      throw new Error('Failed to upload media to WeChat CDN')
+    }
+    return uploaded
+  }
+
+  private async sendMediaItem(userId: string, item: MessageItem): Promise<void> {
     const contextToken = this.contextTokens.get(userId)
     if (!contextToken) {
-      logger.warn('No cached context token for sendImage, sending without context', { userId })
+      logger.warn('No cached context token for media send, sending without context', { userId })
     }
 
     const credentials = await this.ensureCredentials()
-    const uploaded = await cdnUploadImage(this.baseUrl, credentials.token, this.uin, userId, imageData)
-    if (!uploaded) {
-      throw new Error('Failed to upload image to WeChat CDN')
-    }
-
-    const msg = {
+    await apiSendMessage(this.baseUrl, credentials.token, this.uin, {
       from_user_id: '',
       to_user_id: userId,
       client_id: randomUUID(),
       message_type: MessageType.BOT,
       message_state: MessageState.FINISH,
       context_token: contextToken ?? '',
-      item_list: [
-        {
-          type: MessageItemType.IMAGE,
-          image_item: {
-            media: {
-              encrypt_query_param: uploaded.downloadEncryptedQueryParam,
-              aes_key: Buffer.from(uploaded.aeskey).toString('base64'),
-              encrypt_type: 1
-            },
-            mid_size: uploaded.ciphertextSize
-          }
-        }
-      ]
-    }
-
-    await apiSendMessage(this.baseUrl, credentials.token, this.uin, msg)
+      item_list: [item]
+    })
   }
 
   async run(): Promise<void> {
@@ -963,6 +1039,10 @@ export class WeixinBot {
       .filter((item) => item.type === MessageItemType.FILE && item.file_item?.media?.encrypt_query_param)
       .map((item) => item.file_item!)
 
+    const videoItems = message.item_list
+      .filter((item) => item.type === MessageItemType.VIDEO && item.video_item?.media?.encrypt_query_param)
+      .map((item) => item.video_item!)
+
     return {
       userId: message.from_user_id,
       text: extractText(message.item_list),
@@ -970,7 +1050,8 @@ export class WeixinBot {
       _contextToken: message.context_token,
       timestamp: new Date(message.create_time_ms),
       _imageItems: imageItems.length > 0 ? imageItems : undefined,
-      _fileItems: fileItems.length > 0 ? fileItems : undefined
+      _fileItems: fileItems.length > 0 ? fileItems : undefined,
+      _videoItems: videoItems.length > 0 ? videoItems : undefined
     }
   }
 
@@ -1052,7 +1133,7 @@ function extractText(items: MessageItem[]): string {
         case MessageItemType.FILE:
           return ''
         case MessageItemType.VIDEO:
-          return '[video]'
+          return ''
         default:
           return ''
       }

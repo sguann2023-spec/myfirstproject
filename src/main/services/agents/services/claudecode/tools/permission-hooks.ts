@@ -10,6 +10,9 @@ import { promptForToolApproval } from '../tool-permissions'
 const logger = loggerService.withContext('ClaudeCodeToolPermissions')
 const shouldAutoApproveTools = process.env.CHERRY_AUTO_ALLOW_TOOLS !== '0'
 
+const INTERACTIVE_QUESTIONS_DISABLED =
+  'AskUserQuestion is disabled in this WeChat session: WeChat delivers plain text only and cannot render the interactive card, so nobody can answer it. Ask the user directly in your reply text instead (numbered options when there are choices), then stop and wait for their next WeChat message.'
+
 type ApprovalCacheValue =
   | { behavior: 'allow'; updatedInput: Record<string, unknown> }
   | { behavior: 'deny'; message: string }
@@ -23,6 +26,8 @@ export function createToolPermissionHandlers(input: {
   interactiveApprovalCache: Map<string, ApprovalCacheValue>
   onQuestionReceived?: AgentPersistenceHooks['onQuestionReceived']
   approvalSignal?: AbortSignal
+  /** WeChat-bound sessions relay plain text only, so an interactive card can never be answered. */
+  disableInteractiveQuestions?: boolean
   capturePendingFileChanges: (toolName: string, toolInput: unknown, toolCallId: string) => Promise<void>
   normalizeToolName: (name: string) => string
   requiresInteractiveApproval: (name: string) => boolean
@@ -66,6 +71,10 @@ export function createToolPermissionHandlers(input: {
     }
 
     if (requiresInteractiveApproval(toolName)) {
+      if (input.disableInteractiveQuestions) {
+        logger.info('Denying interactive question because the session relays to WeChat', { toolName, sessionId })
+        return { behavior: 'deny', message: INTERACTIVE_QUESTIONS_DISABLED }
+      }
       const namespacedToolCallId = buildNamespacedToolCallId(sessionId, options.toolUseID)
       const cachedApproval = interactiveApprovalCache.get(namespacedToolCallId)
       if (cachedApproval) {
@@ -190,6 +199,21 @@ export function createToolPermissionHandlers(input: {
       const namespacedToolCallId = buildNamespacedToolCallId(sessionId, toolUseID)
 
       await capturePendingFileChanges(toolName, hookEvent.tool_input, namespacedToolCallId)
+
+      if (needsInteractiveApproval && input.disableInteractiveQuestions) {
+        logger.info('Denying interactive question in PreToolUse because the session relays to WeChat', {
+          toolName,
+          sessionId,
+          namespacedToolCallId
+        })
+        return {
+          hookSpecificOutput: {
+            hookEventName: 'PreToolUse',
+            permissionDecision: 'deny',
+            permissionDecisionReason: INTERACTIVE_QUESTIONS_DISABLED
+          }
+        }
+      }
 
       if (needsInteractiveApproval && (bypassAll || autoAllowed)) {
         logger.info('Forcing interactive PreToolUse approval for tool', {

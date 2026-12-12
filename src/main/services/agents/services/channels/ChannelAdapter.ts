@@ -274,6 +274,15 @@ export abstract class ChannelAdapter extends EventEmitter {
   abstract sendTypingIndicator(chatId: string): Promise<void>
 
   /**
+   * Deliver a local file (image, video or document) to the chat.
+   * Adapters without media support throw, so callers can fall back to a text reply.
+   */
+  // oxlint-disable-next-line no-unused-vars
+  async sendMedia(_chatId: string, _filePath: string): Promise<void> {
+    throw new Error(`Channel "${this.channelType}" does not support sending media`)
+  }
+
+  /**
    * Called on every text update during streaming. The adapter decides
    * internally when/how to flush to the platform (throttle, mutex, etc.).
    * @param fullText - The full cumulative response text so far.

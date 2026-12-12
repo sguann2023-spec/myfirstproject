@@ -7,7 +7,7 @@ import { sessionMessageService } from '../../SessionMessageService'
 import { sessionService } from '../../SessionService'
 import { channelMessageHandler } from '../ChannelMessageHandler'
 import { sessionStreamBus } from '../SessionStreamBus'
-import { broadcastSessionChanged } from '../sessionStreamIpc'
+import { broadcastSessionChanged, broadcastSessionStreamEvent } from '../sessionStreamIpc'
 
 const { loggerError } = vi.hoisted(() => ({ loggerError: vi.fn() }))
 
@@ -63,7 +63,8 @@ vi.mock('../SessionStreamBus', () => ({
 }))
 
 vi.mock('../sessionStreamIpc', () => ({
-  broadcastSessionChanged: vi.fn()
+  broadcastSessionChanged: vi.fn(),
+  broadcastSessionStreamEvent: vi.fn()
 }))
 
 function createMockStream(
@@ -515,7 +516,7 @@ describe('ChannelMessageHandler', () => {
     expect(vi.mocked(sessionService.createSession).mock.calls[0][1]?.accessible_paths).toEqual(['/tmp/channel-data/wechatclaw'])
   })
 
-  it.each([true, false])('WeChat persists in main without live renderer writes (watching: %s)', async (watching) => {
+  it.each([true, false])('WeChat persists in main while broadcasting live display events (watching: %s)', async (watching) => {
     const adapter = createMockAdapter({ channelType: 'wechat' })
     vi.mocked(sessionStreamBus.hasSubscribers).mockReturnValue(watching)
     vi.mocked(sessionService.createSession).mockResolvedValue({
@@ -533,14 +534,48 @@ describe('ChannelMessageHandler', () => {
       expect.anything(), { content: 'Hi' }, expect.any(AbortController),
       { persist: true, displayContent: 'Hi', images: undefined }
     )
+    // WeChat renders live via broadcastSessionStreamEvent (mainPersisted), never the bus.
     expect(sessionStreamBus.publish).not.toHaveBeenCalled()
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'Reply')
-    expect(broadcastSessionChanged).not.toHaveBeenCalled()
+    expect(broadcastSessionChanged).toHaveBeenCalledWith('agent-1', 'wechat-session', true, {
+      reason: 'turn-started', requestId: expect.any(String)
+    })
+    expect(broadcastSessionStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'user-message', mainPersisted: true
+    }))
+    expect(broadcastSessionStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'complete', mainPersisted: true
+    }))
     resolveHistory({ assistantMessage: { id: 'saved' } })
     await vi.advanceTimersByTimeAsync(0)
-    expect(broadcastSessionChanged).toHaveBeenCalledExactlyOnceWith('agent-1', 'wechat-session', true, {
+    expect(broadcastSessionChanged).toHaveBeenCalledWith('agent-1', 'wechat-session', true, {
       reason: 'turn-completed', requestId: expect.any(String), outcome: 'success'
     })
+  })
+
+  it('persists the attachment display text for a video-only WeChat message', async () => {
+    const adapter = createMockAdapter({ channelType: 'wechat' })
+    vi.mocked(sessionService.createSession).mockResolvedValue({
+      id: 'wechat-session', agent_id: 'agent-1', accessible_paths: [], configuration: {}
+    } as any)
+    vi.mocked(sessionMessageService.createSessionMessage).mockResolvedValue(
+      createMockStream([{ type: 'text-delta', text: '视频到了' }]) as any
+    )
+
+    await handleIncomingAndFlush(adapter, {
+      chatId: 'chat-1', userId: 'user-1', userName: 'User', text: '',
+      files: [{ filename: '微信视频-1.mp4', data: Buffer.from('v').toString('base64'), media_type: 'video/mp4', size: 1 }]
+    } as any)
+
+    const displayContent = '📎 微信视频-1.mp4'
+    expect(sessionMessageService.createSessionMessage).toHaveBeenCalledWith(
+      expect.anything(), { content: expect.any(String) }, expect.any(AbortController),
+      { persist: true, displayContent, images: undefined }
+    )
+    expect(broadcastSessionStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'user-message', mainPersisted: true,
+      userMessage: expect.objectContaining({ text: displayContent })
+    }))
   })
 
   it('forces main persistence even if a WeChat stream caller passes rendererIsWatching=true', async () => {
@@ -566,7 +601,13 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledExactlyOnceWith('chat-1', '当前会话正在处理消息，请稍后重新发送。')
     expect(adapter.onStreamError).not.toHaveBeenCalled()
     expect(sessionStreamBus.publish).not.toHaveBeenCalled()
-    expect(broadcastSessionChanged).not.toHaveBeenCalled()
+    // Busy turns still announce start, then cancel the live display so no phantom turn remains.
+    expect(broadcastSessionChanged).toHaveBeenCalledWith('agent-1', 'busy-session', true, {
+      reason: 'turn-started', requestId: expect.any(String)
+    })
+    expect(broadcastSessionStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'cancelled', mainPersisted: true
+    }))
     expect(loggerError).not.toHaveBeenCalled()
     expect(channelMessageHandler['activeAbortControllers'].size).toBe(0)
     await handleIncomingAndFlush(adapter, message)

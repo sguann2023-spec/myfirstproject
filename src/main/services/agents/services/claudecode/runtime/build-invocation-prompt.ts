@@ -1,6 +1,6 @@
 import { loggerService } from '@logger'
-import { USER_INTERACTION_GUIDANCE } from '@shared/userInteraction'
-import { CHANNEL_SECURITY_PROMPT } from '@shared/agents/claudecode/constants'
+import { USER_INTERACTION_GUIDANCE, WECHAT_INTERACTION_GUIDANCE } from '@shared/userInteraction'
+import { CHANNEL_SECURITY_PROMPT, WECHAT_MEDIA_PROMPT } from '@shared/agents/claudecode/constants'
 
 import type { GetAgentSessionResponse } from '../..'
 import type { AgentInvocationIds } from '../../../interfaces/AgentStreamInterface'
@@ -8,6 +8,7 @@ import { agentArtifactRepository } from '../../../database/repositories/agentArt
 import { SqlitePiSessionStorage } from '../../../database/repositories/piSessionStorage'
 import { agentTurnRepository } from '../../../database/repositories/agentTurnRepository'
 import { channelService } from '../../ChannelService'
+import { hasWechatSessionBinding } from '../../channels/wechatSessionBinding'
 import { PromptBuilder, type ToolGuidanceOptions } from '../../cherryclaw/prompt'
 import { buildAssistantContext } from './assistant-context'
 import { getPromptTokenSources, registerPromptTokenSources } from './prompt-provenance'
@@ -109,6 +110,9 @@ export async function buildInvocationPromptState(input: {
   }
   const linkedChannel = await step('channel', () => channelService.findBySessionId(session.id))
   const channelSecurityBlock = linkedChannel ? CHANNEL_SECURITY_PROMPT : ''
+  const interactionGuidance = hasWechatSessionBinding(session) ? WECHAT_INTERACTION_GUIDANCE : USER_INTERACTION_GUIDANCE
+  // Must stay after the channel security policy, whose exfiltration rule otherwise reads as a ban on sending files back.
+  const wechatMediaBlock = hasWechatSessionBinding(session) ? WECHAT_MEDIA_PROMPT : ''
 
   const stableCachePrefix = isPromptCacheOptimizationEnabled()
   let dynamicSystemPrompt: string | undefined
@@ -127,10 +131,10 @@ export async function buildInvocationPromptState(input: {
     }
   }
 
-  if (isAssistant) assistantSystemPrompt = [assistantSystemPrompt, USER_INTERACTION_GUIDANCE].filter(Boolean).join('\n\n')
+  if (isAssistant) assistantSystemPrompt = [assistantSystemPrompt, interactionGuidance, wechatMediaBlock].filter(Boolean).join('\n\n')
 
   const clawSystemPrompt = !isAssistant
-    ? [await step('workspace_instructions', () => promptBuilder.buildSystemPrompt(cwd, agentConfig, toolGuidanceOptions, stableCachePrefix)), USER_INTERACTION_GUIDANCE].join('\n\n')
+    ? [await step('workspace_instructions', () => promptBuilder.buildSystemPrompt(cwd, agentConfig, toolGuidanceOptions, stableCachePrefix)), interactionGuidance].join('\n\n')
     : undefined
   if (stableCachePrefix && !isAssistant) {
     dynamicSystemPrompt = `# Current environment\n- Date: ${new Date().toISOString().slice(0, 10)}`
@@ -138,7 +142,7 @@ export async function buildInvocationPromptState(input: {
 
   const finalSystemPrompt = assistantSystemPrompt
     ? assistantSystemPrompt
-    : [clawSystemPrompt, session.instructions, channelSecurityBlock]
+    : [clawSystemPrompt, session.instructions, channelSecurityBlock, wechatMediaBlock]
         .filter(Boolean)
         .join('\n\n')
 
@@ -182,17 +186,18 @@ export async function buildInvocationPromptState(input: {
     stableBasePrompt: assistantSystemPrompt ? String(assistantSystemPrompt) : String(clawSystemPrompt || ''),
     dynamicContextPrompt: assistantSystemPrompt
       ? ''
-      : [session.instructions, channelSecurityBlock].filter(Boolean).join('\n\n'),
+      : [session.instructions, channelSecurityBlock, wechatMediaBlock].filter(Boolean).join('\n\n'),
     promptView,
     modelId,
     builtinTools: toolSurface.builtinTools
   }))
   const composedPrompt = composePromptViewText(promptEnvelope.promptView)
   registerPromptTokenSources(promptEnvelope.systemPrompt, [
-    ...getPromptTokenSources(String(clawSystemPrompt || '').replace(`\n\n${USER_INTERACTION_GUIDANCE}`, '')),
-    { text: USER_INTERACTION_GUIDANCE, category: 'system', role: 'system' },
+    ...getPromptTokenSources(String(clawSystemPrompt || '').replace(`\n\n${interactionGuidance}`, '')),
+    { text: interactionGuidance, category: 'system', role: 'system' },
     ...(session.instructions ? [{ text: session.instructions, category: 'injections' as const, role: 'system' as const }] : []),
-    ...(channelSecurityBlock ? [{ text: channelSecurityBlock, category: 'system' as const, role: 'system' as const }] : [])
+    ...(channelSecurityBlock ? [{ text: channelSecurityBlock, category: 'system' as const, role: 'system' as const }] : []),
+    ...(wechatMediaBlock ? [{ text: wechatMediaBlock, category: 'system' as const, role: 'system' as const }] : [])
   ])
   // Only the producer knows which bytes are the actual user request. Bootstrap
   // history/skill expansions are deliberately not inferred from their labels.

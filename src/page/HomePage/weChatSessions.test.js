@@ -18,6 +18,7 @@ function setupDiscovery(sessions = [], listed = []) {
     queueCompletionRef: { current: new Map() },
     chatDeferredSessionChangeHydrateRef: { current: new Map() },
     chatHistoryHydrateSettledRef: { current: new Set() },
+    weChatSessionDiscoveryRef: { current: null },
   };
   const bridge = {
     listSessions: vi.fn().mockResolvedValue({ ok: true, sessions: listed }),
@@ -27,6 +28,9 @@ function setupDiscovery(sessions = [], listed = []) {
   const hydrate = vi.fn();
   const finished = vi.fn();
   const unsubscribe = vi.fn();
+  const setInFlight = vi.fn();
+  const setSending = vi.fn();
+  const dropEphemeral = vi.fn();
   const start = home.indexOf('    const api = window?.electronAPI?.agentSessionStream;');
   const end = home.indexOf('\n  }, [canUseAgentRuntime, hydratePersistedChatSessionFromHistory]);', start);
   const cleanup = vm.runInNewContext(`(() => { ${home.slice(start, end)} })()`, {
@@ -35,10 +39,12 @@ function setupDiscovery(sessions = [], listed = []) {
     canUseAgentRuntime: true, createWeChatSessionDiscovery, mergeBackendWeChatSession,
     setChatSessions: (update) => { state = update(state); }, sortChatSessions: (value) => value,
     hydratePersistedChatSessionFromHistory: hydrate, recordTaskFinished: finished,
+    setChatSessionInFlight: setInFlight, setChatSessionSending: setSending,
+    dropWeChatEphemeralMessages: dropEphemeral,
     hasActiveChatRequest: (id, pending, accepted) => [...pending.values(), ...accepted.values()].some((request) => request.chatId === id),
     logger: { warn: vi.fn() },
   });
-  return { ...refs, bridge, hydrate, finished, cleanup, unsubscribe, emit: (payload) => listener(payload), sessions: () => state };
+  return { ...refs, bridge, hydrate, finished, setInFlight, setSending, dropEphemeral, cleanup, unsubscribe, emit: (payload) => listener(payload), sessions: () => state };
 }
 
 describe('HomePage WeChat discovery wiring', () => {
@@ -63,6 +69,27 @@ describe('HomePage WeChat discovery wiring', () => {
     expect(c.sessions()).toHaveLength(1);
     expect(c.sessions()[0].runtimeAgentId).toBe('custom-wechat-agent');
     expect(c.finished).toHaveBeenCalledExactlyOnceWith('wechat-1', 'success', 'req-1');
+  });
+
+  it('marks a known session in-flight on turn-started without hydrating', async () => {
+    const c = setupDiscovery([{ id: 'local-1', runtimeSessionId: 'wechat-1' }]);
+    await flush();
+    c.hydrate.mockClear();
+    c.emit({ sessionId: 'wechat-1', reason: 'turn-started', headless: true, requestId: 'req-live' });
+    expect(c.setInFlight).toHaveBeenCalledWith('local-1', true, 'session-changed.turn-started');
+    expect(c.setSending).toHaveBeenCalledWith('local-1', true, 'session-changed.turn-started');
+    expect(c.hydrate).not.toHaveBeenCalled();
+    expect(c.finished).not.toHaveBeenCalled();
+  });
+
+  it('drops ephemeral live messages when a headless success turn completes', async () => {
+    const c = setupDiscovery([{ id: 'local-1', runtimeSessionId: 'wechat-1' }]);
+    await flush();
+    c.emit({ sessionId: 'wechat-1', reason: 'turn-completed', headless: true, outcome: 'success', requestId: 'req-live' });
+    expect(c.dropEphemeral).toHaveBeenCalledWith('local-1', 'req-live');
+    c.dropEphemeral.mockClear();
+    c.emit({ sessionId: 'wechat-1', reason: 'turn-completed', headless: true, outcome: 'error', requestId: 'req-fail' });
+    expect(c.dropEphemeral).not.toHaveBeenCalled();
   });
 
   it('refreshes a known restored session and defers during accepted frontend requests', async () => {
@@ -207,5 +234,51 @@ describe('HomePage history refresh coalescing', () => {
     ]);
     expect(c.chatHistoryRefreshQueuedRef.current.size).toBe(0);
     expect(c.chatHistoryHydratingRef.current.size).toBe(0);
+  });
+});
+
+describe('HomePage WeChat live turn naming', () => {
+  const setupLiveTurn = (messages = []) => {
+    let state = [{ id: 'chat-1', runtimeSessionId: 'wechat-1', model: 'model-1', messages }];
+    const immediate = vi.fn();
+    const autoRename = vi.fn();
+    const start = home.indexOf('  const beginWeChatLiveTurn = (payload, chatId) => {');
+    const end = home.indexOf('\n  const removeChatHistoryLoading', start);
+    const begin = vm.runInNewContext(`${home.slice(start, end)}; beginWeChatLiveTurn`, {
+      chatSessionsRef: { current: state },
+      chatPendingByRequestIdRef: { current: new Map() },
+      weChatEphemeralMessageIdsRef: { current: new Map() },
+      chatModel: 'model-1', chatModelMeta: {}, chatModelOptionsRef: { current: [] },
+      DEFAULT_RUNTIME_AGENT_ID: 'agent-1', appStore: {},
+      createMessageId: () => `msg-${Math.random()}`,
+      setupChannelStream: () => ({ assistantMessageId: 'store-1' }),
+      normalizeMessageModelMeta: () => null,
+      applyImmediateChatTitleFromFirstUserMessage: immediate,
+      triggerAutoRenameSessionTitle: autoRename,
+      setChatSessions: (update) => { state = update(state); },
+      sortChatSessions: (value) => value,
+      setChatSessionSending: vi.fn(), setChatSessionInFlight: vi.fn(), setChatSessionFulfilled: vi.fn(),
+    });
+    return { begin, immediate, autoRename };
+  };
+  const payload = { requestId: 'req-1', sessionId: 'wechat-1', userMessage: { text: '帮我把这条视频加上字幕' } };
+
+  it('names a WeChat-initiated first turn like a desktop one', () => {
+    const c = setupLiveTurn();
+    c.begin(payload, 'chat-1');
+    expect(c.immediate).toHaveBeenCalledExactlyOnceWith('chat-1', '帮我把这条视频加上字幕');
+    expect(c.autoRename).toHaveBeenCalledTimes(1);
+    expect(c.autoRename.mock.calls[0][0]).toBe('chat-1');
+    expect(c.autoRename.mock.calls[0][1]).toMatchObject({
+      modelOverride: 'model-1', requireFirstUserMessageOnly: true,
+      messagesOverride: [expect.objectContaining({ role: 'user', content: '帮我把这条视频加上字幕' })],
+    });
+  });
+
+  it('leaves the title alone once the conversation already has user messages', () => {
+    const c = setupLiveTurn([{ role: 'user', content: ' earlier ' }]);
+    c.begin(payload, 'chat-1');
+    expect(c.immediate).not.toHaveBeenCalled();
+    expect(c.autoRename).not.toHaveBeenCalled();
   });
 });

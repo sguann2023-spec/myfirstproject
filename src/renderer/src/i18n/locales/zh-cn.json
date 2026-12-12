@@ -2891,7 +2891,8 @@
           "voice_library": {
             "list_voices": "获取音色列表",
             "get_voice_filter_options": "获取音色筛选选项",
-            "clone_voice": "克隆音色"
+            "clone_voice": "克隆音色",
+            "recommend_voices": "推荐音色"
           },
           "douyin_open": {
             "auth_status": "查询登录状态",
@@ -2932,6 +2933,9 @@
           "blender_local": {
             "blender_status": "检测本地 Blender",
             "blender_render": "本地 Blender 渲染"
+          },
+          "channel_media": {
+            "send_media": "发送到微信"
           },
           "audio_understand": {
             "submit_audio_understanding_task": "音频理解"

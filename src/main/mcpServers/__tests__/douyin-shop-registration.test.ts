@@ -18,6 +18,7 @@ const stubbedModules = [
   "@main/mcpServers/audio-understand",
   "@main/mcpServers/blender-local",
   "@main/mcpServers/browser/server",
+  "@main/mcpServers/channel-media",
   "@main/mcpServers/claw",
   "@main/mcpServers/color-grade",
   "@main/mcpServers/cut-workflow",

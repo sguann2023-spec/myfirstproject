@@ -883,16 +883,27 @@ const ChatShell = ({
     onAddWorkspaceFile
   });
 
+  const pendingWorkspaceCreateRef = React.useRef(false);
   React.useEffect(() => {
     const handleCreateWorkspaceRequest = () => {
       if (workspaceController.hasLockedWorkspace) {
-        window.toast.warning('当前对话已绑定工作空间，请新建对话后再选择');
+        if (!onCreateSession) return;
+        // 已绑定工作空间的会话不能重复绑定：先切到新会话，再在其上弹出新建弹窗。
+        pendingWorkspaceCreateRef.current = true;
+        onCreateSession();
         return;
       }
+      pendingWorkspaceCreateRef.current = false;
       void workspaceController.createWorkspace();
     };
     window.addEventListener('workspace-create-requested', handleCreateWorkspaceRequest);
     return () => window.removeEventListener('workspace-create-requested', handleCreateWorkspaceRequest);
+  }, [workspaceController.hasLockedWorkspace, workspaceController.createWorkspace, onCreateSession]);
+
+  React.useEffect(() => {
+    if (!pendingWorkspaceCreateRef.current || workspaceController.hasLockedWorkspace) return;
+    pendingWorkspaceCreateRef.current = false;
+    void workspaceController.createWorkspace();
   }, [workspaceController.hasLockedWorkspace, workspaceController.createWorkspace]);
 
   const handlePreviewTabClose = React.useCallback((tab) => {

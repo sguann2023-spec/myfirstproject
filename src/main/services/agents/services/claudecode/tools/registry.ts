@@ -8,6 +8,7 @@ import ArtifactServer from '@main/mcpServers/artifact-server'
 import AudioUnderstandServer from '@main/mcpServers/audio-understand'
 import BlenderLocalServer from '@main/mcpServers/blender-local'
 import CaptionTemplateServer from '@main/mcpServers/caption-template'
+import ChannelMediaServer, { CHANNEL_MEDIA_SERVER, CHANNEL_MEDIA_TOOL } from '@main/mcpServers/channel-media'
 import RemocnServer from '@main/mcpServers/remocn'
 import type BrowserServer from '@main/mcpServers/browser/server'
 import ClawServer from '@main/mcpServers/claw'
@@ -55,6 +56,7 @@ import { buildVectcutMcpPattern, buildVectcutMcpToolName } from '@shared/mcp'
 import { BLENDER_MCP_TIMEOUT_SECONDS } from '@shared/blender'
 
 import type { GetAgentSessionResponse } from '../..'
+import { getWechatSessionBinding } from '../../channels/wechatSessionBinding'
 
 const logger = loggerService.withContext('ClaudeCodeToolRegistry')
 
@@ -145,7 +147,24 @@ export async function mountRuntimeMcpServers(input: {
 
   mountMcpServer('user-interaction', { type: 'sdk', name: 'user-interaction', instance: new UserInteractionServer().mcpServer })
 
-  mountMcpServer('artifact_server', { type: 'sdk', name: 'artifact_server', instance: new ArtifactServer(cwd, session.id, session.accessible_paths || []).mcpServer })
+  const wechatBinding = getWechatSessionBinding(session)
+  if (wechatBinding) {
+    mountMcpServer(CHANNEL_MEDIA_SERVER, {
+      type: 'sdk',
+      name: CHANNEL_MEDIA_SERVER,
+      timeout: 600,
+      instance: new ChannelMediaServer(
+        wechatBinding.channelId,
+        wechatBinding.chatId,
+        cwd,
+        session.accessible_paths || []
+      ).mcpServer
+    })
+    allowMcpTools([vt(CHANNEL_MEDIA_SERVER, CHANNEL_MEDIA_TOOL)])
+    logger.info('Mounted WeChat media delivery tool', { sessionId: session.id, channelId: wechatBinding.channelId })
+  }
+
+  mountMcpServer('artifact_server', { type: 'sdk', name: 'artifact_server', instance: new ArtifactServer(cwd, session.id, session.accessible_paths || [], !!wechatBinding).mcpServer })
   allowMcpTools([vt('artifact_server', 'add_artifact'), vt('artifact_server', 'list_artifacts')])
 
   if (hasWorkspaceDomain || hasWebDomain || hasCutDomain) {

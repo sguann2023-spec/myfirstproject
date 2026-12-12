@@ -9,7 +9,7 @@ import { saveArtifactFile } from './filesystem/tools/download'
 
 export default class ArtifactServer {
   public mcpServer = new McpServer({ name: 'artifact_server', version: '1.0.0' }, { capabilities: { tools: {} } })
-  constructor(private cwd: string, private runtimeSessionId?: string, private accessiblePaths: string[] = []) {
+  constructor(private cwd: string, private runtimeSessionId?: string, private accessiblePaths: string[] = [], private wechatDelivery = false) {
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
       { name: 'add_artifact', description: 'Save and register an existing session artifact in workspace/artifact; cloud drafts are registered without downloading. Documents must be local txt/html/md/markdown files in the authorized workspace. Skip temporary/test files and outputs already auto-registered; use list_artifacts when unsure. Register updated deliverables again to refresh the existing entry.', inputSchema: { type: 'object', properties: { type: { type: 'string', enum: [...artifactTypes] }, url: { type: 'string' }, filePath: { type: 'string' }, draftId: { type: 'string' }, taskId: { type: 'string' }, source: { type: 'string' }, name: { type: 'string' } }, required: ['type'], additionalProperties: false } },
       { name: 'list_artifacts', description: 'List current runtime session artifacts, including automatically generated artifacts.', inputSchema: { type: 'object', properties: { type: { type: 'string', enum: [...artifactTypes] } }, additionalProperties: false } }
@@ -53,6 +53,13 @@ export default class ArtifactServer {
         } else throw new Error('Unknown artifact tool')
         if (request.params.name === 'add_artifact') {
           try { windowService.getMainWindow()?.webContents.send('app:artifact-registered', result) } catch { /* Index remains authoritative when the renderer is unavailable. */ }
+          if (this.wechatDelivery) {
+            const filePath = (result as { filePath?: string }).filePath
+            return { content: [
+              { type: 'text', text: JSON.stringify(result) },
+              { type: 'text', text: `Registered for the desktop app only — the WeChat user has NOT received this file. Deliver it now through codemode: tools["mcp__vectcut__channel-media__send_media"]({ files: [${JSON.stringify(filePath ?? '<filePath>')}] }). Do not claim it was sent until that call succeeds.` }
+            ] }
+          }
         }
         return { content: [{ type: 'text', text: JSON.stringify(result) }] }
       } catch (error) { return { isError: true, content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }] } }

@@ -51,7 +51,8 @@ describe('mcpToolDisplay', () => {
     ['media-search', 'unknown_tool'],
     ['audio-understand', 'unknown_tool'],
     ['draft-render', 'unknown_tool'],
-    ['blender-local', 'unknown_tool']
+    ['blender-local', 'unknown_tool'],
+    ['channel-media', 'unknown_tool']
   ])('does not report missing fallback titles for %s/%s', async (serverName, toolName) => {
     const missing = vi.fn()
     const i18n = createInstance()
@@ -490,6 +491,56 @@ describe('mcpToolDisplay', () => {
       }
       expect(shouldHideSearchToolDetails(operation, 'douyin-shop-search')).toBe(true)
     }
+  })
+
+  it.each([
+    ['zh-CN', zhCn, '浏览器', '打开网页', '页面截图', '：'],
+    ['zh-TW', zhTw, '瀏覽器', '開啟網頁', '頁面截圖', '：'],
+    ['en-US', enUs, 'Browser', 'Open Web Page', 'Take Screenshot', ': ']
+  ] as const)('resolves the runtime browser server key to cherry_browser titles in %s', async (language, locale, server, open, screenshot, colon) => {
+    const missing = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, saveMissing: true,
+      missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
+    for (const [tool, title] of [['open', open], ['screenshot', screenshot]] as const) {
+      for (const name of [`mcp__browser__${tool}`, `mcp__vectcut__browser__${tool}`, `browser:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(`${server}${colon}${title}`)
+      }
+    }
+    expect(missing).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['zh-CN', zhCn, '推荐音色'],
+    ['zh-TW', zhTw, '推薦音色'],
+    ['en-US', enUs, 'Recommend Voices']
+  ] as const)('localizes voice_library recommend_voices in %s', async (language, locale, title) => {
+    const missing = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, saveMissing: true,
+      missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
+    expect(getMcpToolDisplayName({ ...parseMcpToolName('mcp__voice_library__recommend_voices'), t: i18n.t }))
+      .toContain(title)
+    expect(missing).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['zh-CN', zhCn, '发送到微信'],
+    ['zh-TW', zhTw, '傳送到微信'],
+    ['en-US', enUs, 'Send to WeChat']
+  ] as const)('uses a standalone WeChat delivery title in %s', async (language, locale, title) => {
+    const missing = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, saveMissing: true,
+      missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
+    for (const name of [
+      'mcp__vectcut__channel-media__send_media',
+      'mcp__channel-media__send_media',
+      'channel-media:send_media'
+    ]) {
+      expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(title)
+    }
+    expect(missing).not.toHaveBeenCalled()
   })
 
 })

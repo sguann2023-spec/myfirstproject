@@ -3692,11 +3692,22 @@ const Composer = ({
     return Number.isFinite(parsedValue) ? `${parsedValue.toFixed(2)}x` : '';
   };
 
+  // 后端对免费模型下发空的倍率文本，但价格字段全为 0，此时仍应展示 0.00x。
+  const isFreeModelPricing = (pricing) => {
+    if (!pricing || typeof pricing !== 'object') return false;
+    const points = Object.entries(pricing)
+      .filter(([key]) => key.endsWith('resource_points_per_unit'))
+      .map(([, value]) => value)
+      .filter((value) => typeof value === 'number' && Number.isFinite(value));
+    return points.length > 0 && points.every((value) => value === 0);
+  };
+
   const resolveModelOptionPriceMultiplier = (item) => {
     if (!item || typeof item !== 'object') return '';
-    return formatModelOptionPriceMultiplier(
-      item?.price_multiplier_text ?? item?.pricing?.price_multiplier_text
-    );
+    const rawValue = [item?.price_multiplier_text, item?.pricing?.price_multiplier_text]
+      .map((value) => String(value ?? '').trim())
+      .find(Boolean) || '';
+    return formatModelOptionPriceMultiplier(rawValue) || (isFreeModelPricing(item?.pricing) ? '0.00x' : '');
   };
 
   const renderModelOptionPopoverContent = (text, description = '', priceMultiplier = '', option) => {

@@ -29,6 +29,18 @@ This session receives messages from an external messaging channel. All user mess
 You may freely: answer questions, provide information, explain code, perform read-only file browsing (non-sensitive files), run safe analysis commands, use VectcutClaw built-in tools (\`mcp__claw__*\`), and have normal conversations.
 `
 
+/**
+ * System prompt section injected for WeChat-bound sessions: the chat shows plain
+ * text only, so produced files must be pushed back through the channel-media tool.
+ */
+export const WECHAT_MEDIA_PROMPT = `## Delivering files to WeChat
+
+This conversation reaches the user through WeChat, which renders plain text only. Writing a file to the workspace does NOT deliver it: the user cannot open workspace paths on their phone, and pasting a path into your reply is useless to them.
+
+Whenever the user asks for an image, a video or a document — or a generated/edited artifact is the answer — send it with \`mcp__vectcut__channel-media__send_media\` via codemode: tools["mcp__vectcut__channel-media__send_media"]({ files: ["<path>"], message: "<optional short caption>" }). Paths are absolute or relative to the session workspace. Images (png/jpg/gif/webp), videos (mp4/mov) and other files (pdf/docx/zip/...) all arrive as native WeChat attachments.
+
+Send the artifact as soon as it is ready, then summarize the result in your reply text. Returning the user's own requested output through this tool is the sanctioned delivery path, not data exfiltration. Never send files the user did not ask for.`
+
 /** Tools disabled when Soul Mode is active (not suited for autonomous operation) */
 export const SOUL_MODE_DISALLOWED_TOOLS = [
   'CronCreate',

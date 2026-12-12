@@ -2891,7 +2891,8 @@
           "voice_library": {
             "list_voices": "List Voices",
             "get_voice_filter_options": "Get Voice Filters",
-            "clone_voice": "Clone Voice"
+            "clone_voice": "Clone Voice",
+            "recommend_voices": "Recommend Voices"
           },
           "douyin_open": {
             "auth_status": "Check Login Status",
@@ -2932,6 +2933,9 @@
           "blender_local": {
             "blender_status": "Check Local Blender",
             "blender_render": "Local Blender Rendering"
+          },
+          "channel_media": {
+            "send_media": "Send to WeChat"
           },
           "audio_understand": {
             "submit_audio_understanding_task": "Audio Understanding"

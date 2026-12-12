@@ -814,17 +814,6 @@ const HistoryList = memo(function HistoryList({
       <div className="chat-history-list__header">
         <div className="chat-history-list__title">任务列表</div>
         <div className="chat-history-list__header-actions">
-          {onCreateWorkspace && (
-            <button
-              type="button"
-              className="chat-history-list__create-workspace"
-              aria-label="新建工作空间"
-              title="新建工作空间"
-              onClick={onCreateWorkspace}
-            >
-              <Plus size={16} strokeWidth={1.9} aria-hidden="true" />
-            </button>
-          )}
           <button
             type="button"
             className="chat-history-list__toggle-all"
@@ -837,6 +826,17 @@ const HistoryList = memo(function HistoryList({
               ? <ListChevronsUpDown size={14} strokeWidth={1.9} aria-hidden="true" />
               : <ListChevronsDownUp size={14} strokeWidth={1.9} aria-hidden="true" />}
           </button>
+          {onCreateWorkspace && (
+            <button
+              type="button"
+              className="chat-history-list__create-workspace"
+              aria-label="新建工作空间"
+              title="新建工作空间"
+              onClick={onCreateWorkspace}
+            >
+              <Plus size={16} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </div>
 

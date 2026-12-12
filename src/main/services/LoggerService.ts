@@ -379,12 +379,19 @@ class LoggerService {
    * Register IPC handler for renderer process logging
    */
   private registerIpcHandler(): void {
-    ipcMain.handle(
-      IpcChannel.App_LogToMain,
-      (_, source: LogSourceWithContext, level: LogLevel, message: string, data: any[]) => {
-        this.processRendererLog(source, level, message, data)
-      }
-    )
+    // Re-initialization (e.g. login pre-init retry, or a code-split chunk bundling its
+    // own LoggerService copy) can register this channel twice. ipcMain.handle throws on
+    // a duplicate, which would abort startup; the handler is identical, so keep the first.
+    try {
+      ipcMain.handle(
+        IpcChannel.App_LogToMain,
+        (_, source: LogSourceWithContext, level: LogLevel, message: string, data: any[]) => {
+          this.processRendererLog(source, level, message, data)
+        }
+      )
+    } catch {
+      // Already registered; the existing handler keeps forwarding renderer logs.
+    }
   }
 }
 

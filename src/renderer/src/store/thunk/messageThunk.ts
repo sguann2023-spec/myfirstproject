@@ -2490,8 +2490,10 @@ export const setupChannelStream = (
   topicId: string,
   agentId: string,
   modelId?: string,
-  userMessageId = ''
+  userMessageId = '',
+  options: { persist?: boolean } = {}
 ): ChannelStreamController => {
+  const persist = options.persist !== false
   const model: Model | undefined =
     (modelId ? getModel(modelId) : undefined) ??
     (modelId ? { id: modelId, provider: '', name: '', group: '' } : undefined)
@@ -2500,19 +2502,26 @@ export const setupChannelStream = (
   })
   dispatch(newMessagesActions.addMessage({ topicId, message: assistantMessage }))
   dispatch(newMessagesActions.setTopicLoading({ topicId, loading: true }))
-  dbService.appendMessage(topicId, assistantMessage, []).catch((err) => {
-    logger.error('Failed to persist initial channel assistant message', err as Error)
-  })
+  if (persist) {
+    dbService.appendMessage(topicId, assistantMessage, []).catch((err) => {
+      logger.error('Failed to persist initial channel assistant message', err as Error)
+    })
+  }
 
   const channel = createChannelEventStream()
 
   const assistant: Assistant = { id: agentId, name: '', prompt: '', topics: [], type: 'claude-code', model }
 
+  // Display-only streams (e.g. WeChat live view) are persisted by the main process;
+  // renderer DB writes would duplicate the turn.
+  const saveBlock = persist ? saveUpdatedBlockToDB : async () => {}
+  const saveUpdates = persist ? saveUpdatesToDB : async () => {}
+
   const blockManager = new BlockManager({
     dispatch,
     getState,
-    saveUpdatedBlockToDB,
-    saveUpdatesToDB,
+    saveUpdatedBlockToDB: saveBlock,
+    saveUpdatesToDB: saveUpdates,
     assistantMsgId: assistantMessage.id,
     topicId,
     throttledBlockUpdate,
@@ -2526,7 +2535,7 @@ export const setupChannelStream = (
     topicId,
     assistantMsgId: assistantMessage.id,
     userMessageId,
-    saveUpdatesToDB,
+    saveUpdatesToDB: saveUpdates,
     assistant
   })
 

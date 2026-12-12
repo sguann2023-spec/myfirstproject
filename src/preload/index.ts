@@ -681,11 +681,11 @@ const api = {
       return () => ipcRenderer.off(IpcChannel.AgentSessionStream_Chunk, listener)
     },
     onSessionChanged: (
-      callback: (data: { agentId: string; sessionId: string; headless?: boolean; reason?: 'metadata' | 'turn-completed' | 'token-stats'; tokenStats?: import('../packages/shared/tokenTelemetry').SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }) => void
+      callback: (data: { agentId: string; sessionId: string; headless?: boolean; reason?: 'metadata' | 'turn-started' | 'turn-completed' | 'token-stats'; tokenStats?: import('../packages/shared/tokenTelemetry').SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }) => void
     ): (() => void) => {
       const listener = (
         _event: Electron.IpcRendererEvent,
-        data: { agentId: string; sessionId: string; headless?: boolean; reason?: 'metadata' | 'turn-completed' | 'token-stats'; tokenStats?: import('../packages/shared/tokenTelemetry').SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }
+        data: { agentId: string; sessionId: string; headless?: boolean; reason?: 'metadata' | 'turn-started' | 'turn-completed' | 'token-stats'; tokenStats?: import('../packages/shared/tokenTelemetry').SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }
       ) => {
         callback(data)
       }

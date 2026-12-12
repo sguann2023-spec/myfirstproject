@@ -49,7 +49,7 @@ describe('waiting for AskUserQuestion confirmation', () => {
     const home = fs.readFileSync(`${process.cwd()}/src/page/HomePage/HomePage.jsx`, 'utf8');
     const hookStart = home.indexOf('  const toolPermissionRequests = useSyncExternalStore(');
     const projection = home.slice(hookStart, home.indexOf('  const deferActiveChatHistoryHydration', hookStart))
-      + home.slice(home.indexOf('  const chatSessionsWithStatus ='), home.indexOf('\n\n  useEffect(() => {\n    chatSessionsRef.current = chatSessions;', hookStart));
+      + home.slice(home.indexOf('  const chatSessionsWithStatus ='), home.indexOf('\n\n  useLayoutEffect(() => {\n    chatSessionsRef.current = chatSessions;', hookStart));
     const derive = new Function('useSyncExternalStore', 'useMemo', 'appStore', 'chatSessions', 'chatSessionInFlightMap', 'chatSessionFulfilledMap', 'isChatSessionAwaitingConfirmation', 'isChatSessionCompleted', 'chatSessionUnreadMap', `${projection}; return chatSessionsWithStatus;`);
     const chats = [
       { ...session, runtimeSessionId: 'runtime-1' },
@@ -688,8 +688,8 @@ describe('session relative time', () => {
     [2 * 60 * 1000, '刚刚'],
     [3 * 60 * 1000, '3分'],
     [59 * 60 * 1000, '59分'],
-    [60 * 60 * 1000, '1时'],
-    [23 * 60 * 60 * 1000, '23时'],
+    [60 * 60 * 1000, '1小时'],
+    [23 * 60 * 60 * 1000, '23小时'],
     [24 * 60 * 60 * 1000, '1天'],
     [29 * 24 * 60 * 60 * 1000, '29天'],
     [30 * 24 * 60 * 60 * 1000, '1月'],

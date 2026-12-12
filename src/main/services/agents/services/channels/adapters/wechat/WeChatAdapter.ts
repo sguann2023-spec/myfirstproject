@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { getDataPath } from '@main/utils'
@@ -19,6 +20,9 @@ import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
 import { type IncomingMessage, WeixinBot } from './WeChatProtocol'
 
 const WECHAT_MAX_LENGTH = 2000
+
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'])
+const VIDEO_EXTENSIONS = new Set(['mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm'])
 
 class WeChatAdapter extends ChannelAdapter {
   private bot: WeixinBot | null = null
@@ -117,6 +121,27 @@ class WeChatAdapter extends ChannelAdapter {
     }
   }
 
+  /** Upload a local file to the WeChat CDN and deliver it as image / video / file attachment. */
+  override async sendMedia(chatId: string, filePath: string): Promise<void> {
+    if (!this.bot) {
+      throw new Error('Bot is not connected')
+    }
+
+    const data = await readFile(filePath)
+    const filename = path.basename(filePath)
+    const ext = filename.includes('.') ? filename.split('.').pop()!.toLowerCase() : ''
+
+    if (VIDEO_EXTENSIONS.has(ext)) {
+      await this.bot.sendVideo(chatId, data)
+    } else if (IMAGE_EXTENSIONS.has(ext)) {
+      await this.bot.sendImage(chatId, data)
+    } else {
+      await this.bot.sendFile(chatId, data, filename)
+    }
+
+    this.log.info('Sent media to WeChat', { chatId, filename, size: data.length })
+  }
+
   async sendTypingIndicator(chatId: string): Promise<void> {
     if (!this.bot) {
       throw new Error('Bot is not connected')
@@ -186,6 +211,23 @@ class WeChatAdapter extends ChannelAdapter {
             } satisfies FileAttachment
           })
         if (downloaded.length > 0) files = downloaded
+      }
+
+      // Download videos from WeChat CDN; deliver as video/mp4 file attachments
+      if (msg._videoItems && msg._videoItems.length > 0) {
+        const results = await Promise.all(msg._videoItems.map((item) => bot.downloadVideo(item)))
+        const downloaded = results
+          .map((result, index) => {
+            if (!result) return null
+            return {
+              filename: result.filename || `微信视频-${index + 1}.mp4`,
+              data: result.data.toString('base64'),
+              media_type: 'video/mp4',
+              size: result.data.length
+            } satisfies FileAttachment
+          })
+          .filter((file): file is FileAttachment => file !== null)
+        if (downloaded.length > 0) files = [...(files ?? []), ...downloaded]
       }
 
       const text = msg.text.trim()

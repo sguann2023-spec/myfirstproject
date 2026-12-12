@@ -2886,7 +2886,8 @@
           "voice_library": {
             "list_voices": "取得音色列表",
             "get_voice_filter_options": "取得音色篩選選項",
-            "clone_voice": "複製音色"
+            "clone_voice": "複製音色",
+            "recommend_voices": "推薦音色"
           },
           "douyin_open": {
             "auth_status": "查詢登入狀態",
@@ -2927,6 +2928,9 @@
           "blender_local": {
             "blender_status": "偵測本機 Blender",
             "blender_render": "本機 Blender 算圖"
+          },
+          "channel_media": {
+            "send_media": "傳送到微信"
           },
           "audio_understand": {
             "submit_audio_understanding_task": "音訊理解"

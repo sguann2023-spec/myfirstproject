@@ -29,6 +29,16 @@ export function hasWechatSessionBinding(session: SessionSpace): boolean {
   return !!(session.configuration as Record<string, unknown> | undefined)?.wechat_channel
 }
 
+export function getWechatSessionBinding(
+  session: Pick<GetAgentSessionResponse, 'configuration'>
+): { channelId: string; chatId: string } | undefined {
+  const binding = (session.configuration as Record<string, unknown> | undefined)?.wechat_channel as
+    | { channelId?: string; chatId?: string }
+    | undefined
+  if (!binding?.channelId || !binding?.chatId) return undefined
+  return { channelId: binding.channelId, chatId: binding.chatId }
+}
+
 /** Every WeChat session uses the fixed dedicated directory, including legacy bindings. */
 export function buildWechatSessionBinding(
   dataPath: string,

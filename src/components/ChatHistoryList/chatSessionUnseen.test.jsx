@@ -36,7 +36,8 @@ function sessionChanged(c, pending = false) {
     queueCompletionRef: { current: new Map() },
     chatDeferredSessionChangeHydrateRef: { current: deferred },
     chatHistoryHydrateSettledRef: { current: settled },
-    recordTaskFinished: c.recordTaskFinished, hydratePersistedChatSessionFromHistory: hydrate
+    recordTaskFinished: c.recordTaskFinished, hydratePersistedChatSessionFromHistory: hydrate,
+    setChatSessionInFlight: () => {}, setChatSessionSending: () => {}, dropWeChatEphemeralMessages: () => {}
   });
   return { emit: change => listener({ sessionId: 'runtime-1', headless: true, ...change }), hydrate, deferred, settled };
 }
@@ -133,10 +134,12 @@ describe('HomePage task completion unread state', () => {
   it('advances the queue while notification is unresolved, retaining request identity', () => {
     const c = setup(); c.notify.mockReturnValue(new Promise(() => {}));
     const done = vi.fn();
-    const source = home.slice(home.indexOf('  const finishQueuedRequest ='), home.indexOf('  const chatPerfByRequestIdRef ='));
+    const source = home.slice(home.indexOf('  const finishQueuedRequest ='), home.indexOf('  const chatSnapshotThrottleByRequestIdRef ='));
     const finish = vm.runInNewContext(`${source}; finishQueuedRequest`, {
       chatPendingByRequestIdRef: { current: new Map() },
-      queueCompletionRef: { current: new Map([['req1', { done, chatId: 's1' }]]) }, recordTaskFinished: c.recordTaskFinished
+      queueCompletionRef: { current: new Map([['req1', { done, chatId: 's1' }]]) }, recordTaskFinished: c.recordTaskFinished,
+      hasActiveChatRequest, queueMicrotask: fn => fn(),
+      chatDeferredSessionChangeHydrateRef: { current: new Map() }, hydratePersistedChatSessionFromHistory: vi.fn()
     });
     finish('req1', 'complete');
     expect(done).toHaveBeenCalledWith('complete');

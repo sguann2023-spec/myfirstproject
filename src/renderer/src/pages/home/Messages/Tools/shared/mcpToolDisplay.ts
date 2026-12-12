@@ -117,7 +117,10 @@ export function getMcpToolDisplayName(
   }
 ): string {
   const rawServerKey = normalizeKeyPart(args.serverName)
-  const serverKey = rawServerKey === 'pixabay' ? 'media_search' : rawServerKey
+  // The browser server is mounted as "browser" at runtime but its titles live
+  // under the "cherry_browser" locale keys; pixabay shares media_search titles.
+  const serverKey =
+    rawServerKey === 'pixabay' ? 'media_search' : rawServerKey === 'browser' ? 'cherry_browser' : rawServerKey
   const toolKey = normalizeKeyPart(args.toolName)
   const fallbackServer = rawServerKey === 'pixabay' ? 'Media Search' : humanizeName(args.serverName)
   const fallbackTool = humanizeName(args.toolName) || args.toolName
@@ -145,7 +148,12 @@ export function getMcpToolDisplayName(
   }
 
   // Standalone titles do not need the internal server name.
-  if (serverKey === 'audio_understand' || serverKey === 'draft_render' || serverKey === 'blender_local') {
+  if (
+    serverKey === 'audio_understand' ||
+    serverKey === 'draft_render' ||
+    serverKey === 'blender_local' ||
+    serverKey === 'channel_media'
+  ) {
     return translateWithFallback(args.t, `message.tools.mcp.tools.${serverKey}.${toolKey}`, fallbackTool)
   }
 

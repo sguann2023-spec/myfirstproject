@@ -33,6 +33,7 @@ import { resolveSkillInvocationMention } from '../../skill-mounting/ExplicitSkil
 import { resolveWorkspaceSkillInvocation } from '../../skill-mounting/SkillInvokeService'
 import { skillService } from '../../skills/SkillService'
 import { agentService } from '../AgentService'
+import { hasWechatSessionBinding } from '../channels/wechatSessionBinding'
 import { isProvisioned, provisionBuiltinAgent } from '../builtin/BuiltinAgentProvisioner'
 import { logPromptBudgetProbe } from './prompt-budget'
 import { buildToolSurface } from './tool-surface'
@@ -405,7 +406,8 @@ class ClaudeCodeService implements AgentServiceInterface {
       attachInternalToolContext,
       resolveToolFilePath,
       onQuestionReceived: persistenceHooks?.onQuestionReceived,
-      approvalSignal: abortController.signal
+      approvalSignal: abortController.signal,
+      disableInteractiveQuestions: hasWechatSessionBinding(session)
     })
 
     // Provision built-in agent workspace (copy skills/plugins to working directory)

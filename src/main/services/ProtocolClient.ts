@@ -26,6 +26,12 @@ const pendingProtocolPayloads: ProtocolPayload[] = []
 let isProtocolRendererReady = false
 let isProtocolIpcRegistered = false
 
+// A deep-link launch (vectcut://download...) delivers the URL via process.argv before
+// app 'ready'. Creating the window then touches electron-window-state -> screen, which
+// throws before ready. Queue such URLs and replay them once the app is ready.
+const pendingPreReadyUrls: string[] = []
+let preReadyFlushScheduled = false
+
 export function registerProtocolClient(app: Electron.App) {
   if (process.defaultApp) {
     if (process.argv.length >= 2) {
@@ -95,6 +101,20 @@ function flushPendingProtocolPayloads() {
 }
 
 export function handleProtocolUrl(url: string) {
+  if (!app.isReady()) {
+    pendingPreReadyUrls.push(url)
+    if (!preReadyFlushScheduled) {
+      preReadyFlushScheduled = true
+      void app.whenReady().then(() => {
+        const urls = pendingPreReadyUrls.splice(0)
+        for (const pendingUrl of urls) {
+          handleProtocolUrl(pendingUrl)
+        }
+      })
+    }
+    return
+  }
+
   const payload = parseProtocolPayload(url)
   if (!payload) return
 

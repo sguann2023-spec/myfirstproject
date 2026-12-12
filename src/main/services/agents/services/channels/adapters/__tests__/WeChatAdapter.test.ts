@@ -8,6 +8,12 @@ vi.mock('@logger', () => ({
 
 vi.mock('@main/utils', () => ({ getDataPath: () => '/mock/Channels' }))
 
+const fsMocks = vi.hoisted(() => ({ readFile: vi.fn() }))
+vi.mock('node:fs/promises', () => ({
+  default: { readFile: fsMocks.readFile },
+  readFile: fsMocks.readFile
+}))
+
 vi.mock('../../ChannelManager', () => ({
   registerAdapterFactory: vi.fn()
 }))
@@ -38,7 +44,13 @@ const mockBot = {
   send: vi.fn().mockResolvedValue(undefined),
   reply: vi.fn().mockResolvedValue(undefined),
   sendTyping: vi.fn().mockResolvedValue(undefined),
-  stopTyping: vi.fn().mockResolvedValue(undefined)
+  stopTyping: vi.fn().mockResolvedValue(undefined),
+  downloadImage: vi.fn().mockResolvedValue(null),
+  downloadFile: vi.fn().mockResolvedValue(null),
+  downloadVideo: vi.fn().mockResolvedValue(null),
+  sendImage: vi.fn().mockResolvedValue(undefined),
+  sendVideo: vi.fn().mockResolvedValue(undefined),
+  sendFile: vi.fn().mockResolvedValue(undefined)
 }
 
 vi.mock('../wechat/WeChatProtocol', () => ({
@@ -73,6 +85,13 @@ describe('WeChatAdapter', () => {
     mockBot.reply.mockClear().mockResolvedValue(undefined)
     mockBot.sendTyping.mockClear().mockResolvedValue(undefined)
     mockBot.stopTyping.mockClear().mockResolvedValue(undefined)
+    mockBot.downloadImage.mockClear().mockResolvedValue(null)
+    mockBot.downloadFile.mockClear().mockResolvedValue(null)
+    mockBot.downloadVideo.mockClear().mockResolvedValue(null)
+    mockBot.sendImage.mockClear().mockResolvedValue(undefined)
+    mockBot.sendVideo.mockClear().mockResolvedValue(undefined)
+    mockBot.sendFile.mockClear().mockResolvedValue(undefined)
+    fsMocks.readFile.mockReset().mockResolvedValue(Buffer.from('media-bytes'))
   })
 
   afterEach(() => {
@@ -193,6 +212,41 @@ describe('WeChatAdapter', () => {
     expect(mockBot.sendTyping).toHaveBeenCalledWith('user-123')
   })
 
+  it('sendMedia() routes videos to bot.sendVideo()', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    await adapter.sendMedia('user-123', '/tmp/out/成片.mp4')
+
+    expect(fsMocks.readFile).toHaveBeenCalledWith('/tmp/out/成片.mp4')
+    expect(mockBot.sendVideo).toHaveBeenCalledWith('user-123', Buffer.from('media-bytes'))
+    expect(mockBot.sendImage).not.toHaveBeenCalled()
+    expect(mockBot.sendFile).not.toHaveBeenCalled()
+  })
+
+  it('sendMedia() routes images to bot.sendImage()', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    await adapter.sendMedia('user-123', '/tmp/out/封面.PNG')
+
+    expect(mockBot.sendImage).toHaveBeenCalledWith('user-123', Buffer.from('media-bytes'))
+    expect(mockBot.sendVideo).not.toHaveBeenCalled()
+  })
+
+  it('sendMedia() routes other files to bot.sendFile() with the basename', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    await adapter.sendMedia('user-123', '/tmp/out/报告.pdf')
+
+    expect(mockBot.sendFile).toHaveBeenCalledWith('user-123', Buffer.from('media-bytes'), '报告.pdf')
+    expect(mockBot.sendImage).not.toHaveBeenCalled()
+    expect(mockBot.sendVideo).not.toHaveBeenCalled()
+  })
+
+  it('sendMedia() rejects when the bot is not connected', async () => {
+    const adapter = createAdapter()
+    await expect(adapter.sendMedia('user-123', '/tmp/out/a.mp4')).rejects.toThrow('Bot is not connected')
+  })
+
   it('message handler emits message events', async () => {
     const adapter = createAdapter()
     await adapter.connect()
@@ -212,6 +266,59 @@ describe('WeChatAdapter', () => {
       userName: 'user-123',
       text: 'Hello bot'
     })
+  })
+
+  it('message handler delivers WeChat videos as video/mp4 file attachments', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    const messageSpy = vi.fn()
+    adapter.on('message', messageSpy)
+
+    const videoData = Buffer.from('fake-video-bytes')
+    mockBot.downloadVideo.mockResolvedValue({ data: videoData, filename: '' })
+
+    await messageHandler!({
+      userId: 'user-123',
+      text: '',
+      _contextToken: 'ctx-1',
+      _videoItems: [{ media: { encrypt_query_param: 'enc' } }]
+    })
+
+    expect(mockBot.downloadVideo).toHaveBeenCalledTimes(1)
+    expect(messageSpy).toHaveBeenCalledWith(expect.objectContaining({
+      chatId: 'user-123',
+      files: [expect.objectContaining({
+        filename: '微信视频-1.mp4',
+        media_type: 'video/mp4',
+        data: videoData.toString('base64'),
+        size: videoData.length
+      })]
+    }))
+  })
+
+  it('message handler merges video attachments with file attachments', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    const messageSpy = vi.fn()
+    adapter.on('message', messageSpy)
+
+    mockBot.downloadFile.mockResolvedValue({ data: Buffer.from('doc'), filename: 'report.pdf' })
+    mockBot.downloadVideo.mockResolvedValue({ data: Buffer.from('vid'), filename: '' })
+
+    await messageHandler!({
+      userId: 'user-123',
+      text: '看附件',
+      _contextToken: 'ctx-1',
+      _fileItems: [{ file_name: 'report.pdf', media: { encrypt_query_param: 'enc-f' } }],
+      _videoItems: [{ media: { encrypt_query_param: 'enc-v' } }]
+    })
+
+    const emitted = messageSpy.mock.calls[0][0]
+    expect(emitted.files).toHaveLength(2)
+    expect(emitted.files[0]).toMatchObject({ filename: 'report.pdf' })
+    expect(emitted.files[1]).toMatchObject({ filename: '微信视频-1.mp4', media_type: 'video/mp4' })
   })
 
   it('message handler emits command events for /new', async () => {

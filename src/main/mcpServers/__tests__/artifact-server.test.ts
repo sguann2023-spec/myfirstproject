@@ -47,4 +47,26 @@ describe('artifact MCP document authorization', () => {
       expect((await call({}, 'list_artifacts')).isError).toBe(true)
     } finally { await fs.rm(root, { recursive: true, force: true }); await fs.rm(outside, { recursive: true, force: true }) }
   })
+
+  it('tells a WeChat-bound session that registering is not delivering', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'artifact-wechat-'))
+    try {
+      await fs.writeFile(path.join(root, 'cover.png'), 'image')
+      const call = (args: object, name = 'add_artifact') => state.handlers.get(CallToolRequestSchema)({ params: { name, arguments: args } })
+
+      new ArtifactServer(root, 'plain-session')
+      expect((await call({ type: 'image', filePath: 'cover.png' })).content).toHaveLength(1)
+
+      new ArtifactServer(root, 'wechat-session', [], true)
+      const delivered = await call({ type: 'image', filePath: 'cover.png' })
+      expect(delivered.isError).toBeUndefined()
+      expect(delivered.content).toHaveLength(2)
+      const registered = JSON.parse(delivered.content[0].text)
+      expect(delivered.content[1].text).toContain('has NOT received this file')
+      expect(delivered.content[1].text).toContain('mcp__vectcut__channel-media__send_media')
+      expect(delivered.content[1].text).toContain(JSON.stringify(registered.filePath))
+
+      expect((await call({ type: 'image' }, 'list_artifacts')).content).toHaveLength(1)
+    } finally { await fs.rm(root, { recursive: true, force: true }) }
+  })
 })

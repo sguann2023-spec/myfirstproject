@@ -39,6 +39,7 @@ class ElectronStoreStub {
   has(key) { return this.data.has(key); }
   delete(key) { this.data.delete(key); }
   on() { return noop; }
+  onDidChange() { return noop; }
 }
 
 window.require = (name) => {
@@ -86,6 +87,8 @@ window.electronAPI = withFallback({
 // 与后端下发同构的模型列表（read_image 保持下发，仅前端不再展示标签）。
 const modelOptions = [
   { value: 'qwen3.8-max', label: 'Qwen3.8-Max', read_image: true, pricing: { price_multiplier_text: '4.75' } },
+  // 后端对免费模型下发空倍率文本，价格字段全为 0。
+  { value: 'qwen4-35b', label: 'Qwen4-35B', read_image: true, badges: ['限时免费', '热度3'], pricing: { price_multiplier_text: '', input_resource_points_per_unit: 0, output_resource_points_per_unit: 0 } },
   { value: 'glm-5.3', label: 'GLM-5.3', read_image: false, pricing: { price_multiplier_text: '4.38' } },
   { value: 'kimi-k3', label: 'Kimi-K3', read_image: true, badges: ['限时优惠'], pricing: { price_multiplier_text: '8.21' } },
   { value: 'claude-fable-5.2', label: 'Claude-Fable-5.2', read_image: true, badges: ['官价5.8折', '热度3'], pricing: { price_multiplier_text: '10' } },

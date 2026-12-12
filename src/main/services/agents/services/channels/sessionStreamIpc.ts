@@ -5372,7 +5372,7 @@ export function broadcastSessionChanged(
   agentId: string,
   sessionId: string,
   headless?: boolean,
-  change?: { reason: 'metadata' | 'turn-completed' | 'token-stats'; tokenStats?: SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }
+  change?: { reason: 'metadata' | 'turn-started' | 'turn-completed' | 'token-stats'; tokenStats?: SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }
 ): void {
   const mainWindow = windowService.getMainWindow()
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -5383,5 +5383,14 @@ export function broadcastSessionChanged(
       sessionId,
       headless: !!headless
     })
+  }
+}
+
+// WeChat incoming turns are persisted by main; live events go straight to the window
+// so a renderer that has not subscribed to the session yet still receives them.
+export function broadcastSessionStreamEvent(event: SessionStreamChunk): void {
+  const mainWindow = windowService.getMainWindow()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IpcChannel.CherryChatStream_Chunk, event)
   }
 }

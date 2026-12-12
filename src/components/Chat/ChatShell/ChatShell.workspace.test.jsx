@@ -574,13 +574,18 @@ describe('ChatShell workspace integration', () => {
     expectWorkspace('/parent/new-workspace');
   });
 
-  it('warns on the task-list request event when the session already has a workspace', async () => {
+  it('switches to a new session before opening the create dialog when the current session is bound', async () => {
     getSession.mockImplementation(async (id) => sessionResult(id, '/workspace'));
-    await render();
+    const onCreateSession = vi.fn();
+    await render({ onCreateSession });
     expectWorkspace('/workspace');
     await act(async () => { window.dispatchEvent(new CustomEvent('workspace-create-requested')); });
+    expect(onCreateSession).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(window.toast.warning).toHaveBeenCalledWith('当前对话已绑定工作空间，请新建对话后再选择');
+    getSession.mockImplementation(async (id) => sessionResult(id));
+    await render({ chatSessionId: 'chat-b', runtimeSessionId: 'runtime-b' });
+    expectWorkspace('');
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
   });
 
   it('directory and file clicks from the preview still use ChatShell file previews', async () => {

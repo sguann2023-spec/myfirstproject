@@ -57,7 +57,11 @@
 .chat-history-list__header-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  margin-right: 10px;
+}
+
+.chat-history-list__header-actions .chat-history-list__toggle-all {
+  margin-right: 0;
 }
 
 .chat-history-list__create-workspace {

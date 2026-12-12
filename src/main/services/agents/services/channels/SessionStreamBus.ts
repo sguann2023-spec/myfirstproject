@@ -17,6 +17,8 @@ export type SessionStreamChunk = {
   }
   /** delivery-error is non-terminal and may arrive after complete; keep it visible by requestId. */
   error?: { message: string; code?: string }
+  /** WeChat live display: main owns persistence; renderer must render without persisting. */
+  mainPersisted?: boolean
 }
 
 class SessionStreamBus extends EventEmitter {
