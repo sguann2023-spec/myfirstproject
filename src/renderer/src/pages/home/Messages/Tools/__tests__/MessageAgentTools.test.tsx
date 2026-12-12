@@ -27,8 +27,8 @@ vi.mock('@renderer/store', () => ({
   useAppDispatch: () => vi.fn()
 }))
 
-vi.mock('@renderer/store/toolPermissions', () => ({
-  selectPendingPermission: vi.fn()
+vi.mock('@renderer/store/userQuestions', () => ({
+  selectPendingQuestion: vi.fn()
 }))
 
 vi.mock('react-i18next', () => ({

@@ -1,4 +1,4 @@
-import type { FeishuChannelConfig, FeishuDomain, PermissionMode } from '@renderer/types'
+import type { FeishuChannelConfig, FeishuDomain } from '@renderer/types'
 import { Input, Modal, Select } from 'antd'
 import { QRCodeSVG } from 'qrcode.react'
 import type { ReactNode } from 'react'
@@ -6,16 +6,6 @@ import { type FC, useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { ChannelData } from './channelTypes'
-
-// --------------- Permission mode ---------------
-
-const PERMISSION_MODE_OPTIONS: Array<{ value: PermissionMode | ''; labelKey: string }> = [
-  { value: '', labelKey: 'agent.cherryClaw.channels.security.inheritFromAgent' },
-  { value: 'default', labelKey: 'agent.settings.tooling.permissionMode.default.title' },
-  { value: 'acceptEdits', labelKey: 'agent.settings.tooling.permissionMode.acceptEdits.title' },
-  { value: 'bypassPermissions', labelKey: 'agent.settings.tooling.permissionMode.bypassPermissions.title' },
-  { value: 'plan', labelKey: 'agent.settings.tooling.permissionMode.plan.title' }
-]
 
 // --------------- Form types ---------------
 
@@ -48,25 +38,6 @@ type ChannelFieldsFormProps = ChannelFormProps & {
 }
 
 // --------------- Shared form components ---------------
-
-const ChannelPermissionMode: FC<ChannelFormProps> = ({ channel, onConfigChange }) => {
-  const { t } = useTranslation()
-  return (
-    <div className="flex flex-col gap-1">
-      <label className="font-medium text-xs">{t('agent.cherryClaw.channels.security.permissionMode')}</label>
-      <Select
-        value={channel.permissionMode ?? ''}
-        onChange={(value) => onConfigChange({ permissionMode: value === '' ? undefined : value })}
-        size="small"
-        className="w-full"
-        options={PERMISSION_MODE_OPTIONS.map((opt) => ({
-          value: opt.value,
-          label: t(opt.labelKey)
-        }))}
-      />
-    </div>
-  )
-}
 
 const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
   channel,
@@ -156,7 +127,6 @@ const ChannelFieldsForm: FC<ChannelFieldsFormProps> = ({
           )}
         </div>
       </div>
-      <ChannelPermissionMode channel={channel} onConfigChange={onConfigChange} />
     </div>
   )
 }
@@ -436,7 +406,6 @@ export const WeChatForm: FC<ChannelFormProps & { onRemove?: () => void }> = ({ c
         )}
       </div>
 
-      <ChannelPermissionMode channel={channel} onConfigChange={onConfigChange} />
 
       <Modal
         open={!!qrUrl}

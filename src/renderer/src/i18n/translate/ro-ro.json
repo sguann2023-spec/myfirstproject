@@ -92,9 +92,7 @@
           "whoamiTip": "💡 Sfat: Trimiteți /whoami la bot pentru a obține ID-ul de chat în formatul corect."
         },
         "security": {
-          "inheritFromAgent": "Moștenește de la agent",
-          "permissionMode": "Modul de permisiune al canalului",
-          "permissionModeHint": "Suprascrie modul de permisiune al agentului pentru mesajele de pe acest canal. „Moștenire” utilizează setarea implicită a agentului."
+          "inheritFromAgent": "Moștenește de la agent"
         },
         "selectAgent": "Selectați un agent pentru a-l lega",
         "slack": {
@@ -268,7 +266,6 @@
         "title": "Sarcini programate"
       },
       "warning": {
-        "bypassPermissions": "Agenții VectcutClaw rulează în mod automat complet în mod implicit. Toate instrumentele se execută fără a solicita aprobare."
       }
     },
     "delete": {
@@ -352,12 +349,6 @@
       "add": {
         "title": "Adaugă o sesiune"
       },
-      "allowed_tools": {
-        "empty": "Niciun instrument disponibil pentru acest agent.",
-        "helper": "Instrumentele pre-aprobate rulează fără aprobare manuală. Instrumentele neselectate necesită aprobare înainte de utilizare.",
-        "label": "Instrumente pre-aprobate",
-        "placeholder": "Selectează instrumente pre-aprobate"
-      },
       "create": {
         "error": {
           "failed": "Nu s-a putut adăuga o sesiune"
@@ -405,24 +396,9 @@
           "helper": "Valorile mai mari permit rulări autonome mai lungi; valorile mai mici mențin sesiunile scurte.",
           "label": "Limită de schimburi în conversație"
         },
-        "permissionMode": {
-          "description": "Controlează modul în care agentul gestionează acțiunile care necesită aprobare.",
-          "label": "Mod de permisiune",
-          "options": {
-            "acceptEdits": "Acceptă automat editările",
-            "bypassPermissions": "Omite verificările de permisiune",
-            "default": "Implicit (întreabă înainte de a continua)",
-            "plan": "Mod de planificare (necesită aprobarea planului)"
-          },
-          "placeholder": "Alege un comportament pentru permisiuni"
-        },
         "title": "Setări avansate"
       },
       "essential": "Setări esențiale",
-      "permissionMode": {
-        "tab": "Mod de permisiune",
-        "title": "Mod de permisiune"
-      },
       "plugins": {
         "available": {
           "title": "Pluginuri disponibile"
@@ -511,42 +487,6 @@
           "inactiveTooltip": "Acest server MCP nu este activ. Vă rugăm să-l porniți mai întâi.",
           "manageHint": "Ai nevoie de configurare avansată? Vizitează Setări → Servere MCP.",
           "toggle": "Comută {{name}}"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "Editările de fișiere și operațiunile sistemului de fișiere sunt aprobate automat.",
-            "title": "Acceptă automat editările de fișiere"
-          },
-          "bypassPermissions": {
-            "description": "Toate solicitările de permisiune sunt omise — folosește cu precauție.",
-            "title": "Omite verificările de permisiune",
-            "warning": "Folosește cu precauție — toate instrumentele vor rula fără a cere aprobare."
-          },
-          "confirmChange": {
-            "description": "Schimbarea modurilor actualizează instrumentele aprobate automat.",
-            "title": "Schimbi modul de permisiune?"
-          },
-          "default": {
-            "description": "Instrumentele doar-pentru-citire sunt pre-aprobate; orice altceva necesită încă permisiune.",
-            "title": "Implicit (întreabă înainte de a continua)"
-          },
-          "helper": "Alege cum gestionează agentul aprobările pentru instrumente.",
-          "placeholder": "Selectează modul de permisiune",
-          "plan": {
-            "description": "Partajează setul implicit de instrumente doar-pentru-citire, dar prezintă un plan înainte de execuție.",
-            "title": "Mod de planificare"
-          },
-          "title": "Mod de permisiune"
-        },
-        "preapproved": {
-          "autoBadge": "Adăugat de mod",
-          "autoDescription": "Acest instrument este aprobat automat de modul de permisiune curent.",
-          "autoDisabledTooltip": "Aprobat automat de „{{mode}}” și nu poate fi dezactivat.",
-          "empty": "Niciun instrument nu corespunde filtrelor tale.",
-          "mcpBadge": "Instrument MCP",
-          "requiresApproval": "Necesită aprobare când este dezactivat",
-          "search": "Caută instrumente",
-          "toggle": "Comută {{name}}"
         }
       },
       "tools": {
@@ -579,43 +519,6 @@
         "in_progress": "În desfășurare",
         "pending": "În așteptare"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "Permiteți întotdeauna acest instrument",
-        "allowRequest": "Permite cererea instrumentului",
-        "denyRequest": "Refuză cererea instrumentului",
-        "hideDetails": "Ascunde detaliile instrumentului",
-        "runWithOptions": "Rulează cu opțiuni suplimentare",
-        "showDetails": "Afișează detaliile instrumentului"
-      },
-      "button": {
-        "allowAll": "Permiteți întotdeauna",
-        "cancel": "Anulează",
-        "run": "Rulează"
-      },
-      "confirmation": "Ești sigur că vrei să rulezi acest instrument Claude?",
-      "defaultDenyMessage": "Utilizatorul a refuzat permisiunea pentru acest instrument.",
-      "defaultDescription": "Execută cod sau acțiuni de sistem în mediul tău. Asigură-te că comanda pare sigură înainte de a o rula.",
-      "error": {
-        "sendFailed": "Nu s-a putut trimite decizia ta. Te rugăm să încerci din nou."
-      },
-      "executing": "Se execută...",
-      "expired": "Expirat",
-      "inputPreview": "Previzualizare intrare instrument",
-      "pending": "În așteptare ({{seconds}}s)",
-      "permissionExpired": "Cererea de permisiune a expirat. Se așteaptă instrucțiuni noi...",
-      "requiresElevatedPermissions": "Acest instrument necesită permisiuni elevate.",
-      "suggestion": {
-        "permissionUpdateMultiple": "Aprobarea poate actualiza permisiunile mai multor sesiuni dacă ai ales să permiți întotdeauna acest instrument.",
-        "permissionUpdateSingle": "Aprobarea poate actualiza permisiunile sesiunii tale dacă ai ales să permiți întotdeauna acest instrument."
-      },
-      "toast": {
-        "denied": "Cererea instrumentului a fost refuzată.",
-        "timeout": "Cererea instrumentului a expirat înainte de a primi aprobare."
-      },
-      "toolPendingFallback": "Instrument",
-      "waiting": "Se așteaptă decizia privind permisiunea instrumentului..."
     },
     "tools": {
       "builtin": {
@@ -2481,7 +2384,6 @@
       "abort_failed": "Anularea apelului instrumentului a eșuat",
       "aborted": "Apelul instrumentului a fost anulat",
       "approvalRequired": "Instrumentul „{{tool}}” necesită aprobare",
-      "autoApproveEnabled": "Aprobare automată activată pentru acest instrument",
       "cancelled": "Anulat",
       "completed": "Finalizat",
       "error": "A apărut o eroare",
@@ -3321,7 +3223,6 @@
     "confirm_uninstall_package": "Sigur doriți să dezinstalați pachetul {{name}} și toate componentele sale?",
     "content_saved": "Conținutul plugin-ului a fost salvat cu succes",
     "detail": {
-      "allowed_tools": "Unelte Permise",
       "author": "Autor",
       "content": "Conținut",
       "description": "Descriere",
@@ -4958,15 +4859,6 @@
       "timeoutTooltip": "Timpul de expirare în secunde pentru cererile către acest server, implicit este 60 secunde",
       "title": "Servere MCP",
       "tools": {
-        "autoApprove": {
-          "label": "Aprobare automată",
-          "tooltip": {
-            "confirm": "Ești sigur că vrei să rulezi acest instrument MCP?",
-            "disabled": "Instrumentul va necesita aprobare manuală înainte de rulare",
-            "enabled": "Instrumentul va rula automat fără confirmare",
-            "howToEnable": "Activează mai întâi instrumentul pentru a folosi aprobarea automată"
-          }
-        },
         "availableTools": "Instrumente disponibile",
         "enable": "Activează instrumentul",
         "inputSchema": {

@@ -24,7 +24,7 @@ vi.mock('@renderer/store/newMessage', () => ({
     upsertBlockReference: (payload: unknown) => ({ type: 'message/reference', payload })
   }
 }))
-vi.mock('@renderer/store/toolPermissions', () => ({ selectPendingPermission: vi.fn(), toolPermissionsActions: { clearPending: () => ({ type: 'clear' }) } }))
+vi.mock('@renderer/store/userQuestions', () => ({ selectPendingQuestion: vi.fn(), userQuestionsActions: { clearPending: () => ({ type: 'clear' }) } }))
 vi.mock('@renderer/utils', () => ({ uuid: () => 'id' }))
 vi.mock('@renderer/utils/agentSession', () => ({ isAgentSessionTopicId: () => false }))
 vi.mock('@renderer/utils/analytics', () => ({ trackTokenUsage: vi.fn() }))

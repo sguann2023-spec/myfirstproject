@@ -86,13 +86,14 @@ export class DurableAgentAdapter {
       }, signal),
       afterToolCall: async (context, signal) => {
         // Cancellation of model-only projection must not rewrite a completed tool outcome.
-        if (signal?.aborted) return undefined
+        const isError = context.isError || (context.result as { isError?: boolean }).isError === true
+        if (signal?.aborted) return { isError }
         try {
           const update = await this.apply('tool_result', {
-            ...context.result, isError: context.isError, toolName: context.toolCall.name,
+            ...context.result, isError, toolName: context.toolCall.name,
             toolCallId: context.toolCall.id, input: context.args
           }, signal)
-          return signal?.aborted ? undefined : update
+          return signal?.aborted ? { isError } : { ...update, isError: update?.isError ?? isError }
         } catch (error) {
           if (signal?.aborted) return undefined
           throw error

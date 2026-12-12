@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import React, { act, useMemo, useSyncExternalStore } from 'react';
 import { configureStore } from '@reduxjs/toolkit';
-import permissionsReducer, { toolPermissionsActions as permissions } from '../../renderer/src/store/toolPermissions';
+import permissionsReducer, { userQuestionsActions as permissions } from '../../renderer/src/store/userQuestions';
 import { isChatSessionAwaitingConfirmation, isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +24,7 @@ vi.mock('lucide-react', async (importOriginal) => {
 describe('waiting for AskUserQuestion confirmation', () => {
   const request = { requestId: 'q1', toolName: 'AskUserQuestion', toolCallId: 'runtime-1:call', input: {}, createdAt: 1 };
 
-  it.each(['pending', 'submitting-allow', 'submitting-deny', 'invoking'])('derives %s without changing busy/completion semantics', (status) => {
+  it.each(['pending', 'submitting', 'invoking'])('derives %s without changing busy/completion semantics', (status) => {
     const current = { runtimeSessionId: 'runtime-1', isPending: true, isFulfilled: true };
     const requests = { q1: { ...request, status } };
     expect(isChatSessionAwaitingConfirmation(current, requests)).toBe(status !== 'invoking');
@@ -38,16 +38,16 @@ describe('waiting for AskUserQuestion confirmation', () => {
     for (const runtimeSessionId of ['', 'runtime', 'runtime-10', 'other']) {
       expect(isChatSessionAwaitingConfirmation({ runtimeSessionId, isPending: true }, requests)).toBe(false);
     }
-    for (const override of [{ toolName: 'Bash' }, { autoApprove: true }, { toolCallId: 'call' }]) {
+    for (const override of [{ toolName: 'Bash' }, { toolCallId: 'call' }]) {
       expect(isChatSessionAwaitingConfirmation({ runtimeSessionId: 'runtime-1', isPending: true }, { q1: { ...requests.q1, ...override } })).toBe(false);
     }
   });
 
   it('reacts to real Redux transitions through the HomePage subscription and list projection', async () => {
-    const store = configureStore({ reducer: { toolPermissions: permissionsReducer } });
+    const store = configureStore({ reducer: { userQuestions: permissionsReducer } });
     // Run the actual HomePage hooks/projection rather than a parallel test implementation.
     const home = fs.readFileSync(`${process.cwd()}/src/page/HomePage/HomePage.jsx`, 'utf8');
-    const hookStart = home.indexOf('  const toolPermissionRequests = useSyncExternalStore(');
+    const hookStart = home.indexOf('  const userQuestionRequests = useSyncExternalStore(');
     const projection = home.slice(hookStart, home.indexOf('  const deferActiveChatHistoryHydration', hookStart))
       + home.slice(home.indexOf('  const chatSessionsWithStatus ='), home.indexOf('\n\n  useLayoutEffect(() => {\n    chatSessionsRef.current = chatSessions;', hookStart));
     const derive = new Function('useSyncExternalStore', 'useMemo', 'appStore', 'chatSessions', 'chatSessionInFlightMap', 'chatSessionFulfilledMap', 'isChatSessionAwaitingConfirmation', 'isChatSessionCompleted', 'chatSessionUnreadMap', `${projection}; return chatSessionsWithStatus;`);
@@ -76,15 +76,15 @@ describe('waiting for AskUserQuestion confirmation', () => {
     await click(badge()); expect(select).toHaveBeenLastCalledWith('s1');
     await click(badge().parentElement.querySelector('[aria-label="删除会话"]'));
     expect(remove).toHaveBeenCalledWith('s1'); expect(select).toHaveBeenCalledTimes(1);
-    await dispatch(permissions.submissionSent({ requestId: 'q1', behavior: 'allow' })); expect(badge()).not.toBeNull();
+    await dispatch(permissions.submissionSent({ requestId: 'q1' })); expect(badge()).not.toBeNull();
     await dispatch(permissions.submissionFailed({ requestId: 'q1' })); expect(badge()).not.toBeNull();
-    await dispatch(permissions.submissionSent({ requestId: 'q1', behavior: 'allow' }));
-    await dispatch(permissions.requestResolved({ requestId: 'q1', behavior: 'allow', reason: 'response' }));
+    await dispatch(permissions.submissionSent({ requestId: 'q1' }));
+    await dispatch(permissions.requestResolved({ requestId: 'q1', status: 'answered', reason: 'response' }));
     expect(badge()).toBeNull(); expect(container.querySelectorAll('[aria-label="对话中"]')).toHaveLength(2);
     await dispatch(permissions.requestReceived(request));
     busy = { s1: false, s2: true }; await render(); expect(badge()).toBeNull();
     busy = { s1: true, s2: true }; await render();
-    await dispatch(permissions.requestResolved({ requestId: 'q1', behavior: 'deny', reason: 'aborted' })); expect(badge()).toBeNull();
+    await dispatch(permissions.requestResolved({ requestId: 'q1', status: 'cancelled', reason: 'aborted' })); expect(badge()).toBeNull();
     await dispatch(permissions.requestReceived(request));
     await dispatch(permissions.clearPending()); expect(badge()).toBeNull();
     await dispatch(permissions.requestReceived(request));

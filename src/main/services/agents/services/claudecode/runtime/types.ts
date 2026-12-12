@@ -53,7 +53,6 @@ export type SkillRuntimeSnapshot = {
 export type ToolRuntimeSnapshot = {
   allTools: unknown[]
   activeToolNames: string[]
-  autoAllowTools: string[]
   toolLayer: string
   mountedMcpServers: Array<{
     key: string

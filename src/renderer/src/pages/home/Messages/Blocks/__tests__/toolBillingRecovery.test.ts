@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), error: vi.fn() }) } }))
 vi.mock('@renderer/types', () => ({ WEB_SEARCH_SOURCE: { WEBSEARCH: 'websearch' } }))
-vi.mock('@renderer/store/toolPermissions', () => ({
-  selectUniqueActivePermissionByToolName: vi.fn(),
-  toolPermissionsActions: { removeByToolCallId: vi.fn() }
+vi.mock('@renderer/store/userQuestions', () => ({
+  selectUniqueActiveQuestionByToolName: vi.fn(),
+  userQuestionsActions: { removeByToolCallId: vi.fn() }
 }))
 vi.mock('@renderer/utils/messageUtils/create', () => ({
   createErrorBlock: (messageId: string, error: unknown, props: unknown) => ({ messageId, error, ...props as object }),

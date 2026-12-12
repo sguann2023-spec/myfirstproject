@@ -1,8 +1,6 @@
 import type * as CodingAgent from '@earendil-works/pi-coding-agent'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, ToolResultMessage } from '@earendil-works/pi-ai'
-import { AsyncLocalStorage } from 'node:async_hooks'
-import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { DurableSession } from './durable-session'
 import type { PiNestedToolEvent } from './create-harness'
 
@@ -21,7 +19,6 @@ export async function createOfficialCodemodeBridge(input: {
   cwd: string
   session: DurableSession
   tools: AgentTool<any>[]
-  canUseTool?: CanUseTool
   beforeToolCall(toolName: string, args: unknown, toolCallId: string): Promise<void>
   emitNestedToolEvent(event: PiNestedToolEvent): Promise<void>
 }) {
@@ -30,38 +27,11 @@ export async function createOfficialCodemodeBridge(input: {
     compaction: { enabled: false }, retry: { enabled: false },
     codemode: { mode: 'on' }
   })
-  const nestedSignal = new AsyncLocalStorage<AbortSignal>()
   const pendingInputs = new Map<string, Record<string, unknown>>()
-  const permissionExtension: CodingAgent.ExtensionFactory = pi => {
-    pi.on('tool_call', async event => {
-      if (!event.parentToolCallId) return
-      const signal = nestedSignal.getStore()
-      if (!signal) throw new Error('Nested permission check has no execution signal')
-      signal?.throwIfAborted()
-      await input.beforeToolCall(event.toolName, event.input, event.toolCallId)
-      signal.throwIfAborted()
-      if (!input.canUseTool) return
-      let cancel: () => void = () => {}
-      const aborted = new Promise<never>((_resolve, reject) => {
-        cancel = () => reject(signal.reason)
-        signal.addEventListener('abort', cancel, { once: true })
-      })
-      const canUseTool = input.canUseTool
-      const decision = await Promise.race([Promise.resolve().then(() => canUseTool(event.toolName, event.input, {
-        signal, suggestions: [], toolUseID: event.toolCallId
-      })), aborted]).finally(() => signal.removeEventListener('abort', cancel))
-      signal?.throwIfAborted()
-      if (decision.behavior === 'deny') return { block: true, reason: decision.message || 'Permission denied' }
-      if (decision.updatedInput && decision.updatedInput !== event.input) {
-        for (const key of Object.keys(event.input)) delete event.input[key]
-        Object.assign(event.input, decision.updatedInput)
-      }
-    })
-  }
   const loader = new sdk.DefaultResourceLoader({
     cwd, agentDir: cwd, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    extensionFactories: [sdk.createCodemodeExtension({ mode: 'on', models: false }), permissionExtension]
+    extensionFactories: [sdk.createCodemodeExtension({ mode: 'on', models: false })]
   })
   await loader.reload()
   if (loader.getExtensions().errors.length) throw new Error(`Official codemode extension failed to load: ${JSON.stringify(loader.getExtensions().errors)}`)
@@ -113,7 +83,12 @@ export async function createOfficialCodemodeBridge(input: {
     baseToolsOverride: {}, initialActiveToolNames: ['codemode'],
     customTools: input.tools.map(tool => ({ ...tool, exposure: 'codemode' as const,
       ...(tool.name.startsWith('mcp__') ? { namespace: { name: tool.name.slice(0, tool.name.lastIndexOf('__')) } } : {}),
-      execute: async (id, args, signal, onUpdate) => tool.execute(id, args, signal, onUpdate)
+      execute: async (id, args, signal, onUpdate) => {
+        signal?.throwIfAborted()
+        await input.beforeToolCall(tool.name, args, id)
+        signal?.throwIfAborted()
+        return tool.execute(id, args, signal, onUpdate)
+      }
     }))
   })
   let events = Promise.resolve()
@@ -135,30 +110,15 @@ export async function createOfficialCodemodeBridge(input: {
   })
   try {
     await executionSession.bindExtensions({ onError: error => { throw new Error(`Official codemode extension: ${error.error}`) } })
+    // PI core treats a returned isError flag as data unless its result hook projects it.
+    // Preserve script failures/timeouts without throwing away nested records or usage.
+    const afterToolCall = agent.afterToolCall
+    agent.afterToolCall = async (context, signal) => {
+      const projected = await afterToolCall?.(context, signal)
+      return { ...projected, isError: context.isError || (context.result as { isError?: boolean }).isError === true || projected?.isError === true }
+    }
     const officialTool = agent.state.tools.find(tool => tool.name === 'codemode')
     if (!officialTool) throw new Error('Official codemode extension did not activate codemode')
-    const registered = executionSession.extensionRunner.getAllRegisteredTools().find(tool => tool.definition.name === 'codemode')
-    if (!registered) throw new Error('Official codemode definition is not registered')
-    const wrapped = sdk.wrapRegisteredTool({ ...registered, definition: {
-      ...registered.definition,
-      async execute(id, args, signal, onUpdate, ctx) {
-        const calls: Promise<unknown>[] = []
-        const context = Object.create(ctx) as CodingAgent.ExtensionToolContext
-        Object.defineProperty(context, 'executeTool', {
-          value: (name: string, toolArgs: unknown, options: CodingAgent.ExecuteToolOptions = {}) => {
-            const callSignal = options.signal ?? signal
-            if (!callSignal) throw new Error('Nested codemode call has no signal')
-            const call = nestedSignal.run(callSignal, () => ctx.executeTool(name, toolArgs, { ...options, signal: callSignal }))
-            calls.push(call)
-            return call
-          }
-        })
-        try { return await registered.definition.execute(id, args, signal, onUpdate, context) }
-        // The sandbox can finish before a cancelled permission check has settled.
-        finally { await Promise.allSettled(calls) }
-      }
-    } }, executionSession.extensionRunner)
-    agent.state.tools = agent.state.tools.map(tool => tool.name === 'codemode' ? wrapped : tool)
     const promptOptions = { cwd, selectedTools: ['codemode'], sections: {} as Record<string, string> }
     const prepared = await executionSession.extensionRunner.emitBeforeAgentStart({ messageType: 'user', prompt: '' }, promptOptions)
     let queue = Promise.resolve()
@@ -192,7 +152,7 @@ export async function createOfficialCodemodeBridge(input: {
             if (!result) throw new Error('Official codemode execution produced no parent result')
             return { content: result.content, details: { ...result.details as Record<string, unknown>,
               ...(result.nestedCalls ? { nestedCalls: result.nestedCalls } : {}) },
-              ...(result.usage ? { usage: result.usage } : {}), isError: result.isError }
+              ...(result.usage ? { usage: result.usage } : {}), isError: signal?.aborted || result.isError }
           } finally {
             signal?.removeEventListener('abort', abort)
             unsubscribeAbort()

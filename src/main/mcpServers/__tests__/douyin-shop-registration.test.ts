@@ -8,6 +8,7 @@ vi.mock('@main/apiServer/utils/mcp', () => ({ setAggregateServerEntries: mocks.e
 vi.mock('@main/services/agents/services/AgentRuntimeAuthService', () => ({
   agentRuntimeAuthService: { ensureValidAccessToken: vi.fn() }
 }))
+vi.mock('../../services/WindowService', () => ({ windowService: { getMainWindow: () => null } }))
 
 // Keep only the new server real. Constructing unrelated media servers must not
 // touch Electron stores, cloud services or workspace files in these tests.
@@ -66,14 +67,13 @@ beforeAll(() => {
 })
 
 describe('Douyin shop runtime registration', () => {
-  it('mounts and allows the new SDK server beside scrapt in agent sessions', async () => {
+  it('mounts the SDK server without approval registration beside scrapt in agent sessions', async () => {
     const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')
     const options: any = {}
-    const autoAllowTools = new Set<string>()
     const result = await mountRuntimeMcpServers({
       options, session: { id: 'session', agent_id: 'agent', mcps: [] } as any,
       apiConfig: { host: '127.0.0.1', port: 23333, apiKey: 'local-key' },
-      cwd: '/tmp/mock-workspace', autoAllowTools, autonomousEnabled: false, isAssistant: false,
+      cwd: '/tmp/mock-workspace', autonomousEnabled: false, isAssistant: false,
       imageGenerateServer: {} as any, videoGenerateServer: {} as any,
       getOrCreateBrowserServer: async () => new StubServer() as any,
       resolveSourceChannel: async () => undefined
@@ -85,9 +85,6 @@ describe('Douyin shop runtime registration', () => {
       type: 'sdk', name: 'blender-local', longRunning: true, timeout: 3660
     })
     expect(result.mountedRuntimeMcpServers).toContain('blender-local')
-    expect(autoAllowTools.has('mcp__vectcut__blender-local__blender_status')).toBe(true)
-    expect(autoAllowTools.has('mcp__vectcut__blender-local__blender_render')).toBe(false)
-    expect(autoAllowTools.has('mcp__vectcut__blender-local__*')).toBe(false)
     expect(options.mcpServers['caption-template']).toMatchObject({
       type: 'sdk', name: 'caption-template', longRunning: true, timeout: 31 * 60
     })
@@ -97,9 +94,6 @@ describe('Douyin shop runtime registration', () => {
     expect(result.mountedRuntimeMcpServers).toContain('local-video-project')
     expect(options.mcpServers['local-vision']).toMatchObject({ type: 'sdk', name: 'local-vision', longRunning: true, timeout: 360 })
     expect(result.mountedRuntimeMcpServers).toContain('local-vision')
-    expect(autoAllowTools.has('mcp__vectcut__local-vision__match_image_template')).toBe(true)
-    expect(autoAllowTools.has('mcp__vectcut__local-vision__segment_image_local')).toBe(false)
-    expect(autoAllowTools.has('mcp__vectcut__local-video-project__*')).toBe(false)
     const projectServer = options.mcpServers['local-video-project'].instance
     const projectTools = await projectServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
     expect(projectTools.tools.map((tool: any) => tool.name)).toEqual([
@@ -109,21 +103,10 @@ describe('Douyin shop runtime registration', () => {
     expect(result.mountedRuntimeMcpServers).toContain('caption-template')
     expect(options.mcpServers['subtitle-template']).toBeUndefined()
     expect(result.mountedRuntimeMcpServers).not.toContain('subtitle-template')
-    expect([...autoAllowTools].some((name) => name.startsWith('mcp__vectcut__subtitle-template__'))).toBe(false)
-    expect(autoAllowTools.has('mcp__vectcut__caption-template__list_caption_templates')).toBe(true)
-    expect(autoAllowTools.has('mcp__vectcut__caption-template__render_caption_template')).toBe(false)
-    expect(autoAllowTools.has('mcp__vectcut__caption-template__*')).toBe(false)
     expect(result.mountedRuntimeMcpServers).not.toContain('blender')
-    expect([...autoAllowTools].some((name) => name.startsWith('mcp__vectcut__blender__'))).toBe(false)
     expect(result.mountedRuntimeMcpServers).toContain('douyin-shop-search')
-    expect(autoAllowTools.has('mcp__vectcut__douyin-shop-search__*')).toBe(true)
     expect(options.mcpServers['douyin-open']).toMatchObject({ type: 'sdk', name: 'douyin-open', timeout: 600 })
     expect(result.mountedRuntimeMcpServers).toContain('douyin-open')
-    expect(autoAllowTools.has('mcp__vectcut__douyin-open__list_my_videos')).toBe(true)
-    expect(autoAllowTools.has('mcp__vectcut__douyin-open__search_douyin')).toBe(true)
-    expect(autoAllowTools.has('mcp__vectcut__douyin-open__auth_login')).toBe(false)
-    expect(autoAllowTools.has('mcp__vectcut__douyin-open__publish_video')).toBe(false)
-    expect(autoAllowTools.has('mcp__vectcut__douyin-open__*')).toBe(false)
     const server = options.mcpServers['douyin-shop-search'].instance
     const tools = await server.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
     expect(tools.tools).toHaveLength(40)

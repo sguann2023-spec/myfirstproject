@@ -10,7 +10,7 @@ import { estimateMessagesUsage } from '@renderer/services/TokenService'
 import { isTodoWriteBlock, updateOneBlock } from '@renderer/store/messageBlock'
 import { selectMessagesForTopic } from '@renderer/store/newMessage'
 import { newMessagesActions } from '@renderer/store/newMessage'
-import { selectPendingPermission, toolPermissionsActions } from '@renderer/store/toolPermissions'
+import { selectPendingQuestion, userQuestionsActions } from '@renderer/store/userQuestions'
 import type { Assistant } from '@renderer/types'
 import { ERROR_I18N_KEY_REQUEST_TIMEOUT, ERROR_I18N_KEY_STREAM_PAUSED } from '@renderer/types/error'
 import type {
@@ -288,7 +288,7 @@ export const createBaseCallbacks = (deps: BaseCallbacksDependencies) => {
                         ...toolResponse,
                         arguments: isAskUserQuestionTool(toolResponse.tool?.name)
                           ? resolveToolArguments(toolResponse.arguments, toolResponse.partialArguments,
-                              selectPendingPermission(getState().toolPermissions, toolResponse.id)?.input)
+                              selectPendingQuestion(getState().userQuestions, toolResponse.id)?.input)
                           : toolResponse.arguments,
                         status: isErrorTypeAbort ? 'cancelled' : 'error'
                       }
@@ -304,7 +304,7 @@ export const createBaseCallbacks = (deps: BaseCallbacksDependencies) => {
 
       // Clean up pending/submitting tool permission requests from this stream.
       // Preserve 'invoking' entries as they may belong to concurrent streams.
-      dispatch(toolPermissionsActions.clearPending())
+      dispatch(userQuestionsActions.clearPending())
 
       // Mark in_progress todos as completed since stream ended
       const todoCleanupIds = cleanupInProgressTodos()

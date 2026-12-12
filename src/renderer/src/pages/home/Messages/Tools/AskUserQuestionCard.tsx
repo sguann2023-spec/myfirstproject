@@ -12,10 +12,10 @@ import {
 import { loggerService } from '@logger'
 import { useAppDispatch, useAppSelector } from '@renderer/store'
 import {
-  selectPendingPermission,
-  selectUniqueActivePermissionByToolName,
-  toolPermissionsActions
-} from '@renderer/store/toolPermissions'
+  selectPendingQuestion,
+  selectUniqueActiveQuestionByToolName,
+  userQuestionsActions
+} from '@renderer/store/userQuestions'
 import type { NormalToolResponse } from '@renderer/types'
 import { cn } from '@renderer/utils'
 import { parseMaybeJsonToolArguments, resolveToolArguments } from '@shared/parseToolArguments'
@@ -589,22 +589,22 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
   const isTerminal = ['done', 'error', 'cancelled'].includes(toolResponse.status)
   const request = useAppSelector((state) => {
     const directMatch =
-      selectPendingPermission(state.toolPermissions, toolResponse.toolCallId) ??
-      selectPendingPermission(state.toolPermissions, toolResponse.id)
+      selectPendingQuestion(state.userQuestions, toolResponse.toolCallId) ??
+      selectPendingQuestion(state.userQuestions, toolResponse.id)
     if (directMatch) return directMatch
     // Finished cards may read their own request, but never borrow another call's input.
     if (isTerminal) return undefined
 
     // pi-agent currently reports a synthetic streamed toolCallId to the renderer,
-    // while the permission request keeps the namespaced provider toolCallId.
+    // while the question request keeps the namespaced provider toolCallId.
     // Fall back only when there is a single active AskUserQuestion request.
     return isAskUserQuestionTool(toolResponse.tool?.name)
-      ? selectUniqueActivePermissionByToolName(state.toolPermissions, 'AskUserQuestion')
+      ? selectUniqueActiveQuestionByToolName(state.userQuestions, 'AskUserQuestion')
       : undefined
   })
 
   // HomePage runtime may keep the tool block in "streaming" while the
-  // permission request is already pending. Treat any active request as the
+  // question request is already pending. Treat any active request as the
   // interactive state so we can render the question/options immediately.
   const isPending = !isTerminal && !!request
   const retainedInput = useRef<{ toolCallId: string; input: unknown } | undefined>(undefined)
@@ -650,7 +650,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     toolResponse.id
   ])
 
-  // Keep the already displayed question through permission cleanup until the saved block catches up.
+  // Keep the already displayed question through question cleanup until the saved block catches up.
   useEffect(() => {
     retainedInput.current =
       questions.length > 0
@@ -679,7 +679,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     setShowCustomInput({})
     setSubmittedAnswers({})
   }, [toolResponse.toolCallId])
-  const isSubmitting = request?.status === 'submitting-allow'
+  const isSubmitting = request?.status === 'submitting'
   const pages = questions.flatMap((q, index) =>
     q.type?.startsWith('group_')
       ? (q.groups ?? []).map((g, gi) => ({
@@ -788,14 +788,13 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
 
     setSubmittedAnswers(collectedAnswers)
     dispatch(
-      toolPermissionsActions.submissionSent({
+      userQuestionsActions.submissionSent({
         requestId: request.requestId,
-        behavior: 'allow'
       })
     )
 
     try {
-      logger.info('AskUserQuestion respondToPermission send', {
+      logger.info('AskUserQuestion answerQuestion send', {
         requestId: request.requestId,
         toolCallId: toolResponse.toolCallId,
         updatedInputKeys: Object.keys({
@@ -803,9 +802,8 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
           answers: collectedAnswers
         })
       })
-      const response = await window.api.agentTools.respondToPermission({
+      const response = await window.api.agentTools.answerQuestion({
         requestId: request.requestId,
-        behavior: 'allow' as const,
         updatedInput: {
           ...request.input,
           answers: collectedAnswers,
@@ -813,7 +811,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
         }
       })
 
-      logger.info('AskUserQuestion respondToPermission result', {
+      logger.info('AskUserQuestion answerQuestion result', {
         requestId: request.requestId,
         toolCallId: toolResponse.toolCallId,
         success: Boolean(response?.success),
@@ -823,10 +821,10 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
       if (!response?.success) throw new Error('Response rejected by main process')
     } catch (error) {
       logger.error('Failed to submit AskUserQuestion answers', { error })
-      window.toast?.error?.(t('agent.toolPermission.error.sendFailed'))
+      window.toast?.error?.(t('agent.askUserQuestion.sendFailed', 'Failed to submit answer'))
       setSubmittedAnswers({})
       dispatch(
-        toolPermissionsActions.submissionFailed({
+        userQuestionsActions.submissionFailed({
           requestId: request.requestId
         })
       )

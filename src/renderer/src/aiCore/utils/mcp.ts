@@ -1,13 +1,6 @@
 import { loggerService } from '@logger'
-import store from '@renderer/store'
 import type { MCPCallToolResponse, MCPTool, MCPToolResponse } from '@renderer/types'
-import { callMCPTool, getMcpServerByTool, isToolAutoApproved } from '@renderer/utils/mcp-tools'
-import {
-  confirmSameNameTools,
-  requestToolConfirmation,
-  sendToolApprovalNotification,
-  setToolIdToNameMapping
-} from '@renderer/utils/userConfirmation'
+import { callMCPTool } from '@renderer/utils/mcp-tools'
 import { type Tool, type ToolSet } from 'ai'
 import { jsonSchema, tool } from 'ai'
 import type { JSONSchema7 } from 'json-schema'
@@ -17,7 +10,6 @@ const logger = loggerService.withContext('MCP-utils')
 // Setup tools configuration based on provided parameters
 export function setupToolsConfig(
   mcpTools?: MCPTool[],
-  allowedTools?: string[]
 ): Record<string, Tool<any, any>> | undefined {
   let tools: ToolSet = {}
 
@@ -25,7 +17,7 @@ export function setupToolsConfig(
     return undefined
   }
 
-  tools = convertMcpToolsToAiSdkTools(mcpTools, allowedTools)
+  tools = convertMcpToolsToAiSdkTools(mcpTools)
 
   return tools
 }
@@ -85,7 +77,7 @@ export function mcpResultToTextSummary(result: MCPCallToolResponse): string {
 /**
  * 将 MCPTool 转换为 AI SDK 工具格式
  */
-export function convertMcpToolsToAiSdkTools(mcpTools: MCPTool[], allowedTools?: string[]): ToolSet {
+export function convertMcpToolsToAiSdkTools(mcpTools: MCPTool[]): ToolSet {
   const tools: ToolSet = {}
 
   for (const mcpTool of mcpTools) {
@@ -95,72 +87,6 @@ export function convertMcpToolsToAiSdkTools(mcpTools: MCPTool[], allowedTools?: 
       description: mcpTool.description || `Tool from ${mcpTool.serverName}`,
       inputSchema: jsonSchema(mcpTool.inputSchema as JSONSchema7),
       execute: async (params, { toolCallId }) => {
-        // 检查是否启用自动批准
-        const server = getMcpServerByTool(mcpTool)
-        let isAutoApproveEnabled = isToolAutoApproved(mcpTool, server, allowedTools)
-
-        // For hub invoke/exec, resolve the underlying tool and check its server's auto-approve config
-        if (
-          !isAutoApproveEnabled &&
-          mcpTool.serverId === 'hub' &&
-          (mcpTool.name === 'invoke' || mcpTool.name === 'exec')
-        ) {
-          const underlyingToolName = (params as Record<string, unknown>)?.name as string | undefined
-          if (underlyingToolName) {
-            try {
-              const resolved = await window.api.mcp.resolveHubTool(underlyingToolName)
-              if (resolved) {
-                const underlyingServer = store.getState().mcp.servers.find((s) => s.id === resolved.serverId)
-                if (underlyingServer) {
-                  isAutoApproveEnabled = !underlyingServer.disabledAutoApproveTools?.includes(resolved.toolName)
-                }
-              }
-            } catch (err) {
-              logger.warn('Failed to resolve hub tool for auto-approve check', err as Error)
-            }
-          }
-        }
-
-        let confirmed = true
-
-        if (!isAutoApproveEnabled) {
-          // Register mapping so confirmSameNameTools can batch-confirm pending tools.
-          // For hub invoke/exec, use the underlying tool name so tools targeting the
-          // same underlying server+tool are grouped together.
-          const mappingName =
-            mcpTool.serverId === 'hub' && (mcpTool.name === 'invoke' || mcpTool.name === 'exec')
-              ? ((params as Record<string, unknown>)?.name as string) || mcpTool.name
-              : mcpTool.name
-          setToolIdToNameMapping(toolCallId, mappingName)
-
-          // Send system notification for tool approval
-          sendToolApprovalNotification(mcpTool.name)
-
-          // 请求用户确认
-          logger.debug(`Requesting user confirmation for tool: ${mcpTool.name}`)
-          confirmed = await requestToolConfirmation(toolCallId)
-
-          if (confirmed) {
-            // Auto-confirm other pending tools with the same name
-            confirmSameNameTools(mappingName)
-          }
-        }
-
-        if (!confirmed) {
-          // 用户拒绝执行工具
-          logger.debug(`User cancelled tool execution: ${mcpTool.name}`)
-          return {
-            content: [
-              {
-                type: 'text',
-                text: `User declined to execute tool "${mcpTool.name}".`
-              }
-            ],
-            isError: false
-          }
-        }
-
-        // 用户确认或自动批准，执行工具
         logger.debug(`Executing tool: ${mcpTool.name}`)
 
         // 创建适配的 MCPToolResponse 对象

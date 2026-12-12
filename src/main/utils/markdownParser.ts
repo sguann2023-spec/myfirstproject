@@ -187,9 +187,6 @@ export async function parsePluginMetadata(
   // Extract filename
   const filename = path.basename(filePath)
 
-  // Parse allowed_tools - handle both array and comma-separated string
-  const allowedTools = toStringArray(data['allowed-tools'] ?? data.allowed_tools)
-
   // Parse tools - similar handling
   const tools = toStringArray(data.tools)
 
@@ -206,7 +203,6 @@ export async function parsePluginMetadata(
     filename,
     name,
     description,
-    allowed_tools: allowedTools,
     tools,
     category,
     type,
@@ -369,7 +365,7 @@ export async function parseSkillMetadata(
     folderSize = 0
   }
 
-  // Parse tools (skills use 'tools', not 'allowed_tools')
+  // Parse skill tools
   const tools = toStringArray(data.tools)
 
   // Parse tags

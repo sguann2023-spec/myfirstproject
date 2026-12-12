@@ -1,6 +1,5 @@
 import { McpLogo } from '@renderer/components/Icons'
 import type { MCPServer, MCPTool } from '@renderer/types'
-import { isToolAutoApproved } from '@renderer/utils/mcp-tools'
 import { Badge, Descriptions, Empty, Flex, Switch, Table, Tag, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { Info, Zap } from 'lucide-react'
@@ -10,10 +9,9 @@ interface MCPToolsSectionProps {
   tools: MCPTool[]
   server: MCPServer
   onToggleTool: (tool: MCPTool, enabled: boolean) => void
-  onToggleAutoApprove: (tool: MCPTool, autoApprove: boolean) => void
 }
 
-const MCPToolsSection = ({ tools, server, onToggleTool, onToggleAutoApprove }: MCPToolsSectionProps) => {
+const MCPToolsSection = ({ tools, server, onToggleTool }: MCPToolsSectionProps) => {
   const { t } = useTranslation()
 
   // Check if a tool is enabled (not in the disabledTools array)
@@ -24,11 +22,6 @@ const MCPToolsSection = ({ tools, server, onToggleTool, onToggleAutoApprove }: M
   // Handle tool toggle
   const handleToggle = (tool: MCPTool, checked: boolean) => {
     onToggleTool(tool, checked)
-  }
-
-  // Handle auto-approve toggle
-  const handleAutoApproveToggle = (tool: MCPTool, checked: boolean) => {
-    onToggleAutoApprove(tool, checked)
   }
 
   const getTypeColor = (type: string) => {
@@ -160,49 +153,7 @@ const MCPToolsSection = ({ tools, server, onToggleTool, onToggleAutoApprove }: M
         </Flex>
       )
     },
-    {
-      title: (
-        <Flex align="center" justify="center" gap={4}>
-          <McpLogo width={14} height={14} style={{ opacity: 0.8 }} />
-          <Typography.Text strong>{t('settings.mcp.tools.enable')}</Typography.Text>
-        </Flex>
-      ),
-      key: 'enable',
-      width: 150, // Fixed width might be good for alignment
-      align: 'center',
-      render: (_, tool) => (
-        <Switch checked={isToolEnabled(tool)} onChange={(checked) => handleToggle(tool, checked)} size="small" />
-      )
-    },
-    {
-      title: (
-        <Flex align="center" justify="center" gap={4}>
-          <Zap size={14} color="red" />
-          <Typography.Text strong>{t('settings.mcp.tools.autoApprove.label')}</Typography.Text>
-        </Flex>
-      ),
-      key: 'autoApprove',
-      width: 150, // Fixed width
-      align: 'center',
-      render: (_, tool) => (
-        <Tooltip
-          title={
-            !isToolEnabled(tool)
-              ? t('settings.mcp.tools.autoApprove.tooltip.howToEnable')
-              : isToolAutoApproved(tool, server)
-                ? t('settings.mcp.tools.autoApprove.tooltip.enabled')
-                : t('settings.mcp.tools.autoApprove.tooltip.disabled')
-          }
-          placement="top">
-          <Switch
-            checked={isToolAutoApproved(tool, server)}
-            disabled={!isToolEnabled(tool)}
-            onChange={(checked) => handleAutoApproveToggle(tool, checked)}
-            size="small"
-          />
-        </Tooltip>
-      )
-    }
+
   ]
 
   return tools.length > 0 ? (

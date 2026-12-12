@@ -1,7 +1,6 @@
 import type { ElectronAPI } from '@electron-toolkit/preload'
 
 import type { WindowApiType } from './index'
-import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 
 /** you don't need to declare this in your code, it's automatically generated */
 declare global {
@@ -55,16 +54,14 @@ declare global {
         unsubscribe: (sessionId: string) => Promise<any>
         abort: (sessionId: string) => Promise<any>
         onChunk: (callback: (payload: any) => void) => () => void
-        onPermissionRequest: (callback: (payload: any) => void) => () => void
-        onPermissionResult: (callback: (payload: any) => void) => () => void
+        onQuestionRequest: (callback: (payload: any) => void) => () => void
+        onQuestionResult: (callback: (payload: any) => void) => () => void
       }
       agentTools: {
-        respondToPermission: (payload: {
+        answerQuestion: (payload: {
           requestId: string
-          behavior: 'allow' | 'deny'
           updatedInput?: Record<string, unknown>
           message?: string
-          updatedPermissions?: PermissionUpdate[]
         }) => Promise<any>
       }
       agentSessionStream: WindowApiType['agentSessionStream']

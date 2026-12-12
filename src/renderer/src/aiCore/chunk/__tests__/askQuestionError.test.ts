@@ -16,7 +16,7 @@ vi.mock('@renderer/utils/messageUtils/find', () => ({ findAllBlocks: () => [{ id
 vi.mock('@renderer/utils/window', () => ({ isFocused: () => true, isOnHomePage: () => true }))
 import { createBaseCallbacks } from '../../../services/messageStreaming/callbacks/baseCallbacks'
 import { MessageBlockType, MessageBlockStatus } from '../../../types/newMessage'
-import { toolPermissionsActions, default as permissionReducer } from '../../../store/toolPermissions'
+import { userQuestionsActions, default as permissionReducer } from '../../../store/userQuestions'
 import { parseAskUserQuestionToolInput } from '../../../pages/home/Messages/Tools/MessageAgentTools/types'
 
 it('exception and active abort keep identical question summaries after clearPending and persistence', async () => {
@@ -26,19 +26,19 @@ it('exception and active abort keep identical question summaries after clearPend
     const state: any = { messages: { entities: { assistant: {} } }, messageBlocks: { entities: {
       ask: { id: 'ask', type: MessageBlockType.TOOL, status: MessageBlockStatus.PENDING,
         metadata: { rawMcpToolResponse: { id: 'call', tool: { name: 'AskUserQuestion' }, arguments: {}, status: 'pending' } } }
-    } }, toolPermissions: { requests: { request: { requestId: 'request', toolCallId: 'call', toolName: 'AskUserQuestion', status: 'pending', input } }, resolvedInputs: {} } }
+    } }, userQuestions: { requests: { request: { requestId: 'request', toolCallId: 'call', toolName: 'AskUserQuestion', status: 'pending', input } }, resolvedInputs: {} } }
     const save = vi.fn()
     const callbacks = createBaseCallbacks({ assistantMsgId: 'assistant', topicId: 'topic', assistant: {} as any,
       blockManager: { smartBlockUpdate: vi.fn(), handleBlockTransition: vi.fn() } as any,
       getState: () => state, saveUpdatesToDB: save,
       dispatch: (action: any) => {
         if (action.type === 'block') Object.assign(state.messageBlocks.entities[action.payload.id], action.payload.changes)
-        if (action.type === toolPermissionsActions.clearPending.type) state.toolPermissions = permissionReducer(state.toolPermissions, action)
+        if (action.type === userQuestionsActions.clearPending.type) state.userQuestions = permissionReducer(state.userQuestions, action)
       } })
     const error = new Error('stream ended')
     if (abort) error.name = 'AbortError'
     await callbacks.onError(error as any)
-    expect(state.toolPermissions.requests).toEqual({})
+    expect(state.userQuestions.requests).toEqual({})
     const savedBlock = save.mock.calls[0][3].find((b: any) => b.id === 'ask')
     const questions = parseAskUserQuestionToolInput(savedBlock.metadata.rawMcpToolResponse.arguments)?.questions
     expect(questions).toEqual(input.questions)

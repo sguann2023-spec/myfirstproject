@@ -403,7 +403,6 @@ const ChannelDetail: FC<ChannelDetailProps> = ({ channelDef }) => {
         if (updates.agentId !== undefined) apiUpdates.agent_id = updates.agentId
         if (updates.config !== undefined) apiUpdates.config = updates.config
         if (updates.isActive !== undefined) apiUpdates.is_active = updates.isActive
-        if (updates.permissionMode !== undefined) apiUpdates.permission_mode = updates.permissionMode
 
         await updateChannel(channelId, apiUpdates)
       } catch {

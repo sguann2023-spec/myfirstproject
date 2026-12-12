@@ -5,7 +5,6 @@ import { Sortable, useDndReorder } from '@renderer/components/dnd'
 import { EditIcon } from '@renderer/components/Icons'
 import Scrollbar from '@renderer/components/Scrollbar'
 import { useMCPServers } from '@renderer/hooks/useMCPServers'
-import { useMCPServerTrust } from '@renderer/hooks/useMCPServerTrust'
 import type { MCPServer } from '@renderer/types'
 import { formatMcpError } from '@renderer/utils/error'
 import { matchKeywordsInString } from '@renderer/utils/match'
@@ -27,7 +26,6 @@ const logger = loggerService.withContext('McpServersList')
 
 const McpServersList: FC = () => {
   const { mcpServers, addMCPServer, deleteMCPServer, updateMcpServers, updateMCPServer } = useMCPServers()
-  const { ensureServerTrusted } = useMCPServerTrust()
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [isAddModalVisible, setIsAddModalVisible] = useState(false)
@@ -152,14 +150,7 @@ const McpServersList: FC = () => {
   )
 
   const handleToggleActive = async (server: MCPServer, active: boolean) => {
-    let serverForUpdate = server
-    if (active) {
-      const trustedServer = await ensureServerTrusted(server)
-      if (!trustedServer) {
-        return
-      }
-      serverForUpdate = trustedServer
-    }
+    const serverForUpdate = server
 
     setLoadingServerIds((prev) => new Set(prev).add(serverForUpdate.id))
     const oldActiveState = serverForUpdate.isActive

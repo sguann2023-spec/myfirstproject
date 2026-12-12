@@ -2540,7 +2540,6 @@ async function ensureDefaultAgentExists(modelHint?: string): Promise<boolean> {
         model: modelId,
         accessible_paths: JSON.stringify([workspacePath]),
         configuration: JSON.stringify({
-          permission_mode: 'bypassPermissions',
           max_turns: 100,
           soul_enabled: true,
           env_vars: {}

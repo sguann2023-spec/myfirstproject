@@ -12,7 +12,7 @@ vi.mock('@renderer/services/NotificationService', () => ({ NotificationService: 
 vi.mock('@renderer/services/TokenService', () => ({ estimateMessagesUsage: vi.fn() }))
 vi.mock('@renderer/store/messageBlock', () => ({ isTodoWriteBlock: () => false, updateOneBlock: vi.fn() }))
 vi.mock('@renderer/store/newMessage', () => ({ selectMessagesForTopic: () => [], newMessagesActions: { updateMessage: (payload: unknown) => ({ type: 'update', payload }) } }))
-vi.mock('@renderer/store/toolPermissions', () => ({ selectPendingPermission: vi.fn(), toolPermissionsActions: { clearPending: () => ({ type: 'clearPending' }) } }))
+vi.mock('@renderer/store/userQuestions', () => ({ selectPendingQuestion: vi.fn(), userQuestionsActions: { clearPending: () => ({ type: 'clearPending' }) } }))
 vi.mock('@renderer/utils', () => ({ uuid: () => 'id' }))
 vi.mock('@renderer/utils/agentSession', () => ({ isAgentSessionTopicId: () => false }))
 vi.mock('@renderer/utils/analytics', () => ({ trackTokenUsage: vi.fn() }))

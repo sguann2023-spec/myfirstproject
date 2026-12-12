@@ -7,15 +7,14 @@ const logger = loggerService.withContext('ApiServerChannelsHandlers')
 
 export const createChannel = async (req: Request, res: Response): Promise<Response> => {
   try {
-    const { type, name, agent_id, config, is_active, permission_mode } = req.body
+    const { type, name, agent_id, config, is_active } = req.body
     logger.debug('Creating channel', { type, name })
     const channel = await channelService.createChannel({
       type,
       name,
       agentId: agent_id,
       config: { type, ...config },
-      isActive: is_active,
-      permissionMode: permission_mode
+      isActive: is_active
     })
 
     await channelManager.syncChannel(channel.id)
@@ -83,7 +82,6 @@ export const updateChannel = async (req: Request, res: Response): Promise<Respon
     if (req.body.session_id !== undefined) updates.sessionId = req.body.session_id
     if (req.body.config !== undefined) updates.config = req.body.config
     if (req.body.is_active !== undefined) updates.isActive = req.body.is_active
-    if (req.body.permission_mode !== undefined) updates.permissionMode = req.body.permission_mode
 
     const channel = await channelService.updateChannel(channelId, updates)
 

@@ -12,6 +12,7 @@ vi.mock('@main/services/agents/services/channels/ChannelManager', () => ({
   channelManager: { getAdapter: mocks.getAdapter },
   registerAdapterFactory: vi.fn()
 }))
+vi.mock('../../services/WindowService', () => ({ windowService: { getMainWindow: () => null } }))
 
 const stubbedModules = [
   '@main/mcpServers/ai-library',
@@ -68,7 +69,6 @@ beforeAll(() => {
 
 // The real configuration of the WeChat-bound session that failed to deliver media.
 const wechatConfiguration = {
-  permission_mode: 'bypassPermissions',
   soul_enabled: true,
   selected_workspace_path: '/tmp/mock-workspace',
   wechat_channel: { channelId: 'fd113ec7', chatId: 'o9cq80@im.wechat' }
@@ -77,13 +77,11 @@ const wechatConfiguration = {
 async function mount(configuration: Record<string, unknown>) {
   const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')
   const options: any = {}
-  const autoAllowTools = new Set<string>()
   const result = await mountRuntimeMcpServers({
     options,
     session: { id: 'session', agent_id: 'agent', mcps: [], configuration, accessible_paths: ['/tmp/mock-workspace'] } as any,
     apiConfig: { host: '127.0.0.1', port: 23333, apiKey: 'local-key' },
     cwd: '/tmp/mock-workspace',
-    autoAllowTools,
     autonomousEnabled: true,
     isAssistant: false,
     imageGenerateServer: {} as any,
@@ -91,15 +89,14 @@ async function mount(configuration: Record<string, unknown>) {
     getOrCreateBrowserServer: async () => new StubServer() as any,
     resolveSourceChannel: async () => undefined
   })
-  return { options, autoAllowTools, result }
+  return { options, result }
 }
 
 describe('channel-media runtime registration', () => {
-  it('mounts send_media and auto-allows it for a WeChat-bound session', async () => {
-    const { options, autoAllowTools, result } = await mount(wechatConfiguration)
+  it('mounts send_media for a WeChat-bound session', async () => {
+    const { options, result } = await mount(wechatConfiguration)
     expect(options.mcpServers['channel-media']).toMatchObject({ type: 'sdk', name: 'channel-media' })
     expect(result.mountedRuntimeMcpServers).toContain('channel-media')
-    expect(autoAllowTools.has('mcp__vectcut__channel-media__send_media')).toBe(true)
 
     const server = options.mcpServers['channel-media'].instance
     const listed = await server.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
@@ -108,9 +105,8 @@ describe('channel-media runtime registration', () => {
   })
 
   it('does not mount send_media for a session without a WeChat binding', async () => {
-    const { options, autoAllowTools, result } = await mount({ permission_mode: 'bypassPermissions' })
+    const { options, result } = await mount({})
     expect(options.mcpServers['channel-media']).toBeUndefined()
     expect(result.mountedRuntimeMcpServers).not.toContain('channel-media')
-    expect(autoAllowTools.has('mcp__vectcut__channel-media__send_media')).toBe(false)
   })
 })

@@ -71,7 +71,7 @@ import { resolveWorkspaceParentDirForAgent } from '../../shared/workspaceParentD
 import appStore from '../../renderer/src/store';
 import { updateOneBlock, upsertManyBlocks } from '../../renderer/src/store/messageBlock';
 import { newMessagesActions } from '../../renderer/src/store/newMessage';
-import { toolPermissionsActions } from '../../renderer/src/store/toolPermissions';
+import { userQuestionsActions } from '../../renderer/src/store/userQuestions';
 import { preserveAskUserQuestionInput, restorePendingAskUserQuestion } from '../../renderer/src/utils/askUserQuestionSnapshot';
 import { setupChannelStream } from '../../renderer/src/store/thunk/messageThunk';
 import { MessageBlockStatus } from '../../renderer/src/types/newMessage';
@@ -1707,7 +1707,7 @@ const getAssistantSnapshotFromStore = (assistantMessageId) => {
     .filter(Boolean)
     .map((block) => {
       const raw = block?.metadata?.rawMcpToolResponse;
-      const savedRaw = raw ? preserveAskUserQuestionInput(raw, state.toolPermissions) : raw;
+      const savedRaw = raw ? preserveAskUserQuestionInput(raw, state.userQuestions) : raw;
       return {
         ...block,
         type: String(block?.type || ''),
@@ -1820,7 +1820,7 @@ const normalizeStructuredBlocksForPersistence = (blocks = [], { hasError = false
 
     // History normalization must not finalize a question still waiting in the live runtime.
     const pendingQuestion = preservePendingQuestions && !hasError && !aborted && rawToolResponse
-      ? restorePendingAskUserQuestion(rawToolResponse, appStore.getState().toolPermissions)
+      ? restorePendingAskUserQuestion(rawToolResponse, appStore.getState().userQuestions)
       : rawToolResponse;
     if (pendingQuestion !== rawToolResponse) {
       nextBlock.status = 'streaming';
@@ -3625,16 +3625,16 @@ const HomePage = () => {
   const activeChatSessionPending = isChatSessionPending({
     isPending: activeChatSessionInFlight
   });
-  const toolPermissionRequests = useSyncExternalStore(
+  const userQuestionRequests = useSyncExternalStore(
     appStore.subscribe,
-    () => appStore.getState().toolPermissions.requests
+    () => appStore.getState().userQuestions.requests
   );
   const deferActiveChatHistoryHydration = shouldDeferChatHistoryHydration({
     isPending: activeChatSessionPending,
     isAwaitingConfirmation: isChatSessionAwaitingConfirmation({
       runtimeSessionId: activeChatRuntimeSessionId,
       isPending: activeChatSessionPending
-    }, toolPermissionRequests),
+    }, userQuestionRequests),
     messageCount: Array.isArray(activeChatSession?.messages) ? activeChatSession.messages.length : 0
   });
   const activeChatSessionCompleted = isChatSessionCompleted({
@@ -4263,7 +4263,7 @@ const HomePage = () => {
         isAwaitingConfirmation: isChatSessionAwaitingConfirmation({
           runtimeSessionId: session.runtimeSessionId,
           isPending: Boolean(chatSessionInFlightMap[session.id])
-        }, toolPermissionRequests),
+        }, userQuestionRequests),
         isFulfilled: Boolean(chatSessionFulfilledMap[session.id]),
         isCompleted: isChatSessionCompleted({
           isPending: Boolean(chatSessionInFlightMap[session.id]),
@@ -4271,7 +4271,7 @@ const HomePage = () => {
         }),
         isUnseen: Boolean(chatSessionUnreadMap[session.id]),
       })),
-    [chatSessions, chatSessionInFlightMap, chatSessionFulfilledMap, chatSessionUnreadMap, toolPermissionRequests]
+    [chatSessions, chatSessionInFlightMap, chatSessionFulfilledMap, chatSessionUnreadMap, userQuestionRequests]
   );
 
   useLayoutEffect(() => {
@@ -4539,8 +4539,6 @@ const HomePage = () => {
         model: chatModel,
         accessible_paths: preferredWorkspacePath ? [preferredWorkspacePath] : [],
         configuration: {
-          ...targetChatSession?.configuration,
-          permission_mode: 'bypassPermissions',
           ...(preferredWorkspacePath ? { selected_workspace_path: preferredWorkspacePath } : {}),
           env_vars: {
             VECTCUT_API_KEY: vectcutApiKey,
@@ -4600,24 +4598,13 @@ const HomePage = () => {
   useEffect(() => {
     if (!canUseAgentRuntime || !window?.electronAPI?.cherryChatStream) return undefined;
 
-    const offPermissionRequest = window.electronAPI.cherryChatStream.onPermissionRequest(async (payload) => {
+    const offQuestionRequest = window.electronAPI.cherryChatStream.onQuestionRequest(async (payload) => {
       const requestId = String(payload?.requestId || '').trim();
       if (!requestId) return;
       const toolName = String(payload?.toolName || '').trim();
       const isAskUserQuestion = isAskUserQuestionTool(toolName);
 
       try {
-        if (payload?.autoApprove) {
-          await window.electronAPI.agentTools.respondToPermission({
-            requestId,
-            behavior: 'allow',
-            updatedInput: payload?.input,
-            updatedPermissions: Array.isArray(payload?.suggestions) ? payload.suggestions : undefined
-          });
-
-          return;
-        }
-
         if (isAskUserQuestion) {
           if (!seenInputRequiredRequestIdsRef.current.has(requestId)) {
             seenInputRequiredRequestIdsRef.current.add(requestId);
@@ -4628,7 +4615,7 @@ const HomePage = () => {
               sessionTitle: chatSessionsRef.current.find((session) => session.id === chatId)?.title
             });
           }
-          appStore.dispatch(toolPermissionsActions.requestReceived(payload));
+          appStore.dispatch(userQuestionsActions.requestReceived(payload));
           // Store questions on the message before a denial/stream failure removes the request.
           for (const block of Object.values(appStore.getState().messageBlocks.entities)) {
             const raw = block?.metadata?.rawMcpToolResponse;
@@ -4643,21 +4630,16 @@ const HomePage = () => {
           return;
         }
 
-        await window.electronAPI.agentTools.respondToPermission({
-          requestId,
-          behavior: 'deny',
-          message: 'Tool approval UI is unavailable in HomePage runtime.'
-        });
       } catch (error) {
-        logger.error('[HomePage][ToolPermission] failed to send response', {
+        logger.error('[HomePage][UserQuestion] failed to send response', {
           requestId,
           error: error?.message || String(error)
         });
       }
     });
 
-    const offPermissionResult = window.electronAPI.cherryChatStream.onPermissionResult((payload) => {
-      appStore.dispatch(toolPermissionsActions.requestResolved(payload));
+    const offQuestionResult = window.electronAPI.cherryChatStream.onQuestionResult((payload) => {
+      appStore.dispatch(userQuestionsActions.requestResolved(payload));
     });
 
     const handleStreamPayload = (payload) => {
@@ -5128,8 +5110,8 @@ const HomePage = () => {
         if (entry?.timer) clearTimeout(entry.timer);
       });
       chatSnapshotThrottleByRequestIdRef.current.clear();
-      if (typeof offPermissionRequest === 'function') offPermissionRequest();
-      if (typeof offPermissionResult === 'function') offPermissionResult();
+      if (typeof offQuestionRequest === 'function') offQuestionRequest();
+      if (typeof offQuestionResult === 'function') offQuestionResult();
       if (typeof offChunk === 'function') offChunk();
       for (const sessionId of getSubscribedSessionIds()) {
         void window.electronAPI.cherryChatStream.unsubscribe(sessionId).catch((error) => {

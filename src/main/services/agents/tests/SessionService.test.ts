@@ -234,9 +234,9 @@ describe('SessionService token statistics', () => {
 })
 
 describe('SessionService.listSessions metadata', () => {
-  it('preserves persisted tools and approvals without discovery', async () => {
+  it('preserves persisted tool metadata without discovery', async () => {
     const service = new SessionService()
-    const row = { id: 'session', tools: [{ id: 'saved' }], allowed_tools: ['mcp_legacy_tool'] }
+    const row = { id: 'session', tools: [{ id: 'saved' }] }
     const query = { orderBy: vi.fn().mockResolvedValue([row]) }
     const select = vi.fn()
       .mockReturnValueOnce({ from: () => ({ where: async () => [{ count: 1 }] }) })

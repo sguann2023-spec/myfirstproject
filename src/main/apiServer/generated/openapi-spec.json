@@ -209,11 +209,6 @@
           }
         }
       },
-      "PermissionMode": {
-        "type": "string",
-        "enum": ["default", "acceptEdits", "bypassPermissions", "plan"],
-        "description": "Permission mode for agent operations"
-      },
       "AgentType": {
         "type": "string",
         "enum": ["claude-code", "cherry-claw"],
@@ -222,10 +217,6 @@
       "AgentConfiguration": {
         "type": "object",
         "properties": {
-          "permission_mode": {
-            "$ref": "#/components/schemas/PermissionMode",
-            "default": "default"
-          },
           "max_turns": {
             "type": "integer",
             "default": 10,
@@ -274,13 +265,6 @@
               "type": "string"
             },
             "description": "Array of MCP tool IDs"
-          },
-          "allowed_tools": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Array of allowed tool IDs (whitelist)"
           },
           "configuration": {
             "$ref": "#/components/schemas/AgentConfiguration"
@@ -385,13 +369,6 @@
             },
             "description": "Array of MCP tool IDs"
           },
-          "allowed_tools": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Array of allowed tool IDs (whitelist)"
-          },
           "configuration": {
             "$ref": "#/components/schemas/AgentConfiguration"
           }
@@ -493,13 +470,6 @@
               "type": "string"
             },
             "description": "Array of MCP tool IDs"
-          },
-          "allowed_tools": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Array of allowed tool IDs (whitelist)"
           },
           "configuration": {
             "$ref": "#/components/schemas/AgentConfiguration"
@@ -1185,11 +1155,6 @@
                       "type": "string"
                     },
                     "description": "Accessible directory paths"
-                  },
-                  "permission_mode": {
-                    "type": "string",
-                    "enum": ["readOnly", "acceptEdits", "bypassPermissions"],
-                    "description": "Permission mode"
                   },
                   "max_steps": {
                     "type": "integer",

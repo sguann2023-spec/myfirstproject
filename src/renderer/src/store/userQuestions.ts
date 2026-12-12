@@ -15,85 +15,81 @@ import { isAskUserQuestionTool } from '@shared/userInteraction'
  * - v2 Refactor PR   : https://github.com/CherryHQ/cherry-studio/pull/10162
  * --------------------------------------------------------------------------
  */
-import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk'
 import type { PayloadAction } from '@reduxjs/toolkit'
 import { createSlice } from '@reduxjs/toolkit'
 
-export type ToolPermissionRequestPayload = {
+export type UserQuestionRequestPayload = {
   requestId: string
   toolName: string
   toolId: string
   toolCallId: string
   // 同一次工具调用在渲染端的其它 ID（如 pi 流式合成 ID `pi_tool_...`）。
-  // 工具块持有的是合成 ID，权限请求持有的是命名空间 ID，靠别名才能精确配对。
+  // 工具块持有的是合成 ID，问题请求持有的是命名空间 ID，靠别名才能精确配对。
   toolCallIdAliases?: string[]
   description?: string
-  requiresPermissions: boolean
   input: Record<string, unknown>
   inputPreview: string
   createdAt: number
-  suggestions: PermissionUpdate[]
-  autoApprove?: boolean
 }
 
-export type ToolPermissionResultPayload = {
+export type UserQuestionResultPayload = {
   requestId: string
-  behavior: 'allow' | 'deny'
+  status: 'answered' | 'cancelled'
   message?: string
-  reason: 'response' | 'timeout' | 'aborted' | 'no-window'
+  reason: 'response' | 'aborted' | 'no-window'
   toolCallId?: string
   updatedInput?: Record<string, unknown>
 }
 
-export type ToolPermissionStatus = 'pending' | 'submitting-allow' | 'submitting-deny' | 'invoking'
+export type UserQuestionStatus = 'pending' | 'submitting' | 'invoking'
 
-export type ToolPermissionEntry = ToolPermissionRequestPayload & {
-  status: ToolPermissionStatus
+export type UserQuestionEntry = UserQuestionRequestPayload & {
+  status: UserQuestionStatus
   resolvedInput?: Record<string, unknown>
 }
 
-export interface ToolPermissionsState {
-  requests: Record<string, ToolPermissionEntry>
+export interface UserQuestionsState {
+  requests: Record<string, UserQuestionEntry>
   resolvedInputs: Record<string, Record<string, unknown>>
 }
 
-const ACTIVE_TOOL_PERMISSION_STATUSES: ToolPermissionStatus[] = ['pending', 'submitting-allow', 'submitting-deny', 'invoking']
+const ACTIVE_QUESTION_STATUSES: UserQuestionStatus[] = ['pending', 'submitting', 'invoking']
 
-const initialState: ToolPermissionsState = {
+const initialState: UserQuestionsState = {
   requests: {},
   resolvedInputs: {}
 }
 
-const toolPermissionsSlice = createSlice({
-  name: 'toolPermissions',
+const userQuestionsSlice = createSlice({
+  name: 'userQuestions',
   initialState,
   reducers: {
-    requestReceived: (state, action: PayloadAction<ToolPermissionRequestPayload>) => {
+    requestReceived: (state, action: PayloadAction<UserQuestionRequestPayload>) => {
       const payload = action.payload
       state.requests[payload.requestId] = {
         ...payload,
         status: 'pending'
       }
     },
-    submissionSent: (state, action: PayloadAction<{ requestId: string; behavior: 'allow' | 'deny' }>) => {
-      const { requestId, behavior } = action.payload
+    submissionSent: (state, action: PayloadAction<{ requestId: string }>) => {
+      const { requestId } = action.payload
       const entry = state.requests[requestId]
       if (!entry) return
 
-      entry.status = behavior === 'allow' ? 'submitting-allow' : 'submitting-deny'
+      entry.status = 'submitting'
     },
     submissionFailed: (state, action: PayloadAction<{ requestId: string }>) => {
       const entry = state.requests[action.payload.requestId]
       if (!entry) return
       entry.status = 'pending'
     },
-    requestResolved: (state, action: PayloadAction<ToolPermissionResultPayload>) => {
-      const { requestId, behavior, updatedInput } = action.payload
+    requestResolved: (state, action: PayloadAction<UserQuestionResultPayload>) => {
+      const { requestId, status, updatedInput } = action.payload
       const entry = state.requests[requestId]
 
       if (!entry) return
 
-      if (behavior === 'allow') {
+      if (status === 'answered') {
         entry.status = 'invoking'
         entry.resolvedInput = updatedInput
         if (updatedInput && entry.toolCallId) {
@@ -123,7 +119,7 @@ const toolPermissionsSlice = createSlice({
     },
     clearPending: (state) => {
       for (const [key, entry] of Object.entries(state.requests)) {
-        if (entry.status === 'pending' || entry.status === 'submitting-allow' || entry.status === 'submitting-deny') {
+        if (entry.status === 'pending' || entry.status === 'submitting') {
           delete state.requests[key]
         }
       }
@@ -131,10 +127,10 @@ const toolPermissionsSlice = createSlice({
   }
 })
 
-export const toolPermissionsActions = toolPermissionsSlice.actions
+export const userQuestionsActions = userQuestionsSlice.actions
 
-export const selectActiveToolPermission = (state: ToolPermissionsState): ToolPermissionEntry | null => {
-  const activeEntries = Object.values(state.requests).filter((entry) => ACTIVE_TOOL_PERMISSION_STATUSES.includes(entry.status))
+export const selectActiveQuestion = (state: UserQuestionsState): UserQuestionEntry | null => {
+  const activeEntries = Object.values(state.requests).filter((entry) => ACTIVE_QUESTION_STATUSES.includes(entry.status))
 
   if (activeEntries.length === 0) return null
 
@@ -142,23 +138,22 @@ export const selectActiveToolPermission = (state: ToolPermissionsState): ToolPer
   return activeEntries[0]
 }
 
-const entryMatchesToolCallId = (entry: ToolPermissionEntry, toolCallId: string): boolean =>
+const entryMatchesToolCallId = (entry: UserQuestionEntry, toolCallId: string): boolean =>
   entry.toolCallId === toolCallId || (entry.toolCallIdAliases?.includes(toolCallId) ?? false)
 
-export const selectPendingPermission = (
-  state: ToolPermissionsState,
+export const selectPendingQuestion = (
+  state: UserQuestionsState,
   toolCallId: string
-): ToolPermissionEntry | undefined => {
-  const statusPriority: Record<ToolPermissionStatus, number> = {
+): UserQuestionEntry | undefined => {
+  const statusPriority: Record<UserQuestionStatus, number> = {
     pending: 0,
-    'submitting-allow': 1,
-    'submitting-deny': 2,
+    'submitting': 1,
     invoking: 3
   }
 
   const activeEntries = Object.values(state.requests)
     .filter((entry) => entryMatchesToolCallId(entry, toolCallId))
-    .filter((entry) => ACTIVE_TOOL_PERMISSION_STATUSES.includes(entry.status))
+    .filter((entry) => ACTIVE_QUESTION_STATUSES.includes(entry.status))
 
   if (activeEntries.length === 0) return undefined
 
@@ -171,17 +166,17 @@ export const selectPendingPermission = (
   return activeEntries[0]
 }
 
-export const selectUniqueActivePermissionByToolName = (
-  state: ToolPermissionsState,
+export const selectUniqueActiveQuestionByToolName = (
+  state: UserQuestionsState,
   toolName: string
-): ToolPermissionEntry | undefined => {
+): UserQuestionEntry | undefined => {
   const activeEntries = Object.values(state.requests)
     .filter((entry) => (entry.toolName === toolName || (isAskUserQuestionTool(toolName) && isAskUserQuestionTool(entry.toolName))))
-    .filter((entry) => ACTIVE_TOOL_PERMISSION_STATUSES.includes(entry.status))
+    .filter((entry) => ACTIVE_QUESTION_STATUSES.includes(entry.status))
 
   if (activeEntries.length !== 1) return undefined
 
   return activeEntries[0]
 }
 
-export default toolPermissionsSlice.reducer
+export default userQuestionsSlice.reducer

@@ -82,7 +82,6 @@ describe('ChannelManager', () => {
       sessionId: null,
       config: { bot_token: 'tok', allowed_chat_ids: [] },
       isActive: true,
-      permissionMode: null,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       ...overrides

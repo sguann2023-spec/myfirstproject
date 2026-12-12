@@ -16,7 +16,8 @@ describe('realtime question notification', () => {
     const notify = vi.fn();
     const request = { status: 'pending', input: { questions: ['restored'] } };
     const { restorePendingAskUserQuestion } = load('src/renderer/src/utils/askUserQuestionSnapshot.ts', {
-      selectPendingPermission: () => request,
+      selectPendingQuestion: () => request,
+      isAskUserQuestionTool: name => name === 'AskUserQuestion',
       resolveToolArguments: input => input,
       dispatchTaskInputRequiredNotification: notify
     });
@@ -25,27 +26,27 @@ describe('realtime question notification', () => {
     expect(restored.arguments).toEqual(request.input);
     expect(notify).not.toHaveBeenCalled();
   });
-  it('uses current refs once across subscriptions, excludes auto approval and ordinary permissions', async () => {
+  it('uses current refs once across subscriptions and ignores non-question events', async () => {
     const seenInputRequiredRequestIdsRef = { current: new Set() };
     const chatIdByAgentSessionIdRef = { current: new Map([['runtime', 's1']]) };
     const chatSessionsRef = { current: [{ id: 's1', title: 'latest' }] };
     const notify = vi.fn(), deny = vi.fn(), dispatch = vi.fn();
-    const start = home.indexOf('async (payload) => {', home.indexOf('const offPermissionRequest ='));
+    const start = home.indexOf('async (payload) => {', home.indexOf('const offQuestionRequest ='));
     const end = home.indexOf('\n    });', start);
     const subscribe = () => vm.runInNewContext(`(${home.slice(start, end)}\n})`, {
       seenInputRequiredRequestIdsRef, chatIdByAgentSessionIdRef, chatSessionsRef,
+      isAskUserQuestionTool: name => name === 'AskUserQuestion',
       dispatchTaskInputRequiredNotification: notify,
       appStore: { dispatch, getState: () => ({ messageBlocks: { entities: {} } }) },
-      toolPermissionsActions: { requestReceived: p => p },
-      window: { electronAPI: { agentTools: { respondToPermission: deny } } }, logger: { error: vi.fn() }
+      userQuestionsActions: { requestReceived: p => p },
+      window: { electronAPI: { agentTools: { answerQuestion: deny } } }, logger: { error: vi.fn() }
     });
     const payload = { requestId: 'q1', toolName: 'AskUserQuestion', toolCallId: 'runtime:call' };
     await subscribe()(payload); await subscribe()(payload);
     expect(notify).toHaveBeenCalledExactlyOnceWith({ chatId: 's1', requestId: 'q1', sessionTitle: 'latest' });
-    await subscribe()({ ...payload, requestId: 'auto', autoApprove: true });
     await subscribe()({ ...payload, requestId: 'bash', toolName: 'Bash' });
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(deny).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'deny' }));
+    expect(deny).not.toHaveBeenCalled();
     chatIdByAgentSessionIdRef.current = new Map([['runtime', 's2']]);
     chatSessionsRef.current = [{ id: 's2', title: 'changed' }];
     await subscribe()({ ...payload, requestId: 'q2' });

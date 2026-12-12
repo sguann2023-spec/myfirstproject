@@ -1,6 +1,5 @@
 import type { MCPTool, MCPToolResponse, NormalToolResponse } from '@renderer/types'
 import type { ToolMessageBlock } from '@renderer/types/newMessage'
-import { isToolAutoApproved } from '@renderer/utils/mcp-tools'
 import { Flex, Tooltip } from 'antd'
 import { parse as parsePartialJson } from 'partial-json'
 import {
@@ -16,7 +15,6 @@ import {
   ScanSearch,
   PencilRuler,
   Search,
-  ShieldCheck,
   Terminal,
   Wrench
 } from 'lucide-react'
@@ -223,11 +221,6 @@ const ToolHeader: FC<ToolHeaderProps> = ({
         <ToolName align="center" gap={6}>
           <span className="tool-icon"><Wrench size={14} /></span>
           <span className="name">{displayName}</span>
-          {isToolAutoApproved(mcpTool) && (
-            <Tooltip title={t('message.tools.autoApproveEnabled')} mouseLeaveDelay={0}>
-              <ShieldCheck size={14} color="var(--color-primary)" />
-            </Tooltip>
-          )}
         </ToolName>
         {derivedStats && <Stats>{derivedStats}</Stats>}
         {description && <Description>{description}</Description>}

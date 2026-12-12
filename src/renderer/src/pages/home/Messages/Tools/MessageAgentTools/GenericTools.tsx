@@ -111,13 +111,13 @@ export function StringOutputTool({
 }
 
 // ToolStatus extends MCPToolResponseStatus with UI-derived statuses
-// 'waiting' is a UI status derived from 'pending' + needs approval
+// 'waiting' is a UI status derived from 'pending' + needs user input
 export type ToolStatus = MCPToolResponseStatus | 'waiting'
 
 /**
  * Convert raw data layer status to UI display status
  * @param status - Raw status from MCPToolResponseStatus
- * @param isWaiting - Whether the tool is waiting for user approval
+ * @param isWaiting - Whether the tool is waiting for user input
  * @returns The effective UI status
  */
 export function getEffectiveStatus(status: MCPToolResponseStatus | undefined, isWaiting: boolean): ToolStatus {
@@ -136,7 +136,7 @@ export function ToolStatusIndicator({ status, hasError = false }: { status: Tool
       case 'streaming':
         return { label: t('message.tools.streaming', 'Streaming'), icon: <LoadingIcon />, color: 'primary' }
       case 'waiting':
-        return { label: t('message.tools.pending', 'Awaiting Approval'), icon: <LoadingIcon />, color: 'warning' }
+        return { label: t('message.tools.waitingForInput', 'Waiting for input'), icon: <LoadingIcon />, color: 'warning' }
       case 'pending':
       case 'invoking':
         return { label: t('message.tools.invoking'), icon: <LoadingIcon />, color: 'primary' }

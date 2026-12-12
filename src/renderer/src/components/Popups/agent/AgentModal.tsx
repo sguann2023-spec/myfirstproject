@@ -4,7 +4,6 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import Scrollbar from '@renderer/components/Scrollbar'
 import { HelpTooltip } from '@renderer/components/TooltipIcons'
 import { TopView } from '@renderer/components/TopView'
-import { permissionModeCards } from '@renderer/config/agent'
 import { isWin } from '@renderer/config/constant'
 import { useAgents } from '@renderer/hooks/agents/useAgents'
 import { useUpdateAgent } from '@renderer/hooks/agents/useUpdateAgent'
@@ -14,7 +13,6 @@ import type {
   AgentEntity,
   ApiModel,
   BaseAgentForm,
-  PermissionMode,
   Tool,
   UpdateAgentForm
 } from '@renderer/types'
@@ -42,7 +40,6 @@ const buildAgentForm = (existing?: AgentWithTools): BaseAgentForm => ({
   instructions: existing?.instructions,
   model: existing?.model ?? '',
   accessible_paths: existing?.accessible_paths ? [...existing.accessible_paths] : [],
-  allowed_tools: existing?.allowed_tools ? [...existing.allowed_tools] : [],
   mcps: existing?.mcps ? [...existing.mcps] : [],
   configuration: AgentConfigurationSchema.parse(existing?.configuration ?? {})
 })
@@ -87,7 +84,6 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
     void checkGitBash()
   }, [checkGitBash])
 
-  const selectedPermissionMode = form.configuration?.permission_mode ?? 'default'
 
   const handlePickGitBash = useCallback(async () => {
     try {
@@ -136,39 +132,8 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
         ...prev,
         configuration: {
           ...prevConfig,
-          soul_enabled: checked,
-          permission_mode: checked ? 'bypassPermissions' : prevConfig.permission_mode
+          soul_enabled: checked
         }
-      }
-    })
-  }, [])
-
-  const onPermissionModeChange = useCallback((value: PermissionMode) => {
-    setForm((prev) => {
-      const parsedConfiguration = AgentConfigurationSchema.parse(prev.configuration ?? {})
-      if (parsedConfiguration.permission_mode === value) {
-        if (!prev.configuration) {
-          return {
-            ...prev,
-            configuration: parsedConfiguration
-          }
-        }
-        return prev
-      }
-
-      const nextConfig = {
-        ...parsedConfiguration,
-        permission_mode: value
-      }
-
-      // Disable soul mode when switching away from bypassPermissions
-      if (value !== 'bypassPermissions' && parsedConfiguration.soul_enabled === true) {
-        nextConfig.soul_enabled = false
-      }
-
-      return {
-        ...prev,
-        configuration: nextConfig
       }
     })
   }, [])
@@ -252,7 +217,6 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
       name: form.name,
       model: form.model,
       accessible_paths: form.accessible_paths.length > 0 ? form.accessible_paths : ['/'],
-      allowed_tools: form.allowed_tools ?? [],
       description: form.description,
       instructions: form.instructions,
       configuration: form.configuration,
@@ -314,7 +278,6 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
           instructions: form.instructions,
           model: form.model,
           accessible_paths: [...form.accessible_paths],
-          allowed_tools: [...form.allowed_tools],
           configuration: form.configuration ? { ...form.configuration } : undefined
         } satisfies UpdateAgentForm
 
@@ -333,7 +296,6 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
           instructions: form.instructions,
           model: form.model,
           accessible_paths: [...form.accessible_paths],
-          allowed_tools: [...form.allowed_tools],
           configuration: form.configuration ? { ...form.configuration } : undefined
         } satisfies AddAgentForm
         const result = await addAgent(newAgent)
@@ -354,7 +316,6 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
       form.name,
       form.description,
       form.instructions,
-      form.allowed_tools,
       form.configuration,
       agent,
       t,
@@ -466,31 +427,6 @@ const PopupContainer: React.FC<Props> = ({ agent, afterSubmit, resolve }) => {
               </div>
             </FormItem>
 
-            {!soulEnabled && (
-              <FormItem>
-                <Label>
-                  {t('agent.settings.tooling.permissionMode.title', 'Permission mode')} <RequiredMark>*</RequiredMark>
-                </Label>
-                <Select
-                  value={selectedPermissionMode}
-                  onChange={onPermissionModeChange}
-                  style={{ width: '100%' }}
-                  placeholder={t('agent.settings.tooling.permissionMode.placeholder', 'Select permission mode')}
-                  optionLabelProp="label">
-                  {permissionModeCards.map((item) => (
-                    <Select.Option key={item.mode} value={item.mode} label={t(item.titleKey, item.titleFallback)}>
-                      <PermissionOptionWrapper>
-                        <div className="title">{t(item.titleKey, item.titleFallback)}</div>
-                        <div className="description">{t(item.descriptionKey, item.descriptionFallback)}</div>
-                      </PermissionOptionWrapper>
-                    </Select.Option>
-                  ))}
-                </Select>
-                <HelpText>
-                  {t('agent.settings.tooling.permissionMode.helper', 'Choose how the agent handles tool approvals.')}
-                </HelpText>
-              </FormItem>
-            )}
 
             <FormItem>
               <LabelWithButton>
@@ -677,47 +613,4 @@ const FormFooter = styled.div`
   justify-content: flex-end;
   gap: 8px;
   padding: 10px;
-`
-
-const PermissionOptionWrapper = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 0;
-
-  .title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--color-text-1);
-    margin-bottom: 2px;
-  }
-
-  .description {
-    font-size: 12px;
-    color: var(--color-text-2);
-    line-height: 1.4;
-  }
-
-  .behavior {
-    font-size: 12px;
-    color: var(--color-text-3);
-    line-height: 1.4;
-  }
-
-  .caution {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    font-size: 12px;
-    color: #ff4d4f;
-    margin-top: 4px;
-    padding: 6px 8px;
-    background-color: rgba(255, 77, 79, 0.1);
-    border-radius: 4px;
-
-    svg {
-      flex-shrink: 0;
-      margin-top: 2px;
-    }
-  }
 `

@@ -11,7 +11,6 @@ export const PluginMetadataSchema = z.object({
 
   // Content
   description: z.string().optional(),
-  allowed_tools: z.array(z.string()).optional(), // from frontmatter (for commands)
   tools: z.array(z.string()).optional(), // from frontmatter (for agents and skills)
 
   // Organization

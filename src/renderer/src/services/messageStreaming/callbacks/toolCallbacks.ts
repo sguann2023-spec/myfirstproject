@@ -1,7 +1,7 @@
 import { isAskUserQuestionTool } from '@shared/userInteraction'
 import { loggerService } from '@logger'
 import type { AppDispatch } from '@renderer/store'
-import { selectPendingPermission, selectUniqueActivePermissionByToolName, toolPermissionsActions } from '@renderer/store/toolPermissions'
+import { selectPendingQuestion, selectUniqueActiveQuestionByToolName, userQuestionsActions } from '@renderer/store/userQuestions'
 import type { MCPToolResponse, MCPToolResultContent, NormalToolResponse } from '@renderer/types'
 import { WEB_SEARCH_SOURCE } from '@renderer/types'
 import type { FileMessageBlock, ImageMessageBlock, Message, ToolMessageBlock } from '@renderer/types/newMessage'
@@ -337,7 +337,7 @@ export const createToolCallbacks = (deps: ToolCallbacksDependencies) => {
       if (isAskUserQuestionTool(nextToolResponse.tool?.name)) {
         const existing = existingBlockId ? state.messageBlocks.entities[existingBlockId]?.metadata?.rawMcpToolResponse : undefined
         nextToolResponse.arguments = resolveToolArguments(nextToolResponse.arguments, nextToolResponse.partialArguments,
-          selectPendingPermission(state.toolPermissions, nextToolResponse.id)?.input, existing?.arguments, existing?.partialArguments)
+          selectPendingQuestion(state.userQuestions, nextToolResponse.id)?.input, existing?.arguments, existing?.partialArguments)
       }
 
       if (existingBlockId) {
@@ -419,7 +419,7 @@ export const createToolCallbacks = (deps: ToolCallbacksDependencies) => {
           ...nextToolResponse,
           arguments: resolveToolArguments(
             nextToolResponse.arguments, nextToolResponse.partialArguments,
-            selectPendingPermission(state.toolPermissions, nextToolResponse.id)?.input,
+            selectPendingQuestion(state.userQuestions, nextToolResponse.id)?.input,
             existing?.arguments, existing?.partialArguments
           )
         }
@@ -475,21 +475,21 @@ export const createToolCallbacks = (deps: ToolCallbacksDependencies) => {
       })
       // Read resolvedInput BEFORE removing from store (removeByToolCallId deletes it)
       const state = getState()
-      const toolPermissionsState = state.toolPermissions ?? { requests: {}, resolvedInputs: {} }
-      const fallbackPermission = selectPendingPermission(toolPermissionsState, nextToolResponse.id) ?? (
+      const userQuestionsState = state.userQuestions ?? { requests: {}, resolvedInputs: {} }
+      const fallbackPermission = selectPendingQuestion(userQuestionsState, nextToolResponse.id) ?? (
         isAskUserQuestionTool(nextToolResponse.tool?.name)
-          ? selectUniqueActivePermissionByToolName(toolPermissionsState, 'AskUserQuestion')
+          ? selectUniqueActiveQuestionByToolName(userQuestionsState, 'AskUserQuestion')
           : undefined)
       const resolvedInput =
-        (nextToolResponse?.toolCallId ? toolPermissionsState.resolvedInputs[nextToolResponse.toolCallId] : undefined) ??
-        (nextToolResponse?.id ? toolPermissionsState.resolvedInputs[nextToolResponse.id] : undefined) ??
+        (nextToolResponse?.toolCallId ? userQuestionsState.resolvedInputs[nextToolResponse.toolCallId] : undefined) ??
+        (nextToolResponse?.id ? userQuestionsState.resolvedInputs[nextToolResponse.id] : undefined) ??
         fallbackPermission?.resolvedInput
 
       if (nextToolResponse?.id) {
-        dispatch(toolPermissionsActions.removeByToolCallId({ toolCallId: nextToolResponse.id }))
+        dispatch(userQuestionsActions.removeByToolCallId({ toolCallId: nextToolResponse.id }))
       }
       if (fallbackPermission?.toolCallId && fallbackPermission.toolCallId !== nextToolResponse?.id) {
-        dispatch(toolPermissionsActions.removeByToolCallId({ toolCallId: fallbackPermission.toolCallId }))
+        dispatch(userQuestionsActions.removeByToolCallId({ toolCallId: fallbackPermission.toolCallId }))
       }
       let existingBlockId = toolCallIdToBlockIdMap.get(nextToolResponse.id)
 

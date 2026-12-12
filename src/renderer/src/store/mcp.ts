@@ -105,7 +105,6 @@ export const hubMCPServer: BuiltinMCPServer = {
   isActive: true,
   provider: 'CherryAI',
   installSource: 'builtin',
-  isTrusted: true
 }
 
 /**
@@ -125,7 +124,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: false,
     provider: 'flomo',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -137,7 +135,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: false,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -151,7 +148,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     shouldConfig: true,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -160,7 +156,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: true,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -173,7 +168,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     shouldConfig: true,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -182,7 +176,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: true,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -195,7 +188,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     shouldConfig: true,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -204,7 +196,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: false,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -218,7 +209,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     shouldConfig: true,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -227,7 +217,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: false,
     provider: 'CherryAI',
     installSource: 'builtin',
-    isTrusted: true
   },
   {
     id: nanoid(),
@@ -237,7 +226,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: false,
     provider: 'Nowledge',
     installSource: 'builtin',
-    isTrusted: true
   }
 ] as const
 

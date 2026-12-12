@@ -172,9 +172,7 @@
           "whoamiTip": "💡 Tip: Send /whoami to the bot to get your chat ID in the correct format."
         },
         "security": {
-          "inheritFromAgent": "Inherit from agent",
-          "permissionMode": "Channel Permission Mode",
-          "permissionModeHint": "Override the agent's permission mode for messages from this channel. \"Inherit\" uses the agent's default."
+          "inheritFromAgent": "Inherit from agent"
         },
         "selectAgent": "Select an agent to bind",
         "slack": {
@@ -348,7 +346,6 @@
         "title": "Scheduled Tasks"
       },
       "warning": {
-        "bypassPermissions": "VectcutClaw agents run with Full Auto Mode by default. All tools execute without asking for approval."
       }
     },
     "delete": {
@@ -432,12 +429,6 @@
       "add": {
         "title": "Add a session"
       },
-      "allowed_tools": {
-        "empty": "No tools available for this agent.",
-        "helper": "Pre-approved tools run without manual approval. Unselected tools require approval before use.",
-        "label": "Pre-approved tools",
-        "placeholder": "Select pre-approved tools"
-      },
       "create": {
         "error": {
           "failed": "Failed to add a session"
@@ -485,24 +476,9 @@
           "helper": "Higher values enable longer autonomous runs; lower values keep sessions short.",
           "label": "Conversation turn limit"
         },
-        "permissionMode": {
-          "description": "Control how the agent handles actions that require approval.",
-          "label": "Permission mode",
-          "options": {
-            "acceptEdits": "Accept edits automatically",
-            "bypassPermissions": "Bypass permission checks",
-            "default": "Default (ask before continuing)",
-            "plan": "Planning mode (requires plan approval)"
-          },
-          "placeholder": "Choose a permission behavior"
-        },
         "title": "Advanced Settings"
       },
       "essential": "Essential Settings",
-      "permissionMode": {
-        "tab": "Permission Mode",
-        "title": "Permission Mode"
-      },
       "plugins": {
         "available": {
           "title": "Available Plugins"
@@ -591,42 +567,6 @@
           "inactiveTooltip": "This MCP server is not active. Please start it first.",
           "manageHint": "Need advanced configuration? Visit Settings → MCP Servers.",
           "toggle": "Toggle {{name}}"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "Can read and edit files freely. Asks before running commands.",
-            "title": "Auto-edit Mode"
-          },
-          "bypassPermissions": {
-            "description": "Can do everything without asking. Use with caution.",
-            "title": "Full Auto Mode",
-            "warning": "Use with caution — all tools will run without asking for approval."
-          },
-          "confirmChange": {
-            "description": "Switching modes updates the automatically approved tools.",
-            "title": "Change permission mode?"
-          },
-          "default": {
-            "description": "Can read files freely. Asks before editing or running commands.",
-            "title": "Normal Mode"
-          },
-          "helper": "Choose how the agent handles tool approvals.",
-          "placeholder": "Select permission mode",
-          "plan": {
-            "description": "Can only read files and make plans. Cannot edit files or run commands.",
-            "title": "Plan Mode"
-          },
-          "title": "Permission mode"
-        },
-        "preapproved": {
-          "autoBadge": "Added by mode",
-          "autoDescription": "This tool is auto-approved by the current permission mode.",
-          "autoDisabledTooltip": "Auto-approved by \"{{mode}}\" and cannot be disabled.",
-          "empty": "No tools match your filters.",
-          "mcpBadge": "MCP tool",
-          "requiresApproval": "Requires approval when disabled",
-          "search": "Search tools",
-          "toggle": "Toggle {{name}}"
         }
       },
       "tools": {
@@ -659,43 +599,6 @@
         "in_progress": "In Progress",
         "pending": "Pending"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "Always allow this tool",
-        "allowRequest": "Allow tool request",
-        "denyRequest": "Deny tool request",
-        "hideDetails": "Hide tool details",
-        "runWithOptions": "Run with additional options",
-        "showDetails": "Show tool details"
-      },
-      "button": {
-        "allowAll": "Always Allow",
-        "cancel": "Cancel",
-        "run": "Run"
-      },
-      "confirmation": "Are you sure you want to run this Claude tool?",
-      "defaultDenyMessage": "User denied permission for this tool.",
-      "defaultDescription": "Executes code or system actions in your environment. Make sure the command looks safe before running it.",
-      "error": {
-        "sendFailed": "Failed to send your decision. Please try again."
-      },
-      "executing": "Executing...",
-      "expired": "Expired",
-      "inputPreview": "Tool input preview",
-      "pending": "Waiting for approval",
-      "permissionExpired": "Permission request expired. Waiting for new instructions...",
-      "requiresElevatedPermissions": "This tool requires elevated permissions.",
-      "suggestion": {
-        "permissionUpdateMultiple": "Approving may update multiple session permissions if you chose to always allow this tool.",
-        "permissionUpdateSingle": "Approving may update your session permissions if you chose to always allow this tool."
-      },
-      "toast": {
-        "denied": "Tool request was denied.",
-        "timeout": "Tool request timed out before receiving approval."
-      },
-      "toolPendingFallback": "Tool",
-      "waiting": "Waiting for tool permission decision..."
     },
     "tools": {
       "builtin": {
@@ -2590,7 +2493,6 @@
       "abort_failed": "Tool call abort failed",
       "aborted": "Tool call aborted",
       "approvalRequired": "Tool \"{{tool}}\" requires approval",
-      "autoApproveEnabled": "Auto-approve enabled for this tool",
       "cancelled": "Cancelled",
       "completed": "Completed",
       "error": "Error occurred",
@@ -4796,7 +4698,6 @@
     "confirm_uninstall_package": "Are you sure you want to uninstall the package {{name}} and all its components?",
     "content_saved": "Plugin content saved successfully",
     "detail": {
-      "allowed_tools": "Allowed Tools",
       "author": "Author",
       "content": "Content",
       "description": "Description",
@@ -6444,15 +6345,6 @@
       "timeoutTooltip": "Timeout in seconds for requests to this server, default is 60 seconds",
       "title": "MCP Servers",
       "tools": {
-        "autoApprove": {
-          "label": "Auto Approve",
-          "tooltip": {
-            "confirm": "Are you sure you want to run this MCP tool?",
-            "disabled": "Tool will require manual approval before running",
-            "enabled": "Tool will run automatically without confirmation",
-            "howToEnable": "Enable the tool first to use auto-approve"
-          }
-        },
         "availableTools": "Available Tools",
         "enable": "Enable Tool",
         "inputSchema": {

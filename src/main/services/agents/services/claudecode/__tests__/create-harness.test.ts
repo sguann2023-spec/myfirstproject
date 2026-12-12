@@ -262,7 +262,6 @@ describe('production Pi bridge pre-request context compaction', () => {
 
   async function fixture(input: {
     mode?: 'history' | 'tool-round' | 'codemode'
-    canUseTool?: any
     code?: string
     mcpServers?: any
     gateway?: boolean
@@ -398,7 +397,7 @@ describe('production Pi bridge pre-request context compaction', () => {
             chat_template_kwargs: { enable_thinking: true }
           } }
         } as any,
-        options: { mcpServers: input.mcpServers }, canUseTool: input.canUseTool, pendingFileChanges: new Map()
+        options: { mcpServers: input.mcpServers }, pendingFileChanges: new Map()
       })
       expect(bridge.contextCompaction).toBeDefined()
       unsubscribe = bridge.contextCompaction!.subscribe(event => { progress.push(event); order.push(`progress:${event.phase}`) })
@@ -425,12 +424,21 @@ describe('production Pi bridge pre-request context compaction', () => {
     } finally { await local.cleanup() }
   })
 
-  it('preserves direct Read arguments when automatic approval returns the same input object', async () => {
-    const permission = vi.fn(async (_name, args) => ({ behavior: 'allow', updatedInput: args }))
-    const local = await fixture({ mode: 'tool-round', canUseTool: permission })
+  it('persists script failures as errors through the host result projection', async () => {
+    const local = await fixture({ mode: 'codemode', code: 'throw new Error("EXPECTED_SCRIPT_ERROR")' })
+    try {
+      await local.bridge.harness.prompt('Run a failing script.')
+      const messages = await local.storage.findEntries('message')
+      const result = messages.find(entry => entry.message.role === 'toolResult')?.message
+      expect(result).toMatchObject({ role: 'toolResult', toolName: 'codemode', isError: true })
+      expect(JSON.stringify(result)).toContain('EXPECTED_SCRIPT_ERROR')
+    } finally { await local.cleanup() }
+  })
+
+  it('preserves direct Read arguments without a permission callback', async () => {
+    const local = await fixture({ mode: 'tool-round' })
     try {
       await local.bridge.harness.prompt('Read the local file.')
-      expect(permission).toHaveBeenCalledTimes(1)
       const messages = await local.storage.findEntries('message')
       const result = messages.find(entry => entry.message.role === 'toolResult')?.message
       expect(result).toMatchObject({ role: 'toolResult', toolName: 'Read', isError: false })
@@ -444,8 +452,7 @@ describe('production Pi bridge pre-request context compaction', () => {
       description: 'Echo', inputSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] } }] }))
     server.server.setRequestHandler(CallToolRequestSchema, async request => ({ content: [{ type: 'text', text: String(request.params.arguments?.message) }] }))
     const local = await fixture({ mode: 'codemode', code: 'return await tools.mcp__vectcut__test__echo({message: "nested-ok"})',
-      mcpServers: { test: { type: 'sdk', name: 'test', instance: server } },
-      canUseTool: async (_name, args) => ({ behavior: 'allow', updatedInput: args }) })
+      mcpServers: { test: { type: 'sdk', name: 'test', instance: server } } })
     try {
       await local.bridge.harness.prompt('Run the nested tool.')
       const messages = await local.storage.findEntries('message')
@@ -1805,26 +1812,26 @@ describe('removed builtin AskUserQuestion tool', () => {
 
 
 describe('user interaction MCP lifecycle', () => {
-  it('lists rich schema and returns approved answers through real MCP transport', async () => {
+  it('lists rich schema and returns user answers through real MCP transport', async () => {
     const { default: UserInteractionServer } = await import('@main/mcpServers/user-interaction')
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
-    const server = new UserInteractionServer()
+    const server = new UserInteractionServer(async input => ({ ...input, answers: { 'Next?': 'Go' } }))
     const client = new Client({ name: 'test', version: '1' })
     await server.mcpServer.connect(serverTransport)
     await client.connect(clientTransport)
     try {
       const listed = await client.listTools()
       expect(listed.tools[0].inputSchema.properties).toHaveProperty('questions')
-      expect((await client.callTool({ name: 'AskUserQuestion', arguments: { question: 'Next?' } })).isError).toBe(true)
-      const result = await client.callTool({ name: 'AskUserQuestion', arguments: { question: 'Next?', answers: { 'Next?': 'Go' } } })
+      const result = await client.callTool({ name: 'AskUserQuestion', arguments: { question: 'Next?' } })
       expect(JSON.parse((result.content as any)[0].text).answers).toEqual({ 'Next?': 'Go' })
     } finally { await client.close(); await server.mcpServer.close() }
   })
 
-  it('executes approved answers through the harness MCP bridge', async () => {
+  it('executes user answers through the harness MCP bridge', async () => {
     const { default: UserInteractionServer } = await import('@main/mcpServers/user-interaction')
-    const server = new UserInteractionServer()
+    const ask = vi.fn(async (input: Record<string, unknown>) => ({ ...input, answers: { 'Next?': 'Go' } }))
+    const server = new UserInteractionServer(ask)
     const bridge = await buildMcpTools({
       packageBridge: {} as any,
       invokeContext: { runtime: { workspacePath: os.tmpdir(), traceId: 't' }, projection: { topicId: 't' } } as any,
@@ -1832,11 +1839,35 @@ describe('user interaction MCP lifecycle', () => {
     })
     try {
       expect(bridge.tools[0].name).toBe('mcp__vectcut__user-interaction__AskUserQuestion')
-      const result = await bridge.tools[0].execute('question-call', { question: 'Next?', answers: { 'Next?': 'Go' } })
+      const result = await bridge.tools[0].execute('question-call', { question: 'Next?' })
+      expect(ask).toHaveBeenCalledWith({ question: 'Next?', __toolCallId: 'question-call' }, expect.any(AbortSignal))
       expect(JSON.parse((result.content[0] as any).text).answers).toEqual({ 'Next?': 'Go' })
     } finally { for (const client of bridge.clients) await client.close() }
   })
 
+  it('cancels a waiting user interaction through the MCP execution signal', async () => {
+    const { default: UserInteractionServer } = await import('@main/mcpServers/user-interaction')
+    let started!: () => void
+    const entered = new Promise<void>(resolve => { started = resolve })
+    let cancelled!: () => void
+    const stopped = new Promise<void>(resolve => { cancelled = resolve })
+    const server = new UserInteractionServer((_input, signal) => new Promise((_resolve, reject) => {
+      signal!.addEventListener('abort', () => { cancelled(); reject(signal!.reason) }, { once: true })
+      started()
+    }))
+    const bridge = await buildMcpTools({ packageBridge: {} as any,
+      invokeContext: { runtime: { workspacePath: os.tmpdir(), traceId: 't' }, projection: { topicId: 't' } } as any,
+      options: { mcpServers: { 'user-interaction': { type: 'sdk', name: 'user-interaction', instance: server.mcpServer } } } as any })
+    try {
+      const controller = new AbortController()
+      const run = bridge.tools[0].execute('cancel-question', { question: 'Next?' }, controller.signal)
+      const rejected = expect(run).rejects.toBeDefined()
+      await entered
+      controller.abort(new Error('cancel interaction'))
+      await rejected
+      await stopped
+    } finally { for (const client of bridge.clients) await client.close() }
+  })
 
 })
 

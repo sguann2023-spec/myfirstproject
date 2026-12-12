@@ -92,9 +92,7 @@
           "whoamiTip": "💡 ヒント: ボットに /whoami を送信すると、正しい形式のチャット ID を取得できます。"
         },
         "security": {
-          "inheritFromAgent": "エージェントから継承",
-          "permissionMode": "チャンネル権限モード",
-          "permissionModeHint": "このチャンネルからのメッセージについて、エージェントの権限モードを上書きします。「継承」を選択すると、エージェントのデフォルト設定が使用されます。"
+          "inheritFromAgent": "エージェントから継承"
         },
         "selectAgent": "エージェントを選択してバインドしてください",
         "slack": {
@@ -268,7 +266,6 @@
         "title": "スケジュールタスク"
       },
       "warning": {
-        "bypassPermissions": "VectcutClaw エージェントはデフォルトでフルオートモードで実行されます。すべてのツールは承認なしで実行されます。"
       }
     },
     "delete": {
@@ -352,12 +349,6 @@
       "add": {
         "title": "セッションを追加"
       },
-      "allowed_tools": {
-        "empty": "このエージェントが利用できるツールはありません。",
-        "helper": "事前承認済みのツールを選択します。未選択のツールは使用時に承認が必要になります。",
-        "label": "事前承認済みツール",
-        "placeholder": "事前承認するツールを選択"
-      },
       "create": {
         "error": {
           "failed": "セッションの追加に失敗しました"
@@ -405,24 +396,9 @@
           "helper": "数値が高いほど自律動作の時間が長くなり、数値が低いほど制御しやすくなります。",
           "label": "会話ラウンド数の上限"
         },
-        "permissionMode": {
-          "description": "制御エージェントが認可を必要とする場合の処理方法。",
-          "label": "権限モード",
-          "options": {
-            "acceptEdits": "自動的に編集を受け入れる",
-            "bypassPermissions": "権限チェックをスキップ",
-            "default": "デフォルト（続行する前に確認）",
-            "plan": "計画モード（承認が必要な計画）"
-          },
-          "placeholder": "権限モードを選択"
-        },
         "title": "高級設定"
       },
       "essential": "必須設定",
-      "permissionMode": {
-        "tab": "パーミッションモード",
-        "title": "パーミッションモード"
-      },
       "plugins": {
         "available": {
           "title": "利用可能なプラグイン"
@@ -511,42 +487,6 @@
           "inactiveTooltip": "このMCPサーバーはアクティブではありません。まず起動してください。",
           "manageHint": "高度な設定が必要ですか？設定 → MCPサーバーにアクセスしてください。",
           "toggle": "{{name}}を切り替え"
-        },
-        "permissionMode": {
-          "acceptEdits": {
-            "description": "ファイルの編集とファイルシステムの操作は自動的に承認されます。",
-            "title": "ファイル編集を自動承認"
-          },
-          "bypassPermissions": {
-            "description": "すべての権限プロンプトはスキップされます — 注意して使用してください。",
-            "title": "権限チェックをバイパス",
-            "warning": "注意して使用してください — すべてのツールは承認なしで実行されます。"
-          },
-          "confirmChange": {
-            "description": "モードを切り替えると、自動承認されたツールが更新されます。",
-            "title": "パーミッションモードを変更しますか？"
-          },
-          "default": {
-            "description": "通常の権限チェックが適用されます。",
-            "title": "デフォルト（続行する前に確認）"
-          },
-          "helper": "エージェントがツール使用の承認を処理する方法を指定",
-          "placeholder": "権限モードを選択",
-          "plan": {
-            "description": "Claudeは読み取り専用ツールのみを使用し、実行前に計画を提示します。",
-            "title": "計画モード（近日公開）"
-          },
-          "title": "権限モード"
-        },
-        "preapproved": {
-          "autoBadge": "モードによって追加されました",
-          "autoDescription": "このツールは現在の権限モードによって自動承認されています。",
-          "autoDisabledTooltip": "「{{mode}}」によって自動承認されており、無効化できません。",
-          "empty": "フィルターに一致するツールはありません。",
-          "mcpBadge": "MCPツール",
-          "requiresApproval": "無効にするには承認が必要",
-          "search": "検索ツール",
-          "toggle": "{{name}}を切り替える"
         }
       },
       "tools": {
@@ -579,43 +519,6 @@
         "in_progress": "進行中",
         "pending": "保留中"
       }
-    },
-    "toolPermission": {
-      "aria": {
-        "allowAllRequest": "常にこのツールを許可する",
-        "allowRequest": "ツールリクエストを許可",
-        "denyRequest": "ツールリクエストを拒否",
-        "hideDetails": "ツールの詳細を非表示",
-        "runWithOptions": "追加オプションで実行",
-        "showDetails": "ツールの詳細を表示"
-      },
-      "button": {
-        "allowAll": "常に許可",
-        "cancel": "キャンセル",
-        "run": "走る"
-      },
-      "confirmation": "このClaudeツールを実行してもよろしいですか？",
-      "defaultDenyMessage": "ユーザーはこのツールの使用を拒否しました。",
-      "defaultDescription": "環境内でコードまたはシステムアクションを実行します。実行前にコマンドが安全であることを確認してください。",
-      "error": {
-        "sendFailed": "決定の送信に失敗しました。もう一度お試しください。"
-      },
-      "executing": "実行中...",
-      "expired": "期限切れ",
-      "inputPreview": "ツール入力プレビュー",
-      "pending": "保留中（{{seconds}}秒）",
-      "permissionExpired": "許可リクエストの期限が切れました。新しい指示を待っています...",
-      "requiresElevatedPermissions": "このツールは昇格した権限が必要です。",
-      "suggestion": {
-        "permissionUpdateMultiple": "承認すると、このツールを常に許可することを選択した場合、複数のセッション権限が更新されることがあります。",
-        "permissionUpdateSingle": "承認すると、このツールを常に許可することを選択した場合、セッションの権限が更新されることがあります。"
-      },
-      "toast": {
-        "denied": "ツールリクエストは拒否されました。",
-        "timeout": "ツールリクエストは承認を受ける前にタイムアウトしました。"
-      },
-      "toolPendingFallback": "ツール",
-      "waiting": "ツールの許可決定を待っています..."
     },
     "tools": {
       "builtin": {
@@ -2481,7 +2384,6 @@
       "abort_failed": "ツール呼び出し中断失敗",
       "aborted": "ツール呼び出し中断",
       "approvalRequired": "ツール「{{tool}}」は承認が必要です",
-      "autoApproveEnabled": "このツールは自動承認が有効になっています",
       "cancelled": "キャンセル",
       "completed": "完了",
       "error": "エラーが発生しました",
@@ -3321,7 +3223,6 @@
     "confirm_uninstall_package": "パッケージ「{{name}}」とそのすべてのコンポーネントをアンインストールしてもよろしいですか？",
     "content_saved": "プラグインコンテンツが正常に保存されました",
     "detail": {
-      "allowed_tools": "許可されたツール",
       "author": "著者",
       "content": "コンテンツ",
       "description": "説明",
@@ -4958,15 +4859,6 @@
       "timeoutTooltip": "このサーバーへのリクエストのタイムアウト時間（秒）、デフォルトは60秒です",
       "title": "MCP",
       "tools": {
-        "autoApprove": {
-          "label": "自動承認",
-          "tooltip": {
-            "confirm": "このMCPツールを実行してもよろしいですか？",
-            "disabled": "ツールは実行前に手動承認が必要です",
-            "enabled": "ツールは承認なしで自動実行されます",
-            "howToEnable": "ツールを有効にしてから自動承認を使用できます"
-          }
-        },
         "availableTools": "利用可能なツール",
         "enable": "ツールを有効にする",
         "inputSchema": {

@@ -47,7 +47,7 @@ vi.mock('../../SessionMessageService', () => ({
 
 vi.mock('../../ChannelService', () => ({
   channelService: {
-    getChannel: vi.fn().mockResolvedValue({ id: 'channel-1', sessionId: null, permissionMode: null }),
+    getChannel: vi.fn().mockResolvedValue({ id: 'channel-1', sessionId: null }),
     updateChannel: vi.fn().mockResolvedValue(null),
     findBySessionId: vi.fn().mockResolvedValue(null)
   }
@@ -343,8 +343,8 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', 'New session created.')
   })
 
-  it('creates a WeChat session in wechatclaw with persisted channel/chat identity and permission mode', async () => {
-    vi.mocked(channelService.getChannel).mockResolvedValue({ permissionMode: 'bypassPermissions' } as any)
+  it('creates a WeChat session in wechatclaw with persisted channel/chat identity', async () => {
+    vi.mocked(channelService.getChannel).mockResolvedValue({} as any)
     vi.mocked(sessionService.createSession).mockResolvedValueOnce({ id: 'wechat-session', agent_id: 'agent-1' } as any)
 
     await channelMessageHandler['resolveSession']('agent-1', 'channel-1', 'wechat', 'chat-1')
@@ -353,8 +353,7 @@ describe('ChannelMessageHandler', () => {
       accessible_paths: ['/tmp/channel-data/wechatclaw'],
       configuration: {
         selected_workspace_path: '/tmp/channel-data/wechatclaw',
-        wechat_channel: { channelId: 'channel-1', chatId: 'chat-1' },
-        permission_mode: 'bypassPermissions'
+        wechat_channel: { channelId: 'channel-1', chatId: 'chat-1' }
       }
     })
     expect(channelService.updateChannel).toHaveBeenCalledWith('channel-1', { sessionId: 'wechat-session' })
@@ -485,7 +484,7 @@ describe('ChannelMessageHandler', () => {
   })
 
   it('WeChat /new fixes legacy space without inheriting runtime state', async () => {
-    vi.mocked(channelService.getChannel).mockResolvedValue({ sessionId: 'old', permissionMode: 'acceptEdits' } as any)
+    vi.mocked(channelService.getChannel).mockResolvedValue({ sessionId: 'old' } as any)
     vi.mocked(sessionService.getSession).mockResolvedValue({
       id: 'old', accessible_paths: ['/tmp/renamed'], configuration: {
         selected_workspace_path: '/tmp/renamed', runtime_session_id: 'do-not-copy',
@@ -500,7 +499,7 @@ describe('ChannelMessageHandler', () => {
 
     expect(sessionService.createSession).toHaveBeenCalledExactlyOnceWith('agent-1', {
       accessible_paths: ['/tmp/channel-data/wechatclaw'], configuration: {
-        selected_workspace_path: '/tmp/channel-data/wechatclaw', permission_mode: 'acceptEdits',
+        selected_workspace_path: '/tmp/channel-data/wechatclaw',
         wechat_channel: { channelId: 'channel-1', chatId: 'chat-1' }
       }
     })
@@ -931,7 +930,6 @@ describe('ChannelMessageHandler', () => {
     vi.mocked(channelService.getChannel).mockResolvedValueOnce({
       id: 'channel-1',
       sessionId: 'session-1',
-      permissionMode: null
     } as any)
     vi.mocked(sessionService.getSession).mockResolvedValueOnce(session1 as any)
     vi.mocked(sessionMessageService.createSessionMessage).mockResolvedValueOnce(

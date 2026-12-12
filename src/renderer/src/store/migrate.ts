@@ -3300,10 +3300,6 @@ const migrateConfig = {
   },
   '202': (state: RootState) => {
     try {
-      const filesystemServer = state.mcp?.servers?.find((s: any) => s.name === '@cherry/filesystem')
-      if (filesystemServer && filesystemServer.disabledAutoApproveTools === undefined) {
-        filesystemServer.disabledAutoApproveTools = ['write', 'edit', 'delete']
-      }
       return state
     } catch (error) {
       logger.error('migrate 202 error', error as Error)
@@ -3392,20 +3388,6 @@ const migrateConfig = {
   },
   '206': (state: RootState) => {
     try {
-      const { sessionToolOrder } = state.inputTools
-      const permissionModeKey = 'permission_mode'
-      if (
-        sessionToolOrder &&
-        !sessionToolOrder?.visible?.includes(permissionModeKey) &&
-        !sessionToolOrder?.hidden?.includes(permissionModeKey)
-      ) {
-        const createSessionIndex = sessionToolOrder.visible.indexOf('create_session')
-        if (createSessionIndex !== -1) {
-          sessionToolOrder.visible.splice(createSessionIndex + 1, 0, permissionModeKey)
-        } else {
-          sessionToolOrder.visible.unshift(permissionModeKey)
-        }
-      }
       logger.info('migrate 206 success')
       return state
     } catch (error) {

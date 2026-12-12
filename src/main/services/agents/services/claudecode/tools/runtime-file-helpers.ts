@@ -1,7 +1,5 @@
-import { isAskUserQuestionTool } from '@shared/userInteraction'
 import * as fs from 'node:fs'
 import path from 'node:path'
-import { buildVectcutMcpToolName, normalizeVectcutMcpToolName } from '@shared/mcp'
 
 import { fileChangeJournalService } from '../session-architecture/FileChangeJournalService'
 
@@ -13,31 +11,11 @@ export type PendingFileChangeSnapshot = {
   beforeHash?: string
 }
 
-export type ApprovalCacheValue =
-  | { behavior: 'allow'; updatedInput: Record<string, unknown> }
-  | { behavior: 'deny'; message: string }
-
 export const normalizeToolName = (name: string): string =>
   name.startsWith('builtin_') ? name.slice('builtin_'.length) : name
 
-export const requiresInteractiveApproval = (name: string): boolean => isAskUserQuestionTool(name)
-
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
-
-export const attachInternalToolContext = (
-  toolName: string,
-  toolInput: Record<string, unknown>,
-  toolCallId: string
-): Record<string, unknown> => {
-  if (normalizeVectcutMcpToolName(normalizeToolName(toolName)) === buildVectcutMcpToolName('copylab', 'derive_copy_prompt')) {
-    return {
-      ...toolInput,
-      __toolCallId: toolCallId
-    }
-  }
-  return toolInput
-}
 
 export const resolveToolFilePath = (toolInput: unknown, defaultCwd: string): string | null => {
   const input = isRecord(toolInput) ? toolInput : null

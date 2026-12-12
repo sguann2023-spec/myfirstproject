@@ -34,14 +34,6 @@ import { BaseService } from '../BaseService'
 import { AgentModelValidationError } from '../errors'
 
 class TestBaseService extends BaseService {
-  public normalize(
-    allowedTools: string[] | undefined,
-    tools: Tool[],
-    legacyIdMap?: Map<string, string>
-  ): string[] | undefined {
-    return this.normalizeAllowedTools(allowedTools, tools, legacyIdMap)
-  }
-
   public async validateModels(
     agentType: AgentType,
     models: Partial<Record<AgentModelField, string | undefined>>,
@@ -55,14 +47,6 @@ class TestBaseService extends BaseService {
   }
 }
 
-const buildMcpTool = (id: string): Tool => ({
-  id,
-  name: id,
-  type: 'mcp',
-  description: 'test tool',
-  requirePermissions: true
-})
-
 describe('BaseService MCP metadata mode', () => {
   it('does not call live discovery and preserves unresolved approvals', async () => {
     vi.mocked(mcpApiService.getServerMetadata).mockReturnValue({ value: undefined, loading: true, error: false })
@@ -72,72 +56,12 @@ describe('BaseService MCP metadata mode', () => {
     expect(result.tools_loading).toBe(true)
     expect(result.tools_error).toBe(false)
     expect(mcpApiService.getServerInfo).not.toHaveBeenCalled()
-    expect(service.normalize(['mcp_slow_tool'], result.tools, result.legacyIdMap)).toEqual(['mcp_slow_tool'])
   })
 
   it('keeps default mode blocking for execution callers', async () => {
     vi.mocked(mcpApiService.getServerInfo).mockResolvedValue(null)
     await new TestBaseService().listMcpTools('claude-code', ['live'])
     expect(mcpApiService.getServerInfo).toHaveBeenCalledWith('live')
-  })
-})
-
-describe('BaseService.normalizeAllowedTools', () => {
-  const service = new TestBaseService()
-
-  it('returns undefined or empty inputs unchanged', () => {
-    expect(service.normalize(undefined, [])).toBeUndefined()
-    expect(service.normalize([], [])).toEqual([])
-  })
-
-  it('normalizes legacy MCP tool IDs and deduplicates entries', () => {
-    const tools: Tool[] = [
-      buildMcpTool('mcp__server_one__tool_one'),
-      buildMcpTool('mcp__server_two__tool_two'),
-      { id: 'custom_tool', name: 'custom_tool', type: 'custom' }
-    ]
-
-    const legacyIdMap = new Map<string, string>([
-      ['mcp__server-1__tool-one', 'mcp__server_one__tool_one'],
-      ['mcp_server-1_tool-one', 'mcp__server_one__tool_one'],
-      ['mcp__server-2__tool-two', 'mcp__server_two__tool_two']
-    ])
-
-    const allowedTools = [
-      'mcp__server-1__tool-one',
-      'mcp_server-1_tool-one',
-      'mcp_server_one_tool_one',
-      'mcp__server_one__tool_one',
-      'custom_tool',
-      'mcp__server_two__tool_two',
-      'mcp_server_two_tool_two',
-      'mcp__server-2__tool-two'
-    ]
-
-    expect(service.normalize(allowedTools, tools, legacyIdMap)).toEqual([
-      'mcp__server_one__tool_one',
-      'custom_tool',
-      'mcp__server_two__tool_two'
-    ])
-  })
-
-  it('keeps legacy IDs when no matching MCP tool exists', () => {
-    const tools: Tool[] = [buildMcpTool('mcp__server_one__tool_one')]
-    const legacyIdMap = new Map<string, string>([['mcp__server-1__tool-one', 'mcp__server_one__tool_one']])
-
-    const allowedTools = ['mcp__unknown__tool', 'mcp__server_one__tool_one']
-
-    expect(service.normalize(allowedTools, tools, legacyIdMap)).toEqual([
-      'mcp__unknown__tool',
-      'mcp__server_one__tool_one'
-    ])
-  })
-
-  it('returns allowed tools unchanged when no MCP tools are available', () => {
-    const allowedTools = ['custom_tool', 'builtin_tool']
-    const tools: Tool[] = [{ id: 'custom_tool', name: 'custom_tool', type: 'custom' }]
-
-    expect(service.normalize(allowedTools, tools)).toEqual(allowedTools)
   })
 })
 

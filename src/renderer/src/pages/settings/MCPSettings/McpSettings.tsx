@@ -4,7 +4,6 @@ import { DeleteIcon } from '@renderer/components/Icons'
 import Scrollbar from '@renderer/components/Scrollbar'
 import { useTheme } from '@renderer/context/ThemeProvider'
 import { useMCPServer, useMCPServers } from '@renderer/hooks/useMCPServers'
-import { useMCPServerTrust } from '@renderer/hooks/useMCPServerTrust'
 import MCPDescription from '@renderer/pages/settings/MCPSettings/McpDescription'
 import type { MCPPrompt, MCPResource, MCPServer, MCPTool } from '@renderer/types'
 import { parseKeyValueString } from '@renderer/utils/env'
@@ -71,7 +70,6 @@ const McpSettings: React.FC = () => {
   const decodedServerId = serverId ? decodeURIComponent(serverId) : ''
   const server = useMCPServer(decodedServerId).server as MCPServer
   const { deleteMCPServer, updateMCPServer } = useMCPServers()
-  const { ensureServerTrusted } = useMCPServerTrust()
   const [serverType, setServerType] = useState<MCPServer['type']>('stdio')
   const [form] = Form.useForm<MCPFormValues>()
   const [loading, setLoading] = useState(false)
@@ -427,14 +425,7 @@ const McpSettings: React.FC = () => {
     }
 
     await form.validateFields()
-    let serverForUpdate = server
-    if (active) {
-      const trustedServer = await ensureServerTrusted(server)
-      if (!trustedServer) {
-        return
-      }
-      serverForUpdate = trustedServer
-    }
+    const serverForUpdate = server
 
     setLoadingServer(serverForUpdate.id)
     const oldActiveState = serverForUpdate.isActive
@@ -489,33 +480,6 @@ const McpSettings: React.FC = () => {
       const updatedServer = {
         ...server,
         disabledTools
-      }
-
-      // Save the updated server configuration
-      // await window.api.mcp.updateServer(updatedServer)
-      updateMCPServer(updatedServer)
-    },
-    [server, updateMCPServer]
-  )
-
-  // Handle toggling auto-approve for a tool
-  const handleToggleAutoApprove = useCallback(
-    async (tool: MCPTool, autoApprove: boolean) => {
-      let disabledAutoApproveTools = [...(server.disabledAutoApproveTools || [])]
-
-      if (autoApprove) {
-        disabledAutoApproveTools = disabledAutoApproveTools.filter((name) => name !== tool.name)
-      } else {
-        // Add tool to disabledTools if it's being disabled
-        if (!disabledAutoApproveTools.includes(tool.name)) {
-          disabledAutoApproveTools.push(tool.name)
-        }
-      }
-
-      // Update the server with new disabledTools
-      const updatedServer = {
-        ...server,
-        disabledAutoApproveTools
       }
 
       // Save the updated server configuration
@@ -744,7 +708,6 @@ const McpSettings: React.FC = () => {
             tools={tools}
             server={server}
             onToggleTool={handleToggleTool}
-            onToggleAutoApprove={handleToggleAutoApprove}
           />
         )
       },

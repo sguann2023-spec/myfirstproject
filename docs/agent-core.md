@@ -1,13 +1,15 @@
 # Agent Core 迁移 PRD
 
+> 2026-12-11 修订：VectCut 的工具审批和权限模式已删除；AskUserQuestion 使用独立交互链路。实际实现以 `docs/codemode-tool-discovery.md` 为准。本文其余迁移规划仍需后续实现。
+
 ## 背景
 
 当前主流程入口是 `src/main/services/agents/services/claudecode/index.ts`。这个文件已经不是单纯的模型调用层，而是把以下职责全部揉在一起：
 
 - Claude Agent SDK 进程启动与流式解析
 - Provider / Runtime 鉴权与环境变量拼装
-- capability routing / tool surface / permission gating
-- 内建 MCP server 挂载与 auto allow 策略
+- capability routing / tool surface / execution lifecycle
+- 内建 MCP server 挂载与执行生命周期
 - skill reconcile / skill invoke prompt 注入
 - 会话分段、压缩、artifact、file change journal
 - UI stream chunk 转换、slash command 同步、browser screenshot bridge
@@ -64,7 +66,7 @@
 4. 保留现有 CapCut 业务能力：
    - capability router
    - MCP server 动态挂载
-   - tool permission / AskUserQuestion 审批
+   - 独立 AskUserQuestion 用户交互
    - skills 发现、路由、激活与注入
    - browser screenshot 桥接
    - artifact / file change / session UI 持久化
@@ -90,7 +92,7 @@
 5. 现有核心场景可跑通：
    - 纯对话
    - workspace read/write
-   - AskUserQuestion 审批
+   - AskUserQuestion 用户交互
    - browser 使用与 screenshot 回注
    - subtitle/video-understand 等 MCP 任务型工具
    - skill 命中与执行
@@ -119,9 +121,7 @@
 
 4. **工具治理层**
    - tool surface
-   - allow / deny
-   - auto allow
-   - pre/post tool hook
+      - pre/post tool hook
    - read-before-write guard
 
 5. **业务能力装配层**
@@ -216,9 +216,9 @@
 - capability router 选能力
 - 消费 `CapCutSkillRuntime` 的 skill snapshot
 - 输出当前轮次最小 active tools 集，而不是默认全量挂载
-- tool surface / allowed tools / auto allow
+- tool surface / execution lifecycle
 - MCP server registry 与实例生命周期
-- AskUserQuestion / 审批逻辑
+- AskUserQuestion 交互逻辑
 
 #### 5. CapCutSessionProjection
 
@@ -275,7 +275,7 @@ claudecode/
   tools/
     registry.ts                   # 所有工具注册入口
     capability-tools.ts           # capability -> tools 映射
-    approval.ts                   # AskUserQuestion / tool 审批
+    user-questions.ts              # 独立用户交互
     mcp-registry.ts               # MCP server 挂载与生命周期
   session/
     projection.ts                 # pi session -> 当前 DB 投影
@@ -472,8 +472,6 @@ bridges
 
 - `allTools`
 - `activeToolNames`
-- `allowedTools`
-- `autoAllowTools`
 - `mountedMcpServers`
 - `toolLayer`
 
@@ -570,8 +568,6 @@ type SkillRuntimeSnapshot = {
 type ToolRuntimeSnapshot = {
   allTools: AgentHarnessTool<any>[]
   activeToolNames: string[]
-  allowedTools: string[]
-  autoAllowTools: string[]
   toolLayer: string
   mountedMcpServers: Array<{
     key: string
@@ -815,8 +811,8 @@ type SyncSlashCommands = (input: {
 
 #### 3. tool 装配状态 vs tool 执行状态
 
-- 装配状态：哪些工具可用、哪些激活、哪些 auto allow
-- 执行状态：本次 tool call 是否通过审批、tool result 是什么
+- 装配状态：哪些工具可用、哪些激活
+- 执行状态：本次 tool call 的取消状态、tool result 是什么
 
 规则：
 
@@ -842,7 +838,6 @@ type SyncSlashCommands = (input: {
 - `inputSchema`
 - `execute()`
 - `executionMode`
-- `permission metadata`
 
 #### 2. tool 调用前后统一走 hook
 
@@ -854,9 +849,8 @@ type SyncSlashCommands = (input: {
 
 这里处理：
 
-- AskUserQuestion 审批
+- AskUserQuestion 用户交互
 - read-before-write guard
-- auto allow / allowed tools
 - tool result 摘要或桥接触发
 
 #### 3. tool result 不直接回写 UI
@@ -947,7 +941,7 @@ pi event
 | skill scan / reconcile / activation | CapCut 保留，作为 runtime capability |
 | skill invoke context | CapCut 保留，输出给 prompt composer / tools |
 | MCP server 动态挂载 | CapCut 保留，输出为 pi tools |
-| AskUserQuestion 审批 | CapCut 保留，挂到 pi tool hook |
+| AskUserQuestion 用户交互 | CapCut 保留，由独立 MCP 执行链路处理 |
 | browser screenshot 回注 | CapCut 保留，挂到 pi event/hook |
 | artifact / file journal | CapCut 保留，改成事件投影 |
 | slash commands 同步 | CapCut 保留 |
@@ -1072,7 +1066,7 @@ pi event
 - skill 命中与激活
 - builtin tools
 - MCP server registry
-- AskUserQuestion 审批
+- AskUserQuestion 用户交互
 - active tools 路由闭环
 
 验收：
@@ -1153,18 +1147,9 @@ pi event
 - 必须把 active tools 缩面纳入主计划
 - 不接受“只切 pi loop，不改 routing”这种半迁移方案
 
-### 4. 工具权限链路回归
+### 4. 工具执行与用户交互回归
 
-尤其是：
-
-- AskUserQuestion 强制审批
-- read-before-write guard
-- auto allow / allowedTools 规则
-
-策略：
-
-- 全部迁到 pi hook 层统一处理
-- 做专门回归样例
+VectCut 不维护工具权限审批、预批准名单或权限模式；不向运行时安装默认允许回调。AskUserQuestion 使用独立的问题请求/回答通道。参数校验、文件变更快照、取消及超时按执行生命周期处理。
 
 ### 5. browser screenshot 回注链路丢失
 
@@ -1190,7 +1175,7 @@ pi event
 
 - 纯文本对话正常
 - 单工具、并行工具、失败工具正常
-- AskUserQuestion 审批正常
+- AskUserQuestion 用户交互正常
 - browser 打开、截图、截图回注正常
 - workspace read/write 正常
 - subtitle recognition / video understand 任务型工具正常
@@ -1224,7 +1209,7 @@ pi event
 1. 先把现有 `index.ts` 按职责拆薄
 2. 同时把 skills 前移成 runtime 核心能力并定接口
 3. 再引入 pi `AgentHarness` 最小链路
-4. 再迁工具和权限
+4. 再迁工具与用户交互
 5. 再迁 session 投影
 6. 最后删 Claude 旧链路
 

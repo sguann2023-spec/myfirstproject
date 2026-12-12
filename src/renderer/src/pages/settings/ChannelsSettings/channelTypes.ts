@@ -73,7 +73,6 @@ export type ChannelData = {
   sessionId?: string | null
   config: Record<string, unknown>
   isActive: boolean
-  permissionMode?: string | null
   createdAt?: number | null
   updatedAt?: number | null
 }

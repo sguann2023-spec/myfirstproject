@@ -29,8 +29,7 @@ export const SoulModeSetting = ({ base: agentBase, update }: SoulModeSettingProp
         id: agentBase.id,
         configuration: {
           ...config,
-          soul_enabled: checked,
-          ...(checked ? { permission_mode: 'bypassPermissions' as const } : {})
+          soul_enabled: checked
         }
       } satisfies UpdateAgentBaseForm)
     },
