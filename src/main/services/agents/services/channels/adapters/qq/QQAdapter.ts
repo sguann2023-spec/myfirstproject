@@ -10,7 +10,7 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
-import { isSlashCommand } from '../../constants'
+import { isSlashCommand, parseSlashCommand } from '../../constants'
 import { splitMessage } from '../../utils'
 
 const QQ_MAX_LENGTH = 2000
@@ -387,10 +387,6 @@ class QQAdapter extends ChannelAdapter {
     const text = this.parseContent(msg.content)
 
     if (isSlashCommand(text)) {
-      if (text.startsWith('/whoami')) {
-        await this.sendWhoami(chatId)
-        return
-      }
       this.emitCommand(chatId, userId, userName, text)
       return
     }
@@ -477,37 +473,9 @@ class QQAdapter extends ChannelAdapter {
   }
 
   private emitCommand(chatId: string, userId: string, userName: string, text: string): void {
-    const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
-    this.emit('command', { chatId, userId, userName, command: cmd })
-  }
-
-  private async sendWhoami(chatId: string): Promise<void> {
-    const [type] = chatId.split(':')
-    const typeLabel =
-      type === 'c2c' ? 'Private' : type === 'group' ? 'Group' : type === 'channel' ? 'Guild Channel' : 'Direct Message'
-
-    const message = [
-      `📍 Chat Info`,
-      ``,
-      `Type: ${typeLabel}`,
-      `Chat ID: ${chatId}`,
-      ``,
-      `To enable notifications for this chat:`,
-      `1. Go to Agent Settings → Channels → QQ`,
-      `2. Add "${chatId}" to Allowed Chat IDs`,
-      `3. Enable "Receive Notifications"`,
-      ``,
-      `Then use the notify tool or scheduled tasks will send messages here.`
-    ].join('\n')
-
-    try {
-      await this.sendMessage(chatId, message)
-    } catch (err) {
-      this.log.error('Failed to send whoami response', {
-        chatId,
-        error: err instanceof Error ? err.message : String(err)
-      })
-    }
+    const parsed = parseSlashCommand(text)
+    if (!parsed) return
+    this.emit('command', { chatId, userId, userName, ...parsed })
   }
 
   // oxlint-disable-next-line no-unused-vars -- abstract method signature

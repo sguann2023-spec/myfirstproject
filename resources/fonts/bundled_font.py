@@ -23,7 +23,7 @@ def _catalog(root):
         raise ValueError("Invalid bundled font manifest")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     fonts = [{"slug": DEFAULT_FONT_ID, "family": "Noto Sans CJK SC",
-              "file": "noto/NotoSansCJKsc-Regular.otf", "variable": False}]
+              "file": "noto-sans-sc/NotoSansCJKsc-Regular.otf", "variable": False}]
     seen = {DEFAULT_FONT_ID}
     for entry in manifest["fonts"]:
         font_id = entry["slug"]

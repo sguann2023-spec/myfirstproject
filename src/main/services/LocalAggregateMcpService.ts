@@ -48,6 +48,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: MaterialsServer },
       { default: MediaSearchServer },
       { default: PhotoSearchServer },
+      { default: PointsTransactionsServer },
       { default: VideoPortraitMatteServer },
       { default: ScraptToolServer },
       { default: DouyinShopSearchServer },
@@ -97,6 +98,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/materials'),
       import('@main/mcpServers/media-search'),
       import('@main/mcpServers/photo-search'),
+      import('@main/mcpServers/points-transactions'),
       import('@main/mcpServers/video-portrait-matte'),
       import('@main/mcpServers/scrapt-tool'),
       import('@main/mcpServers/douyin-shop-search'),
@@ -206,6 +208,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       {
         serverId: 'speech',
         serverName: 'speech',
+        timeoutMs: 5 * 60 * 1000,
         createInstance: () => new SpeechGenerateServer().mcpServer
       },
       {
@@ -352,6 +355,11 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverId: 'system',
         serverName: 'system',
         createInstance: () => new SystemServer().mcpServer
+      },
+      {
+        serverId: 'points-transactions',
+        serverName: 'points-transactions',
+        createInstance: () => new PointsTransactionsServer().mcpServer
       },
       {
         serverId: 'skills',

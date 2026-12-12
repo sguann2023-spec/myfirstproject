@@ -157,21 +157,26 @@ test('bad downloaded gzip rejected before decompress/execute and temp cleaned', 
 test('builder rejects missing/tampered inputs and unsupported Windows arch', async t => {
   const root = temp(t)
   const context = { electronPlatformName: 'darwin', arch: 3, packager: { projectDir: root, appInfo: { productFilename: 'Test' } }, appOutDir: root }
-  assert.deepEqual(hooks.archesFor(context), ['x64', 'arm64'])
+  assert.deepEqual(hooks.archesFor(context), ['arm64'])
+  assert.deepEqual(hooks.archesFor({ ...context, arch: 1 }), ['x64'])
+  assert.throws(() => hooks.archesFor({ ...context, arch: 4 }), /Unsupported macOS ffprobe/)
   await assert.rejects(hooks.beforePack(context))
   await assert.rejects(hooks.afterPack(context))
   assert.throws(() => hooks.archesFor({ ...context, electronPlatformName: 'win32' }), /Only win32/)
   assert.equal(hooks.packagedDir(context, 'arm64'), path.join(root, 'Test.app', 'Contents', 'Frameworks', 'ffprobe', 'darwin', 'arm64'))
 })
-test('builder config removes old mappings and allows identical universal copies', () => {
+test('builder config removes old mappings and ships only the target arch slice', () => {
   const config = require('../electron-builder.config.cjs')
   assert.equal(JSON.stringify(config.extraResources).includes('ffprobe-static'), false)
   assert.equal(JSON.stringify(config.mac.extraFiles).includes('ffprobe-static'), false)
-  assert.match(config.mac.x64ArchFiles, /ffprobe\/darwin/)
+  assert.equal(config.mac.x64ArchFiles, undefined)
   // Hooks are composed with FFmpeg checks; don't require function identity.
   assert.equal(typeof config.beforePack, 'function')
   assert.equal(typeof config.afterPack, 'function')
-  assert.match(config.mac.x64ArchFiles, /resources\/ffmpeg\/darwin/)
+  const macResources = JSON.stringify(config.mac.extraResources)
+  assert.match(macResources, /resources\/ffmpeg\/darwin\/\$\{arch\}/)
+  assert.match(macResources, /resources\/python\/darwin\/\$\{arch\}/)
+  assert.match(macResources, /resources\/douyin-open-cli\/darwin\/\$\{arch\}/)
 })
 test('builder removes legacy and new ffprobe mappings but preserves unrelated files', () => {
   const vm = require('node:vm')
@@ -292,37 +297,25 @@ test('split source validation checks architecture independently of binary digest
     assert.throws(() => prepare.verifyDirectory(dir, 'darwin', arch, sidecars), /Architecture mismatch/)
   }
 })
-test('Mac x64 and arm64 staging split sidecars; universal validates without writes', async t => {
+test('Mac staging ships only the slice for its own architecture', async t => {
   const { prepare, builder, write } = fixtureModules()
   const root = temp(t)
   for (const arch of ['x64', 'arm64']) write(prepare.targetDir(root, 'darwin', arch), 'darwin', arch)
   const context = { electronPlatformName: 'darwin', arch: 1, appOutDir: path.join(root, 'out'), packager: { projectDir: root, appInfo: { productFilename: 'Test' } } }
   const sidecarNames = ['ffprobe.LICENSE', 'ffprobe.README', 'ffprobe.build.json', 'ffprobe.config.h'].sort()
-  const snapshots = []
-  for (const stagingArch of [1, 3]) {
+  for (const [stagingArch, arch] of [[1, 'x64'], [3, 'arm64']]) {
     const staging = { ...context, arch: stagingArch, appOutDir: path.join(root, `out-${stagingArch}`) }
     await builder.beforePack(staging); await builder.afterPack(staging)
-    const snapshot = []
-    for (const arch of ['x64', 'arm64']) {
-      const dir = builder.packagedDir(staging, arch), sidecars = builder.packagedSidecarDir(staging, arch)
-      assert.equal(dir, path.join(staging.appOutDir, 'Test.app', 'Contents', 'Frameworks', 'ffprobe', 'darwin', arch))
-      assert.equal(sidecars, path.join(staging.appOutDir, 'Test.app', 'Contents', 'Resources', 'ffprobe', 'darwin', arch))
-      assert.deepEqual(fs.readdirSync(dir), ['ffprobe'])
-      assert.deepEqual(fs.readdirSync(sidecars).sort(), sidecarNames)
-      prepare.verifyDirectory(dir, 'darwin', arch, sidecars)
-      for (const [folder, names] of [[dir, ['ffprobe']], [sidecars, sidecarNames]]) {
-        for (const name of names) snapshot.push({ file: path.join(folder, name), bytes: fs.readFileSync(path.join(folder, name)) })
-      }
-    }
-    snapshots.push(snapshot.map(entry => entry.bytes))
-    for (const arch of [4, 'universal']) await builder.afterPack({ ...staging, arch })
-    for (const entry of snapshot) assert.deepEqual(fs.readFileSync(entry.file), entry.bytes)
-    const metadata = path.join(builder.packagedSidecarDir(staging, 'arm64'), 'ffprobe.build.json')
-    fs.unlinkSync(metadata)
-    await assert.rejects(builder.afterPack({ ...staging, arch: 4 }), /ffprobe.build.json/)
-    assert.equal(fs.existsSync(metadata), false, 'universal validation must not repair sidecars')
+    const dir = builder.packagedDir(staging, arch), sidecars = builder.packagedSidecarDir(staging, arch)
+    assert.equal(dir, path.join(staging.appOutDir, 'Test.app', 'Contents', 'Frameworks', 'ffprobe', 'darwin', arch))
+    assert.equal(sidecars, path.join(staging.appOutDir, 'Test.app', 'Contents', 'Resources', 'ffprobe', 'darwin', arch))
+    assert.deepEqual(fs.readdirSync(dir), ['ffprobe'])
+    assert.deepEqual(fs.readdirSync(sidecars).sort(), sidecarNames)
+    prepare.verifyDirectory(dir, 'darwin', arch, sidecars)
+    const other = arch === 'x64' ? 'arm64' : 'x64'
+    assert.equal(fs.existsSync(builder.packagedDir(staging, other)), false)
+    assert.equal(fs.existsSync(builder.packagedSidecarDir(staging, other)), false)
   }
-  assert.deepEqual(snapshots[0], snapshots[1], 'universal input trees contain identical bytes')
 })
 test('Windows packaging keeps binary and sidecars together with pinned validation', async t => {
   const { prepare, builder, write } = fixtureModules()
@@ -346,21 +339,20 @@ test('Windows packaging keeps binary and sidecars together with pinned validatio
   }
 })
 // Opt-in real release integration: never download/execute fixtures in unit tests.
-test('verified source macOS and release Windows packaging plus universal pre-sign validation', { skip: !process.env.FFPROBE_INTEGRATION_ROOT }, async t => {
+test('verified source macOS and release Windows packaging', { skip: !process.env.FFPROBE_INTEGRATION_ROOT }, async t => {
   const root = process.env.FFPROBE_INTEGRATION_ROOT, output = temp(t)
   for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'x64'], ['win32', 'x64']]) verifyDirectory(targetDir(root, platform, arch), platform, arch)
-  const context = { electronPlatformName: 'darwin', arch: 1, appOutDir: output, packager: { projectDir: root, appInfo: { productFilename: 'Test' } } }
+  const context = { electronPlatformName: 'darwin', arch: 3, appOutDir: output, packager: { projectDir: root, appInfo: { productFilename: 'Test' } } }
   await hooks.beforePack(context); await hooks.afterPack(context)
-  await hooks.afterPack({ ...context, arch: 4 })
   const staged = hooks.packagedDir(context, 'arm64')
   const metaPath = path.join(hooks.packagedSidecarDir(context, 'arm64'), 'ffprobe.build.json')
   const metadata = JSON.parse(fs.readFileSync(metaPath))
   metadata.provenance.sourceSha256 = '0'.repeat(64)
   fs.writeFileSync(metaPath, JSON.stringify(metadata))
-  await assert.rejects(hooks.afterPack({ ...context, arch: 4 }), /provenance/)
+  await assert.rejects(hooks.afterPack(context), /provenance/)
   fs.copyFileSync(path.join(targetDir(root, 'darwin', 'arm64'), 'ffprobe.build.json'), metaPath)
   fs.writeFileSync(path.join(staged, 'ffprobe'), thin('arm64'))
-  await assert.rejects(hooks.afterPack({ ...context, arch: 4 }), /SHA256/)
+  await assert.rejects(hooks.afterPack(context), /SHA256/)
   const win = { ...context, electronPlatformName: 'win32', appOutDir: path.join(output, 'win') }
   await hooks.beforePack(win); await hooks.afterPack(win)
   verifyDirectory(hooks.packagedDir(win, 'x64'), 'win32', 'x64')

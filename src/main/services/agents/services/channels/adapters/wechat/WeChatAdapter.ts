@@ -15,7 +15,7 @@ import {
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
 import { setWeChatLoginState } from '../../wechatLoginState'
-import { isSlashCommand } from '../../constants'
+import { parseSlashCommand } from '../../constants'
 import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
 import { type IncomingMessage, WeixinBot } from './WeChatProtocol'
 
@@ -233,23 +233,13 @@ class WeChatAdapter extends ChannelAdapter {
       const text = msg.text.trim()
       if (!text && !images && !files) return
 
-      if (isSlashCommand(text)) {
-        if (text.startsWith('/whoami')) {
-          this.sendWhoami(msg).catch((err) => {
-            this.log.error('Failed to send whoami response', {
-              error: err instanceof Error ? err.message : String(err)
-            })
-          })
-          return
-        }
-
-        // 'whoami' is handled above and returns early, so it won't reach here
-        const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
+      const parsed = parseSlashCommand(text)
+      if (parsed) {
         this.emit('command', {
           chatId: msg.userId,
           userId: msg.userId,
           userName: msg.userId,
-          command: cmd
+          ...parsed
         })
       } else {
         this.emit('message', {
@@ -262,23 +252,6 @@ class WeChatAdapter extends ChannelAdapter {
         })
       }
     })
-  }
-
-  private async sendWhoami(msg: IncomingMessage): Promise<void> {
-    const message = [
-      `Chat Info`,
-      ``,
-      `User ID: ${msg.userId}`,
-      ``,
-      `To enable notifications for this user:`,
-      `1. Go to Agent Settings > Channels > WeChat`,
-      `2. Add "${msg.userId}" to Allowed User IDs`,
-      `3. Enable "Receive Notifications"`,
-      ``,
-      `Then use the notify tool or scheduled tasks will send messages here.`
-    ].join('\n')
-
-    await this.bot!.reply(msg, message)
   }
 }
 

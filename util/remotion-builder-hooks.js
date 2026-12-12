@@ -8,8 +8,12 @@ function platformOf(context) {
 
 function archesFor(context) {
   const platform = platformOf(context)
-  // Both Mac slices ship at distinct paths, including in single-arch apps.
-  if (platform === 'darwin' && [1, 3, 4, 'x64', 'arm64', 'universal'].includes(context.arch)) return ['x64', 'arm64']
+  // Each Mac app carries only the compositor slice matching its own architecture.
+  if (platform === 'darwin') {
+    if ([1, 'x64'].includes(context.arch)) return ['x64']
+    if ([3, 'arm64'].includes(context.arch)) return ['arm64']
+    throw new Error(`Unsupported Remotion target: ${platform}/${context.arch}`)
+  }
   if (platform === 'win32' && [1, 'x64'].includes(context.arch)) return ['x64']
   throw new Error(`Unsupported Remotion target: ${platform}/${context.arch}`)
 }
@@ -69,8 +73,6 @@ async function afterPack(context) {
   for (const arch of archesFor(context)) {
     const destination = path.join(resources, 'resources', 'remotion', 'compositor', platform, arch)
     verify(destination, platform, arch, versionOf(context))
-    // Universal inputs are already signed; codesign can change native bytes.
-    if ([4, 'universal'].includes(context.arch)) continue
     const { executables, libraries } = requiredFiles(platform)
     for (const file of [...executables, ...libraries, 'package.json', 'LICENSE.md']) {
       if (sha256(readRegular(path.join(destination, file))) !== sha256(readRegular(path.join(sourceDirectory(context, arch), file)))) {
@@ -80,4 +82,4 @@ async function afterPack(context) {
   }
 }
 
-module.exports = { beforePack, afterPack, verify, requiredFiles, packageName }
+module.exports = { beforePack, afterPack, verify, requiredFiles, packageName, archesFor }

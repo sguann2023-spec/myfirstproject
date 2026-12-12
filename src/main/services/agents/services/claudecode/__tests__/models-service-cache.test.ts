@@ -80,6 +80,18 @@ describe('ModelsService backend list cache', () => {
     expect(mocks.error).not.toHaveBeenCalled()
   })
 
+  it('carries thinking levels and default through to the model list', async () => {
+    fetchMock.mockResolvedValueOnce(modelListResponse([
+      { ...modelMetadata, thinking_levels: [' Off ', 'LOW', '', 42], thinking_default: ' LOW ' },
+      { ...modelMetadata, model_id: 'no-thinking', thinking_levels: 'high', thinking_default: 7 }
+    ]))
+    const { data } = await service.getModels({})
+    expect(data[0].thinking_levels).toEqual(['off', 'low'])
+    expect(data[0].thinking_default).toBe('low')
+    expect(data[1].thinking_levels).toBeUndefined()
+    expect(data[1].thinking_default).toBeUndefined()
+  })
+
   it('returns an empty list on a cold failure without caching the error', async () => {
     const error = new Error('initial fetch failed')
     fetchMock.mockRejectedValueOnce(error)

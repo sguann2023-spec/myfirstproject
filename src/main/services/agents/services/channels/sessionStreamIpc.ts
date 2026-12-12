@@ -49,6 +49,7 @@ import { persistDirectRequestExchange } from './directRequestPersistence'
 import { agentTurnRepository } from '../../database/repositories/agentTurnRepository'
 import { allocateAgentInvocationIds } from '../agent-invocation-ids'
 import { sessionService } from '../SessionService'
+import { channelService } from '../ChannelService'
 import { isTokenTelemetry, type SessionTokenStatsSnapshot } from '@shared/tokenTelemetry'
 import { getWorkspaceActivityPaths, isWorkspaceRunning, workspaceActivity, workspacePathsOverlap } from '../workspaceRename'
 import { CHERRY_CLAW_AGENT_ID } from '../builtin/BuiltinAgentIds'
@@ -2518,6 +2519,10 @@ async function ensureDefaultAgentExists(modelHint?: string): Promise<boolean> {
 
   let modelId = await normalizeProviderModelId(modelHint)
   if (!modelId) {
+    // Prefer the backend-designated default model over the first anthropic model.
+    modelId = await normalizeProviderModelId(await modelsService.getDefaultModel())
+  }
+  if (!modelId) {
     const preferred = await modelsService.getModels({ providerType: 'anthropic', limit: 1 })
     modelId = String(preferred?.data?.[0]?.id || '').trim()
   }
@@ -2568,6 +2573,7 @@ const CherryChannels = Object.freeze({
   SessionCreate: IpcChannel.CherryChatStream_SessionCreate,
   SessionGet: IpcChannel.CherryChatStream_SessionGet,
   SessionUpdate: IpcChannel.CherryChatStream_SessionUpdate,
+  SessionDelete: IpcChannel.CherryChatStream_SessionDelete,
   SessionList: IpcChannel.CherryChatStream_SessionList,
   SessionMessageCreate: IpcChannel.CherryChatStream_MessageCreate,
   SessionMessageList: IpcChannel.CherryChatStream_MessageList,
@@ -2743,6 +2749,10 @@ export function registerSessionStreamIpc(): void {
       }
 
       const { sessionId: _sessionId, id: _id, agent_id: _agentId, activateWechat, ...updates } = payload || {}
+      // The desktop picker uses bare official model ids; sessions store `provider:modelId`.
+      if (typeof updates?.model === 'string' && updates.model.trim()) {
+        updates.model = (await normalizeProviderModelId(updates.model)) || updates.model.trim()
+      }
       if (existing.agent_id === DEFAULT_RUNTIME_AGENT_ID) {
         const ensured = await ensureDefaultAgentExists(String(updates?.model || '').trim())
         if (!ensured) return { ok: false, error: 'Agent not found' }
@@ -2758,6 +2768,28 @@ export function registerSessionStreamIpc(): void {
       if (payload?.activateWechat === true) return {
         ok: false, code: 'WECHAT_SESSION_ACTIVATION_FAILED', error: '微信会话激活失败，请检查 Agent 和渠道绑定。'
       }
+      return { ok: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  }
+
+  const handleSessionDelete = async (_event: unknown, payload: any = {}) => {
+    try {
+      const sessionId = String(payload?.sessionId || payload?.id || '').trim()
+      if (!sessionId) return { ok: false, error: 'sessionId is required' }
+      const existing = await resolveSessionById(sessionId, payload?.agent_id)
+      if (!existing || (payload?.agent_id && payload.agent_id !== existing.agent_id)) {
+        return { ok: false, error: 'session not found' }
+      }
+      const deleted = await sessionService.deleteSession(existing.agent_id, sessionId)
+      if (!deleted) return { ok: false, error: 'session not found' }
+      // A stale channel pointer would resurrect the session on next channel resolve.
+      const channelRow = await channelService.findBySessionId(sessionId).catch(() => null)
+      if (channelRow) {
+        await channelService.updateChannel(channelRow.id, { sessionId: null }).catch(() => {})
+      }
+      broadcastSessionChanged(existing.agent_id, sessionId, true, { reason: 'deleted' })
+      return { ok: true }
+    } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -5343,6 +5375,7 @@ export function registerSessionStreamIpc(): void {
   ipcMain.handle(CherryChannels.SessionGet, guardWorkspaceRequest(handleSessionGet, false))
   ipcMain.handle(IpcChannel.CherryChatStream_TokenStats, guardWorkspaceRequest(handleTokenStats, false))
   ipcMain.handle(CherryChannels.SessionUpdate, guardWorkspaceRequest(handleSessionUpdate))
+  ipcMain.handle(CherryChannels.SessionDelete, guardWorkspaceRequest(handleSessionDelete))
   ipcMain.handle(CherryChannels.SessionList, guardWorkspaceRequest(handleSessionList))
   ipcMain.handle(CherryChannels.SessionMessageList, guardWorkspaceRequest(handleSessionMessageList, false))
   ipcMain.handle(CherryChannels.SessionMessageCreate, guardWorkspaceRequest(handleSessionMessageCreate))
@@ -5371,7 +5404,7 @@ export function broadcastSessionChanged(
   agentId: string,
   sessionId: string,
   headless?: boolean,
-  change?: { reason: 'metadata' | 'turn-started' | 'turn-completed' | 'token-stats'; tokenStats?: SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }
+  change?: { reason: 'metadata' | 'turn-started' | 'turn-completed' | 'token-stats' | 'deleted'; tokenStats?: SessionTokenStatsSnapshot; outcome?: 'success' | 'error' | 'cancelled'; requestId?: string; turnId?: string }
 ): void {
   const mainWindow = windowService.getMainWindow()
   if (mainWindow && !mainWindow.isDestroyed()) {

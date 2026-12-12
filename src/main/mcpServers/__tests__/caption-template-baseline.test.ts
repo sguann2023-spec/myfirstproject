@@ -11,7 +11,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_BASELINE === '1')('Caption baselines
     })
     try {
       const page = await browser.newPage({ context: null as never, logLevel: 'error', indent: false, pageIndex: 0, onBrowserLog: null, onLog: () => undefined })
-      for (const file of ['google/playfairdisplay/PlayfairDisplay[wght].ttf', 'noto/NotoSansCJKsc-Regular.otf']) {
+      for (const file of ['google/playfairdisplay/PlayfairDisplay[wght].ttf', 'noto-sans-sc/NotoSansCJKsc-Regular.otf']) {
         const font = (await readFile(path.join(process.cwd(), 'resources/fonts', file))).toString('base64')
         const results = await page.evaluate(async (fontData: string, measure: string, align: string) => {
           document.body.innerHTML = ''

@@ -40,14 +40,14 @@ test('OpenCV wheel targets are pinned independently for Windows and both Mac arc
   assert.throws(() => targetFor('linux', 'x64'), /Unsupported/)
 })
 
-test('OpenCV preparation is included in the platform build pipelines and Python slices are universal-safe', () => {
+test('OpenCV preparation is included in the platform build pipelines and Python slices follow the target arch', () => {
   assert.equal(pkg.scripts['prepare:portable-opencv:win'], 'pnpm run prepare:portable-python:win')
   assert.equal(pkg.scripts['prepare:portable-opencv:mac'], 'pnpm run prepare:portable-python:mac')
   for (const platform of ['win', 'mac']) {
     assert.ok(pkg.scripts[`build:${platform}`].includes(`prepare:portable-python:${platform}`))
     assert.ok(config[platform].extraResources.some(entry => entry.from === './resources'))
   }
-  assert.ok(config.mac.x64ArchFiles.includes('resources/python/darwin/{x64,arm64}/**/*'))
+  assert.ok(config.mac.extraResources.some(entry => entry.from === 'resources/python/darwin/${arch}' && entry.to === 'resources/python/darwin/${arch}'))
 })
 
 for (const [platform, arch] of [['win32', 'x64'], ['darwin', 'x64'], ['darwin', 'arm64']]) {

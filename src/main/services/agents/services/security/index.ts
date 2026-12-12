@@ -1,6 +1,7 @@
 export {
   detectSuspiciousPatterns,
   type ExternalContentMetadata,
+  extractExternalContentText,
   sanitizeInvisibleChars,
   wrapExternalContent
 } from './ExternalContentGuard'

@@ -155,6 +155,7 @@ export enum IpcChannel {
   CherryChatStream_SessionGet = 'cherry-chat-stream:session:get',
   CherryChatStream_TokenStats = 'cherry-chat-stream:token-stats',
   CherryChatStream_SessionUpdate = 'cherry-chat-stream:session:update',
+  CherryChatStream_SessionDelete = 'cherry-chat-stream:session:delete',
   CherryChatStream_SessionList = 'cherry-chat-stream:session:list',
   CherryChatStream_MessageCreate = 'cherry-chat-stream:message:create',
   CherryChatStream_DraftRequest = 'cherry-chat-stream:draft-request',

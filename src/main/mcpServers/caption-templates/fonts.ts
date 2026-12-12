@@ -58,7 +58,7 @@ export async function loadCaptionFonts(fontsDirectory: string): Promise<CaptionF
     id: DEFAULT_FONT_ID, family: 'Noto Sans CJK SC', group: 'CJK', category: 'SANS_SERIF',
     subsets: ['chinese-simplified', 'latin'], variable: false,
     license: 'See bundled Noto font license', supports_cjk: true,
-    filePath: await resolveFontFile(root, 'noto/NotoSansCJKsc-Regular.otf')
+    filePath: await resolveFontFile(root, 'noto-sans-sc/NotoSansCJKsc-Regular.otf')
   }]
   const manifestPath = path.join(root, 'FONT_MANIFEST.json')
   let manifestText: string

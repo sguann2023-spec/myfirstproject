@@ -1,4 +1,6 @@
 import type { ApiModel, ApiModelsFilter, ApiModelsResponse } from '../../../renderer/src/types/apiModels'
+import { parseOfficialModelCatalog } from '@shared/officialModelCatalog'
+import { resolveClientType } from '@shared/network/clientMeta'
 import { loggerService } from '../../services/LoggerService'
 
 const logger = loggerService.withContext('ModelsService')
@@ -14,6 +16,8 @@ type ParsedModelItem = {
   maxInputTokens?: number
   maxOutputTokens?: number
   compactionTriggerTokens?: number
+  thinkingLevels?: string[]
+  thinkingDefault?: string
 }
 
 const parsePositiveInteger = (value: unknown): number | undefined => {
@@ -41,7 +45,11 @@ const normalizeModelItem = (item: unknown): ParsedModelItem | undefined => {
     contextWindowTokens: parsePositiveInteger(record.context_window_tokens),
     maxInputTokens: parsePositiveInteger(record.max_input_tokens),
     maxOutputTokens: parsePositiveInteger(record.max_output_tokens),
-    compactionTriggerTokens: parsePositiveInteger(record.compaction_trigger_tokens)
+    compactionTriggerTokens: parsePositiveInteger(record.compaction_trigger_tokens),
+    thinkingLevels: Array.isArray(record.thinking_levels)
+      ? record.thinking_levels.filter((level): level is string => typeof level === 'string' && !!level.trim()).map((level) => level.trim().toLowerCase())
+      : undefined,
+    thinkingDefault: typeof record.thinking_default === 'string' ? record.thinking_default.trim().toLowerCase() || undefined : undefined
   }
 }
 
@@ -92,7 +100,7 @@ export class ModelsService {
   // in-memory 缓存 model_list 拉取结果，避免同一进程内每次都走网络。
   // TTL 短一点，保证运营侧上新模型时能自动刷新。
   private static readonly BACKEND_LIST_CACHE_TTL_MS = 5 * 60 * 1000
-  private backendListCache: { data: ParsedModelItem[]; expiresAt: number } | null = null
+  private backendListCache: { data: ParsedModelItem[]; defaultModel: string; expiresAt: number } | null = null
   private backendListInflight: Promise<ParsedModelItem[]> | null = null
 
   private async fetchBackendModelList(): Promise<ParsedModelItem[]> {
@@ -105,7 +113,11 @@ export class ModelsService {
     }
 
     this.backendListInflight = (async () => {
-      const res = await fetch(CHAT_MODELS_URL, {
+      // client_type makes the backend return the rich catalog (model_items + default_model);
+      // without it the endpoint only sends a bare OpenAI-style list with no default.
+      const url = new URL(CHAT_MODELS_URL)
+      url.searchParams.set('client_type', resolveClientType())
+      const res = await fetch(url.toString(), {
         method: 'GET',
         headers: { Accept: '*/*' }
       })
@@ -114,6 +126,7 @@ export class ModelsService {
       const parsed = parseModelList(payload)
       this.backendListCache = {
         data: parsed,
+        defaultModel: parseOfficialModelCatalog(payload).defaultModel,
         expiresAt: Date.now() + ModelsService.BACKEND_LIST_CACHE_TTL_MS
       }
       return parsed
@@ -158,7 +171,9 @@ export class ModelsService {
           context_window_tokens: entry.contextWindowTokens,
           max_input_tokens: entry.maxInputTokens,
           max_output_tokens: entry.maxOutputTokens,
-          compaction_trigger_tokens: entry.compactionTriggerTokens
+          compaction_trigger_tokens: entry.compactionTriggerTokens,
+          thinking_levels: entry.thinkingLevels,
+          thinking_default: entry.thinkingDefault
         }
       })
 
@@ -190,6 +205,16 @@ export class ModelsService {
         data: []
       }
     }
+  }
+
+  /** Backend-designated default model (bare id), or '' when unavailable. */
+  async getDefaultModel(): Promise<string> {
+    try {
+      await this.fetchBackendModelList()
+    } catch (error) {
+      logger.warn('Failed to load default model', { error })
+    }
+    return this.backendListCache?.defaultModel || ''
   }
 }
 

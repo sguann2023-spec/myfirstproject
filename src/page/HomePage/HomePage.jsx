@@ -33,6 +33,7 @@ import PresetList from '../../components/PresetList/PresetList';
 import Preset from '../../components/Preset/Preset';
 import ChatHistoryList, { isWeChatWorkspace } from '../../components/ChatHistoryList/ChatHistoryList';
 import { canReuseWeChatWorkspaceSession, createWeChatSessionDiscovery, getWeChatWorkspaceInheritance, mergeBackendWeChatSession } from './weChatSessionDiscovery';
+import { applyBackendModelPreferences, buildModelPreferenceUpdate } from './sessionModelSync';
 import { createWeChatDeliveryNotifier } from './weChatDesktopActions';
 import { disconnectWeChat, openWeChatChat } from './weChatConnect';
 import WeChatConnectDialog from '../../components/WeChatSettings/WeChatConnectDialog';
@@ -2610,6 +2611,24 @@ const HomePage = () => {
   const [chatDefaultModel, setChatDefaultModel] = useState('');
   // 模型与思考强度绑定会话：切换会话时从目标会话恢复，修改只回写当前会话，
   // 会话之间互不影响；全新用户（会话无绑定模型）才回落到后台下发的默认模型。
+  // 后端会话是渠道命令（/model、/think）与桌面共同的事实来源，两侧都写穿 + 采纳。
+  const modelPreferenceSyncPendingRef = useRef(new Set());
+  const syncModelPreferencesToBackend = useCallback((session, modelValue, levels) => {
+    const payload = buildModelPreferenceUpdate(session, modelValue, levels);
+    const update = window?.electronAPI?.cherryChatStream?.updateSession;
+    if (!payload || typeof update !== 'function') return;
+    modelPreferenceSyncPendingRef.current.add(payload.sessionId);
+    void Promise.resolve(update({
+      ...payload,
+      agent_id: String(session?.runtimeAgentId || '').trim() || DEFAULT_RUNTIME_AGENT_ID
+    })).then((result) => {
+      if (!result?.ok) logger.warn('[HomePage] Failed to sync model preferences', result?.error);
+    }).catch((error) => {
+      logger.warn('[HomePage] Failed to sync model preferences', error);
+    }).finally(() => {
+      modelPreferenceSyncPendingRef.current.delete(payload.sessionId);
+    });
+  }, []);
   const setChatModel = useCallback((value) => {
     const selected = String(value || '').trim();
     if (!selected || !activeChatId) return;
@@ -2618,9 +2637,18 @@ const HomePage = () => {
         ? { ...session, model: selected }
         : session
     )));
-  }, [activeChatId]);
+    const current = chatSessionsRef.current.find((session) => session.id === activeChatId);
+    syncModelPreferencesToBackend(current, selected, current?.modelThinkingLevels);
+  }, [activeChatId, syncModelPreferencesToBackend]);
   const handleModelThinkingLevelChange = useCallback((modelId, level) => {
     if (!activeChatId) return;
+    const current = chatSessionsRef.current.find((session) => session.id === activeChatId);
+    const nextLevels = {
+      ...(current?.modelThinkingLevels && typeof current.modelThinkingLevels === 'object' && !Array.isArray(current.modelThinkingLevels)
+        ? current.modelThinkingLevels
+        : {}),
+      [modelId]: level
+    };
     setChatSessions((prev) => prev.map((session) => {
       if (session.id !== activeChatId) return session;
       const current = session.modelThinkingLevels && typeof session.modelThinkingLevels === 'object' && !Array.isArray(session.modelThinkingLevels)
@@ -2629,7 +2657,8 @@ const HomePage = () => {
       if (current[modelId] === level) return session;
       return { ...session, modelThinkingLevels: { ...current, [modelId]: level } };
     }));
-  }, [activeChatId]);
+    syncModelPreferencesToBackend(current, current?.model, nextLevels);
+  }, [activeChatId, syncModelPreferencesToBackend]);
   const [chatModel, selectChatModel] = useChatModelPreference({
     fallbackModel: CHAT_MODELS[0],
     options: chatModelOptions,
@@ -2741,6 +2770,8 @@ const HomePage = () => {
   const weChatLiveBufferRef = useRef(new Map());
   const weChatEphemeralMessageIdsRef = useRef(new Map());
   const weChatSessionDiscoveryRef = useRef(null);
+  // 删除函数声明在发现 effect 之后，effect 里只能通过最新值 ref 调用，避免陈旧闭包选错下一个活跃会话。
+  const deleteChatSessionsByIdsRef = useRef(null);
   const chatPersistTimerRef = useRef(null);
   const lastPersistedRuntimeSessionIdsRef = useRef(new Set());
   const creditsBalanceMountedRef = useRef(true);
@@ -3704,13 +3735,16 @@ const HomePage = () => {
       bridge: window.electronAPI.cherryChatStream,
       isActive: () => !disposed,
       importSession: (backendSession) => {
-        const next = mergeBackendWeChatSession(chatSessionsRef.current, backendSession);
+        const mergeSession = (list) => applyBackendModelPreferences(
+          mergeBackendWeChatSession(list, backendSession), backendSession, chatModelOptionsRef.current
+        );
+        const next = mergeSession(chatSessionsRef.current);
         const session = next.find((item) => item.runtimeSessionId === String(backendSession.id || '').trim());
         if (!session) return undefined;
         chatSessionsRef.current = next;
         chatAgentSessionIdByChatIdRef.current.set(session.id, session.runtimeSessionId);
         chatIdByAgentSessionIdRef.current.set(session.runtimeSessionId, session.id);
-        setChatSessions((prev) => sortChatSessions(mergeBackendWeChatSession(prev, backendSession)));
+        setChatSessions((prev) => sortChatSessions(mergeSession(prev)));
         void hydratePersistedChatSessionFromHistory({
           chatId: session.id, sessionId: session.runtimeSessionId, reason: 'wechat-discovery'
         });
@@ -3726,6 +3760,11 @@ const HomePage = () => {
     const unsubscribe = api?.onSessionChanged?.((payload) => {
       const runtimeSessionId = String(payload?.sessionId || '').trim();
       if (!runtimeSessionId) return;
+      if (payload?.reason === 'deleted') {
+        const deletedChatId = chatIdByAgentSessionIdRef.current.get(runtimeSessionId);
+        if (deletedChatId) deleteChatSessionsByIdsRef.current?.([deletedChatId]);
+        return;
+      }
       const chatId = chatIdByAgentSessionIdRef.current.get(runtimeSessionId);
       if (!chatId) {
         void discovery.discoverSession(runtimeSessionId).then((discoveredChatId) => {
@@ -3742,6 +3781,15 @@ const HomePage = () => {
         return;
       }
       if (payload?.reason === 'token-stats') return;
+
+      // 渠道命令改了模型/思考强度：采纳后端值，但让本地正在写穿的修改优先。
+      if (payload?.reason === 'metadata' && !modelPreferenceSyncPendingRef.current.has(runtimeSessionId)) {
+        void Promise.resolve(window.electronAPI.cherryChatStream.getSession(runtimeSessionId)).then((result) => {
+          if (disposed || !result?.ok || !result.session) return;
+          if (modelPreferenceSyncPendingRef.current.has(runtimeSessionId)) return;
+          setChatSessions((prev) => applyBackendModelPreferences(prev, result.session, chatModelOptionsRef.current));
+        }).catch(reportDiscoveryError);
+      }
 
       if (payload?.reason === 'turn-started') {
         setChatSessionInFlight(chatId, true, 'session-changed.turn-started');
@@ -4540,6 +4588,7 @@ const HomePage = () => {
         accessible_paths: preferredWorkspacePath ? [preferredWorkspacePath] : [],
         configuration: {
           ...(preferredWorkspacePath ? { selected_workspace_path: preferredWorkspacePath } : {}),
+          thinking_level: String(targetChatSession?.modelThinkingLevels?.[chatModel] || '').trim().toLowerCase(),
           env_vars: {
             VECTCUT_API_KEY: vectcutApiKey,
             VECTCUT_ANTHROPIC_API_BASE_URL
@@ -5838,9 +5887,13 @@ const HomePage = () => {
     if (normalizedSessionIds.length === 0) return;
 
     const sessionIdSet = new Set(normalizedSessionIds);
-    const runtimeSessionIds = normalizedSessionIds.map((sessionId) => String(
-      chatSessionsRef.current.find((item) => item.id === sessionId)?.runtimeSessionId || ''
-    ).trim()).filter(Boolean);
+    const runtimeSessions = normalizedSessionIds.map((sessionId) => {
+      const session = chatSessionsRef.current.find((item) => item.id === sessionId);
+      return {
+        runtimeSessionId: String(session?.runtimeSessionId || '').trim(),
+        agentId: String(session?.runtimeAgentId || '').trim()
+      };
+    }).filter((item) => item.runtimeSessionId);
 
     normalizedSessionIds.forEach((sessionId) => {
       sendQueue.clear(sessionId);
@@ -5884,10 +5937,17 @@ const HomePage = () => {
       return changed ? next : prev;
     });
 
-    runtimeSessionIds.forEach((runtimeSessionId) => {
+    runtimeSessions.forEach(({ runtimeSessionId, agentId }) => {
       chatIdByAgentSessionIdRef.current.delete(runtimeSessionId);
       if (canUseAgentRuntime) {
         void window.electronAPI.cherryChatStream.unsubscribe(runtimeSessionId);
+        // Delete the backend row too; otherwise startup discovery re-imports it as 新对话.
+        if (typeof window.electronAPI.cherryChatStream.deleteSession === 'function') {
+          void window.electronAPI.cherryChatStream.deleteSession({
+            sessionId: runtimeSessionId,
+            ...(agentId ? { agent_id: agentId } : {})
+          }).catch((error) => logger.warn('Failed to delete backend chat session', { runtimeSessionId, error }));
+        }
       }
     });
 
@@ -5911,6 +5971,7 @@ const HomePage = () => {
   const handleDeleteChatSession = (sessionId) => {
     deleteChatSessionsByIds([sessionId]);
   };
+  deleteChatSessionsByIdsRef.current = deleteChatSessionsByIds;
 
   const handleRenameWorkspace = async (source, name) => {
     if (isWeChatWorkspace(source)) throw new Error('微信助手专用空间无法重命名');

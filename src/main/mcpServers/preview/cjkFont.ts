@@ -21,7 +21,7 @@ export const ensureCjkFontRegistered = () => {
   } catch {
     resourcePath = path.join(process.cwd(), 'resources')
   }
-  const fontPath = path.join(resourcePath, 'fonts', 'noto', 'NotoSansCJKsc-Regular.otf')
+  const fontPath = path.join(resourcePath, 'fonts', 'noto-sans-sc', 'NotoSansCJKsc-Regular.otf')
   if (!fs.existsSync(fontPath)) {
     return false
   }

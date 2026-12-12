@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import { createWeChatSessionDiscovery, mergeBackendWeChatSession } from './weChatSessionDiscovery';
+import { applyBackendModelPreferences } from './sessionModelSync';
 
 const home = fs.readFileSync(new URL('./HomePage.jsx', import.meta.url), 'utf8');
 const backend = (id = 'wechat-1') => ({ id, agent_id: 'custom-wechat-agent', name: 'Alice', configuration: { selected_workspace_path: '/work/wechatclaw' } });
@@ -19,6 +20,9 @@ function setupDiscovery(sessions = [], listed = []) {
     chatDeferredSessionChangeHydrateRef: { current: new Map() },
     chatHistoryHydrateSettledRef: { current: new Set() },
     weChatSessionDiscoveryRef: { current: null },
+    chatModelOptionsRef: { current: [] },
+    modelPreferenceSyncPendingRef: { current: new Set() },
+    deleteChatSessionsByIdsRef: { current: null },
   };
   const bridge = {
     listSessions: vi.fn().mockResolvedValue({ ok: true, sessions: listed }),
@@ -31,12 +35,14 @@ function setupDiscovery(sessions = [], listed = []) {
   const setInFlight = vi.fn();
   const setSending = vi.fn();
   const dropEphemeral = vi.fn();
+  const deleteChats = vi.fn();
+  refs.deleteChatSessionsByIdsRef.current = deleteChats;
   const start = home.indexOf('    const api = window?.electronAPI?.agentSessionStream;');
   const end = home.indexOf('\n  }, [canUseAgentRuntime, hydratePersistedChatSessionFromHistory]);', start);
   const cleanup = vm.runInNewContext(`(() => { ${home.slice(start, end)} })()`, {
     ...refs,
     window: { electronAPI: { cherryChatStream: bridge, agentSessionStream: { onSessionChanged: (callback) => { listener = callback; return unsubscribe; } } } },
-    canUseAgentRuntime: true, createWeChatSessionDiscovery, mergeBackendWeChatSession,
+    canUseAgentRuntime: true, createWeChatSessionDiscovery, mergeBackendWeChatSession, applyBackendModelPreferences,
     setChatSessions: (update) => { state = update(state); }, sortChatSessions: (value) => value,
     hydratePersistedChatSessionFromHistory: hydrate, recordTaskFinished: finished,
     setChatSessionInFlight: setInFlight, setChatSessionSending: setSending,
@@ -44,7 +50,7 @@ function setupDiscovery(sessions = [], listed = []) {
     hasActiveChatRequest: (id, pending, accepted) => [...pending.values(), ...accepted.values()].some((request) => request.chatId === id),
     logger: { warn: vi.fn() },
   });
-  return { ...refs, bridge, hydrate, finished, setInFlight, setSending, dropEphemeral, cleanup, unsubscribe, emit: (payload) => listener(payload), sessions: () => state };
+  return { ...refs, bridge, hydrate, finished, setInFlight, setSending, dropEphemeral, deleteChats, cleanup, unsubscribe, emit: (payload) => listener(payload), sessions: () => state };
 }
 
 describe('HomePage WeChat discovery wiring', () => {
@@ -97,7 +103,10 @@ describe('HomePage WeChat discovery wiring', () => {
     await flush();
     c.emit({ sessionId: 'wechat-1', reason: 'metadata', headless: true });
     expect(c.hydrate).toHaveBeenCalledWith({ chatId: 'local-1', sessionId: 'wechat-1', reason: 'session-changed.headless' });
+    // Metadata also adopts channel-side model/thinking changes, so it reads the session once.
+    expect(c.bridge.getSession).toHaveBeenCalledExactlyOnceWith('wechat-1');
     c.hydrate.mockClear();
+    c.bridge.getSession.mockClear();
     c.queueCompletionRef.current.set('req', { chatId: 'local-1' });
     c.emit({ sessionId: 'wechat-1', reason: 'turn-completed', headless: true, outcome: 'success', requestId: 'req' });
     expect(c.hydrate).not.toHaveBeenCalled();
@@ -140,6 +149,26 @@ describe('HomePage WeChat discovery wiring', () => {
     expect(c.sessions()[0]).toMatchObject({ id: 'local-1', title: 'Renamed', messages: [{ id: 'local-message' }] });
     expect(c.chatIdByAgentSessionIdRef.current.get('wechat-1')).toBe('local-1');
     expect(c.bridge.createSession).not.toHaveBeenCalled();
+  });
+
+  it('deletes the local chat when a deleted broadcast arrives for a known session', async () => {
+    const c = setupDiscovery([{ id: 'local-1', runtimeSessionId: 'wechat-1' }]);
+    await flush();
+    c.hydrate.mockClear();
+    c.emit({ sessionId: 'wechat-1', reason: 'deleted', headless: true });
+    await flush();
+    expect(c.deleteChats).toHaveBeenCalledExactlyOnceWith(['local-1']);
+    expect(c.hydrate).not.toHaveBeenCalled();
+    expect(c.bridge.getSession).not.toHaveBeenCalled();
+  });
+
+  it('ignores a deleted broadcast for an unknown session without discovery', async () => {
+    const c = setupDiscovery();
+    c.emit({ sessionId: 'wechat-1', reason: 'deleted', headless: true });
+    await flush();
+    expect(c.deleteChats).not.toHaveBeenCalled();
+    expect(c.bridge.getSession).not.toHaveBeenCalled();
+    expect(c.sessions()).toEqual([]);
   });
 });
 

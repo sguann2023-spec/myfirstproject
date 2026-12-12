@@ -8,8 +8,8 @@ describe('Bundled caption font catalog', () => {
   let root: string
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'caption-font-test-'))
-    await mkdir(path.join(root, 'noto'))
-    await writeFile(path.join(root, 'noto/NotoSansCJKsc-Regular.otf'), 'fixture')
+    await mkdir(path.join(root, 'noto-sans-sc'))
+    await writeFile(path.join(root, 'noto-sans-sc/NotoSansCJKsc-Regular.otf'), 'fixture')
     await writeFile(path.join(root, 'Regular[wght].ttf'), 'fixture')
   })
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })

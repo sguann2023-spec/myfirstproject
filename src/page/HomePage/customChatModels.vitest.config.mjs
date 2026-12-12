@@ -12,6 +12,7 @@ export default mergeConfig(baseConfig, {
       'src/page/HomePage/useCustomChatModels.test.js',
       'src/page/HomePage/useChatModelPreference.test.js',
       'src/page/HomePage/useModelThinkingLevels.test.js',
+      'src/page/HomePage/sessionModelSync.test.js',
     ],
   },
 });

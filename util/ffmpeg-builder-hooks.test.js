@@ -11,23 +11,25 @@ test('packaging rejects missing bundled FFmpeg before packing', async t => {
 })
 for (const platform of ['darwin','win32']) {
  test(`checks source and packaged binary for ${platform}`, async t => {
-  const arches=platform==='darwin'?['x64','arm64']:['x64'];const name=platform==='win32'?'ffmpeg.exe':'ffmpeg'
-  if(arches.some(a=>!fs.existsSync(path.join(root,'resources/ffmpeg',platform,a,name)))){t.skip('target files not prepared');return}
+  const arch=platform==='darwin'?'arm64':'x64';const name=platform==='win32'?'ffmpeg.exe':'ffmpeg'
+  if(!fs.existsSync(path.join(root,'resources/ffmpeg',platform,arch,name))){t.skip('target files not prepared');return}
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ffmpeg-hooks-'));t.after(()=>fs.rmSync(temp,{recursive:true,force:true}))
   const c={electronPlatformName:platform,arch:platform==='darwin'?3:1,appOutDir:temp,packager:{projectDir:root,appInfo:{productFilename:'Test'}}}
   await hooks.beforePack(c)
   await assert.rejects(hooks.afterPack(c),/Missing bundled FFmpeg/)
   const base=platform==='darwin'?path.join(temp,'Test.app/Contents/Resources/resources/ffmpeg/darwin'):path.join(temp,'resources/resources/ffmpeg/win32')
-  for(const a of arches){fs.mkdirSync(path.join(base,a),{recursive:true});fs.copyFileSync(path.join(root,'resources/ffmpeg',platform,a,name),path.join(base,a,name))}
+  fs.mkdirSync(path.join(base,arch),{recursive:true});fs.copyFileSync(path.join(root,'resources/ffmpeg',platform,arch,name),path.join(base,arch,name))
   await hooks.afterPack(c)
-  fs.writeFileSync(path.join(base,arches[0],name),'corrupt')
+  fs.writeFileSync(path.join(base,arch,name),'corrupt')
   await assert.rejects(hooks.afterPack(c),/SHA256/)
  })
 }
-test('universal config exempts the intended same-arch copies of both executables',()=>{
+test('mac config stages only the target arch FFmpeg slice',()=>{
  const cfg=require('../electron-builder.config.cjs')
- assert.match(cfg.mac.x64ArchFiles,/ffprobe\/darwin/)
- assert.match(cfg.mac.x64ArchFiles,/resources\/ffmpeg\/darwin/)
+ assert.equal(cfg.mac.x64ArchFiles,undefined)
+ const entry=cfg.mac.extraResources.find(e=>String(e.from).startsWith('resources/ffmpeg/darwin/'))
+ assert.equal(entry.from,'resources/ffmpeg/darwin/${arch}')
+ assert.equal(entry.to,'resources/ffmpeg/darwin/${arch}')
 })
 test('electron-builder verifies all tool hooks before signing resources',async()=>{
  const vm=require('node:vm');const calls=[];const mod={exports:{}}

@@ -14,7 +14,7 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
-import { isSlashCommand } from '../../constants'
+import { parseSlashCommand } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
 import { registrationBegin, registrationPoll } from './FeishuAppRegistration'
@@ -699,15 +699,13 @@ class FeishuAdapter extends ChannelAdapter {
     if (!text) return
 
     // Check for commands (Feishu doesn't have native bot commands, use text prefix)
-    if (isSlashCommand(text)) {
-      const parts = text.split(/\s+/)
-      const cmd = parts[0].slice(1).toLowerCase() as 'new' | 'compact' | 'help' | 'whoami'
+    const parsed = parseSlashCommand(text)
+    if (parsed) {
       this.emit('command', {
         chatId,
         userId,
         userName: '',
-        command: cmd,
-        args: parts.slice(1).join(' ') || undefined
+        ...parsed
       })
       return
     }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, desc, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, desc, eq, inArray } from 'drizzle-orm'
 
 import { BaseService } from '../../BaseService'
 import type { AgentTurn } from '../../services/claudecode/session-architecture/types'
@@ -11,6 +11,8 @@ export interface IAgentTurnRepository {
   save(turn: AgentTurn): Promise<AgentTurn>
   update(turnId: string, updates: Partial<AgentTurn>): Promise<void>
   listBySegmentId(segmentId: string, limit?: number): Promise<AgentTurn[]>
+  firstUserTextByTopicId(topicId: string): Promise<string>
+  countByTopicId(topicId: string): Promise<number>
 }
 
 export function isTurnEligibleForRecentContext(
@@ -133,6 +135,29 @@ class AgentTurnRepositoryImpl extends BaseService implements IAgentTurnRepositor
       .filter(isTurnEligibleForRecentContext)
       .reverse()
       .slice(-limit)
+  }
+
+  async firstUserTextByTopicId(topicId: string): Promise<string> {
+    const database = await this.getDatabase()
+    const rows = await database
+      .select({ userText: agentTurnsTable.user_text })
+      .from(agentTurnsTable)
+      .where(eq(agentTurnsTable.topic_id, topicId))
+      .orderBy(asc(agentTurnsTable.started_at))
+    for (const row of rows) {
+      const value = String(row.userText || '').trim()
+      if (value) return value
+    }
+    return ''
+  }
+
+  async countByTopicId(topicId: string): Promise<number> {
+    const database = await this.getDatabase()
+    const [row] = await database
+      .select({ total: count() })
+      .from(agentTurnsTable)
+      .where(eq(agentTurnsTable.topic_id, topicId))
+    return Number(row?.total || 0)
   }
 }
 

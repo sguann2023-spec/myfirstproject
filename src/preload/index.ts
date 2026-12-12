@@ -977,6 +977,7 @@ const legacyElectronAPI = {
     getTokenStats: (sessionId: string): Promise<import('../main/services/agents/services/SessionService').SessionTokenStatsResponse> =>
       ipcRenderer.invoke(IpcChannel.CherryChatStream_TokenStats, { sessionId }),
     updateSession: (payload: any) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionUpdate, payload),
+    deleteSession: (payload: { sessionId: string; agent_id?: string }) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionDelete, payload),
     listSessions: (payload: any = {}) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionList, payload),
     listMessages: (sessionId: string) => ipcRenderer.invoke(IpcChannel.CherryChatStream_MessageList, { sessionId }),
     createMessage: ({ sessionId, content, ...extraPayload }: {

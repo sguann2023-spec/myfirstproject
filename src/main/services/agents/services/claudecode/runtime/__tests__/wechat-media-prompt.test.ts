@@ -50,7 +50,6 @@ describe('WeChat media delivery guidance in the invocation prompt', () => {
     expect(prompt).toContain(WECHAT_INTERACTION_GUIDANCE)
     expect(prompt).toContain(WECHAT_MEDIA_PROMPT)
     expect(prompt).toContain('mcp__vectcut__channel-media__send_media')
-    // The security policy forbids exfiltration; the sanctioning delivery block must be read last.
     expect(prompt.indexOf(WECHAT_MEDIA_PROMPT)).toBeGreaterThan(prompt.indexOf(CHANNEL_SECURITY_PROMPT))
     expect(prompt.trimEnd().endsWith(WECHAT_MEDIA_PROMPT.trimEnd())).toBe(true)
   })

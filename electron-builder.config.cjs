@@ -97,6 +97,8 @@ const platformResourceFilters = {
     '!python/arm64{,/**/*}',
     '!python/win32{,/**/*}',
     '!gitbash{,/**/*}',
+    // Per-arch slices are re-added by mac.extraResources using ${arch}.
+    '!{python,ffmpeg,douyin-open-cli}/darwin{,/**/*}',
     '!**/*.map',
     '!**/__pycache__{,/**/*}',
     '!**/*.{pyc,pyo}',
@@ -126,20 +128,6 @@ for (const platform of ['win', 'mac', 'linux']) {
 delete buildConfig.files
 buildConfig.mac = buildConfig.mac || {}
 buildConfig.mac.extraFiles = buildConfig.mac.extraFiles || []
-// @electron/universal otherwise attempts lipo on identical thin files. Both
-// slices intentionally occupy distinct paths in both input apps, before signing.
-const priorX64ArchFiles = buildConfig.mac.x64ArchFiles
-buildConfig.mac.x64ArchFiles = priorX64ArchFiles
-  ? `{${priorX64ArchFiles},**/ffprobe/darwin/{x64,arm64}/ffprobe}`
-  : '**/ffprobe/darwin/{x64,arm64}/ffprobe'
-// Python and its native wheels are independently addressed thin slices.
-buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/python/darwin/{x64,arm64}/**/*}`
-// Identical, separately-addressed thin FFmpeg binaries are intentional in both
-// Mac staging apps; universal must not try to lipo same-arch copies together.
-buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/ffmpeg/darwin/{x64,arm64}/ffmpeg}`
-// Same layout for douyin-open-cli: both thin binaries live at distinct paths in
-// both staging apps; universal must not lipo them together.
-buildConfig.mac.x64ArchFiles = `{${buildConfig.mac.x64ArchFiles},**/resources/douyin-open-cli/darwin/{x64,arm64}/douyin-open-cli}`
 const ffmpegHooks = require('./util/ffmpeg-builder-hooks')
 const douyinOpenCliHooks = require('./util/douyin-open-cli-builder-hooks')
 const remotionHooks = require('./util/remotion-builder-hooks')

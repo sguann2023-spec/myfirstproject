@@ -11,7 +11,7 @@ vi.mock('@logger', () => ({
   }
 }))
 
-const { wrapExternalContent, sanitizeInvisibleChars, detectSuspiciousPatterns } = await import(
+const { wrapExternalContent, sanitizeInvisibleChars, detectSuspiciousPatterns, extractExternalContentText } = await import(
   '../ExternalContentGuard'
 )
 
@@ -113,5 +113,21 @@ describe('wrapExternalContent', () => {
     const result = wrapExternalContent('hi', metadata)
     expect(result).toContain('telegram')
     expect(result).toContain('TestUser')
+  })
+})
+
+describe('extractExternalContentText', () => {
+  it('recovers the original text from a wrapped prompt', () => {
+    const wrapped = wrapExternalContent('勾股定理是什么', metadata)
+    expect(extractExternalContentText(wrapped)).toBe('勾股定理是什么')
+  })
+
+  it('keeps multiline content intact', () => {
+    const wrapped = wrapExternalContent('第一行\n第二行', metadata)
+    expect(extractExternalContentText(wrapped)).toBe('第一行\n第二行')
+  })
+
+  it('passes unwrapped text through unchanged', () => {
+    expect(extractExternalContentText('普通桌面消息')).toBe('普通桌面消息')
   })
 })

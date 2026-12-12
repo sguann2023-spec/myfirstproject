@@ -5,7 +5,7 @@ import fs from 'node:fs/promises'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = path.join(root, 'resources/caption-templates/bundle')
-const font = path.join(root, 'resources/fonts/noto/NotoSansCJKsc-Regular.otf')
+const font = path.join(root, 'resources/fonts/noto-sans-sc/NotoSansCJKsc-Regular.otf')
 await fs.access(font)
 await bundle({
   entryPoint: path.join(root, 'src/main/mcpServers/caption-templates/remotion/index.tsx'),

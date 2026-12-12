@@ -9,11 +9,11 @@ function platformOf(context) {
 }
 function archesFor(context) {
   const platform = platformOf(context)
-  // Both copies are placed in every Mac staging app, so universal's input trees
-  // are identical. x64ArchFiles exempts these exact same-byte Mach-O copies.
+  // Each Mac app carries only the slice matching its own architecture.
   if (platform === 'darwin') {
-    if (![1, 3, 4, 'x64', 'arm64', 'universal'].includes(context.arch)) throw new Error('Unsupported macOS ffprobe architecture')
-    return ['x64', 'arm64']
+    if ([1, 'x64'].includes(context.arch)) return ['x64']
+    if ([3, 'arm64'].includes(context.arch)) return ['arm64']
+    throw new Error('Unsupported macOS ffprobe architecture')
   }
   if (platform === 'win32') {
     if (![1, 'x64'].includes(context.arch)) throw new Error('Only win32/x64 ffprobe is supported')
@@ -49,11 +49,6 @@ async function afterPack(context) {
     const source = targetDir(sourceRoot(context), platform, arch)
     const destination = packagedDir(context, arch)
     const sidecarDir = packagedSidecarDir(context, arch)
-    // Universal afterPack verifies the merged files instead of mutating them.
-    if (context.arch === 4 || context.arch === 'universal') {
-      verifyDirectory(destination, platform, arch, sidecarDir)
-      continue
-    }
     if (fs.existsSync(destination)) verifyDirectory(destination, platform, arch, sidecarDir)
     fs.mkdirSync(destination, { recursive: true })
     fs.mkdirSync(sidecarDir, { recursive: true })

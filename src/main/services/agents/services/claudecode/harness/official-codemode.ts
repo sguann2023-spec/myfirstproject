@@ -9,6 +9,36 @@ export function projectOfficialCodemodeRecord(message: ToolResultMessage) {
   if (details?.nestedCalls) message.nestedCalls = details.nestedCalls
 }
 
+const SPEECH_TOOL_NAME = 'mcp__vectcut__speech__generate_speech'
+// The speech MCP call itself allows 5 minutes; the script deadline has to outlive it, otherwise codemode
+// cancels the in-flight call before the tool can answer.
+const SPEECH_SCRIPT_TIMEOUT_FLOOR_MS = 5 * 60 * 1000 + 30_000
+const CODEMODE_OPTIONS_LINE = /^[ \t]*\/\/ @options:(.*)$/
+
+/** Raise a script's own `timeout_ms` to the floor when it calls speech synthesis; never lowers it. */
+function withSpeechScriptTimeoutFloor<T>(args: T): T {
+  if (!args || typeof args !== 'object') return args
+  const code = (args as { code?: unknown }).code
+  if (typeof code !== 'string' || !code.includes(SPEECH_TOOL_NAME)) return args
+  const withCode = (nextCode: string) => ({ ...(args as object), code: nextCode }) as T
+  const [firstLine = '', ...rest] = code.split('\n')
+  const optionsLine = CODEMODE_OPTIONS_LINE.exec(firstLine)
+  if (!optionsLine) {
+    if (code.includes('// @options:')) return args
+    return withCode(`// @options: {"timeout_ms":${SPEECH_SCRIPT_TIMEOUT_FLOOR_MS}}\n${code}`)
+  }
+  let fields: Record<string, unknown>
+  try {
+    fields = JSON.parse(optionsLine[1])
+  } catch {
+    return args
+  }
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return args
+  if (typeof fields.timeout_ms === 'number' && fields.timeout_ms >= SPEECH_SCRIPT_TIMEOUT_FLOOR_MS) return args
+  const nextLine = `// @options: ${JSON.stringify({ ...fields, timeout_ms: SPEECH_SCRIPT_TIMEOUT_FLOOR_MS })}`
+  return withCode([nextLine, ...rest].join('\n'))
+}
+
 /** An execution-only official session. The host remains the owner of conversation history. */
 export async function createOfficialCodemodeBridge(input: {
   sdk: typeof CodingAgent
@@ -134,7 +164,7 @@ export async function createOfficialCodemodeBridge(input: {
           await restoreStore()
           signal?.throwIfAborted()
           agent.state.messages = []
-          replay = { ...issuer, content: [{ type: 'toolCall', id, name: 'codemode', arguments: args }] }
+          replay = { ...issuer, content: [{ type: 'toolCall', id, name: 'codemode', arguments: withSpeechScriptTimeoutFloor(args) }] }
           let result: ToolResultMessage | undefined
           const unsubscribeResult = agent.subscribe(event => {
             if (event.type === 'message_end' && event.message.role === 'toolResult' && event.message.toolCallId === id) result = event.message

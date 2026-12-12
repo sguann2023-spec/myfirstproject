@@ -142,6 +142,21 @@ export function validateOfficialChatModelPrefs(input: unknown): OfficialChatMode
   return { disabledModelIds: [...seen] }
 }
 
+let officialPrefsView: Store<OfficialChatModelPrefs> | null = null
+
+/** Read-only view of the desktop's official-model switches for non-renderer callers. */
+export function getDisabledOfficialModelIds(): string[] {
+  try {
+    officialPrefsView ??= new Store<OfficialChatModelPrefs>({
+      name: 'official-chat-model-prefs',
+      defaults: { disabledModelIds: [] }
+    })
+    return validateOfficialChatModelPrefs({ disabledModelIds: officialPrefsView.get('disabledModelIds') }).disabledModelIds
+  } catch {
+    return []
+  }
+}
+
 export class CustomChatModelsService {
   private store = new Store<{ config: Document }>({ name: 'custom-chat-models' })
 

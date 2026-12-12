@@ -34,6 +34,7 @@ declare global {
         getSession: (sessionId: string) => Promise<any>
         getTokenStats: (sessionId: string) => Promise<import('../main/services/agents/services/SessionService').SessionTokenStatsResponse>
         updateSession: (payload: any) => Promise<any>
+        deleteSession: (payload: { sessionId: string; agent_id?: string }) => Promise<any>
         listSessions: (payload?: any) => Promise<any>
         listMessages: (sessionId: string) => Promise<any>
         createMessage: (payload: any) => Promise<any>

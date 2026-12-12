@@ -12,7 +12,7 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
-import { isSlashCommand, SLASH_COMMANDS } from '../../constants'
+import { parseSlashCommand, SLASH_COMMANDS, type SlashCommandName } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMessage } from '../../utils'
 
@@ -197,6 +197,8 @@ class DiscordStreamingController {
 // Discord Interaction types
 const INTERACTION_TYPE_PING = 1
 const INTERACTION_TYPE_APPLICATION_COMMAND = 2
+// Application command option type: STRING
+const DISCORD_OPTION_STRING = 3
 // Interaction callback response types
 const INTERACTION_CALLBACK_CHANNEL_MESSAGE = 4
 const INTERACTION_CALLBACK_DEFERRED_CHANNEL_MESSAGE = 5
@@ -500,17 +502,13 @@ class DiscordAdapter extends ChannelAdapter {
     const { text, imageUrls, fileAttachments } = this.parseMessageContent(msg)
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
-    if (isSlashCommand(text)) {
-      if (text.startsWith('/whoami')) {
-        await this.sendWhoami(chatId)
-        return
-      }
-      const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
+    const parsed = parseSlashCommand(text)
+    if (parsed) {
       this.emit('command', {
         chatId,
         userId: msg.author.id,
         userName: msg.author.username ?? '',
-        command: cmd
+        ...parsed
       })
     } else {
       // Download images in parallel, converting to base64
@@ -573,34 +571,6 @@ class DiscordAdapter extends ChannelAdapter {
     )
   }
 
-  private async sendWhoami(chatId: string): Promise<void> {
-    const [type] = chatId.split(':')
-    const typeLabel = type === 'dm' ? 'Direct Message' : 'Guild Channel'
-
-    const message = [
-      `Chat Info`,
-      ``,
-      `Type: ${typeLabel}`,
-      `Chat ID: ${chatId}`,
-      ``,
-      `To enable notifications for this chat:`,
-      `1. Go to Agent Settings > Channels > Discord`,
-      `2. Add "${chatId}" to Allowed Channel IDs`,
-      `3. Enable "Receive Notifications"`,
-      ``,
-      `Then use the notify tool or scheduled tasks will send messages here.`
-    ].join('\n')
-
-    try {
-      await this.sendMessage(chatId, message)
-    } catch (err) {
-      this.log.error('Failed to send whoami', {
-        chatId,
-        error: err instanceof Error ? err.message : String(err)
-      })
-    }
-  }
-
   // ─── Slash Commands ──────────────────────────────────────────
 
   private async registerSlashCommands(): Promise<void> {
@@ -608,7 +578,13 @@ class DiscordAdapter extends ChannelAdapter {
 
     await this.apiRequest(`${DISCORD_API_BASE}/applications/${this.applicationId}/commands`, {
       method: 'PUT',
-      body: SLASH_COMMANDS as unknown as Record<string, unknown>[]
+      body: SLASH_COMMANDS.map((command) => ({
+        name: command.name,
+        description: command.description,
+        ...('args' in command
+          ? { options: [{ type: DISCORD_OPTION_STRING, name: 'value', description: command.args, required: true }] }
+          : {})
+      })) as unknown as Record<string, unknown>[]
     })
     this.log.info('Registered Discord slash commands', { count: SLASH_COMMANDS.length })
   }
@@ -628,28 +604,16 @@ class DiscordAdapter extends ChannelAdapter {
       return
     }
 
-    if (commandName === 'whoami') {
-      const [type] = chatId.split(':')
-      const typeLabel = type === 'dm' ? 'Direct Message' : 'Guild Channel'
-      const info = [
-        `**Chat Info**`,
-        `Type: ${typeLabel}`,
-        `Chat ID: \`${chatId}\``,
-        ``,
-        `Add \`${chatId}\` to Allowed Channel IDs in Agent Settings to enable notifications.`
-      ].join('\n')
-      await this.respondToInteraction(interaction, info, true)
-      return
-    }
-
-    // For /new, /compact, /help — ACK with deferred response, then emit command
+    // ACK with a deferred response, then emit the command
     await this.ackInteraction(interaction)
 
+    const args = String(interaction.data.options?.[0]?.value ?? '').trim()
     this.emit('command', {
       chatId,
       userId: user?.id ?? '',
       userName: user?.username ?? '',
-      command: commandName as 'new' | 'compact' | 'help'
+      command: commandName as SlashCommandName,
+      ...(args ? { args } : {})
     })
   }
 

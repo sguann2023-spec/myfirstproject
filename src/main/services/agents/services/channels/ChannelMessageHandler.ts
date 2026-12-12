@@ -8,10 +8,11 @@ import type { GetAgentSessionResponse } from '@types'
 
 import { agentService } from '../AgentService'
 import { channelService } from '../ChannelService'
-import { sanitizeChannelOutput, wrapExternalContent } from '../security'
+import { extractExternalContentText, sanitizeChannelOutput, wrapExternalContent } from '../security'
 import { sessionMessageService } from '../SessionMessageService'
 import { sessionService } from '../SessionService'
 import { OrderedTaskQueue } from '../../database/orderedTaskQueue'
+import { agentTurnRepository } from '../../database/repositories/agentTurnRepository'
 import type {
   ChannelAdapter,
   ChannelCommandEvent,
@@ -19,11 +20,22 @@ import type {
   FileAttachment,
   ImageAttachment
 } from './ChannelAdapter'
-import { SLASH_COMMANDS } from './constants'
+import {
+  type ChannelSessionChoice,
+  findModelChoice,
+  formatModelList,
+  formatThinkingStatus,
+  listChannelModels,
+  readDesktopChatTitles,
+  resolveDefaultChannelModel,
+  resolveModelChoice,
+  resolveSessionChoice
+} from './channelSessionCommands'
+import { formatCommandGuide, isUnknownSlashCommand } from './constants'
 import { sessionStreamBus } from './SessionStreamBus'
 import { broadcastSessionChanged, broadcastSessionStreamEvent } from './sessionStreamIpc'
 import { splitMessage } from './utils'
-import { buildWechatSessionBinding, compareWechatSessions, getWechatActiveAt, isWechatChannel, matchesWechatSession } from './wechatSessionBinding'
+import { buildWechatSessionBinding, compareWechatSessions, getWechatActiveAt, hasWechatSessionBinding, isWechatChannel, matchesWechatSession } from './wechatSessionBinding'
 
 const logger = loggerService.withContext('ChannelMessageHandler')
 
@@ -36,6 +48,16 @@ const isWechatSessionBusy = (error: unknown): boolean =>
 
 /** Max number of entries in the session tracker before evicting oldest entries. */
 const SESSION_TRACKER_MAX_SIZE = 500
+
+/** Max conversations listed by /history (and addressable by /switch <序号>). */
+const SESSION_LIST_MAX = 20
+const SESSION_LABEL_MAX = 24
+
+/** Thinking level chosen via /think; empty means "use the model default". */
+const readThinkingLevel = (session: GetAgentSessionResponse): string => {
+  const value = (session.configuration as Record<string, unknown> | undefined)?.thinking_level
+  return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
 
 /**
  * How long to wait for additional messages before flushing a batch.
@@ -78,6 +100,14 @@ export class ChannelMessageHandler {
   }
 
   handleIncoming(adapter: ChannelAdapter, message: ChannelMessageEvent): Promise<void> {
+    // A mistyped command (e.g. "/swtich") must not reach the agent and create a phantom
+    // conversation; reply with a spelling hint instead. Attachments mean it's a real message.
+    const hasAttachments = (message.images?.length ?? 0) > 0 || (message.files?.length ?? 0) > 0
+    if (!hasAttachments && isUnknownSlashCommand(message.text || '')) {
+      const word = (message.text || '').trim().split(/\s+/)[0]
+      return adapter.sendMessage(message.chatId, `未识别的命令 ${word}，请检查拼写。\n${formatCommandGuide()}`)
+    }
+
     const batchKey = `${adapter.agentId}:${adapter.channelId}:${message.chatId}`
 
     return new Promise<void>((resolve, reject) => {
@@ -307,6 +337,10 @@ export class ChannelMessageHandler {
       const abortController = new AbortController()
       this.activeAbortControllers.set(session.id, abortController)
 
+      // Turns are written at turn start, so the count must be read before streaming.
+      // On read failure treat it as "not first" to avoid repeating the guide.
+      const isFirstTurn = (await agentTurnRepository.countByTopicId(session.id).catch(() => 1)) === 0
+
       // Show typing indicator immediately and keep refreshing every 4s
       adapter.sendTypingIndicator(message.chatId).catch(() => {})
       const typingInterval = setInterval(
@@ -328,12 +362,14 @@ export class ChannelMessageHandler {
         )
         liveTurnSettled = true
 
-        if (responseText) {
-          // Sanitize output to prevent accidental secret leakage through channels
-          const { text: sanitizedText } = sanitizeChannelOutput(responseText)
-          const finalized = await adapter.onStreamComplete(message.chatId, sanitizedText).catch(() => false)
+        const sanitizedText = responseText ? sanitizeChannelOutput(responseText).text : ''
+        const replyText = isFirstTurn
+          ? [sanitizedText, formatCommandGuide()].filter(Boolean).join('\n\n')
+          : sanitizedText
+        if (replyText) {
+          const finalized = await adapter.onStreamComplete(message.chatId, replyText).catch(() => false)
           if (!finalized) {
-            await this.sendChunked(adapter, message.chatId, sanitizedText)
+            await this.sendChunked(adapter, message.chatId, replyText)
           }
         }
       } catch (streamError) {
@@ -392,7 +428,9 @@ export class ChannelMessageHandler {
             ? buildWechatSessionBinding(getDataPath(), adapter.channelId, command.chatId, previousSession ?? undefined)
             : undefined
 
+          const defaultModel = await resolveDefaultChannelModel()
           const newSession = await sessionService.createSession(agentId, {
+            ...(defaultModel ? { model: defaultModel } : {}),
             ...(binding ? { accessible_paths: binding.accessible_paths } : {}),
             ...(agent?.configuration || binding
               ? {
@@ -416,61 +454,144 @@ export class ChannelMessageHandler {
               this.evictSessionTracker()
             }
             broadcastSessionChanged(agentId, newSession.id, true, { reason: 'metadata' })
-            await adapter.sendMessage(command.chatId, 'New session created.')
+            await adapter.sendMessage(command.chatId, ['已新建对话。', formatCommandGuide()].join('\n'))
           }
           break
         }
-        case 'compact': {
-          const session = await this.resolveSession(agentId, adapter.channelId, adapter.channelType, command.chatId)
-          if (!session) {
-            await adapter.sendMessage(command.chatId, 'No active session.')
-            return
+        case 'history': {
+          const { active, candidates } = await this.commandSessionContext(adapter, command.chatId)
+          if (!candidates.length) {
+            await adapter.sendMessage(command.chatId, '还没有对话，发一条消息或 /new 新建。')
+            break
           }
-          const abortController = new AbortController()
-          adapter.sendTypingIndicator(command.chatId).catch(() => {})
-          const typingInterval = setInterval(
-            () => adapter.sendTypingIndicator(command.chatId).catch(() => {}),
-            TYPING_INTERVAL_MS
-          )
-          try {
-            const response = await this.collectStreamResponse(
-              session,
-              '/compact',
-              abortController,
-              adapter,
-              command.chatId
-            )
-            await adapter.sendMessage(command.chatId, response || 'Session compacted.')
-          } finally {
-            clearInterval(typingInterval)
-          }
+          const lines = candidates.map((candidate, index) =>
+            `${index + 1}. ${candidate.title}${candidate.id === active?.id ? '（当前）' : ''}`)
+          await this.sendChunked(adapter, command.chatId, ['对话列表', ...lines, '', '用 /switch <会话名> 切换，/new 新建'].join('\n'))
           break
         }
-        case 'help': {
-          const agent = await agentService.getAgent(agentId)
-          const name = agent?.name ?? 'VectcutClaw'
-          const description = agent?.description ?? ''
-          const helpText = [
-            `*${name}*`,
-            description ? `_${description}_` : '',
-            '',
-            'Available commands:',
-            ...SLASH_COMMANDS.map((cmd) => `/${cmd.name} - ${cmd.description}`)
-          ]
-            .filter(Boolean)
-            .join('\n')
-          await adapter.sendMessage(command.chatId, helpText)
+        case 'switch': {
+          const arg = String(command.args || '').trim()
+          const { candidates } = await this.commandSessionContext(adapter, command.chatId)
+          if (!arg) {
+            await adapter.sendMessage(command.chatId, '用法：/switch <会话名>，先用 /history 查看列表。')
+            break
+          }
+          const choice = resolveSessionChoice(candidates, arg)
+          const target = choice && candidates.find((session) => session.id === choice.id)
+          if (!target) {
+            await adapter.sendMessage(command.chatId, `未找到对话「${arg}」，用 /history 查看列表。`)
+            break
+          }
+          await this.activateCommandSession(adapter, command.chatId, target.session)
+          await adapter.sendMessage(command.chatId, `已切换到：${target.title}`)
           break
         }
-        case 'whoami': {
-          await adapter.sendMessage(
-            command.chatId,
-            [
-              `Current chat ID: \`${command.chatId}\``,
-              '',
-              'Add this value to `allow_ids` in settings to receive notifications.'
-            ].join('\n')
-          )
+        case 'delete': {
+          const arg = String(command.args || '').trim()
+          const { active, candidates } = await this.commandSessionContext(adapter, command.chatId)
+          if (!arg) {
+            await adapter.sendMessage(command.chatId, '用法：/delete <会话名>，先用 /history 查看列表。')
+            break
+          }
+          const choice = resolveSessionChoice(candidates, arg)
+          const target = choice && candidates.find((session) => session.id === choice.id)
+          if (!target) {
+            await adapter.sendMessage(command.chatId, `未找到对话「${arg}」，用 /history 查看列表。`)
+            break
+          }
+          const deleted = await sessionService.deleteSession(agentId, target.id)
+          if (!deleted) {
+            await adapter.sendMessage(command.chatId, '删除失败：对话不存在。')
+            break
+          }
+          const trackerKey = `${agentId}:${adapter.channelId}:${command.chatId}`
+          if (this.sessionTracker.get(trackerKey) === target.id) {
+            this.sessionTracker.delete(trackerKey)
+          }
+          const channelRow = await channelService.getChannel(adapter.channelId)
+          if (channelRow?.sessionId === target.id) {
+            await channelService.updateChannel(adapter.channelId, { sessionId: null }).catch((error) => {
+              logger.warn('Failed to clear channel session pointer after delete', { channelId: adapter.channelId, error: error as Error })
+            })
+          }
+          broadcastSessionChanged(agentId, target.id, true, { reason: 'deleted' })
+          const suffix = target.id === active?.id ? '（当前对话已删除）' : ''
+          await adapter.sendMessage(command.chatId, `已删除对话：${target.title}${suffix}`)
+          break
+        }
+        case 'models': {
+          const { active } = await this.commandSessionContext(adapter, command.chatId)
+          await this.sendChunked(adapter, command.chatId, formatModelList(await listChannelModels(), String(active?.model || '')))
+          break
+        }
+        case 'model': {
+          const { active } = await this.commandSessionContext(adapter, command.chatId)
+          if (!active) {
+            await adapter.sendMessage(command.chatId, '还没有对话，先发一条消息或 /new 新建。')
+            break
+          }
+          const choices = await listChannelModels()
+          const arg = String(command.args || '').trim()
+          if (!arg) {
+            await this.sendChunked(adapter, command.chatId, formatModelList(choices, String(active.model || '')))
+            break
+          }
+          const choice = resolveModelChoice(choices, arg)
+          if (!choice) {
+            await adapter.sendMessage(command.chatId, `未找到模型「${arg}」，用 /models 查看列表。`)
+            break
+          }
+          const model = choice.value
+          // A thinking level that the new model doesn't offer must not be carried over.
+          const stored = readThinkingLevel(active)
+          const clearsLevel = !!stored && !choice.thinkingLevels.includes(stored)
+          const updated = await sessionService.updateSession(agentId, active.id, {
+            model,
+            ...(clearsLevel ? { configuration: { thinking_level: '' } as unknown as GetAgentSessionResponse['configuration'] } : {})
+          })
+          if (!updated) {
+            await adapter.sendMessage(command.chatId, '切换模型失败：对话不存在。')
+            break
+          }
+          broadcastSessionChanged(agentId, active.id, true, { reason: 'metadata' })
+          await adapter.sendMessage(command.chatId, `已切换模型：${choice.alias}`)
+          break
+        }
+        case 'thinklevel': {
+          const { active } = await this.commandSessionContext(adapter, command.chatId)
+          if (!active) {
+            await adapter.sendMessage(command.chatId, '还没有对话，先发一条消息或 /new 新建。')
+            break
+          }
+          const choice = findModelChoice(await listChannelModels(), String(active.model || ''))
+          await adapter.sendMessage(command.chatId, formatThinkingStatus(choice, readThinkingLevel(active)))
+          break
+        }
+        case 'think': {
+          const { active } = await this.commandSessionContext(adapter, command.chatId)
+          if (!active) {
+            await adapter.sendMessage(command.chatId, '还没有对话，先发一条消息或 /new 新建。')
+            break
+          }
+          const choice = findModelChoice(await listChannelModels(), String(active.model || ''))
+          const arg = String(command.args || '').trim().toLowerCase()
+          if (!arg) {
+            await adapter.sendMessage(command.chatId, formatThinkingStatus(choice, readThinkingLevel(active)))
+            break
+          }
+          if (!choice?.thinkingLevels.length) {
+            await adapter.sendMessage(command.chatId, '当前模型不支持调节思考强度。')
+            break
+          }
+          if (!choice.thinkingLevels.includes(arg)) {
+            await adapter.sendMessage(command.chatId, `无效等级「${arg}」。可选：${choice.thinkingLevels.join(' / ')}`)
+            break
+          }
+          await sessionService.updateSession(agentId, active.id, {
+            configuration: { thinking_level: arg } as unknown as GetAgentSessionResponse['configuration']
+          })
+          broadcastSessionChanged(agentId, active.id, true, { reason: 'metadata' })
+          await adapter.sendMessage(command.chatId, `已切换思考强度：${arg}`)
           break
         }
       }
@@ -629,6 +750,53 @@ export class ChannelMessageHandler {
     return null
   }
 
+  /**
+   * Session list + current session for the session-management commands.
+   * Reads only — never creates a session, so /history and /models stay side-effect free.
+   */
+  private async commandSessionContext(adapter: ChannelAdapter, chatId: string): Promise<{
+    active: GetAgentSessionResponse | null
+    candidates: Array<ChannelSessionChoice & { session: GetAgentSessionResponse }>
+  }> {
+    const channelRow = await channelService.getChannel(adapter.channelId)
+    const active = await this.findExistingSession(
+      adapter.agentId, adapter.channelId, adapter.channelType, chatId, channelRow?.sessionId
+    )
+    const { sessions } = await sessionService.listSessions(adapter.agentId)
+    const scoped = isWechatChannel(adapter.channelType)
+      ? sessions.filter((session) => matchesWechatSession(session, adapter.channelId, chatId)).sort(compareWechatSessions)
+      : sessions.filter((session) => !hasWechatSessionBinding(session))
+    const titles = readDesktopChatTitles()
+    const candidates = await Promise.all(scoped.slice(0, SESSION_LIST_MAX).map(async (session) => ({
+      id: session.id,
+      title: titles.get(session.id) || (await this.fallbackSessionTitle(session)),
+      session
+    })))
+    return { active, candidates }
+  }
+
+  /** Sessions the desktop never imported have no title; fall back to the first user message. */
+  private async fallbackSessionTitle(session: GetAgentSessionResponse): Promise<string> {
+    const first = await agentTurnRepository.firstUserTextByTopicId(session.id).catch(() => '')
+    // Channel turns persist the security-wrapped prompt; the title must use the user's own text.
+    const unwrapped = extractExternalContentText(first)
+      .replace(/\n\n\[Attached (?:images|files) saved to workspace\][\s\S]*$/, '')
+    const text = unwrapped.replace(/\s+/g, ' ').trim()
+    if (!text) return '新对话'
+    return text.length > SESSION_LABEL_MAX ? `${text.slice(0, SESSION_LABEL_MAX)}…` : text
+  }
+
+  private async activateCommandSession(adapter: ChannelAdapter, chatId: string, session: GetAgentSessionResponse): Promise<void> {
+    if (isWechatChannel(adapter.channelType)) {
+      await this.wechatSessionQueue.run(() => this.persistWechatActivation(session, adapter.channelId, chatId))
+    } else {
+      await channelService.updateChannel(adapter.channelId, { sessionId: session.id })
+      this.sessionTracker.set(`${adapter.agentId}:${adapter.channelId}:${chatId}`, session.id)
+      this.evictSessionTracker()
+    }
+    broadcastSessionChanged(adapter.agentId, session.id, true, { reason: 'metadata' })
+  }
+
   private async doResolveSession(
     agentId: string,
     channelId: string,
@@ -673,7 +841,9 @@ export class ChannelMessageHandler {
       ? buildWechatSessionBinding(getDataPath(), channelId, chatId)
       : undefined
 
+    const defaultModel = await resolveDefaultChannelModel()
     const newSession = await sessionService.createSession(agentId, {
+      ...(defaultModel ? { model: defaultModel } : {}),
       ...(binding ? { accessible_paths: binding.accessible_paths } : {}),
       ...(agent?.configuration || binding
         ? {
@@ -717,9 +887,10 @@ export class ChannelMessageHandler {
     // WeChat live display is the exception: main persists, but chunks are still
     // broadcast (mainPersisted) so the renderer can render without persisting.
     const requestId = liveRequestId || randomUUID()
+    const thinkingLevel = readThinkingLevel(session)
     const { stream, historyPersisted } = await sessionMessageService.createSessionMessage(
       session,
-      { content },
+      { content, ...(thinkingLevel ? { thinkingLevel } : {}) },
       abortController,
       { persist: !rendererIsWatching, displayContent, images }
     )

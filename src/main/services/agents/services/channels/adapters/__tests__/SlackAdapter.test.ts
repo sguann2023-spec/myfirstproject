@@ -408,24 +408,6 @@ describe('SlackAdapter', () => {
     )
   })
 
-  it('handles /whoami text command by sending a message', async () => {
-    const adapter = await connectAdapter()
-    const commandSpy = vi.fn()
-    adapter.on('command', commandSpy)
-
-    simulateMessageEvent({ channel: 'C0ALLOWED', user: USER1_ID, text: '/whoami' })
-
-    // /whoami sends a message instead of emitting command
-    await vi.waitFor(() => {
-      const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-      expect(postCalls.length).toBeGreaterThanOrEqual(1)
-      const bodies = postCalls.map((c: unknown[]) => JSON.parse((c[1] as any).body))
-      expect(bodies.some((b: any) => b.text?.includes('Channel ID'))).toBe(true)
-    })
-
-    expect(commandSpy).not.toHaveBeenCalled()
-  })
-
   // ─── Slash Commands (from Socket Mode slash_commands) ─────
 
   it('emits command event for slash_commands envelope', async () => {
@@ -446,24 +428,6 @@ describe('SlackAdapter', () => {
       userId: USER1_ID,
       userName: 'testuser',
       command: 'new'
-    })
-  })
-
-  it('handles /whoami slash command by sending a message', async () => {
-    await connectAdapter()
-
-    simulateSlashCommand({
-      command: '/whoami',
-      channel_id: 'C0ALLOWED',
-      user_id: USER1_ID,
-      user_name: 'testuser'
-    })
-
-    await vi.waitFor(() => {
-      const postCalls = mockNetFetch.mock.calls.filter((c: unknown[]) => (c[0] as string).includes('chat.postMessage'))
-      expect(postCalls.length).toBeGreaterThanOrEqual(1)
-      const bodies = postCalls.map((c: unknown[]) => JSON.parse((c[1] as any).body))
-      expect(bodies.some((b: any) => b.text?.includes('Channel ID'))).toBe(true)
     })
   })
 

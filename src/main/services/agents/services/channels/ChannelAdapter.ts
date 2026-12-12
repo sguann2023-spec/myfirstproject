@@ -3,6 +3,8 @@ import type { ChannelLogEntry, ChannelLogLevel, ChannelStatusEvent } from '@shar
 import { net } from 'electron'
 import { EventEmitter } from 'events'
 
+import type { SlashCommandName } from './constants'
+
 const logger = loggerService.withContext('ChannelAdapter')
 
 /** Pre-downloaded, base64-encoded image ready for multimodal AI input. */
@@ -104,7 +106,7 @@ export type ChannelCommandEvent = {
   chatId: string
   userId: string
   userName: string
-  command: 'new' | 'compact' | 'help' | 'whoami'
+  command: SlashCommandName
   args?: string
 }
 

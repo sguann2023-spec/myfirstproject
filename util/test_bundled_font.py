@@ -19,7 +19,7 @@ class BundledFontTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
-        self.default = self.root / "noto/NotoSansCJKsc-Regular.otf"
+        self.default = self.root / "noto-sans-sc/NotoSansCJKsc-Regular.otf"
         self.default.parent.mkdir()
         self.default.write_bytes(b"OTTO" + b"test-font")
         self.custom = self.root / "custom.ttf"

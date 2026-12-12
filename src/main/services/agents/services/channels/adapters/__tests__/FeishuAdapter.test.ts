@@ -283,34 +283,6 @@ describe('FeishuAdapter', () => {
     })
   })
 
-  it('handles /whoami from text messages', async () => {
-    const adapter = createAdapter()
-    await adapter.connect()
-
-    const commandSpy = vi.fn()
-    adapter.on('command', commandSpy)
-
-    const handler = capturedEventHandlers['im.message.receive_v1']
-    await handler({
-      sender: { sender_id: { open_id: 'ou_user1' } },
-      message: {
-        message_id: 'msg-cmd-2',
-        chat_id: 'oc_123',
-        chat_type: 'p2p',
-        message_type: 'text',
-        content: JSON.stringify({ text: '/whoami' })
-      }
-    })
-
-    expect(commandSpy).toHaveBeenCalledWith({
-      chatId: 'oc_123',
-      userId: 'ou_user1',
-      userName: '',
-      command: 'whoami',
-      args: undefined
-    })
-  })
-
   it('auth guard blocks unauthorized chat IDs', async () => {
     const adapter = createAdapter({ allowed_chat_ids: ['oc_123'] })
     await adapter.connect()

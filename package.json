@@ -31,8 +31,8 @@
     "typecheck:caption-templates": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --jsx react-jsx --esModuleInterop --skipLibCheck src/main/mcpServers/caption-templates/remotion/index.tsx",
     "build:vite": "pnpm run build:caption-templates && electron-vite build",
     "build:main": "tsc -p tsconfig.main.json --noEmitOnError false || true && tsc-alias -p tsconfig.main.json && node -e \"const fs=require('fs');const path=require('path');const src=path.join(process.cwd(),'src/main/integration/nutstore/sso/lib/index.mjs');const dst=path.join(process.cwd(),'dist-main/src/main/integration/nutstore/sso/lib/index.mjs');fs.mkdirSync(path.dirname(dst),{recursive:true});fs.copyFileSync(src,dst);\"",
-    "build": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --universal && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && pnpm run prepare:portable-ffprobe:win && electron-builder --config electron-builder.config.cjs --win",
-    "build:mac": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --universal",
+    "build": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && pnpm run prepare:portable-ffprobe:win && electron-builder --config electron-builder.config.cjs --win",
+    "build:mac": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64",
     "build:mac:ci": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 --publish never --config.mac.forceCodeSigning=true",
     "build:mac:arm64": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --arm64",
     "build:win": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && pnpm run prepare:portable-ffprobe:win && electron-builder --config electron-builder.config.cjs --win",
@@ -152,7 +152,19 @@
         "!**/node_modules/@strongtz/{win32,linux}-*{,/**/*}",
         "!**/node_modules/font-list/libs/{win32,linux}{,/**/*}",
         "!**/node_modules/**/prebuilds/{win32,linux,linuxmusl,android,freebsd}{,-*}{,/**/*}",
-        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}"
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}",
+        "!**/node_modules/@img/{sharp,sharp-libvips}-darwin-*/**",
+        "**/node_modules/@img/{sharp,sharp-libvips}-darwin-${arch}/**",
+        "!**/node_modules/@libsql/darwin-*/**",
+        "**/node_modules/@libsql/darwin-${arch}/**",
+        "!**/node_modules/@napi-rs/{canvas,system-ocr}-darwin-*/**",
+        "**/node_modules/@napi-rs/{canvas,system-ocr}-darwin-${arch}/**",
+        "!**/node_modules/@remotion/compositor-darwin-*/**",
+        "**/node_modules/@remotion/compositor-darwin-${arch}/**",
+        "!**/node_modules/**/prebuilds/darwin-*/**",
+        "**/node_modules/**/prebuilds/darwin-${arch}/**",
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-darwin/**",
+        "**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/${arch}-darwin/**"
       ],
       "extraFiles": [
         {
@@ -165,21 +177,44 @@
       ],
       "extraResources": [
         {
-          "from": "node_modules/@remotion/compositor-darwin-x64",
-          "to": "resources/remotion/compositor/darwin/x64",
+          "from": "node_modules/@remotion/compositor-darwin-${arch}",
+          "to": "resources/remotion/compositor/darwin/${arch}",
           "filter": [
             "**/*"
           ]
         },
         {
-          "from": "node_modules/@remotion/compositor-darwin-arm64",
-          "to": "resources/remotion/compositor/darwin/arm64",
+          "from": "resources/python/darwin/${arch}",
+          "to": "resources/python/darwin/${arch}",
           "filter": [
-            "**/*"
+            "**/*",
+            "!**/__pycache__{,/**/*}",
+            "!**/*.{pyc,pyo}",
+            "!**/.DS_Store",
+            "!**/._*"
+          ]
+        },
+        {
+          "from": "resources/ffmpeg/darwin/${arch}",
+          "to": "resources/ffmpeg/darwin/${arch}",
+          "filter": [
+            "**/*",
+            "!ffprobe*",
+            "!**/.ffmpeg-*",
+            "!**/.DS_Store",
+            "!**/._*"
+          ]
+        },
+        {
+          "from": "resources/douyin-open-cli/darwin/${arch}",
+          "to": "resources/douyin-open-cli/darwin/${arch}",
+          "filter": [
+            "**/*",
+            "!**/.DS_Store",
+            "!**/._*"
           ]
         }
       ],
-      "x64ArchFiles": "{**/node_modules/**/*,**/resources/remotion/compositor/darwin/**/*}",
       "icon": "src/logo.icns",
       "artifactName": "VectCut-${version}-${arch}.${ext}",
       "target": [
@@ -342,7 +377,7 @@
     "@mistralai/mistralai": "^2.2.1",
     "@modelcontextprotocol/sdk": "1.27.1",
     "@mozilla/readability": "^0.6.0",
-    "@napi-rs/canvas": "^0.1.80",
+    "@napi-rs/canvas": "0.1.100",
     "@napi-rs/system-ocr": "^1.0.2",
     "@notionhq/client": "^5.20.0",
     "@openrouter/ai-sdk-provider": "^2.9.0",
@@ -630,7 +665,8 @@
       "remotion-captioneer>remotion": "$remotion",
       "remotion-captioneer>@remotion/captions": "$@remotion/captions",
       "remotion-captioneer>@remotion/player": "4.0.547",
-      "remotion-captioneer>@remotion/install-whisper-cpp": "4.0.547"
+      "remotion-captioneer>@remotion/install-whisper-cpp": "4.0.547",
+      "pdf-parse>@napi-rs/canvas": "$@napi-rs/canvas"
     },
     "onlyBuiltDependencies": [
       "electron",

@@ -111,7 +111,6 @@ export async function buildInvocationPromptState(input: {
   const linkedChannel = await step('channel', () => channelService.findBySessionId(session.id))
   const channelSecurityBlock = linkedChannel ? CHANNEL_SECURITY_PROMPT : ''
   const interactionGuidance = hasWechatSessionBinding(session) ? WECHAT_INTERACTION_GUIDANCE : USER_INTERACTION_GUIDANCE
-  // Must stay after the channel security policy, whose exfiltration rule otherwise reads as a ban on sending files back.
   const wechatMediaBlock = hasWechatSessionBinding(session) ? WECHAT_MEDIA_PROMPT : ''
 
   const stableCachePrefix = isPromptCacheOptimizationEnabled()

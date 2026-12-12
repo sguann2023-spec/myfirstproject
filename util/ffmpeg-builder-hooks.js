@@ -21,10 +21,7 @@ async function afterPack(c) {
     ? path.join(c.appOutDir, `${c.packager.appInfo.productFilename}.app`, 'Contents', 'Resources', 'resources', 'ffmpeg', platform)
     : path.join(c.appOutDir, 'resources', 'resources', 'ffmpeg', platform)
   for (const arch of archesFor(c)) {
-    // Universal merges already-signed staging apps. codesign may change binary
-    // bytes, so do not compare signed output against unsigned download hashes.
-    // Source hashes remain mandatory, and installed CPU architecture is checked.
-    verify(path.join(base, arch, platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'), platform, arch, c.arch !== 4 && c.arch !== 'universal')
+    verify(path.join(base, arch, platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'), platform, arch)
   }
 }
 module.exports = { beforePack, afterPack, verify }

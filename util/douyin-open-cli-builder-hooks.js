@@ -30,9 +30,7 @@ async function afterPack(c) {
     ? path.join(c.appOutDir, `${c.packager.appInfo.productFilename}.app`, 'Contents', 'Resources', 'resources', 'douyin-open-cli', platform)
     : path.join(c.appOutDir, 'resources', 'resources', 'douyin-open-cli', platform)
   for (const arch of archesFor(c)) {
-    // codesign may change binary bytes in universal merges; source hashes were
-    // already enforced in beforePack.
-    verify(path.join(base, arch, binaryNameFor(platform)), platform, arch, c.arch !== 4 && c.arch !== 'universal')
+    verify(path.join(base, arch, binaryNameFor(platform)), platform, arch)
   }
 }
 

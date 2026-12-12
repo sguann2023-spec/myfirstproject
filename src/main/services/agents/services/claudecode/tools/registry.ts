@@ -36,6 +36,7 @@ import KouboTemplateServer from '@main/mcpServers/koubo-template'
 import MaterialsServer from '@main/mcpServers/materials'
 import MediaSearchServer from '@main/mcpServers/media-search'
 import PhotoSearchServer from '@main/mcpServers/photo-search'
+import PointsTransactionsServer from '@main/mcpServers/points-transactions'
 import VideoPortraitMatteServer from '@main/mcpServers/video-portrait-matte'
 import ScraptToolServer from '@main/mcpServers/scrapt-tool'
 import DouyinShopSearchServer from '@main/mcpServers/douyin-shop-search'
@@ -272,7 +273,7 @@ export async function mountRuntimeMcpServers(input: {
 
   if (hasAiMediaDomain) {
     const speechGenerateServer = new SpeechGenerateServer(session.id, cwd)
-    mountMcpServer('speech', { type: 'sdk', name: 'speech', instance: speechGenerateServer.mcpServer })
+    mountMcpServer('speech', { type: 'sdk', name: 'speech', instance: speechGenerateServer.mcpServer, timeout: 5 * 60 })
   }
 
   if (hasAiMediaDomain) {
@@ -506,6 +507,11 @@ export async function mountRuntimeMcpServers(input: {
   if (hasAuxiliaryDomain) {
     const systemServer = new SystemServer()
     mountMcpServer('system', { type: 'sdk', name: 'system', instance: systemServer.mcpServer })
+    mountMcpServer('points-transactions', {
+      type: 'sdk',
+      name: 'points-transactions',
+      instance: new PointsTransactionsServer().mcpServer
+    })
   }
 
   if (hasSkillsDomain) {

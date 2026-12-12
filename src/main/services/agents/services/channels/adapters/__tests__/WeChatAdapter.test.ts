@@ -373,24 +373,4 @@ describe('WeChatAdapter', () => {
 
     expect(messageSpy).toHaveBeenCalledTimes(1)
   })
-
-  it('/whoami command replies with user info', async () => {
-    const adapter = createAdapter()
-    await adapter.connect()
-
-    const commandSpy = vi.fn()
-    adapter.on('command', commandSpy)
-
-    const msg = {
-      userId: 'user-123',
-      text: '/whoami',
-      _contextToken: 'ctx-1'
-    }
-    await messageHandler!(msg)
-
-    // /whoami should reply directly, not emit command
-    expect(commandSpy).not.toHaveBeenCalled()
-    expect(mockBot.reply).toHaveBeenCalledTimes(1)
-    expect(mockBot.reply.mock.calls[0][1]).toContain('user-123')
-  })
 })

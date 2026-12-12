@@ -156,6 +156,14 @@ describe('query-first writes', () => {
     expect(values).toHaveBeenCalledTimes(1)
     expect(where).toHaveBeenCalledTimes(2)
   })
+
+  it.each([[{ total: 2 }, 2], [undefined, 0]])('counts turns by topic (%#)', async (row, expected) => {
+    const where = vi.fn().mockResolvedValue(row ? [row] : [])
+    ;(globalThis as any).__artifactTestDatabase = { select: () => ({ from: () => ({ where }) }) }
+    try {
+      expect(await agentTurnRepository.countByTopicId('topic')).toBe(expected)
+    } finally { delete (globalThis as any).__artifactTestDatabase }
+  })
 })
 
 describe('isTurnEligibleForRecentContext', () => {

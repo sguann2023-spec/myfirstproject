@@ -10,7 +10,7 @@ import {
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
-import { isSlashCommand } from '../../constants'
+import { parseSlashCommand, SLASH_COMMANDS, type SlashCommandName } from '../../constants'
 import { FlushController } from '../../FlushController'
 import { splitMessage } from '../../utils'
 import { toSlackMarkdown } from './slackMarkdown'
@@ -401,13 +401,9 @@ class SlackAdapter extends ChannelAdapter {
 
     if (!text && imageUrls.length === 0 && fileAttachments.length === 0) return
 
-    if (isSlashCommand(text)) {
-      if (text.startsWith('/whoami')) {
-        await this.sendWhoami(chatId)
-        return
-      }
-      const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
-      this.emit('command', { chatId, userId, userName, command: cmd })
+    const parsed = parseSlashCommand(text)
+    if (parsed) {
+      this.emit('command', { chatId, userId, userName, ...parsed })
     } else {
       // Download images (with bot token auth for private files)
       let images: ImageAttachment[] | undefined
@@ -439,13 +435,13 @@ class SlackAdapter extends ChannelAdapter {
     if (!chatId) return
     if (!this.isAllowed(chatId)) return
 
-    if (command === 'whoami') {
-      await this.sendWhoami(chatId)
-      return
-    }
-
-    if (['new', 'compact', 'help'].includes(command)) {
-      this.emit('command', { chatId, userId, userName, command: command as 'new' | 'compact' | 'help' })
+    if (SLASH_COMMANDS.some((item) => item.name === command)) {
+      const args = String(payload.text ?? '').trim()
+      this.emit('command', {
+        chatId, userId, userName,
+        command: command as SlashCommandName,
+        ...(args ? { args } : {})
+      })
     }
   }
 
@@ -505,30 +501,6 @@ class SlackAdapter extends ChannelAdapter {
       return { filename, data: buffer.toString('base64'), media_type: mediaType, size: buffer.length }
     } catch {
       return null
-    }
-  }
-
-  private async sendWhoami(chatId: string): Promise<void> {
-    const message = [
-      `*Chat Info*`,
-      ``,
-      `Channel ID: \`${chatId}\``,
-      ``,
-      `To enable notifications for this chat:`,
-      `1. Go to Agent Settings > Channels > Slack`,
-      `2. Add \`${chatId}\` to Allowed Channel IDs`,
-      `3. Enable "Receive Notifications"`,
-      ``,
-      `Then use the notify tool or scheduled tasks will send messages here.`
-    ].join('\n')
-
-    try {
-      await this.sendMessage(chatId, message)
-    } catch (err) {
-      this.log.error('Failed to send whoami', {
-        chatId,
-        error: err instanceof Error ? err.message : String(err)
-      })
     }
   }
 

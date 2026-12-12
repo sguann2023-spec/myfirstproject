@@ -23,11 +23,14 @@ const { digitalHumanCall, packagingCall, exportCall, persistDirect, saveTurn } =
 const { wechatSend, wechatGetChannel, wechatGetAdapter } = vi.hoisted(() => ({
   wechatSend: vi.fn(), wechatGetChannel: vi.fn(), wechatGetAdapter: vi.fn()
 }))
-const { activateWechat, updateSessionMock } = vi.hoisted(() => ({
-  activateWechat: vi.fn(), updateSessionMock: vi.fn()
+const { activateWechat, updateSessionMock, deleteSessionMock, wechatFindBySessionId, wechatUpdateChannel } = vi.hoisted(() => ({
+  activateWechat: vi.fn(), updateSessionMock: vi.fn(), deleteSessionMock: vi.fn(),
+  wechatFindBySessionId: vi.fn(), wechatUpdateChannel: vi.fn()
 }))
 
-vi.mock('../../ChannelService', () => ({ channelService: { getChannel: wechatGetChannel } }))
+vi.mock('../../ChannelService', () => ({ channelService: {
+  getChannel: wechatGetChannel, findBySessionId: wechatFindBySessionId, updateChannel: wechatUpdateChannel
+} }))
 vi.mock('../ChannelManager', () => ({ channelManager: { getAdapter: wechatGetAdapter } }))
 
 vi.mock('@logger', () => ({
@@ -46,6 +49,7 @@ vi.mock('@shared/IpcChannel', () => ({
     CherryChatStream_SessionGet: 'CherryChatStream_SessionGet',
     CherryChatStream_TokenStats: 'CherryChatStream_TokenStats',
     CherryChatStream_SessionUpdate: 'CherryChatStream_SessionUpdate',
+    CherryChatStream_SessionDelete: 'CherryChatStream_SessionDelete',
     CherryChatStream_SessionList: 'CherryChatStream_SessionList',
     CherryChatStream_MessageCreate: 'CherryChatStream_MessageCreate',
     CherryChatStream_MessageList: 'CherryChatStream_MessageList',
@@ -123,6 +127,7 @@ vi.mock('../../SessionService', () => ({
     invalidateTokenContext: vi.fn(),
     listSessions: listSessionsMock,
     updateSession: updateSessionMock,
+    deleteSession: deleteSessionMock,
     createSession: vi.fn()
   }
 }))
@@ -188,6 +193,9 @@ describe('sessionStreamIpc abort handling', () => {
     listSessionsMock.mockResolvedValue({ sessions: [], total: 0 })
     activateWechat.mockReset().mockResolvedValue(undefined)
     updateSessionMock.mockReset()
+    deleteSessionMock.mockReset().mockResolvedValue(true)
+    wechatFindBySessionId.mockReset().mockResolvedValue(null)
+    wechatUpdateChannel.mockReset().mockResolvedValue(null)
   })
 
   afterEach(async () => {
@@ -520,6 +528,33 @@ describe('sessionStreamIpc abort handling', () => {
     expect(result).toEqual({ ok: true, session })
     expect(updateSessionMock).not.toHaveBeenCalled()
     expect(activateWechat).toHaveBeenCalledWith(session)
+  })
+
+  it('deletes the backend session and clears a stale channel pointer so it cannot resurrect', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    getSessionMock.mockResolvedValue({ id: 'session-1', agent_id: 'agent-1', configuration: {} })
+    wechatFindBySessionId.mockResolvedValue({ id: 'wechat-1' })
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const result = await handlers.get('CherryChatStream_SessionDelete')(null, { sessionId: 'session-1', agent_id: 'agent-1' })
+    expect(result).toEqual({ ok: true })
+    expect(deleteSessionMock).toHaveBeenCalledWith('agent-1', 'session-1')
+    expect(wechatUpdateChannel).toHaveBeenCalledWith('wechat-1', { sessionId: null })
+    expect(sessionChangedMock).toHaveBeenCalledWith('AgentSession_Changed', expect.objectContaining({
+      agentId: 'agent-1', sessionId: 'session-1', reason: 'deleted'
+    }))
+  })
+
+  it('rejects deleting a session that belongs to another agent', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    getSessionMock.mockResolvedValue({ id: 'session-1', agent_id: 'agent-1', configuration: {} })
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const result = await handlers.get('CherryChatStream_SessionDelete')(null, { sessionId: 'session-1', agent_id: 'other' })
+    expect(result).toMatchObject({ ok: false })
+    expect(deleteSessionMock).not.toHaveBeenCalled()
   })
 
   it('gets a session by ID without listing or enriching unrelated sessions', async () => {

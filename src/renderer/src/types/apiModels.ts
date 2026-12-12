@@ -24,7 +24,9 @@ export const ApiModelSchema = z.object({
   context_window_tokens: z.number().int().positive().optional(),
   max_input_tokens: z.number().int().positive().optional(),
   max_output_tokens: z.number().int().positive().optional(),
-  compaction_trigger_tokens: z.number().int().positive().optional()
+  compaction_trigger_tokens: z.number().int().positive().optional(),
+  thinking_levels: z.array(z.string()).optional(),
+  thinking_default: z.string().optional()
 })
 
 // Response schema for /v1/models

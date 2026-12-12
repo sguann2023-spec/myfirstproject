@@ -1,6 +1,6 @@
 # 字体资源库
 
-当前 `FONT_MANIFEST.json` 登记 54 款字体：10 款拉丁字体和 44 款中文字体。每个家族优先保留一个用于字幕的字体版本。原有默认中文字体 `noto/NotoSansCJKsc-Regular.otf` 保持不变，不重复计入清单数量。
+当前 `FONT_MANIFEST.json` 登记 54 款字体：10 款拉丁字体和 44 款中文字体。每个家族优先保留一个用于字幕的字体版本。默认中文字体与清单中的 `noto-sans-sc/NotoSansCJKsc-Regular.otf` 共用同一份文件，不重复计入清单数量。
 
 ## 授权和分发
 
