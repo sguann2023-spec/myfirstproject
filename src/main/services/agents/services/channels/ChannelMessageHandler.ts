@@ -8,7 +8,7 @@ import type { GetAgentSessionResponse } from '@types'
 
 import { agentService } from '../AgentService'
 import { channelService } from '../ChannelService'
-import { extractExternalContentText, sanitizeChannelOutput, wrapExternalContent } from '../security'
+import { extractExternalContentText, sanitizeChannelOutput } from '../security'
 import { sessionMessageService } from '../SessionMessageService'
 import { sessionService } from '../SessionService'
 import { OrderedTaskQueue } from '../../database/orderedTaskQueue'
@@ -274,14 +274,6 @@ export class ChannelMessageHandler {
         textWithAttachments += `\n\n[Attached files saved to workspace]\n${filePaths.map((p) => `- ${p}`).join('\n')}`
       }
 
-      // Wrap untrusted channel input with security boundary markers
-      const securedContent = wrapExternalContent(textWithAttachments, {
-        chatId: message.chatId,
-        userId: message.userId,
-        userName: message.userName,
-        channelType: adapter.channelType
-      })
-
       // Build display text: append filenames so the user can see them in the UI
       let displayText = message.text
       if (message.files && message.files.length > 0) {
@@ -351,7 +343,7 @@ export class ChannelMessageHandler {
       try {
         const responseText = await this.collectStreamResponse(
           session,
-          securedContent,
+          textWithAttachments,
           abortController,
           adapter,
           message.chatId,

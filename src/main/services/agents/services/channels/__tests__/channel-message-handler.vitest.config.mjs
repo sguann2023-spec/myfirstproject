@@ -18,7 +18,9 @@ export default defineConfig({
       'src/main/services/agents/services/channels/__tests__/wechatSessionBinding.test.ts',
       'src/main/services/agents/services/channels/__tests__/slashCommands.test.ts',
       'src/main/services/agents/services/__tests__/wechatWorkspaceProtection.test.ts',
-      'src/main/services/agents/services/__tests__/workspaceRename.test.ts'
+      'src/main/services/agents/services/__tests__/workspaceRename.test.ts',
+      'src/main/services/agents/services/security/__tests__/ExternalContentGuard.test.ts',
+      'src/main/services/agents/services/security/__tests__/OutputSanitizer.test.ts'
     ]
   }
 })

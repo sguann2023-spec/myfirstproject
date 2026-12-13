@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ info() {}, warn() {}, error() {}, debug() {} }) } }))
 vi.mock('@main/utils', () => ({ getDataPath: () => '/tmp/mock-data' }))
-vi.mock('../../../ChannelService', () => ({ channelService: { findBySessionId: async () => ({ id: 'ch-1', type: 'wechat' }) } }))
 vi.mock('../../../cherryclaw/prompt', () => ({
   PromptBuilder: class { async buildSystemPrompt() { return '# Rules\n- Register deliverables via artifact_server.add_artifact before replying.' } }
 }))
@@ -17,7 +16,7 @@ vi.mock('../../session-architecture/ConversationSegmentService', () => ({
   }
 }))
 
-import { CHANNEL_SECURITY_PROMPT, WECHAT_MEDIA_PROMPT } from '@shared/agents/claudecode/constants'
+import { WECHAT_MEDIA_PROMPT } from '@shared/agents/claudecode/constants'
 import { WECHAT_INTERACTION_GUIDANCE } from '@shared/userInteraction'
 import { buildInvocationPromptState } from '../build-invocation-prompt'
 
@@ -44,19 +43,18 @@ function build(configuration: Record<string, unknown>) {
 const wechatConfiguration = { wechat_channel: { channelId: 'ch-1', chatId: 'user@im.wechat' } }
 
 describe('WeChat media delivery guidance in the invocation prompt', () => {
-  it('places the delivery instruction after the channel security policy', async () => {
+  it('ends the system prompt with the delivery instruction and no channel security block', async () => {
     const state = await build(wechatConfiguration)
     const prompt = state.promptEnvelope.systemPrompt
     expect(prompt).toContain(WECHAT_INTERACTION_GUIDANCE)
     expect(prompt).toContain(WECHAT_MEDIA_PROMPT)
     expect(prompt).toContain('mcp__vectcut__channel-media__send_media')
-    expect(prompt.indexOf(WECHAT_MEDIA_PROMPT)).toBeGreaterThan(prompt.indexOf(CHANNEL_SECURITY_PROMPT))
+    expect(prompt).not.toContain('## External Channel Context')
     expect(prompt.trimEnd().endsWith(WECHAT_MEDIA_PROMPT.trimEnd())).toBe(true)
   })
 
   it('keeps the delivery instruction out of sessions without a WeChat binding', async () => {
     const state = await build({})
     expect(state.promptEnvelope.systemPrompt).not.toContain(WECHAT_MEDIA_PROMPT)
-    expect(state.promptEnvelope.systemPrompt).toContain(CHANNEL_SECURITY_PROMPT)
   })
 })

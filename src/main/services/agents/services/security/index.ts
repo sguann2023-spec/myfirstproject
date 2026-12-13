@@ -1,8 +1,2 @@
-export {
-  detectSuspiciousPatterns,
-  type ExternalContentMetadata,
-  extractExternalContentText,
-  sanitizeInvisibleChars,
-  wrapExternalContent
-} from './ExternalContentGuard'
+export { extractExternalContentText } from './ExternalContentGuard'
 export { sanitizeChannelOutput } from './OutputSanitizer'

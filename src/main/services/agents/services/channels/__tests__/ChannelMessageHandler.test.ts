@@ -24,7 +24,6 @@ vi.mock('@main/utils', () => ({ getDataPath: vi.fn(() => '/tmp/channel-data') })
 vi.mock('../../security', async () => {
   const guard = await vi.importActual<typeof import('../../security/ExternalContentGuard')>('../../security/ExternalContentGuard')
   return {
-    wrapExternalContent: vi.fn((text: string) => text),
     sanitizeChannelOutput: vi.fn((text: string) => ({ text, redacted: false })),
     extractExternalContentText: guard.extractExternalContentText
   }

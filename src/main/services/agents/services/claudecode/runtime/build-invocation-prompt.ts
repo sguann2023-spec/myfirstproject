@@ -1,13 +1,12 @@
 import { loggerService } from '@logger'
 import { USER_INTERACTION_GUIDANCE, WECHAT_INTERACTION_GUIDANCE } from '@shared/userInteraction'
-import { CHANNEL_SECURITY_PROMPT, WECHAT_MEDIA_PROMPT } from '@shared/agents/claudecode/constants'
+import { WECHAT_MEDIA_PROMPT } from '@shared/agents/claudecode/constants'
 
 import type { GetAgentSessionResponse } from '../..'
 import type { AgentInvocationIds } from '../../../interfaces/AgentStreamInterface'
 import { agentArtifactRepository } from '../../../database/repositories/agentArtifactRepository'
 import { SqlitePiSessionStorage } from '../../../database/repositories/piSessionStorage'
 import { agentTurnRepository } from '../../../database/repositories/agentTurnRepository'
-import { channelService } from '../../ChannelService'
 import { hasWechatSessionBinding } from '../../channels/wechatSessionBinding'
 import { PromptBuilder, type ToolGuidanceOptions } from '../../cherryclaw/prompt'
 import { buildAssistantContext } from './assistant-context'
@@ -108,8 +107,6 @@ export async function buildInvocationPromptState(input: {
       throw error
     }
   }
-  const linkedChannel = await step('channel', () => channelService.findBySessionId(session.id))
-  const channelSecurityBlock = linkedChannel ? CHANNEL_SECURITY_PROMPT : ''
   const interactionGuidance = hasWechatSessionBinding(session) ? WECHAT_INTERACTION_GUIDANCE : USER_INTERACTION_GUIDANCE
   const wechatMediaBlock = hasWechatSessionBinding(session) ? WECHAT_MEDIA_PROMPT : ''
 
@@ -141,7 +138,7 @@ export async function buildInvocationPromptState(input: {
 
   const finalSystemPrompt = assistantSystemPrompt
     ? assistantSystemPrompt
-    : [clawSystemPrompt, session.instructions, channelSecurityBlock, wechatMediaBlock]
+    : [clawSystemPrompt, session.instructions, wechatMediaBlock]
         .filter(Boolean)
         .join('\n\n')
 
@@ -185,7 +182,7 @@ export async function buildInvocationPromptState(input: {
     stableBasePrompt: assistantSystemPrompt ? String(assistantSystemPrompt) : String(clawSystemPrompt || ''),
     dynamicContextPrompt: assistantSystemPrompt
       ? ''
-      : [session.instructions, channelSecurityBlock, wechatMediaBlock].filter(Boolean).join('\n\n'),
+      : [session.instructions, wechatMediaBlock].filter(Boolean).join('\n\n'),
     promptView,
     modelId,
     builtinTools: toolSurface.builtinTools
@@ -195,7 +192,6 @@ export async function buildInvocationPromptState(input: {
     ...getPromptTokenSources(String(clawSystemPrompt || '').replace(`\n\n${interactionGuidance}`, '')),
     { text: interactionGuidance, category: 'system', role: 'system' },
     ...(session.instructions ? [{ text: session.instructions, category: 'injections' as const, role: 'system' as const }] : []),
-    ...(channelSecurityBlock ? [{ text: channelSecurityBlock, category: 'system' as const, role: 'system' as const }] : []),
     ...(wechatMediaBlock ? [{ text: wechatMediaBlock, category: 'system' as const, role: 'system' as const }] : [])
   ])
   // Only the producer knows which bytes are the actual user request. Bootstrap
