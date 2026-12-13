@@ -2637,6 +2637,10 @@ const HomePage = () => {
         ? { ...session, model: selected }
         : session
     )));
+    // 同一 tick 内可能紧接着写穿思考强度；ref 要先于后端同步刷新，否则后一次写穿会把旧模型推回后端。
+    chatSessionsRef.current = chatSessionsRef.current.map((session) => (
+      session.id === activeChatId ? { ...session, model: selected } : session
+    ));
     const current = chatSessionsRef.current.find((session) => session.id === activeChatId);
     syncModelPreferencesToBackend(current, selected, current?.modelThinkingLevels);
   }, [activeChatId, syncModelPreferencesToBackend]);
@@ -2657,6 +2661,9 @@ const HomePage = () => {
       if (current[modelId] === level) return session;
       return { ...session, modelThinkingLevels: { ...current, [modelId]: level } };
     }));
+    chatSessionsRef.current = chatSessionsRef.current.map((session) => (
+      session.id === activeChatId ? { ...session, modelThinkingLevels: nextLevels } : session
+    ));
     syncModelPreferencesToBackend(current, current?.model, nextLevels);
   }, [activeChatId, syncModelPreferencesToBackend]);
   const [chatModel, selectChatModel] = useChatModelPreference({
