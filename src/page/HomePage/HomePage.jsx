@@ -2828,7 +2828,10 @@ const HomePage = () => {
   const hydratePersistedChatSessionFromHistory = useCallback(async ({
     chatId,
     sessionId,
-    reason = 'session-changed'
+    reason = 'session-changed',
+    // Metadata-only changes (model / thinking level / workspace rename) never alter
+    // history; showing the loading overlay for them just makes an empty chat flicker.
+    silent = false
   }) => {
     const normalizedChatId = String(chatId || '').trim();
     const normalizedSessionId = String(sessionId || '').trim();
@@ -2844,20 +2847,22 @@ const HomePage = () => {
 
     const hydrateKey = `${normalizedChatId}:${normalizedSessionId}`;
     if (chatHistoryHydratingRef.current.has(hydrateKey)) {
-      chatHistoryRefreshQueuedRef.current.set(hydrateKey, { chatId: normalizedChatId, sessionId: normalizedSessionId, reason });
+      chatHistoryRefreshQueuedRef.current.set(hydrateKey, { chatId: normalizedChatId, sessionId: normalizedSessionId, reason, silent });
       return;
     }
     if (hasActiveChatRequest(normalizedChatId, chatPendingByRequestIdRef.current, queueCompletionRef.current)) {
-      chatDeferredSessionChangeHydrateRef.current.set(normalizedChatId, { chatId: normalizedChatId, sessionId: normalizedSessionId, reason });
+      chatDeferredSessionChangeHydrateRef.current.set(normalizedChatId, { chatId: normalizedChatId, sessionId: normalizedSessionId, reason, silent });
       chatHistoryHydrateSettledRef.current.delete(hydrateKey);
       return;
     }
 
     chatHistoryHydrateSettledRef.current.delete(hydrateKey);
     chatHistoryHydratingRef.current.add(hydrateKey);
-    setChatHistoryLoadingMap((prev) => (
-      prev[normalizedChatId] ? prev : { ...prev, [normalizedChatId]: true }
-    ));
+    if (!silent) {
+      setChatHistoryLoadingMap((prev) => (
+        prev[normalizedChatId] ? prev : { ...prev, [normalizedChatId]: true }
+      ));
+    }
     try {
       const currentSessionAtHydrateStart = chatSessionsRef.current.find((item) => item.id === normalizedChatId);
       const beforeMessageIds = new Set(
@@ -2873,7 +2878,7 @@ const HomePage = () => {
       });
       if (hasActiveChatRequest(normalizedChatId, chatPendingByRequestIdRef.current, queueCompletionRef.current)) {
         chatDeferredSessionChangeHydrateRef.current.set(normalizedChatId, {
-          chatId: normalizedChatId, sessionId: normalizedSessionId, reason
+          chatId: normalizedChatId, sessionId: normalizedSessionId, reason, silent
         });
         return;
       }
@@ -2998,12 +3003,14 @@ const HomePage = () => {
       });
     } finally {
       chatHistoryHydratingRef.current.delete(hydrateKey);
-      setChatHistoryLoadingMap((prev) => {
-        if (!(normalizedChatId in prev)) return prev;
-        const next = { ...prev };
-        delete next[normalizedChatId];
-        return next;
-      });
+      if (!silent) {
+        setChatHistoryLoadingMap((prev) => {
+          if (!(normalizedChatId in prev)) return prev;
+          const next = { ...prev };
+          delete next[normalizedChatId];
+          return next;
+        });
+      }
       const queuedRefresh = chatHistoryRefreshQueuedRef.current.get(hydrateKey);
       chatHistoryRefreshQueuedRef.current.delete(hydrateKey);
       if (queuedRefresh && chatSessionsRef.current.some((session) => session.id === normalizedChatId)) {
@@ -3807,12 +3814,14 @@ const HomePage = () => {
         dropWeChatEphemeralMessages(chatId, payload?.requestId);
       }
 
+      const isMetadataOnly = payload?.reason === 'metadata';
       const hasPendingForSession = hasActiveChatRequest(chatId, chatPendingByRequestIdRef.current, queueCompletionRef.current);
       if (hasPendingForSession) {
         chatDeferredSessionChangeHydrateRef.current.set(chatId, {
           chatId,
           sessionId: runtimeSessionId,
-          reason: payload?.headless ? 'session-changed.headless.deferred' : 'session-changed.deferred'
+          reason: payload?.headless ? 'session-changed.headless.deferred' : 'session-changed.deferred',
+          silent: isMetadataOnly
         });
         chatHistoryHydrateSettledRef.current.delete(`${chatId}:${runtimeSessionId}`);
         return;
@@ -3821,7 +3830,8 @@ const HomePage = () => {
       void hydratePersistedChatSessionFromHistory({
         chatId,
         sessionId: runtimeSessionId,
-        reason: payload?.headless ? 'session-changed.headless' : 'session-changed'
+        reason: payload?.headless ? 'session-changed.headless' : 'session-changed',
+        silent: isMetadataOnly
       });
     });
     return () => {

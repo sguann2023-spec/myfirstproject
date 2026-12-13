@@ -152,19 +152,7 @@
         "!**/node_modules/@strongtz/{win32,linux}-*{,/**/*}",
         "!**/node_modules/font-list/libs/{win32,linux}{,/**/*}",
         "!**/node_modules/**/prebuilds/{win32,linux,linuxmusl,android,freebsd}{,-*}{,/**/*}",
-        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}",
-        "!**/node_modules/@img/{sharp,sharp-libvips}-darwin-*/**",
-        "**/node_modules/@img/{sharp,sharp-libvips}-darwin-${arch}/**",
-        "!**/node_modules/@libsql/darwin-*/**",
-        "**/node_modules/@libsql/darwin-${arch}/**",
-        "!**/node_modules/@napi-rs/{canvas,system-ocr}-darwin-*/**",
-        "**/node_modules/@napi-rs/{canvas,system-ocr}-darwin-${arch}/**",
-        "!**/node_modules/@remotion/compositor-darwin-*/**",
-        "**/node_modules/@remotion/compositor-darwin-${arch}/**",
-        "!**/node_modules/**/prebuilds/darwin-*/**",
-        "**/node_modules/**/prebuilds/darwin-${arch}/**",
-        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-darwin/**",
-        "**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/${arch}-darwin/**"
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}"
       ],
       "extraFiles": [
         {

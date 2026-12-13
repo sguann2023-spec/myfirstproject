@@ -165,19 +165,17 @@ const winReject = [
   '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-darwin/rg',
   '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-win32/rg.exe', 'font-list/libs/darwin/fontlist'
 ]
-// Each Mac app ships the native slices of its own architecture only.
-const macKeep = {
-  x64: ['@napi-rs/canvas-darwin-x64/skia.darwin-x64.node', '@libsql/darwin-x64/index.node',
-    'selection-hook/prebuilds/darwin-x64/selection.node',
-    '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/x64-darwin/rg',
-    '@anthropic-ai/claude-agent-sdk/vendor/tree-sitter-bash/x64-darwin/parser.node',
-    'font-list/libs/darwin/fontlist'],
-  arm64: ['@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node',
-    '@img/sharp-libvips-darwin-arm64/lib/libvips.dylib', '@libsql/darwin-arm64/index.node',
-    '@remotion/compositor-darwin-arm64/libavcodec.dylib', 'selection-hook/prebuilds/darwin-arm64/selection.node',
-    '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-darwin/rg',
-    'font-list/libs/darwin/fontlist']
-}
+// node_modules is copied through the ignore-only matcher, so both Mac architectures stay.
+const macKeep = [
+  '@napi-rs/canvas-darwin-x64/skia.darwin-x64.node',
+  '@napi-rs/canvas-darwin-arm64/skia.darwin-arm64.node',
+  '@img/sharp-libvips-darwin-arm64/lib/libvips.dylib', '@libsql/darwin-x64/index.node',
+  '@remotion/compositor-darwin-arm64/libavcodec.dylib',
+  'selection-hook/prebuilds/darwin-x64/selection.node',
+  'selection-hook/prebuilds/darwin-arm64/selection.node',
+  '@anthropic-ai/claude-agent-sdk/vendor/ripgrep/arm64-darwin/rg',
+  '@anthropic-ai/claude-agent-sdk/vendor/tree-sitter-bash/x64-darwin/parser.node', 'font-list/libs/darwin/fontlist'
+]
 const macReject = [
   '@napi-rs/canvas-win32-x64-msvc/skia.node', '@img/sharp-win32-x64/lib/libvips.dll',
   '@libsql/linux-x64-musl/index.node', '@strongtz/win32-x64-msvc/index.node',
@@ -188,28 +186,25 @@ const macReject = [
 ]
 
 for (const platform of ['win', 'mac']) {
-  for (const arch of platform === 'win' ? ['x64'] : ['x64', 'arm64']) {
-    test(`${platform}/${arch} native dependencies retain the target architecture and exclude other platforms and development files`, () => {
-      const matcher = appMatchers(platform, arch)[0]
-      const otherArch = arch === 'x64' ? 'arm64' : 'x64'
-      const keep = platform === 'win' ? winKeep : macKeep[arch]
-      const reject = platform === 'win'
-        ? winReject
-        : macReject.concat(macKeep[otherArch].filter(file => file !== 'font-list/libs/darwin/fontlist'))
-      for (const prefix of ['node_modules/', 'node_modules/pdf-parse/node_modules/']) {
-        for (const file of keep) assert.ok(accepts(matcher, prefix + file), prefix + file)
-        for (const file of reject) assert.equal(accepts(matcher, prefix + file), false, prefix + file)
-      }
-      for (const file of ['example/tests/fixture.js', 'example/__tests__/fixture.json',
-        'example/examples/demo.mp4', 'example/demo/index.js', 'example/index.test.js']) {
-        assert.equal(accepts(matcher, 'node_modules/' + file), false, file)
-      }
-      for (const file of ['example/src/index.js', 'example/build/Release/runtime.node',
-        'example/LICENSE', 'example/README.md', 'example/dist/runtime.js']) {
-        assert.ok(accepts(matcher, 'node_modules/' + file), file)
-      }
+  test(`${platform} native dependencies retain supported binaries and exclude other platforms and development files`, () => {
+    const matcher = getNodeModuleFileMatcher(root, destination, options.macroExpander, config[platform], {
+      config, debugLogger: { isEnabled: false }
     })
-  }
+    const keep = platform === 'win' ? winKeep : macKeep
+    const reject = platform === 'win' ? winReject : macReject
+    for (const prefix of ['node_modules/', 'node_modules/pdf-parse/node_modules/']) {
+      for (const file of keep) assert.ok(accepts(matcher, prefix + file), prefix + file)
+      for (const file of reject) assert.equal(accepts(matcher, prefix + file), false, prefix + file)
+    }
+    for (const file of ['example/tests/fixture.js', 'example/__tests__/fixture.json',
+      'example/examples/demo.mp4', 'example/demo/index.js', 'example/index.test.js']) {
+      assert.equal(accepts(matcher, 'node_modules/' + file), false, file)
+    }
+    for (const file of ['example/src/index.js', 'example/build/Release/runtime.node',
+      'example/LICENSE', 'example/README.md', 'example/dist/runtime.js']) {
+      assert.ok(accepts(matcher, 'node_modules/' + file), file)
+    }
+  })
 }
 
 test('Mac resource filtering stages each tool slice for its own architecture only', () => {
