@@ -139,6 +139,21 @@ test('extra resources retain offline assets but exclude downloads, archives and 
   assert.equal(typeof config.afterPack, 'function')
 })
 
+test('caption template bundle drops source map references that packaged builds never ship', async () => {
+  const { stripSourceMapReferences } = await import('./caption-template-sourcemap.mjs')
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vectcut-caption-sourcemap-'))
+  try {
+    const bundle = path.join(directory, 'bundle.js')
+    fs.writeFileSync(bundle, 'const value = 1\n//# sourceMappingURL=bundle.js.map\n')
+    await stripSourceMapReferences(directory)
+    const stripped = fs.readFileSync(bundle, 'utf8')
+    assert.ok(stripped.startsWith('const value = 1'))
+    assert.equal(/sourceMappingURL/.test(stripped), false)
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test('production dependency matcher excludes source maps without removing executable code', () => {
   const matcher = getNodeModuleFileMatcher(root, destination, options.macroExpander, config.win, {
     config, debugLogger: { isEnabled: false }

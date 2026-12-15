@@ -2,6 +2,7 @@ import { bundle } from '@remotion/bundler'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import fs from 'node:fs/promises'
+import { stripSourceMapReferences } from './caption-template-sourcemap.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = path.join(root, 'resources/caption-templates/bundle')
@@ -23,4 +24,5 @@ const licenses = await Promise.all(packages.map(async (name) => {
   return `## ${name} ${metadata.version}\n\n${await fs.readFile(path.join(directory, 'LICENSE'), 'utf8')}`
 }))
 await fs.writeFile(path.join(output, 'THIRD_PARTY_LICENSES.md'), licenses.join('\n\n'))
+await stripSourceMapReferences(output)
 console.log(`Caption template bundle: ${output}`)
