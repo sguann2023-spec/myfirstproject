@@ -37,6 +37,27 @@ const WINDOWS_UPDATE_QUIT_TIMEOUT_MS = 10 * 1000
 const WINDOWS_STARTUP_CHECK_TIMEOUT_MS = 30 * 1000
 const PREPARED_WINDOWS_UPDATE_KEY = 'appUpdater.preparedWindowsUpdate'
 const FAILED_WINDOWS_UPDATE_KEY = 'appUpdater.failedWindowsUpdate'
+const UPDATE_DOWNLOAD_MAX_ATTEMPTS = 3
+const UPDATE_DOWNLOAD_RETRY_DELAYS_MS = [1500, 4000]
+
+// Only installation failures are reported and surfaced to the user. Update checks
+// and installer downloads fail routinely on flaky networks (connection resets,
+// timeouts, HTTP/2 / QUIC protocol errors); those are retried silently and never
+// reported or shown as an error.
+const REPORTED_UPDATE_STAGES = new Set(['install', 'installer', 'quit', 'startup-install'])
+
+/**
+ * Transient network failures during an installer download are worth retrying on a
+ * fresh connection: connection resets/closes, timeouts, network changes and the
+ * HTTP/2 / QUIC protocol errors that some CDNs and middleboxes produce. Integrity
+ * failures (sha512), missing packages (404) and user cancellation are not transient.
+ */
+export function isTransientUpdateNetworkError(error: unknown): boolean {
+  if (error instanceof CancellationError) return false
+  const message = error instanceof Error ? error.message : String(error)
+  if (/net::ERR_ABORTED\b/i.test(message)) return false
+  return /net::ERR_|ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|network changed|network is unreachable/i.test(message)
+}
 
 interface PreparedWindowsUpdate {
   version: string
@@ -174,6 +195,7 @@ interface ChannelConfig {
 interface CheckForUpdatesResponse {
   currentVersion: unknown
   updateInfo: UpdateInfo | null
+  downloaded: boolean
 }
 
 export default class AppUpdater {
@@ -191,9 +213,17 @@ export default class AppUpdater {
   private lastError?: ErrorDiagnostic
   private errorStage = 'check'
   private readonly handledErrors = new WeakMap<object, ErrorDiagnostic>()
+  private suppressDownloadErrorEvents = false
 
   private handleError(error: unknown, stage = this.errorStage, context: Record<string, unknown> = {}) {
     if (error instanceof CancellationError) return undefined
+    if (!REPORTED_UPDATE_STAGES.has(stage)) {
+      logger.info('Update check/download interrupted; not reported', {
+        stage,
+        error: error instanceof Error ? error.message : String(error)
+      })
+      return undefined
+    }
     // electron-updater emits and rejects with the same Error instance.
     if (error && typeof error === 'object') {
       const existing = this.handledErrors.get(error)
@@ -266,6 +296,9 @@ export default class AppUpdater {
     }
 
     autoUpdater.on('error', (error) => {
+      // While a download is being retried, electron-updater emits an error for every
+      // failed attempt. Suppress those so only the final outcome is reported once.
+      if (this.suppressDownloadErrorEvents && !this.isInstallingUpdate) return
       const stage = this.isInstallingUpdate ? 'install' : this.isDownloadInProgress ? 'download' : this.errorStage
       if (this.isInstallingUpdate) {
         this.resetInstallState()
@@ -608,7 +641,7 @@ export default class AppUpdater {
     logger.info('Starting update download', { version: updateInfo.version })
 
     try {
-      const files = await this.autoUpdater.downloadUpdate(this.cancellationToken)
+      const files = await this._downloadUpdateWithRetry(updateInfo)
       if (isWin && files?.[0]) {
         configManager.set(PREPARED_WINDOWS_UPDATE_KEY, {
           version: updateInfo.version,
@@ -622,6 +655,43 @@ export default class AppUpdater {
     }
   }
 
+  /**
+   * Download with bounded backoff retry on transient network errors. Each retry uses a
+   * fresh connection, which clears one-off HTTP/2 / QUIC protocol errors and connection
+   * resets. Error events emitted by intermediate attempts are suppressed so the user is
+   * only notified if every attempt fails.
+   */
+  private async _downloadUpdateWithRetry(updateInfo: UpdateInfo): Promise<string[]> {
+    this.suppressDownloadErrorEvents = true
+    try {
+      let lastError: unknown
+      for (let attempt = 1; attempt <= UPDATE_DOWNLOAD_MAX_ATTEMPTS; attempt += 1) {
+        try {
+          return await this.autoUpdater.downloadUpdate(this.cancellationToken)
+        } catch (error) {
+          lastError = error
+          if (this.cancellationToken.cancelled || error instanceof CancellationError ||
+              !isTransientUpdateNetworkError(error) || attempt === UPDATE_DOWNLOAD_MAX_ATTEMPTS) {
+            throw error
+          }
+          const delay = UPDATE_DOWNLOAD_RETRY_DELAYS_MS[attempt - 1] ??
+            UPDATE_DOWNLOAD_RETRY_DELAYS_MS[UPDATE_DOWNLOAD_RETRY_DELAYS_MS.length - 1]
+          logger.warn('Update download hit a transient network error; retrying', {
+            version: updateInfo.version,
+            attempt,
+            delayMs: delay,
+            error: error instanceof Error ? error.message : String(error)
+          })
+          await new Promise((resolve) => setTimeout(resolve, delay))
+          if (this.cancellationToken.cancelled) throw new CancellationError()
+        }
+      }
+      throw lastError
+    } finally {
+      this.suppressDownloadErrorEvents = false
+    }
+  }
+
   public cancelDownload() {
     this.cancellationToken.cancel()
     this.cancellationToken = new CancellationToken()
@@ -632,7 +702,8 @@ export default class AppUpdater {
     if (isWin && 'PORTABLE_EXECUTABLE_DIR' in process.env) {
       return {
         currentVersion: app.getVersion(),
-        updateInfo: null
+        updateInfo: null,
+        downloaded: false
       }
     }
 
@@ -673,16 +744,21 @@ export default class AppUpdater {
           void this._downloadAvailableUpdate(this.updateCheckResult.updateInfo, this.manualCheckRequested)
         }
 
+        const updateInfo = this.updateCheckResult?.isUpdateAvailable ? this.updateCheckResult.updateInfo : null
+
         return {
           currentVersion: this.autoUpdater.currentVersion,
-          updateInfo: this.updateCheckResult?.isUpdateAvailable ? this.updateCheckResult?.updateInfo : null
+          updateInfo,
+          // A window opened after the download finished never saw update-downloaded.
+          downloaded: !!updateInfo && this.downloadedUpdateVersion === updateInfo.version
         }
       } catch (error) {
         logger.error('Failed to check for update:', error as Error)
         this.handleError(error, 'check')
         return {
           currentVersion: app.getVersion(),
-          updateInfo: null
+          updateInfo: null,
+          downloaded: false
         }
       } finally {
         this.checkForUpdatesPromise = null
@@ -740,18 +816,20 @@ export default class AppUpdater {
       return { installing: false }
     }
 
+    // Rehydrate electron-updater's previously verified cache before installing.
+    this.isDownloadInProgress = true
+    this.broadcastUpdateEvent(IpcChannel.DownloadUpdate, result.updateInfo)
     try {
-      // Rehydrate electron-updater's previously verified cache before installing.
-      this.isDownloadInProgress = true
-      this.broadcastUpdateEvent(IpcChannel.DownloadUpdate, result.updateInfo)
-      await this.autoUpdater.downloadUpdate(this.cancellationToken)
-      this.isDownloadInProgress = false
-      return { installing: await this.quitAndInstall() }
+      await this._downloadUpdateWithRetry(result.updateInfo)
     } catch (error) {
       this.isDownloadInProgress = false
-      logger.error('Windows startup update failed; continuing login', error as Error)
-      return { installing: false, error: this.handleError(error, 'startup-install') }
+      // A download/network interruption is not an install failure: stay silent and
+      // let login continue; a later check can retry the download.
+      this.handleError(error, 'download')
+      return { installing: false }
     }
+    this.isDownloadInProgress = false
+    return { installing: await this.quitAndInstall() }
   }
 
   public quitAndInstall(): Promise<boolean> {

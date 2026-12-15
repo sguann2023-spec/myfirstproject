@@ -1076,7 +1076,7 @@ function registerLegacyWindowChannels() {
   })
 
   let pendingSettingsTab: string | undefined
-  const settingsTabs = new Set(['account-security', 'general', 'models', 'wechat', 'help', 'about', 'policy'])
+  const settingsTabs = new Set(['account-security', 'general', 'models', 'help', 'about', 'policy'])
   registerLegacyWeChatSettingsIpc(() => settingsWindow, () =>
     process.env['ELECTRON_RENDERER_URL'] || pathToFileURL(path.join(__dirname, '../renderer/index.html')).href, getMainWindow)
   safeOn('open-settings-window', (_event, payload?: { tab?: string }) => {

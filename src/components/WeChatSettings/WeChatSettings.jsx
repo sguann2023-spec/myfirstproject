@@ -1,13 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, QRCode, Space, Spin, Typography } from 'antd';
+import { QRCode, Spin, Typography } from 'antd';
 import { RotateCw } from 'lucide-react';
 
-const labels = {
-  disconnected: '未连接', pending: '等待微信扫码确认', confirmed: '已登录',
-  expired: '二维码已过期，请重新连接', error: '连接失败', connecting: '正在连接'
-};
-
-export default function WeChatSettings({ autoConnect = false, compact = false, onConnected }) {
+export default function WeChatSettings({ autoConnect = false, onConnected }) {
   const [state, setState] = useState({ status: 'disconnected', url: '' });
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -84,13 +79,13 @@ export default function WeChatSettings({ autoConnect = false, compact = false, o
   }, [autoConnect, loading, api, state.connected, state.status, state.url, error]);
 
   useEffect(() => {
-    if (!compact || !state.connected || connectedNotified.current || !onConnected) return;
+    if (!state.connected || connectedNotified.current || !onConnected) return;
     connectedNotified.current = true;
     onConnected();
-  }, [compact, state.connected, onConnected]);
+  }, [state.connected, onConnected]);
 
   const qrFailed = Boolean(actionError || error || state.status === 'expired' || state.status === 'error');
-  if (compact) return <div className="wechat-connect-panel">
+  return <div className="wechat-connect-panel">
     <Typography.Text role="status">{state.connected ? '微信助手已连接' : '微信扫一扫'}</Typography.Text>
     {!state.connected && <div className="wechat-connect-qr">
       {lastQrUrl.current && <QRCode value={lastQrUrl.current} size={260} bordered={false} />}
@@ -103,23 +98,4 @@ export default function WeChatSettings({ autoConnect = false, compact = false, o
       </button> : (busy || loading || !lastQrUrl.current) && <div className="wechat-connect-qr__loading"><Spin /></div>}
     </div>}
   </div>;
-
-  return <Space direction="vertical" size="large" style={{ width: '100%' }}>
-    <Typography.Paragraph>微信消息由默认 Agent 处理（vectcut_claw_default），无需另行绑定。</Typography.Paragraph>
-    <Typography.Text role="status">{loading ? '正在读取微信状态' : labels[state.status] || '正在连接'}</Typography.Text>
-    {(actionError || error) && <Alert type="error" showIcon message={actionError || error} />}
-    {state.url && state.status === 'pending' && <>
-      <QRCode value={state.url} size={220} />
-      <Typography.Text>请使用微信扫描二维码并确认登录。</Typography.Text>
-    </>}
-    {state.userId && state.connected && <Typography.Text>登录账号：{state.userId}</Typography.Text>}
-    {(busy || loading) && <Spin />}
-    <Space>
-      <Button type="primary" disabled={!api || busy || loading || state.connected} onClick={() => run('connect')}>
-        {state.status === 'pending' || state.status === 'expired' || state.status === 'error' ? '重新连接' : '连接微信'}
-      </Button>
-      <Button disabled={!api || busy || loading || state.status === 'disconnected'} onClick={() => run('disconnect')}>断开连接</Button>
-    </Space>
-    <Typography.Paragraph type="secondary">断开连接会停止接收微信消息，保留本地登录凭据以便下次连接。</Typography.Paragraph>
-  </Space>;
 }

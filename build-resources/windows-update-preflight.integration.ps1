@@ -42,8 +42,14 @@ try {
   $createdMilliseconds = ([DateTimeOffset]$owned.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds()
   # A reused PID / wrong creation identity must fail before any termination.
   $env:VECTCUT_UPDATE_APP_CREATED = [string]($createdMilliseconds - 10000)
-  function Invoke-TestPreflight([int]$Expected) {
-    & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -InstallDirectory $root -ExecutableName helper.exe -UninstallerName uninstall.exe -InstallerProcessId $PID -LogPath (Join-Path $workspace 'preflight.log')
+  function Invoke-TestPreflight([int]$Expected, [string]$ExtraArgs = '') {
+    $preflightArgs = @(
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script,
+      '-InstallDirectory', $root, '-ExecutableName', 'helper.exe', '-UninstallerName', 'uninstall.exe',
+      '-InstallerProcessId', $PID, '-LogPath', (Join-Path $workspace 'preflight.log')
+    )
+    if ($ExtraArgs) { $preflightArgs += $ExtraArgs.Split(' ') }
+    & "$PSHOME\powershell.exe" @preflightArgs
     if ($LASTEXITCODE -ne $Expected) { throw "Expected $Expected, got $LASTEXITCODE" }
     if ($Expected -ne 0) {
       $diagnostic = Get-Content -Raw -Encoding UTF8 $env:VECTCUT_UPDATE_DIAGNOSTIC_FILE | ConvertFrom-Json
@@ -67,6 +73,17 @@ try {
   Invoke-TestPreflight 0
   $log = Get-Content -Raw (Join-Path $workspace 'preflight.log')
   if ($log -notmatch 'Terminate PID=' -or $log -notmatch 'Exclusive probe failed' -or $log -notmatch 'SUCCESS') { throw 'Missing diagnostic records' }
+  # A handoff offset inside the tolerance must still terminate the app, and the
+  # installer must be able to pass its own deadline explicitly.
+  $owned2 = Start-Process $exe -PassThru
+  $children += $owned2
+  $env:VECTCUT_UPDATE_APP_PID = [string]$owned2.Id
+  $env:VECTCUT_UPDATE_APP_PATH = $exe
+  $env:VECTCUT_UPDATE_APP_CREATED = [string](([DateTimeOffset]$owned2.StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() - 1000)
+  Invoke-TestPreflight 0 '-TotalTimeoutSeconds 600'
+  if (!$owned2.WaitForExit(3000)) { throw 'Helper with a sub-tolerance handoff offset survived' }
+  $log = Get-Content -Raw (Join-Path $workspace 'preflight.log')
+  if ($log -notmatch 'Probe completed files=') { throw 'Missing probe instrumentation' }
   $diagnosticScript = Join-Path $PSScriptRoot 'windows-update-diagnostic.ps1'
   $message = 'Copy "failed" at C:\App; repair version 1.2.3.' + "`r`nRetry."
   # Invoke in-process so Windows PowerShell native argument quoting cannot
@@ -105,7 +122,7 @@ try {
   $env:VECTCUT_UPDATE_DIAGNOSTIC_FILE = $root
   & "$PSHOME\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $diagnosticScript -Code VECTCUT_UPDATE_COPY_FAILED -Stage copy -Message $message
   if ($LASTEXITCODE -ne 0) { throw 'Diagnostic write failure was not best-effort' }
-  Write-Output 'PASS: owned helper termination, sibling exclusion, locked-file refusal, retry and JSON diagnostics'
+  Write-Output 'PASS: owned helper termination, sibling exclusion, locked-file refusal, tolerance, probe instrumentation, retry and JSON diagnostics'
 } finally {
   if ($savedHandoff) {
     foreach ($key in $savedHandoff.Keys) {

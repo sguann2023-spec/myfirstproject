@@ -46,7 +46,29 @@ diff --git a/templates/nsis/uninstaller.nsh b/templates/nsis/uninstaller.nsh
 index c3f4f11982689baa220de5051bbf144adbd9accc..57ee59fc636b0b0c55b07610da97c97e8ce959c8 100644
 --- a/templates/nsis/uninstaller.nsh
 +++ b/templates/nsis/uninstaller.nsh
-@@ -183,8 +183,24 @@ Section "un.${UNINSTALL_SECTION_NAME}"
+@@ -171,10 +171,21 @@
+       ${if} $R0 != 0
+         DetailPrint "File is busy, aborting: $R0"
+ 
++        # The uninstaller runs silent, so DetailPrint is never shown. Leave the
++        # blocking path where the installer can report it.
++        Push $R8
++        Push $R9
++        StrCpy $R9 $R0
++        FileOpen $R8 "$TEMP\vectcut-update-uninstall.log" a
++        FileWrite $R8 "busy: $R9$\r$\n"
++        FileClose $R8
++        Pop $R9
++        Pop $R8
++
+         # Attempt to restore previous directory
+         Push ""
+         Call un.restoreFiles
+         Pop $R0
+ 
+         Abort `Can't rename "$INSTDIR" to "$PLUGINSDIR\old-install".`
+       ${endif}
+@@ -183,8 +194,24 @@ Section "un.${UNINSTALL_SECTION_NAME}"
  
      # Move out of $INSTDIR so it can be removed
      SetOutPath $TEMP
@@ -73,3 +95,19 @@ index c3f4f11982689baa220de5051bbf144adbd9accc..57ee59fc636b0b0c55b07610da97c97e
    !endif
  
    ${ifNot} ${isKeepShortcuts}
+diff --git a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
+--- a/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
++++ b/templates/nsis/include/allowOnlyOneInstallerInstance.nsh
+@@ -153,8 +153,12 @@
+         # App likely running with elevated permissions.
+         # Ask user to close it manually
+         ${if} $R1 > 1
+           MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY loop
++          # Silent runs never show this dialog, so record what is still running.
++          nsExec::ExecToStack /TIMEOUT=10000 `"$PowerShellPath" -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Add-Content -LiteralPath (Join-Path $$env:TEMP 'vectcut-update-uninstall.log') -Value ('still running: ' + $$_.ProcessId + ' ' + $$_.Name + ' ' + $$_.Path) }"`
++          Pop $0
++          Pop $0
+           Quit
+         ${else}
+           Goto loop
+         ${endIf}

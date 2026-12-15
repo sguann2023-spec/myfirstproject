@@ -106,7 +106,8 @@
       "tag": "0014_event_command_views",
       "breakpoints": true
     },
-    {"idx":15,"version":"7","when":1793232000002,"tag":"0015_index_event_projections","breakpoints":true}
+    {"idx":15,"version":"7","when":1793232000002,"tag":"0015_index_event_projections","breakpoints":true},
+    {"idx":16,"version":"7","when":1797292800000,"tag":"0016_task_run_logs_message_ids","breakpoints":true}
   ],
   "version": "7"
 }

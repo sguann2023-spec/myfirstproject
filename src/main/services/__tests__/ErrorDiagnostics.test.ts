@@ -32,3 +32,26 @@ describe('createErrorDiagnostic disk I/O guidance', () => {
     expect(diagnostic.code).toBe('UPDATE_DISK_SPACE')
   })
 })
+
+describe('createErrorDiagnostic update network guidance', () => {
+  const updateError = (message: string) => createErrorDiagnostic('update-error', 'download', new Error(message))
+
+  it.each([
+    'net::ERR_QUIC_PROTOCOL_ERROR',
+    'net::ERR_HTTP2_PROTOCOL_ERROR',
+    'net::ERR_CONNECTION_RESET',
+    'net::ERR_CONNECTION_CLOSED',
+    'net::ERR_TIMED_OUT',
+    'net::ERR_NETWORK_CHANGED'
+  ])('classifies %s as a network/package issue with retry guidance', (message) => {
+    const diagnostic = updateError(message)
+    expect(diagnostic.code).toBe('UPDATE_NETWORK_OR_PACKAGE')
+    expect(diagnostic.guidance).toContain('网络')
+    expect(diagnostic.guidance).not.toContain('更新失败不影响继续登录')
+  })
+
+  it('keeps checksum failures under network/package guidance', () => {
+    const diagnostic = updateError('sha512 checksum mismatch, expected abc, got def')
+    expect(diagnostic.code).toBe('UPDATE_NETWORK_OR_PACKAGE')
+  })
+})

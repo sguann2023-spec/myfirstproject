@@ -5280,7 +5280,8 @@
       },
       "checkUpdate": {
         "available": "立即更新",
-        "label": "检查更新"
+        "label": "检查更新",
+        "restartInstall": "重启安装"
       },
       "checkingUpdate": "正在检查更新...",
       "contact": {

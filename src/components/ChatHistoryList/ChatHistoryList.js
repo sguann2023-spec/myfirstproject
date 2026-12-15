@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { WechatFilled } from '@ant-design/icons';
-import { BookOpen, Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Pin, PinOff, Plug, Plus, Unplug, Trash2, X } from 'lucide-react';
+import { Folder, FolderOpen, ListChevronsDownUp, ListChevronsUpDown, MoreHorizontal, Pencil, Pin, PinOff, Plug, Plus, Unplug, Trash2, X } from 'lucide-react';
 import { isChatSessionCompleted } from '../../shared/chatSessionCompletion';
 import { compareChatSessionOrder, getChatSessionOrderTime } from '../../shared/chatSessionOrder';
 import NewChatIcon from '../../../public/new_chat.svg';
@@ -339,14 +339,6 @@ const SessionRow = memo(function SessionRow({ session, isActive, isDragging, dnd
 
 const IS_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32';
 const OPEN_IN_FILE_MANAGER_LABEL = IS_WINDOWS ? '在文件资源管理器中打开' : '在 Finder 中打开';
-const WECHAT_GUIDE_URL = 'https://my.feishu.cn/wiki/EeHFwVCk8iUW4ckT9NIcTbO0nyb?from=from_copylink';
-
-const openWeChatGuide = () => {
-  const openExternal = window.electronAPI?.openExternal || window.api?.shell?.openExternal;
-  Promise.resolve(openExternal?.(WECHAT_GUIDE_URL)).catch(() => {
-    window.toast?.error?.('打开使用说明失败');
-  });
-};
 
 const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, isWeChat, onClose, onRename, onOpenFolder, onTogglePin, onDelete, onConnect, onDisconnect }) => {
   const menuRef = useRef(null);
@@ -443,10 +435,6 @@ const WorkspaceActionMenu = ({ anchor, isActiveWorkspace, isPinned, isWeChat, on
         {weChatConnected ? <Unplug size={13} strokeWidth={1.9} aria-hidden="true" />
           : <Plug size={13} strokeWidth={1.9} aria-hidden="true" />}
         <span>{weChatConnected ? '取消连接' : '连接'}</span>
-      </button>}
-      {isWeChat && <button type="button" role="menuitem" aria-label="使用说明" onClick={run(openWeChatGuide)}>
-        <BookOpen size={13} strokeWidth={1.9} aria-hidden="true" />
-        <span>使用说明</span>
       </button>}
       {!isWeChat && <button type="button" role="menuitem" aria-label={isPinned ? '取消置顶' : '置顶'} onClick={run(onTogglePin)}>
         {isPinned

@@ -5,12 +5,18 @@ import { clearWeChatLoginState, setWeChatLoginState } from '../agents/services/c
 const mocks = vi.hoisted(() => ({
   handle: vi.fn(), listChannels: vi.fn(), createChannel: vi.fn(), updateChannel: vi.fn(),
   getAllStatuses: vi.fn(), getAdapter: vi.fn(), syncChannel: vi.fn(), disconnectChannel: vi.fn(),
-  initDefaultCherryClawAgent: vi.fn()
+  initDefaultCherryClawAgent: vi.fn(), resolveWeChatTokenPath: vi.fn(), clearStoredCredentials: vi.fn()
 }))
 vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle } }))
 vi.mock('../agents/services/ChannelService', () => ({ channelService: mocks }))
 vi.mock('../agents/services/channels/ChannelManager', () => ({ channelManager: mocks }))
 vi.mock('../agents/services/AgentService', () => ({ agentService: mocks }))
+vi.mock('../agents/services/channels/adapters/wechat/WeChatAdapter', () => ({
+  resolveWeChatTokenPath: mocks.resolveWeChatTokenPath
+}))
+vi.mock('../agents/services/channels/adapters/wechat/WeChatProtocol', () => ({
+  clearStoredCredentials: mocks.clearStoredCredentials
+}))
 
 let handlers: Record<string, (...args: any[]) => Promise<any>>
 let event: any
@@ -28,6 +34,8 @@ beforeEach(() => {
   mocks.getAllStatuses.mockReturnValue([])
   mocks.getAdapter.mockReturnValue({ connected: false })
   mocks.initDefaultCherryClawAgent.mockResolvedValue({ agentId: 'vectcut_claw_default' })
+  mocks.resolveWeChatTokenPath.mockReturnValue('/secret/weixin_bot_wechat-1.json')
+  mocks.clearStoredCredentials.mockResolvedValue(undefined)
 })
 const call = (action: string, ...args: any[]) => handlers[`legacy-wechat:${action}`](event, ...args)
 const row = { id: 'wechat-1', type: 'wechat', agentId: 'vectcut_claw_default', config: { token_path: '/secret' } }
@@ -124,6 +132,12 @@ it('deactivates only the default WeChat channel and clears QR on disconnect', as
   expect((await call('disconnect')).data).toMatchObject({ status: 'disconnected', url: '' })
   expect(mocks.updateChannel).toHaveBeenCalledWith(row.id, { isActive: false })
   expect(mocks.disconnectChannel).toHaveBeenCalledWith(row.id)
+})
+it('drops the stored credentials so the next connect requires a new QR scan', async () => {
+  mocks.listChannels.mockResolvedValue([row])
+  await call('disconnect')
+  expect(mocks.resolveWeChatTokenPath).toHaveBeenCalledWith(row.id, row.config)
+  expect(mocks.clearStoredCredentials).toHaveBeenCalledExactlyOnceWith('/secret/weixin_bot_wechat-1.json')
 })
 it('reports missing default agent and service exceptions', async () => {
   mocks.initDefaultCherryClawAgent.mockResolvedValue({ agentId: null, skippedReason: 'no_model' })

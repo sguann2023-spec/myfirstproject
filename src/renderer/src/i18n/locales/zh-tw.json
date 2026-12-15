@@ -5271,7 +5271,8 @@
       },
       "checkUpdate": {
         "available": "立即更新",
-        "label": "檢查更新"
+        "label": "檢查更新",
+        "restartInstall": "重啟安裝"
       },
       "checkingUpdate": "正在檢查更新...",
       "contact": {

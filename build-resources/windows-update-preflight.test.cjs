@@ -6,6 +6,7 @@ const { createRequire } = require('node:module')
 const nsis = fs.readFileSync(path.join(__dirname, 'installer.nsh'), 'utf8')
 const ps = fs.readFileSync(path.join(__dirname, 'windows-update-preflight.ps1'), 'utf8')
 const diagnostic = fs.readFileSync(path.join(__dirname, 'windows-update-diagnostic.ps1'), 'utf8')
+const purge = fs.readFileSync(path.join(__dirname, 'windows-update-purge.ps1'), 'utf8')
 const integration = fs.readFileSync(path.join(__dirname, 'windows-update-preflight.integration.ps1'), 'utf8')
 const patch = fs.readFileSync(path.join(__dirname, '../patches/app-builder-lib@26.8.1.patch'), 'utf8')
 // pnpm applies patchedDependencies into a *_patch_hash=* directory; require it
@@ -44,6 +45,34 @@ test('termination is handle-bound, identity checked, scoped and never tree-wide'
   assert.doesNotMatch(ps, /Stop-Process|taskkill|\.Kill\(\$true\)/i)
   assert.doesNotMatch(ps, /GetFileName\(\$exe\).*UninstallerName/)
 })
+test('termination identity is compared against a same-source start time snapshot', () => {
+  assert.match(ps, /function New-BlockingProcess[\s\S]*Get-Process -Id \$process\.ProcessId[\s\S]*\$startTime = \$inspected\.StartTime[\s\S]*StartTime = \$startTime/)
+  assert.match(ps, /\$blocked \+= New-BlockingProcess \$process \$exe/)
+  assert.match(ps, /\$liveStarted = \$live\.StartTime[\s\S]*\$process\.StartTime[\s\S]*TotalSeconds\) -ge 2/)
+  // CIM CreationDate has different precision and time zone semantics than
+  // Process.StartTime; comparing them rejected every live process.
+  assert.doesNotMatch(ps, /CreationDate/)
+  // A skipped process must explain itself to the user, not only in the log.
+  assert.match(ps, /Skipped: \$why/)
+})
+
+test('every blocking stage is bounded and the probe reports its cost', () => {
+  assert.match(ps, /\[int\]\$TotalTimeoutSeconds = 540/)
+  assert.match(ps, /\[int\]\$CimTimeoutSeconds = 30/)
+  assert.match(ps, /Get-CimInstance Win32_Process -OperationTimeoutSec \$CimTimeoutSeconds/)
+  assert.match(ps, /Assert-WithinBudget 'the graceful quit wait'/)
+  assert.match(ps, /Assert-WithinBudget 'process termination'/)
+  assert.match(ps, /Assert-WithinBudget "the exclusive file probe/)
+  assert.match(ps, /Probe completed files=\$script:probedFiles/)
+})
+
+test('installer keeps the deadline above the probe cost and explains timeouts', () => {
+  assert.match(nsis, /\/TIMEOUT=600000/)
+  assert.match(nsis, /-TotalTimeoutSeconds 540/)
+  // A killed PowerShell returns no output, so the dialog must state the timeout.
+  assert.match(nsis, /\$\{If\} \$2 == "timeout"\s+StrCpy \$1 "更新前检查超时/)
+})
+
 test('persistent diagnostics and exclusive probes fail closed', () => {
   assert.match(nsis, /-LogPath "\$TEMP\\vectcut-update-preflight-\$0.log"/)
   assert.match(ps, /Add-Content -LiteralPath \$LogPath/)
@@ -52,7 +81,6 @@ test('persistent diagnostics and exclusive probes fail closed', () => {
   assert.match(ps, /\[IO.File\]::Open\(\$item.FullName, 'Open', 'Read', 'None'\)/)
   assert.match(ps, /Get-BlockingProcesses\)\.Count/)
   assert.match(ps, /exit 1/)
-  assert.doesNotMatch(nsis, /!macro customUnInstallCheck/)
 })
 
 test('original Windows app handoff is independently checked with PID, path and creation identity', () => {
@@ -65,6 +93,41 @@ test('original Windows app handoff is independently checked with PID, path and c
   assert.match(ps, /\$exe = \$inspected.Path/)
   assert.match(ps, /already exited; no main-process kill needed/)
   assert.doesNotMatch(nsis, /SetEnv|SetEnvironmentVariable|SetOutPath.*TEMP/i)
+})
+
+test('a failing old uninstaller records diagnostics and purges the old installation', () => {
+  assert.match(nsis, /!macro customUnInstallCheck\s+!insertmacro ReportOldUninstallFailure\s+!macroend/)
+  assert.match(nsis, /!macro customUnInstallCheckCurrentUser\s+!insertmacro ReportOldUninstallFailure\s+!macroend/)
+  const hook = nsis.slice(nsis.indexOf('!macro ReportOldUninstallFailure'), nsis.indexOf('!macro customUnInstallCheck\n'))
+  assert.match(hook, /\$\{If\} \$R0 != 0/)
+  assert.match(hook, /-Code "VECTCUT_UPDATE_UNINSTALL_FAILED" -Stage "uninstall"/)
+  // Continuing is the point: the hook must never dead-end the update.
+  assert.doesNotMatch(hook, /\bQuit\b|\bAbort\b/)
+  // The purge must resolve the same registry roots the uninstaller used and run
+  // before the file copy writes the new version.
+  assert.match(hook, /ReadRegStr \$4 SHELL_CONTEXT "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/)
+  assert.match(hook, /ReadRegStr \$4 HKEY_CURRENT_USER "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/)
+  assert.match(hook, /File "\/oname=\$PLUGINSDIR\\windows-update-purge.ps1" "\$\{WINDOWS_UPDATE_PURGE_SCRIPT\}"/)
+  assert.match(hook, /windows-update-purge.ps1" -InstallDirectory "\$4" -UninstallString "\$5"/)
+  assert.match(nsis, /!define WINDOWS_UPDATE_PURGE_SCRIPT/)
+  // The silent uninstaller must leave the reason where the installer can report it.
+  assert.match(patch, /FileWrite \$R8 "busy: \$R9/)
+  assert.match(patch, /still running: /)
+})
+
+test('the purge empties the installation directory without removing its root', () => {
+  assert.match(purge, /\[int\]\$TotalTimeoutSeconds = 300/)
+  assert.match(purge, /Assert-WithinBudget 'the reparse scan'/)
+  assert.match(purge, /Assert-WithinBudget 'the per-entry removal'/)
+  assert.match(purge, /Refusing a volume root as installation directory/)
+  assert.match(purge, /Cannot safely purge reparse point/)
+  assert.match(purge, /'\/MIR', '\/R:2', '\/W:1'/)
+  assert.match(purge, /Remove-Item -LiteralPath \$item\.FullName -Recurse -Force -ErrorAction Stop/)
+  // Removing the root itself leaves it delete-pending while Explorer holds it.
+  assert.doesNotMatch(purge, /Remove-Item[^\n]*-LiteralPath \$root/)
+  assert.match(purge, /Installation directory is not empty/)
+  assert.match(purge, /Write-UpdateDiagnostic 'VECTCUT_UPDATE_PURGE_FAILED' \$message 'purge' \$LogPath/)
+  assert.match(purge, /exit 1/)
 })
 
 test('standalone uninstaller keeps standard builder check', () => {
@@ -103,6 +166,12 @@ test('copy failure shows a numbered version-specific repair guide and retries sa
   assert.match(copy, /\/SD IDCANCEL IDCANCEL AbortExtract7za IDRETRY RetryExtract7za/)
   // Preserve the caller's registers and leave both ExecToStack values balanced.
   assert.match(copy, /Push \$0\s+Push \$1[\s\S]*Pop \$0\s+Pop \$1\s+Pop \$1\s+Pop \$0/)
+})
+
+test('Visual C++ Redistributable failures record diagnostics before aborting', () => {
+  const install = nsis.slice(nsis.indexOf('!macro customInstall\n'))
+  assert.match(install, /-Code "VECTCUT_UPDATE_VCREDIST_FAILED" -Stage "vcredist"[\s\S]*MessageBox[\s\S]*Abort/)
+  assert.match(install, /VCRedistMissing:[\s\S]*-Code "VECTCUT_UPDATE_VCREDIST_MISSING" -Stage "vcredist"[\s\S]*MessageBox[\s\S]*Abort/)
 })
 
 test('diagnostic JSON uses the environment destination, escaped fields and UTC timestamp', () => {

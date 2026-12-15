@@ -22,7 +22,7 @@ it('exposes only fixed no-argument WeChat methods in the legacy preload', async 
   }
 })
 
-it('keeps the active preload and main window tab allowlist aligned with legacy WeChat settings', () => {
+it('keeps the active preload bridge while the settings window no longer offers a WeChat tab', () => {
   const preload = readFileSync('src/preload/index.ts', 'utf8')
   const methods = preload.match(/const legacyElectronAPI = \{\s*wechatSettings: \{([\s\S]*?)\n  \}/)?.[1]
   expect(methods).toContain("getStatus: () => ipcRenderer.invoke('legacy-wechat:status')")
@@ -30,6 +30,6 @@ it('keeps the active preload and main window tab allowlist aligned with legacy W
   expect(methods).toContain("disconnect: () => ipcRenderer.invoke('legacy-wechat:disconnect')")
   const main = readFileSync('src/main/services/LegacyMainCompatIpc.ts', 'utf8')
   const tabs = main.match(/const settingsTabs = new Set\(\[([^\]]+)\]\)/)?.[1]
-  expect(tabs).toContain("'wechat'")
+  expect(tabs).not.toContain("'wechat'")
   expect(main).toContain('registerLegacyWeChatSettingsIpc(() => settingsWindow')
 })

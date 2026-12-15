@@ -85,6 +85,11 @@ export function registerLegacyWeChatSettingsIpc(
       await channelService.updateChannel(channel.id, { isActive: false })
       await channelManager.disconnectChannel(channel.id)
       clearWeChatLoginState(channel.id)
+      const [{ resolveWeChatTokenPath }, { clearStoredCredentials }] = await Promise.all([
+        import('./agents/services/channels/adapters/wechat/WeChatAdapter'),
+        import('./agents/services/channels/adapters/wechat/WeChatProtocol')
+      ])
+      await clearStoredCredentials(resolveWeChatTokenPath(channel.id, channel.config))
     }
     return snapshot()
   }

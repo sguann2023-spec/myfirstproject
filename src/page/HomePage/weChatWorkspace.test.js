@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import vm from 'node:vm';
+import ts from 'typescript';
+import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { canReuseWeChatWorkspaceSession, getWeChatSessionBinding, getWeChatWorkspaceInheritance, isBackendWeChatSession } from './weChatSessionDiscovery';
 import { disconnectWeChat, openWeChatChat } from './weChatConnect';
@@ -191,3 +193,24 @@ describe('HomePage backend session creation', () => {
   });
 });
 
+describe('HomePage desktop return notice', () => {
+  it('renders desktop text/reply return and activation controls only for WeChat sessions', () => {
+    const start = home.indexOf('              {isBackendWeChatSession(activeChatSession) && (');
+    const end = home.indexOf('\n              <Chat', start);
+    const expression = home.slice(start, end).trim().slice(1, -1);
+    const code = ts.transpileModule(`const notice = (${expression}); notice;`, {
+      compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const context = { React, isBackendWeChatSession, getWeChatSessionBinding, activeChatSession: bound(), weChatActivating: false, handleActivateWeChatSession: vi.fn() };
+    const notice = vm.runInNewContext(code, context);
+    expect(notice.props.role).toBe('note');
+    const [text, button] = notice.props.children;
+    expect(text.props.children).toContain('桌面端发送的文本与 Agent 回复会回传微信');
+    expect(button.props.children).toBe('设为微信当前会话');
+    expect(button.props.disabled).toBe(false);
+    expect(button.props.onClick).toBe(context.handleActivateWeChatSession);
+    expect(vm.runInNewContext(code, { ...context, weChatActivating: true }).props.children[1].props.disabled).toBe(true);
+    expect(vm.runInNewContext(code, { ...context, activeChatSession: { configuration: { selected_workspace_path: path } } }).props.children[1].props.disabled).toBe(true);
+    expect(vm.runInNewContext(code, { ...context, activeChatSession: { id: 'ordinary' } })).toBe(false);
+  });
+});

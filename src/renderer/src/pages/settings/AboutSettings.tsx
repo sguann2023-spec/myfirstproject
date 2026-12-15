@@ -1,14 +1,13 @@
 import { GithubOutlined } from '@ant-design/icons'
 import IndicatorLight from '@renderer/components/IndicatorLight'
 import { HStack } from '@renderer/components/Layout'
-import UpdateDialogPopup from '@renderer/components/Popups/UpdateDialogPopup'
 import { APP_NAME, AppLogo } from '@renderer/config/env'
 import { useTheme } from '@renderer/context/ThemeProvider'
 import { useMinappPopup } from '@renderer/hooks/useMinappPopup'
 import { useRuntime } from '@renderer/hooks/useRuntime'
 import { useSettings } from '@renderer/hooks/useSettings'
 import i18n from '@renderer/i18n'
-import { useAppDispatch } from '@renderer/store'
+import { handleSaveData, useAppDispatch } from '@renderer/store'
 import { setUpdateState } from '@renderer/store/runtime'
 import { ThemeMode } from '@renderer/types'
 import { runAsyncFunction } from '@renderer/utils'
@@ -29,6 +28,7 @@ import { SettingContainer, SettingDivider, SettingGroup, SettingRow, SettingTitl
 const AboutSettings: FC = () => {
   const [version, setVersion] = useState('')
   const [isPortable, setIsPortable] = useState(false)
+  const [isInstalling, setIsInstalling] = useState(false)
   const { t } = useTranslation()
   const { autoCheckUpdate, setAutoCheckUpdate, testPlan, setTestPlan, testChannel, setTestChannel } = useSettings()
   const { theme } = useTheme()
@@ -38,20 +38,30 @@ const AboutSettings: FC = () => {
 
   const onCheckUpdate = debounce(
     async () => {
-      if (update.checking || update.downloading) {
+      if (update.checking || update.downloading || isInstalling) {
         return
       }
 
       if (update.downloaded) {
-        // Open update dialog directly in renderer
-        void UpdateDialogPopup.show({ releaseInfo: update.info || null })
+        setIsInstalling(true)
+        try {
+          await handleSaveData()
+          await window.api.quitAndInstall()
+        } catch (error) {
+          setIsInstalling(false)
+          window.toast.error(t('update.saveDataError'))
+        }
         return
       }
 
       dispatch(setUpdateState({ checking: true, manualCheck: true }))
 
       try {
-        await window.api.checkForUpdate(true)
+        const result = await window.api.checkForUpdate(true)
+        if (result?.downloaded) {
+          // The download finished before this window existed, so it never saw update-downloaded.
+          dispatch(setUpdateState({ downloaded: true, info: result.updateInfo ?? update.info, manualCheck: false }))
+        }
       } catch (error) {
         dispatch(setUpdateState({ manualCheck: false }))
         window.toast.error(t('settings.about.updateError'))
@@ -214,13 +224,15 @@ const AboutSettings: FC = () => {
           {!isPortable && (
             <CheckUpdateButton
               onClick={onCheckUpdate}
-              loading={update.checking}
-              disabled={update.downloading || update.checking}>
-              {update.downloading
-                ? t('settings.about.downloading')
-                : update.available
-                  ? t('settings.about.checkUpdate.available')
-                  : t('settings.about.checkUpdate.label')}
+              loading={update.checking || isInstalling}
+              disabled={update.downloading || update.checking || isInstalling}>
+              {update.downloaded
+                ? t('settings.about.checkUpdate.restartInstall')
+                : update.downloading
+                  ? t('settings.about.downloading')
+                  : update.available
+                    ? t('settings.about.checkUpdate.available')
+                    : t('settings.about.checkUpdate.label')}
             </CheckUpdateButton>
           )}
         </AboutHeader>

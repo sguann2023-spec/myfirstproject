@@ -5280,7 +5280,8 @@
       },
       "checkUpdate": {
         "available": "Update",
-        "label": "Check Update"
+        "label": "Check Update",
+        "restartInstall": "Restart & Install"
       },
       "checkingUpdate": "Checking for updates...",
       "contact": {

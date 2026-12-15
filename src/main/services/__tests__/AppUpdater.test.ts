@@ -1,4 +1,5 @@
 import type { UpdateInfo } from 'builder-util-runtime'
+import { CancellationError } from 'builder-util-runtime'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, readFileSync, unlinkSync } from 'node:fs'
 
@@ -120,7 +121,7 @@ import { UpdateMirror } from '@shared/config/constant'
 import { app, autoUpdater as nativeAutoUpdater, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
 
-import AppUpdater from '../AppUpdater'
+import AppUpdater, { isTransientUpdateNetworkError } from '../AppUpdater'
 import { configManager } from '../ConfigManager'
 import { crashReportService } from '../CrashReportService'
 
@@ -144,17 +145,29 @@ describe('AppUpdater', () => {
     ])
   })
 
-  it('reports emitted and caught errors once with readable diagnostics', () => {
+  it('reports emitted and caught install errors once with readable diagnostics', () => {
     const error = new Error('ENOSPC: disk full')
+    ;(appUpdater as any).isInstallingUpdate = true
     const onError = vi.mocked(autoUpdater.on).mock.calls.find(([name]) => name === 'error')![1] as Function
     onError(error)
-    ;(appUpdater as any).handleError(error, 'download')
+    ;(appUpdater as any).handleError(error, 'install')
 
     expect(crashReportService.reportDiagnosticError).toHaveBeenCalledTimes(1)
     expect(appUpdater.getLastError()).toMatchObject({
       code: 'UPDATE_DISK_SPACE', version: '1.0.0', reportId: 'test-report'
     })
     expect(appUpdater.getLastError()?.message).toContain('UPDATE_DISK_SPACE')
+  })
+
+  it('does not report or surface check/download/network interruptions', () => {
+    const onError = vi.mocked(autoUpdater.on).mock.calls.find(([name]) => name === 'error')![1] as Function
+    ;(appUpdater as any).isDownloadInProgress = true
+    onError(new Error('net::ERR_CONNECTION_RESET'))
+    ;(appUpdater as any).handleError(new Error('net::ERR_TIMED_OUT'), 'check')
+    ;(appUpdater as any).handleError(new Error('Startup update check timed out after 30 seconds'), 'startup-check')
+
+    expect(crashReportService.reportDiagnosticError).not.toHaveBeenCalled()
+    expect(appUpdater.getLastError()).toBeUndefined()
   })
 
   describe('_setFeedUrl', () => {
@@ -439,11 +452,13 @@ describe('AppUpdater', () => {
 
       await expect(firstRequest).resolves.toEqual({
         currentVersion: autoUpdater.currentVersion,
-        updateInfo: null
+        updateInfo: null,
+        downloaded: false
       })
       await expect(secondRequest).resolves.toEqual({
         currentVersion: autoUpdater.currentVersion,
-        updateInfo: null
+        updateInfo: null,
+        downloaded: false
       })
     })
 
@@ -689,7 +704,8 @@ describe('AppUpdater', () => {
       appUpdater = new AppUpdater()
       vi.spyOn(appUpdater, 'checkForUpdates').mockResolvedValue({
         currentVersion: '1.0.0',
-        updateInfo: { version: '1.1.0' } as UpdateInfo
+        updateInfo: { version: '1.1.0' } as UpdateInfo,
+        downloaded: false
       })
       const install = vi.spyOn(appUpdater, 'quitAndInstall').mockResolvedValue(true)
       let finishDownload!: (files: string[]) => void
@@ -713,7 +729,7 @@ describe('AppUpdater', () => {
       }))
       configStore.set('appUpdater.preparedWindowsUpdate', { version: '1.1.0', installerPath: 'installer.exe' })
       const updater = new AppUpdater()
-      const check = vi.spyOn(updater, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null })
+      const check = vi.spyOn(updater, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null, downloaded: false })
       expect(await updater.installWindowsUpdateOnStartup()).toMatchObject({
         installing: false,
         error: { code: 'VECTCUT_UPDATE_COPY_FAILED', stage: 'installer' }
@@ -723,7 +739,7 @@ describe('AppUpdater', () => {
       expect(crashReportService.reportDiagnosticError).toHaveBeenCalledWith('update-error',
         expect.objectContaining({ preflightLogTail: 'PID=123 blocked' }))
       const nextLaunch = new AppUpdater()
-      vi.spyOn(nextLaunch, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null })
+      vi.spyOn(nextLaunch, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null, downloaded: false })
       expect(await nextLaunch.installWindowsUpdateOnStartup()).toMatchObject({
         installing: false, error: { code: 'VECTCUT_UPDATE_COPY_FAILED' }
       })
@@ -740,28 +756,28 @@ describe('AppUpdater', () => {
         vi.spyOn(updater, 'checkForUpdates').mockImplementation(() => new Promise(() => {}))
         const pending = updater.installWindowsUpdateOnStartup()
         await vi.advanceTimersByTimeAsync(30_000)
-        expect(await pending).toMatchObject({ installing: false, error: { stage: 'startup-check' } })
+        expect(await pending).toMatchObject({ installing: false })
         expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+        expect(crashReportService.reportDiagnosticError).not.toHaveBeenCalled()
       } finally {
         vi.useRealTimers()
       }
     })
 
-    it('should continue login without installing when download fails', async () => {
+    it('should continue login silently without installing or reporting when the download fails', async () => {
       Object.defineProperty(process, 'platform', { value: 'win32' })
       vi.mocked(configManager.getAutoUpdate).mockReturnValue(true)
       configStore.set('appUpdater.preparedWindowsUpdate', { version: '1.1.0', installerPath: 'installer.exe' })
       appUpdater = new AppUpdater()
       vi.spyOn(appUpdater, 'checkForUpdates').mockResolvedValue({
         currentVersion: '1.0.0',
-        updateInfo: { version: '1.1.0' } as UpdateInfo
+        updateInfo: { version: '1.1.0' } as UpdateInfo,
+        downloaded: false
       })
       vi.mocked(autoUpdater.downloadUpdate).mockRejectedValueOnce(new Error('Checksum mismatch'))
-      expect(await appUpdater.installWindowsUpdateOnStartup()).toMatchObject({
-        installing: false,
-        error: { code: 'UPDATE_NETWORK_OR_PACKAGE', stage: 'startup-install' }
-      })
+      expect(await appUpdater.installWindowsUpdateOnStartup()).toMatchObject({ installing: false })
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+      expect(crashReportService.reportDiagnosticError).not.toHaveBeenCalled()
     })
 
     it('should download in the background on first launch and install only on next launch', async () => {
@@ -794,7 +810,7 @@ describe('AppUpdater', () => {
       configStore.set('appUpdater.preparedWindowsUpdate', { version: '1.1.0', installerPath: 'missing.exe' })
       appUpdater = new AppUpdater()
       vi.mocked(existsSync).mockReturnValueOnce(false)
-      vi.spyOn(appUpdater, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null })
+      vi.spyOn(appUpdater, 'checkForUpdates').mockResolvedValue({ currentVersion: '1.0.0', updateInfo: null, downloaded: false })
       expect(await appUpdater.installWindowsUpdateOnStartup()).toEqual({ installing: false })
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
     })
@@ -1578,6 +1594,94 @@ describe('AppUpdater', () => {
         'https://gh-proxy.org/',
         'https://gh.acmsz.top/'
       ])
+    })
+  })
+
+  describe('isTransientUpdateNetworkError', () => {
+    it.each([
+      'net::ERR_QUIC_PROTOCOL_ERROR',
+      'net::ERR_HTTP2_PROTOCOL_ERROR',
+      'net::ERR_CONNECTION_RESET',
+      'net::ERR_CONNECTION_CLOSED',
+      'net::ERR_TIMED_OUT',
+      'net::ERR_NETWORK_CHANGED',
+      'ECONNRESET',
+      'socket hang up'
+    ])('treats %s as a transient network error', (message) => {
+      expect(isTransientUpdateNetworkError(new Error(message))).toBe(true)
+    })
+
+    it.each([
+      'sha512 checksum mismatch, expected abc, got def',
+      'Cannot download "https://example.com/x", status 404: Not Found',
+      'net::ERR_ABORTED',
+      'ENOSPC: no space left on device'
+    ])('treats %s as non-transient', (message) => {
+      expect(isTransientUpdateNetworkError(new Error(message))).toBe(false)
+    })
+
+    it('treats a CancellationError as non-transient', () => {
+      expect(isTransientUpdateNetworkError(new CancellationError())).toBe(false)
+    })
+  })
+
+  describe('update download retry', () => {
+    const updateInfo = { version: '1.8.1' } as UpdateInfo
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('retries a transient network error on a fresh connection and succeeds', async () => {
+      vi.mocked(autoUpdater.downloadUpdate)
+        .mockRejectedValueOnce(new Error('net::ERR_CONNECTION_RESET'))
+        .mockResolvedValueOnce(['installer.exe'] as any)
+
+      const pending = (appUpdater as any)._downloadUpdateWithRetry(updateInfo)
+      await vi.advanceTimersByTimeAsync(5000)
+
+      await expect(pending).resolves.toEqual(['installer.exe'])
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(2)
+    })
+
+    it('stops after the maximum attempts and surfaces the last error', async () => {
+      vi.mocked(autoUpdater.downloadUpdate).mockRejectedValue(new Error('net::ERR_QUIC_PROTOCOL_ERROR'))
+
+      const pending = (appUpdater as any)._downloadUpdateWithRetry(updateInfo)
+      const assertion = expect(pending).rejects.toThrow('net::ERR_QUIC_PROTOCOL_ERROR')
+      await vi.advanceTimersByTimeAsync(10000)
+      await assertion
+
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(3)
+    })
+
+    it('does not retry a non-transient integrity failure', async () => {
+      vi.mocked(autoUpdater.downloadUpdate).mockRejectedValue(new Error('sha512 checksum mismatch'))
+
+      const pending = (appUpdater as any)._downloadUpdateWithRetry(updateInfo)
+      await expect(pending).rejects.toThrow('sha512 checksum mismatch')
+
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(1)
+    })
+
+    it('retries a transient download silently and never reports it', async () => {
+      const onError = vi.mocked(autoUpdater.on).mock.calls.find(([name]) => name === 'error')![1] as Function
+      vi.mocked(autoUpdater.downloadUpdate).mockImplementation(async () => {
+        const error = new Error('net::ERR_HTTP2_PROTOCOL_ERROR')
+        onError(error)
+        throw error
+      })
+
+      const pending = (appUpdater as any)._downloadAvailableUpdate(updateInfo, true)
+      await vi.advanceTimersByTimeAsync(10000)
+      await pending
+
+      expect(autoUpdater.downloadUpdate).toHaveBeenCalledTimes(3)
+      expect(crashReportService.reportDiagnosticError).not.toHaveBeenCalled()
     })
   })
 })

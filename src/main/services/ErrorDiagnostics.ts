@@ -22,7 +22,7 @@ export function createErrorDiagnostic(
   } else if (/disk I\/O error|SQLITE_IOERR|SQLITE_CANTOPEN|SQLITE_READONLY|SQLITE_FULL/i.test(original.message)) {
     code = kind === 'update-error' ? 'UPDATE_DISK_IO' : 'LOGIN_INIT_DISK_IO'
     guidance = '数据库读写失败（磁盘 I/O 错误），并非网络问题。请检查系统盘与安装盘剩余空间、磁盘是否写保护或被占用，暂时退出可能锁定文件的杀毒/网盘同步软件后点击“重新初始化”；仍失败时重启电脑再试。请勿删除用户数据，将错误详情截图发给客服。'
-  } else if (/network|fetch|ENOTFOUND|ECONN|ETIMEDOUT|timeout|HTTP|sha512|checksum/i.test(original.message)) {
+  } else if (/net::ERR_|network|fetch|ENOTFOUND|ECONN|ETIMEDOUT|timeout|HTTP|sha512|checksum/i.test(original.message)) {
     code = kind === 'update-error' ? 'UPDATE_NETWORK_OR_PACKAGE' : 'LOGIN_INIT_CONNECTION'
     guidance = '网络请求失败或文件校验未通过。请检查网络、代理及防火墙设置后重试；更新仍失败时，重新下载完整安装包。'
   }
