@@ -70,7 +70,8 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: ZhipuSearchServer },
       { default: ColorGradeServer },
       { default: CaptionTemplateServer },
-      { default: RemocnServer }
+      { default: RemocnServer },
+      { default: PreviewServer }
     ] = await Promise.all([
       import('@main/mcpServers/aigc-detect'),
       import('@main/mcpServers/ai-library'),
@@ -120,7 +121,8 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/zhipu-search'),
       import('@main/mcpServers/color-grade'),
       import('@main/mcpServers/caption-template'),
-      import('@main/mcpServers/remocn')
+      import('@main/mcpServers/remocn'),
+      import('@main/mcpServers/preview/server')
     ])
 
     const imageGenerateServer = new ImageGenerateServer({ external: true })
@@ -285,6 +287,12 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverName: 'remocn',
         timeoutMs: 70_000,
         createInstance: () => new RemocnServer().mcpServer
+      },
+      {
+        serverId: 'preview',
+        serverName: 'preview',
+        timeoutMs: 10 * 60 * 1000,
+        createInstance: () => new PreviewServer(workspacePath).mcpServer
       },
       {
         serverId: 'draft-management',

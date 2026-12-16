@@ -13,6 +13,28 @@ export function markdownUrlTransform(value: string, key: string) {
   return defaultUrlTransform(value)
 }
 
+const remoteImageSrc = /^(https?:|data:|blob:)/i
+
+const toFileUrl = (filePath: string) => {
+  const normalized = filePath.startsWith('/') ? filePath : `/${filePath}`
+  const encoded = normalized.split('/').map((part, index) => (
+    index === 1 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)
+  )).join('/')
+  return `file://${encoded}`
+}
+
+// Local image sources survive the sanitizer unchanged, so they must be resolved
+// against the session workspace instead of the page URL.
+export function markdownImageSrc(src: string, workspace = ''): string {
+  const value = String(src || '').trim()
+  if (!value || remoteImageSrc.test(value)) return value
+  try {
+    return toFileUrl(resolveMarkdownFilePath(value, workspace))
+  } catch {
+    return value
+  }
+}
+
 export function resolveMarkdownFilePath(href: string, workspace = ''): string {
   if (/^sandbox:/i.test(href)) throw new Error('sandbox 链接无法映射到本机文件，请提供工作空间内的文件路径')
   if (!isLocalFileLink(href)) throw new Error('不是有效的本地文件链接')

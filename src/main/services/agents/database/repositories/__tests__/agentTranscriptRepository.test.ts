@@ -103,6 +103,31 @@ describe('AgentTranscriptRepository', () => {
     ] }
   ] as any
 
+  it('skips rewriting an unchanged part so repeated checkpoints cannot append duplicate records', async () => {
+    await repository.upsertMessage({ id: 'checkpoint-message', sessionId: 'session-a', role: 'assistant', status: 'streaming' })
+    const part = {
+      id: 'checkpoint-part', sessionId: 'session-a', messageId: 'checkpoint-message', type: 'tool',
+      data: { toolName: 'search', status: 'streaming', content: 'unchanged result' }
+    }
+    const countRecords = async (): Promise<number> =>
+      Number((await client.execute("SELECT count(*) AS count FROM entity_records WHERE entity_type='agent_message_parts'")).rows[0].count)
+
+    const initial = await repository.upsertPart(part)
+    const afterFirstWrite = await countRecords()
+    expect(afterFirstWrite).toBe(1)
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const repeated = await repository.upsertPart({ ...part, data: { ...part.data } })
+      expect(repeated).toEqual(initial)
+    }
+    expect(await countRecords()).toBe(afterFirstWrite)
+
+    const completed = await repository.upsertPart({ ...part, data: { ...part.data, status: 'completed' } })
+    expect(completed.data.status).toBe('completed')
+    expect(await countRecords()).toBe(afterFirstWrite + 1)
+    expect((await repository.listMessageParts('session-a', 'checkpoint-message'))[0].data).toEqual(completed.data)
+  })
+
   it('materializes legacy history on first open and does not write again on reopening', async () => {
     for (const item of legacyPair()) {
       await client.execute({

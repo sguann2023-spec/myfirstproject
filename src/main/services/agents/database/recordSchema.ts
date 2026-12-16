@@ -16,6 +16,9 @@ function referenceGroups(references: Reference[]): Reference[][] {
   return [...groups.values()]
 }
 
+export const RECORD_DELETE_TRIGGER = `CREATE TRIGGER IF NOT EXISTS entity_records_no_delete BEFORE DELETE ON entity_records
+      BEGIN SELECT RAISE(ABORT,'entity records are immutable'); END`
+
 export function initializeRecords(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS storage_upgrade (
     version INTEGER PRIMARY KEY, phase TEXT NOT NULL);
@@ -30,8 +33,7 @@ export function initializeRecords(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS entity_records_latest ON entity_records(entity_type,entity_key,position);
     CREATE TRIGGER IF NOT EXISTS entity_records_no_update BEFORE UPDATE ON entity_records
       BEGIN SELECT RAISE(ABORT,'entity records are immutable'); END;
-    CREATE TRIGGER IF NOT EXISTS entity_records_no_delete BEFORE DELETE ON entity_records
-      BEGIN SELECT RAISE(ABORT,'entity records are immutable'); END;`)
+    ${RECORD_DELETE_TRIGGER};`)
 }
 
 function jsonValue(expression: string): string {

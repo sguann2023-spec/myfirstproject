@@ -75,6 +75,10 @@ async function drain(): Promise<void> {
             if (args[0] !== ownerToken) throw new Error('Only the broker owner can export storage')
             value = await store!.backupStorage(args[1])
             break
+          case 'compactStorage':
+            if (args[0] !== ownerToken) throw new Error('Only the broker owner can compact storage')
+            value = store!.compactStorage()
+            break
           case 'beginMaintenance':
             if (args[0] !== ownerToken) throw new Error('Only the broker owner can replace storage')
             store!.close()
@@ -89,7 +93,7 @@ async function drain(): Promise<void> {
         }
         reply(socket, id, value)
       } catch (error) {
-        const requestOnly = ['execute', 'executeMultiple', 'batch', 'migrate', 'historyRevision', 'topicHistoryRevision'].includes(method)
+        const requestOnly = ['execute', 'executeMultiple', 'batch', 'migrate', 'historyRevision', 'topicHistoryRevision', 'compactStorage'].includes(method)
           && !startupFailure && !stopping && !maintenance && configuredSockets.has(socket)
           && request.database === database && store && !store.isStopped
         reply(socket, id, undefined, error, !requestOnly)

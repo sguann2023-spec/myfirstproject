@@ -199,36 +199,6 @@ const GeneralSettings = () => {
     return pathMod.join(normalizedBasePath, 'Cache');
   };
 
-  const getDirectorySize = (dirPath) => {
-    try {
-      if (!dirPath || !window.require) return 0;
-      const fs = window.require('fs');
-      const path = window.require('path');
-      if (!fs?.existsSync(dirPath)) return 0;
-      const stack = [dirPath];
-      let total = 0;
-      while (stack.length > 0) {
-        const current = stack.pop();
-        if (!current) continue;
-        try {
-          const stat = fs.statSync(current);
-          if (stat.isFile()) {
-            total += stat.size;
-            continue;
-          }
-          if (!stat.isDirectory()) continue;
-          const entries = fs.readdirSync(current);
-          entries.forEach((entry) => {
-            stack.push(path.join(current, entry));
-          });
-        } catch {}
-      }
-      return total;
-    } catch {
-      return 0;
-    }
-  };
-
   const resetDirectory = (dirPath) => {
     try {
       if (!dirPath || !window.require) return;
@@ -368,23 +338,18 @@ const GeneralSettings = () => {
   };
 
   const refreshStorageSummary = async () => {
-    const info = await ipcInvoke('app:info').catch(() => null);
-    const nextAppDataPath = info?.appDataPath || '';
+    const summary = await ipcInvoke('app:get-storage-summary').catch(() => null);
+    const nextAppDataPath = summary?.appDataPath || '';
     const nextWorkspaceParentDir = resolveWorkspaceParentDirForAgent({
       agentId: WORKSPACE_AGENT_ID,
       appDataPath: nextAppDataPath,
       joinPath: getPathModule()?.join
     });
-    const nextLogsPath = getLogsStoragePath(nextAppDataPath);
-    const nextCachePath = getCacheStoragePath(nextAppDataPath);
-    const logsBytes = getDirectorySize(nextLogsPath);
-    const cacheBytes = getDirectorySize(nextCachePath);
-    const totalBytes = getDirectorySize(nextAppDataPath);
 
     setAppDataPath(nextAppDataPath);
     setWorkspaceParentDir(nextWorkspaceParentDir);
-    setCacheDataSize(logsBytes + cacheBytes);
-    setTotalDataSize(totalBytes);
+    setCacheDataSize((summary?.logsBytes || 0) + (summary?.cacheBytes || 0));
+    setTotalDataSize(summary?.totalBytes || 0);
   };
 
   const handleChangeStoragePath = async () => {
@@ -422,8 +387,16 @@ const GeneralSettings = () => {
       try {
         resetDirectory(getLogsStoragePath(appDataPath));
         resetDirectory(getCacheStoragePath(appDataPath));
+        const compacted = await ipcInvoke('app:compact-storage').then(
+          () => true,
+          () => false
+        );
         await refreshStorageSummary();
-        message.success('缓存数据已清理');
+        if (compacted) {
+          message.success('缓存数据已清理');
+        } else {
+          message.error('缓存已清理，历史数据整理失败，请稍后重试');
+        }
       } catch {
         message.error('清理缓存数据失败，请稍后重试');
       } finally {

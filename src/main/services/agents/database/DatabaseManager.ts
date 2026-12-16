@@ -26,6 +26,7 @@ import path from 'path'
 
 import * as schema from './schema'
 import type { OverlayOptions, StorageManifest } from './persistentRecordStore'
+import type { RecordCompactionResult } from './recordCompaction'
 
 interface DatabaseInitializationProgress {
   status: 'idle' | 'initializing' | 'initialized' | 'failed'
@@ -254,6 +255,10 @@ export class DatabaseManager {
 
   public backupStorage(directory: string): Promise<StorageManifest> {
     return this.client!.backupStorage(directory)
+  }
+
+  public compactStorage(): Promise<RecordCompactionResult> {
+    return this.client!.compactStorage()
   }
 
   public static async beginStorageMaintenance(): Promise<void> {

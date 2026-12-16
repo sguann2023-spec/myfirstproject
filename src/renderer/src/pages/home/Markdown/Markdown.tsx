@@ -16,7 +16,7 @@ import type {
 import { removeSvgEmptyLines } from '@renderer/utils/formats'
 import { processLatexBrackets } from '@renderer/utils/markdown'
 import { isEmpty } from 'lodash'
-import { type FC, memo, useEffect, useMemo, useRef, useState } from 'react'
+import { type FC, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
@@ -31,7 +31,8 @@ import type { Pluggable } from 'unified'
 
 import CodeBlock from './CodeBlock'
 import Link from './Link'
-import { markdownUrlTransform } from '../../../../../shared/markdownFileLinks'
+import { ChatTaskContext } from '../../../../../components/Chat/ChatShell/ChatTaskContext'
+import { markdownImageSrc, markdownUrlTransform } from '../../../../../shared/markdownFileLinks'
 import MarkdownSvgRenderer from './MarkdownSvgRenderer'
 import rehypeHeadingIds from './plugins/rehypeHeadingIds'
 import rehypeScalableSvg from './plugins/rehypeScalableSvg'
@@ -41,6 +42,11 @@ import Table from './Table'
 const ALLOWED_ELEMENTS =
   /<(style|p|div|span|b|i|strong|em|ul|ol|li|table|tr|td|th|thead|tbody|h[1-6]|blockquote|pre|code|br|hr|svg|path|circle|rect|line|polyline|polygon|text|g|defs|title|desc|tspan|sub|sup|details|summary)/i
 const DISALLOWED_ELEMENTS = ['iframe', 'script']
+
+const MarkdownImage: FC<any> = (props) => {
+  const { workspacePath } = useContext(ChatTaskContext)
+  return <ImageViewer style={{ maxWidth: 500, maxHeight: 500 }} {...props} src={markdownImageSrc(props.src, workspacePath || '')} />
+}
 
 interface Props {
   // message: Message & { content: string }
@@ -134,7 +140,7 @@ const Markdown: FC<Props> = ({ block, postProcess }) => {
       a: (props: any) => <Link {...props} />,
       code: (props: any) => <CodeBlock {...props} blockId={block.id} />,
       table: (props: any) => <Table {...props} blockId={block.id} />,
-      img: (props: any) => <ImageViewer style={{ maxWidth: 500, maxHeight: 500 }} {...props} />,
+      img: MarkdownImage,
       pre: (props: any) => <pre style={{ overflow: 'visible' }} {...props} />,
       p: (props) => {
         const hasImage = props?.node?.children?.some((child: any) => child.tagName === 'img')

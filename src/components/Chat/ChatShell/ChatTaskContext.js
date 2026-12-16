@@ -7,7 +7,8 @@ import React from 'react';
  * openSubtitleStoryboard: ((filePath: string) => void) | null,
  * openAttachmentPreview: ((preview: Record<string, unknown>) => void) | null,
  * openFilePath: ((path: string) => void) | null,
- * openWebUrl: ((url: string, title?: string) => void) | null
+ * openWebUrl: ((url: string, title?: string) => void) | null,
+ * workspacePath: string | null
  * }>} */
 export const ChatTaskContext = React.createContext({
   send: null,
@@ -15,5 +16,6 @@ export const ChatTaskContext = React.createContext({
   openSubtitleStoryboard: null,
   openWebUrl: null,
   openFilePath: null,
-  openAttachmentPreview: null
+  openAttachmentPreview: null,
+  workspacePath: null
 });

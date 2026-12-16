@@ -5,6 +5,7 @@ import { Worker } from 'node:worker_threads'
 import path from 'node:path'
 import { databaseIdentity, databaseEndpoint, encodeFrame, FrameDecoder, storageConfiguration, type OverlayStorageOptions } from './brokerProtocol'
 import type { StorageManifest } from './persistentRecordStore'
+import type { RecordCompactionResult } from './recordCompaction'
 import { sqliteErrorDiagnostics } from './sqliteRetry'
 
 export type DatabaseClientDiagnostic = {
@@ -288,6 +289,11 @@ export class WorkerDatabaseClient implements Client {
     await this.waitUntilReady()
     if (!this.owner) throw new Error('Close the other database owner before exporting storage')
     return this.rpc('backupStorage', [this.ownerToken, directory])
+  }
+  async compactStorage(): Promise<RecordCompactionResult> {
+    await this.waitUntilReady()
+    if (!this.owner) throw new Error('Close the other database owner before compacting storage')
+    return this.rpc('compactStorage', [this.ownerToken])
   }
   async beginStorageMaintenance(): Promise<void> {
     await this.ready

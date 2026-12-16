@@ -1,6 +1,6 @@
 {
   "name": "@sun-guannan/vectcut",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "VectCut Application",
   "main": "./out/main/index.js",
   "scripts": {
@@ -62,7 +62,8 @@
       "node_modules/@earendil-works/pi-codemode/**/*",
       "node_modules/@earendil-works/pi-coding-agent/**/*",
       "node_modules/@silvia-odwyer/photon-node/**/*",
-      "node_modules/quickjs-wasi/**/*"
+      "node_modules/quickjs-wasi/**/*",
+      "node_modules/@esbuild/**/*"
     ],
     "directories": {
       "output": "build"
@@ -152,7 +153,8 @@
         "!**/node_modules/@strongtz/{win32,linux}-*{,/**/*}",
         "!**/node_modules/font-list/libs/{win32,linux}{,/**/*}",
         "!**/node_modules/**/prebuilds/{win32,linux,linuxmusl,android,freebsd}{,-*}{,/**/*}",
-        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}"
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/*-{win32,linux,linuxmusl}{,/**/*}",
+        "!**/node_modules/@esbuild/{win32,linux}-*{,/**/*}"
       ],
       "extraFiles": [
         {
@@ -254,7 +256,9 @@
         "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/{ripgrep,tree-sitter-bash,audio-capture}/{arm64,ia32}-win32{,/**/*}",
         "!**/node_modules/{*,@*/*}/{darwin,linux,android,ios,freebsd}/**/*",
         "!**/node_modules/{*,@*/*}/vendor/{darwin,linux,android,ios,freebsd}/**/*",
-        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/audio-capture/**/*"
+        "!**/node_modules/@anthropic-ai/claude-agent-sdk/vendor/audio-capture/**/*",
+        "!**/node_modules/@esbuild/{darwin,linux}-*{,/**/*}",
+        "!**/node_modules/@esbuild/win32-arm64{,/**/*}"
       ],
       "extraResources": [
         {
@@ -383,6 +387,7 @@
     "@remotion/captions": "4.0.547",
     "@remotion/fonts": "4.0.547",
     "@remotion/layout-utils": "4.0.547",
+    "@remotion/player": "4.0.547",
     "@remotion/renderer": "4.0.547",
     "@shikijs/markdown-it": "^4.0.2",
     "@tanstack/react-query": "^5.100.6",
@@ -444,6 +449,7 @@
     "emittery": "^2.0.0",
     "emoji-picker-element": "^1.29.1",
     "emoji-picker-element-data": "^1.8.0",
+    "esbuild": "^0.27.7",
     "express": "^5.1.0",
     "fast-diff": "^1.3.0",
     "fast-xml-parser": "^5.7.2",

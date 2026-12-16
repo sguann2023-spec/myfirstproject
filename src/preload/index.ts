@@ -601,6 +601,23 @@ const api = {
       }
     }
   },
+  preview: {
+    attachWebview: (webContentsId: number) => ipcRenderer.invoke(IpcChannel.Preview_AttachWebview, webContentsId),
+    onOpen: (callback: () => void) => {
+      const listener = () => callback()
+      ipcRenderer.on(IpcChannel.Preview_Open, listener)
+      return () => {
+        ipcRenderer.off(IpcChannel.Preview_Open, listener)
+      }
+    },
+    onClose: (callback: () => void) => {
+      const listener = () => callback()
+      ipcRenderer.on(IpcChannel.Preview_Close, listener)
+      return () => {
+        ipcRenderer.off(IpcChannel.Preview_Close, listener)
+      }
+    }
+  },
   storeSync: {
     subscribe: () => ipcRenderer.invoke(IpcChannel.StoreSync_Subscribe),
     unsubscribe: () => ipcRenderer.invoke(IpcChannel.StoreSync_Unsubscribe),

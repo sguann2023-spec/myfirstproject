@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent } from './markdown-links.test-utils';
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { resolveMarkdownFilePath, markdownUrlTransform } from '../../../shared/markdownFileLinks';
+import { resolveMarkdownFilePath, markdownImageSrc, markdownUrlTransform } from '../../../shared/markdownFileLinks';
 import { ChatTaskContext } from '../ChatShell/ChatTaskContext';
 import Markdown from './Markdown/Markdown';
 vi.mock('./Markdown/CodeBlock', () => ({ default: () => null }));
@@ -25,6 +25,15 @@ describe('local markdown paths', () => {
     expect(markdownUrlTransform('file:///tmp/a.png', 'src')).toBe('');
     expect(markdownUrlTransform('sandbox:/mnt/a.png', 'src')).toBe('');
   });
+  it.each([
+    ['artifact/a.png', '/session/work', 'file:///session/work/artifact/a.png'],
+    ['/tmp/中文 a#b?.png', '', 'file:///tmp/%E4%B8%AD%E6%96%87%20a%23b%3F.png'],
+    ['C:\\work\\a.png', '', 'file:///C:/work/a.png'],
+    ['https://example.com/a.png', '/work', 'https://example.com/a.png'],
+    ['data:image/png;base64,AAA', '/work', 'data:image/png;base64,AAA'],
+    ['artifact/a.png', '', 'artifact/a.png'],
+    ['sandbox:/mnt/a.png', '/work', 'sandbox:/mnt/a.png']
+  ])('resolves image source %s', (src, workspace, expected) => expect(markdownImageSrc(src, workspace)).toBe(expected));
   it('legacy renderer passes real sanitized links into preview callback', () => {
     const load = vi.fn();
     const openFilePath = href => load(resolveMarkdownFilePath(href, '/session/work'));

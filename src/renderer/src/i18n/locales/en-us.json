@@ -2563,6 +2563,7 @@
           "subtitle_template": "Subtitle Template",
           "caption_template": "Caption Animation",
           "remocn": "Text Motion",
+          "preview": "Motion Preview",
           "video": "Video",
           "video_understand": "Video Understanding",
           "voice_conversion": "Voice Conversion",
@@ -2859,6 +2860,15 @@
             "get_component": "Read Component Usage",
             "plan_video": "Plan Text-led Video",
             "preview_component": "Preview Text Motion"
+          },
+          "preview": {
+            "preview_set": "Set Preview Scene",
+            "preview_screenshot": "Capture Preview Frame",
+            "preview_contact_sheet": "Capture Preview Contact Sheet",
+            "preview_capture_clip": "Capture Preview Clip",
+            "preview_export_video": "Export Preview Video",
+            "preview_capture_audio": "Export Preview Audio",
+            "preview_close": "Close Preview"
           },
           "video": {
             "generate_video": "Generate Video",
@@ -7430,6 +7440,7 @@
     },
     "browser": { "title": "Browser", "description": "Browse websites and preview apps.", "addressPlaceholder": "Enter a URL and press Enter" },
     "artifacts": { "title": "Artifacts", "description": "Artifacts generated in this conversation" },
+    "preview": { "title": "Motion preview" },
     "stats": {
       "title": "Statistics",
       "tokenTitle": "Token statistics",

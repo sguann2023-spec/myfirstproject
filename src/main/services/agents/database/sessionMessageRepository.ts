@@ -10,6 +10,8 @@ import type {
 import { and, eq, sql } from 'drizzle-orm'
 
 import { offloadPersistedMedia, resolvePersistedMedia } from './repositories/persistedMedia'
+import { offloadToolResults } from './repositories/toolResultOffload'
+import { resolveSessionWorkspacePath } from './repositories/sessionWorkspace'
 import { readMessageProjection } from './messageEventStore'
 import { withHistoryActivity } from './historyActivity'
 import { BaseService } from '../BaseService'
@@ -119,7 +121,9 @@ class AgentMessageRepository extends BaseService {
 
     const database = await this.getDatabase()
     const now = createdAt ?? payload.message.createdAt ?? new Date().toISOString()
-    const serializedPayload = this.serializeMessage(payload)
+    const serializedPayload = this.serializeMessage(
+      await offloadToolResults(payload, () => resolveSessionWorkspacePath(database, sessionId))
+    )
     const serializedMetadata = this.serializeMetadata(metadata)
 
     const existingRow = await this.findExistingMessageRow(sessionId, payload.message.role, payload.message.id)

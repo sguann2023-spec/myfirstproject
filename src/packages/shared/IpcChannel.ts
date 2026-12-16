@@ -47,6 +47,8 @@ export enum IpcChannel {
   App_IsNotEmptyDir = 'app:is-not-empty-dir',
   App_RelaunchApp = 'app:relaunch-app',
   App_ResetData = 'app:reset-data',
+  App_CompactStorage = 'app:compact-storage',
+  App_GetStorageSummary = 'app:get-storage-summary',
   App_IsBinaryExist = 'app:is-binary-exist',
   App_GetBinaryPath = 'app:get-binary-path',
   App_InstallUvBinary = 'app:install-uv-binary',
@@ -90,6 +92,12 @@ export enum IpcChannel {
   BrowserPreview_Hide = 'browser-preview:hide',
   BrowserPreview_Command = 'browser-preview:command',
   BrowserPreview_CommandResult = 'browser-preview:command-result',
+
+  // 动效预览面板：主进程让渲染进程打开/关闭预览标签页，渲染进程上报预览 webview 的 webContents id
+  Preview_Open = 'preview:open',
+  Preview_Close = 'preview:close',
+  Preview_AttachWebview = 'preview:attach-webview',
+  Preview_ReadMedia = 'preview:read-media',
   BrowserPreview_StateSync = 'browser-preview:state-sync',
 
   // Open

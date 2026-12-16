@@ -1,4 +1,6 @@
 import { offloadPersistedMedia, resolvePersistedMedia } from './persistedMedia'
+import { offloadToolResults, type WorkspaceResolver } from './toolResultOffload'
+import { resolveSessionWorkspacePath } from './sessionWorkspace'
 import { and, eq, inArray, max } from 'drizzle-orm'
 import type { LibSQLDatabase } from 'drizzle-orm/libsql'
 import type { AgentPersistedMessage } from '@types'
@@ -92,6 +94,20 @@ const mergePartData = (
     merged.status = existing?.status
   }
   return merged
+}
+
+const jsonEqual = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true
+  if (typeof left !== 'object' || typeof right !== 'object' || left === null || right === null) return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((item, index) => jsonEqual(item, right[index]))
+  }
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const leftKeys = Object.keys(leftRecord)
+  if (leftKeys.length !== Object.keys(rightRecord).length) return false
+  return leftKeys.every(key => Object.prototype.hasOwnProperty.call(rightRecord, key) && jsonEqual(leftRecord[key], rightRecord[key]))
 }
 
 export interface IAgentTranscriptRepository {
@@ -197,6 +213,18 @@ export class AgentTranscriptRepository implements IAgentTranscriptRepository {
     return this.deserializeMessage(saved)
   }
 
+  private async workspaceResolver(database: DatabaseExecutor): Promise<(sessionId: string) => Promise<string>> {
+    const cache = new Map<string, Promise<string>>()
+    return (sessionId) => {
+      let pending = cache.get(sessionId)
+      if (!pending) {
+        pending = resolveSessionWorkspacePath(database, sessionId)
+        cache.set(sessionId, pending)
+      }
+      return pending
+    }
+  }
+
   private async withOrderedWrite<T>(operation: (database: AgentDatabase) => Promise<T>): Promise<T> {
     const database = await this.database()
     return transcriptWrites(database).run(() => operation(database))
@@ -294,7 +322,9 @@ export class AgentTranscriptRepository implements IAgentTranscriptRepository {
             legacyHistoryComplete: false
           }
         })
-        for (const part of input.parts) await this.upsertPartWith(database, part)
+        for (const part of input.parts) {
+          await this.upsertPartWith(database, part, () => resolveSessionWorkspacePath(database, sessionId))
+        }
       }
       const current = await readMessageProjection<AgentMessageRow>(database, 'agent_messages', sessionId)
       const byId = new Map(current.map(row => [row.id, row]))
@@ -341,7 +371,8 @@ export class AgentTranscriptRepository implements IAgentTranscriptRepository {
 
   private async upsertPartWith(
     tx: DatabaseExecutor,
-    input: UpsertAgentMessagePartInput
+    input: UpsertAgentMessagePartInput,
+    workspace: WorkspaceResolver
   ): Promise<AgentMessagePart> {
     const [message] = await tx
       .select({ id: agentMessagesTable.id })
@@ -372,13 +403,23 @@ export class AgentTranscriptRepository implements IAgentTranscriptRepository {
       sequence = (result?.value ?? -1) + 1
     }
 
-    const mergedData = await offloadPersistedMedia(mergePartData(existing[0]?.data_json, input.data), undefined, input.type)
+    const mergedData = await offloadToolResults(
+      await offloadPersistedMedia(mergePartData(existing[0]?.data_json, input.data), undefined, input.type),
+      workspace
+    )
     const values = {
       id: input.id, session_id: input.sessionId, message_id: input.messageId, sequence,
       type: input.type, data_json: mergedData,
       created_at: input.createdAt ?? existing[0]?.created_at ?? now, updated_at: now
     }
-    if (existing[0]) await tx.update(agentMessagePartsTable).set(values).where(eq(agentMessagePartsTable.id, input.id))
+    // Every checkpoint rewrites all accumulated parts; an unchanged row must not append a record.
+    const previous = existing[0]
+    if (previous && previous.session_id === values.session_id && previous.message_id === values.message_id &&
+      previous.sequence === values.sequence && previous.type === values.type &&
+      previous.created_at === values.created_at && jsonEqual(previous.data_json, values.data_json)) {
+      return this.deserializePart(previous)
+    }
+    if (previous) await tx.update(agentMessagePartsTable).set(values).where(eq(agentMessagePartsTable.id, input.id))
     else await tx.insert(agentMessagePartsTable).values(values)
     const [saved] = await tx.select().from(agentMessagePartsTable).where(eq(agentMessagePartsTable.id, input.id))
 
@@ -387,15 +428,16 @@ export class AgentTranscriptRepository implements IAgentTranscriptRepository {
 
   async upsertPart(input: UpsertAgentMessagePartInput): Promise<AgentMessagePart> {
     return this.withOrderedWrite((database) =>
-      this.upsertPartWith(database, input)
+      this.upsertPartWith(database, input, () => resolveSessionWorkspacePath(database, input.sessionId))
     )
   }
 
   async upsertParts(inputs: UpsertAgentMessagePartInput[]): Promise<AgentMessagePart[]> {
     if (inputs.length === 0) return []
     return this.withOrderedWrite((database) => this.persistBatchSequentially(database, async (executor) => {
+      const workspaceOf = await this.workspaceResolver(executor)
       const parts: AgentMessagePart[] = []
-      for (const input of inputs) parts.push(await this.upsertPartWith(executor, input))
+      for (const input of inputs) parts.push(await this.upsertPartWith(executor, input, () => workspaceOf(input.sessionId)))
       return parts
     }))
   }

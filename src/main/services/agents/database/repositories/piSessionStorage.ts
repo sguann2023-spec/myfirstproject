@@ -24,6 +24,7 @@ import { AgentTranscriptRepository } from './agentTranscriptRepository'
 import type { AgentMessagePart, AgentMessageWithParts } from './agentTranscript.types'
 import { captureOverlayBoundary, isPiOverlay, readOverlayPrefix, type OverlayContextBoundary } from './piOverlayContext'
 import { resolvePersistedMedia } from './persistedMedia'
+import { offloadPiEntry } from './toolResultOffload'
 import { prepareHistoryImageProjection, relocateHistoryImageReferences, type HistoryImageProjectionStats } from './piHistoryImages'
 
 export interface DurablePiSessionMetadata extends SessionMetadata {
@@ -985,9 +986,10 @@ export class SqlitePiSessionStorage implements SessionStorage<DurablePiSessionMe
     const sequence = state.nextSequence++
     const leafId = state.leafId
     this.enqueue({ topicId: this.topicId, entry, invocationId, sequence, leafId }, async () => {
+      const stored = await offloadPiEntry(entry, this.workspacePath ?? '')
       await this.db.insert(piSessionEntriesTable).values({ topic_id: this.topicId, sequence,
         entry_id: entry.id, parent_entry_id: entry.parentId, entry_type: entry.type,
-        entry_json: { ...entry, ...(invocationId ? { __piInvocationId: invocationId } : {}) }, created_at: entry.timestamp })
+        entry_json: { ...stored, ...(invocationId ? { __piInvocationId: invocationId } : {}) }, created_at: entry.timestamp })
       await this.db.update(piSessionsTable).set({ active_leaf_id: leafId, updated_at: new Date().toISOString() })
         .where(eq(piSessionsTable.topic_id, this.topicId))
       if (invocationId) await this.db.insert(piInvocationEntriesTable).values({ topic_id: this.topicId,

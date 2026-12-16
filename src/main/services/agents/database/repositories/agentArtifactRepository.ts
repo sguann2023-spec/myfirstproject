@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
 
+import { limitInlineToolText } from '@shared/sessionPayloadLimits'
 import { eq } from 'drizzle-orm'
 
 import { BaseService } from '../../BaseService'
 import type { AgentArtifact } from '../../services/claudecode/session-architecture/types'
 import { agentArtifactsTable, type AgentArtifactRow, type InsertAgentArtifactRow } from '../schema'
+import { resolveSessionWorkspacePath } from './sessionWorkspace'
+import { isOffloadedToolResult, offloadToolResultValue } from './toolResultOffload'
 
 export interface IAgentArtifactRepository {
   save(artifact: AgentArtifact): Promise<AgentArtifact>
@@ -44,6 +47,9 @@ class AgentArtifactRepositoryImpl extends BaseService implements IAgentArtifactR
 
   async save(artifact: AgentArtifact): Promise<AgentArtifact> {
     const database = await this.getDatabase()
+    // The full body lives in the workspace; the row keeps the inline preview and its location.
+    const pointer = await offloadToolResultValue(artifact.content, () => resolveSessionWorkspacePath(database, artifact.topicId))
+    const offloaded = isOffloadedToolResult(pointer)
     const insertData: InsertAgentArtifactRow = {
       id: artifact.id || `artifact_${randomUUID()}`,
       topic_id: artifact.topicId,
@@ -53,10 +59,10 @@ class AgentArtifactRepositoryImpl extends BaseService implements IAgentArtifactR
       tool_subtype: artifact.toolSubtype,
       tool_call_id: artifact.toolCallId,
       file_path: artifact.filePath,
-      uri: artifact.uri,
+      uri: offloaded ? pointer.artifact.file_path : artifact.uri,
       line_start: artifact.lineStart,
       line_end: artifact.lineEnd,
-      content: artifact.content,
+      content: offloaded ? limitInlineToolText(artifact.content, { label: artifact.toolSubtype || artifact.sourceType }) : artifact.content,
       content_hash: artifact.contentHash,
       summary: artifact.summary,
       created_at: artifact.createdAt || new Date().toISOString()

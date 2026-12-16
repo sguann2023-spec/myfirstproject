@@ -6,6 +6,7 @@ import { configureDatabase, finalizeRecords, importLegacyLog, prepareDatabase } 
 import { initializeRecords, quote } from './recordSchema'
 import { checkpoint, RECORD_CONSTRAINT_REVISION, upgradeRecordConstraints } from './recordConstraintUpgrade'
 import { markRecordIndexesComplete, upgradeRecordIndexes } from './recordIndexUpgrade'
+import { compactRecords, type RecordCompactionResult } from './recordCompaction'
 import { splitSqlStatements } from './sqlStatements'
 import { backupOverlayStorage, emptyOverlaySchema, guardOverlaySql, initializeOverlay, inspectOverlaySources, inspectOverlayTarget } from './recordOverlay'
 import type { OverlayOptions, OverlaySource, OverlayWarning, StorageManifest } from './recordOverlay'
@@ -418,6 +419,11 @@ export class PersistentRecordStore {
       for (const suffix of ['', '-wal', '-shm']) rmSync(base + suffix, { force: true })
     }
     rmSync(`${identity}.append.db.read-cache`, { recursive: true, force: true })
+  }
+  /** On-demand slimming: superseded record versions are dropped, current rows stay identical. */
+  compactStorage(): RecordCompactionResult {
+    this.assertOpen()
+    return compactRecords(this.db)
   }
   async backup(destination: string): Promise<void> {
     this.assertOpen()

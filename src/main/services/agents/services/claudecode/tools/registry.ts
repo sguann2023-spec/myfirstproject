@@ -12,6 +12,7 @@ import BlenderLocalServer from '@main/mcpServers/blender-local'
 import CaptionTemplateServer from '@main/mcpServers/caption-template'
 import ChannelMediaServer, { CHANNEL_MEDIA_SERVER } from '@main/mcpServers/channel-media'
 import RemocnServer from '@main/mcpServers/remocn'
+import PreviewServer from '@main/mcpServers/preview/server'
 import type BrowserServer from '@main/mcpServers/browser/server'
 import ClawServer from '@main/mcpServers/claw'
 import CutWorkflowServer from '@main/mcpServers/cut-workflow'
@@ -348,6 +349,13 @@ export async function mountRuntimeMcpServers(input: {
     })
     mountMcpServer('remocn', {
       type: 'sdk', name: 'remocn', instance: new RemocnServer().mcpServer, timeout: 70
+    })
+    mountMcpServer('preview', {
+      type: 'sdk',
+      name: 'preview',
+      instance: new PreviewServer(cwd, session.accessible_paths || []).mcpServer,
+      longRunning: true,
+      timeout: 10 * 60
     })
   }
 

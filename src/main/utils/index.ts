@@ -110,6 +110,38 @@ export async function calculateDirectorySize(directoryPath: string): Promise<num
   return totalSize
 }
 
+/**
+ * Bytes stored under directoryPath. Symbolic links are skipped instead of followed,
+ * so linked dependency trees are not counted as app data.
+ */
+export async function calculateDirectorySizeNoFollow(directoryPath: string): Promise<number> {
+  let totalSize = 0
+  const stack = [directoryPath]
+
+  while (stack.length > 0) {
+    const current = stack.pop() as string
+    let entries: fs.Dirent[]
+    try {
+      entries = await fsAsync.readdir(current, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const itemPath = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(itemPath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      try {
+        totalSize += (await fsAsync.lstat(itemPath)).size
+      } catch {}
+    }
+  }
+  return totalSize
+}
+
 export const removeEnvProxy = (env: Record<string, string>) => {
   delete env.HTTPS_PROXY
   delete env.HTTP_PROXY

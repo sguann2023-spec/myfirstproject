@@ -58,6 +58,7 @@ export default defineConfig({
         input: {
           index: resolve('src/preload/index.ts'),
           payment: resolve('src/preload/payment.ts'),
+          preview: resolve('src/preload/preview.ts'),
           webviewEnv: resolve('src/preload/webviewEnv.ts')
         },
         output: {
@@ -118,6 +119,7 @@ export default defineConfig({
         input: {
           index: resolve('src/renderer/index.html'),
           miniWindow: resolve('src/renderer/miniWindow.html'),
+          preview: resolve('src/renderer/preview.html'),
           selectionToolbar: resolve('src/renderer/selectionToolbar.html'),
           selectionAction: resolve('src/renderer/selectionAction.html'),
           traceWindow: resolve('src/renderer/traceWindow.html')

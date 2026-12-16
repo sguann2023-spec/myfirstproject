@@ -26,7 +26,7 @@ import SkillMembersSection from './SkillMembers/SkillMembersSection';
 import SkillSourcePreview from './SkillSourcePreview';
 import { parseSkillDisplayMetadata } from './SkillMembers/skillDisplayMetadata';
 import MCPSettings from './MCPSettings/MCPSettings';
-import WebPagePreview from './WebPagePreview';
+import WebPagePreview, { MOTION_PREVIEW_KEY } from './WebPagePreview';
 import { useWorkspaceController, WorkspaceDialogs } from './WorkSpace/WorkSpace';
 import { DownloadController } from '../../../shared/DownloadController.js';
 import { parseDraftDownloaderUrl } from '../../../shared/draftDownloaderUrl';
@@ -985,6 +985,14 @@ const ChatShell = ({
     if (nextPreview.activate !== false) setInlinePreviewCollapsed(false);
   }, []);
 
+  // 动效预览标签页由主进程（预览 MCP）按需打开，用户只在旁边旁观。
+  React.useEffect(() => {
+    const unsubscribe = window.api?.preview?.onOpen?.(() => {
+      openInlinePreviewPane({ key: MOTION_PREVIEW_KEY, previewType: 'motion-preview', activate: true });
+    });
+    return () => unsubscribe?.();
+  }, [openInlinePreviewPane]);
+
   const openWebUrlInPreview = React.useCallback((url, title = '') => {
     const normalizedUrl = normalizeWebPreviewUrl(url);
     if (!normalizedUrl || !isInlineWebPreviewUrl(normalizedUrl)) return;
@@ -1527,6 +1535,7 @@ const ChatShell = ({
             openWebUrl: openWebUrlInPreview,
             openFilePath,
             openAttachmentPreview: openInlinePreviewPane,
+            workspacePath: currentWorkspacePath,
           }}>
             {children}
             {storyboardTarget && storyboardTarget.chatSessionId === chatSessionId

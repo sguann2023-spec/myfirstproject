@@ -60,6 +60,7 @@ import { ExportService } from './services/ExportService'
 import { externalAppsService } from './services/ExternalAppsService'
 import { localMcpAgentService } from './services/LocalMcpAgentService'
 import { localBlenderService } from './services/LocalBlenderService'
+import { motionPreviewService } from './services/MotionPreviewService'
 import { feedbackMailService } from './services/FeedbackMailService'
 import { crashReportService } from './services/CrashReportService'
 import { createErrorDiagnostic } from './services/ErrorDiagnostics'
@@ -109,7 +110,7 @@ import { themeService } from './services/ThemeService'
 import VertexAIService from './services/VertexAIService'
 import { setOpenLinkExternal } from './services/WebviewService'
 import { windowService } from './services/WindowService'
-import { calculateDirectorySize, getDataPath, getResourcePath } from './utils'
+import { calculateDirectorySize, calculateDirectorySizeNoFollow, getDataPath, getResourcePath } from './utils'
 import { decrypt, encrypt } from './utils/aes'
 import {
   getCacheDir,
@@ -1181,6 +1182,24 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   // Reset all data (factory reset)
   ipcMain.handle(IpcChannel.App_ResetData, () => backupManager.resetData())
 
+  // Drop superseded record versions on demand (settings → 存储管理 → 缓存数据 清理)
+  ipcMain.handle(IpcChannel.App_CompactStorage, async () => {
+    const { DatabaseManager } = await import('./services/agents/database/DatabaseManager')
+    const manager = await DatabaseManager.getInstance()
+    return manager.compactStorage()
+  })
+
+  // Storage sizes for settings → 存储管理, measured without following symbolic links
+  ipcMain.handle(IpcChannel.App_GetStorageSummary, async () => {
+    const appDataPath = app.getPath('userData')
+    const [logsBytes, cacheBytes, totalBytes] = await Promise.all([
+      calculateDirectorySizeNoFollow(path.join(appDataPath, 'logs')),
+      calculateDirectorySizeNoFollow(path.join(appDataPath, 'Cache')),
+      calculateDirectorySizeNoFollow(appDataPath)
+    ])
+    return { appDataPath, logsBytes, cacheBytes, totalBytes }
+  })
+
   // check for update
   ipcMain.handle('app:report-login-init-error', (event, payload: unknown) => {
     if (event.sender !== mainWindow.webContents) throw new Error('Diagnostics are only available in the main window')
@@ -1671,6 +1690,18 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   })
   ipcMain.handle(IpcChannel.BrowserPreview_CommandResult, (_event, payload) => {
     return browserPreviewService.resolveCommandResult(payload)
+  })
+
+  // motion preview panel
+  ipcMain.handle(IpcChannel.Preview_AttachWebview, (_event, webContentsId: number) => {
+    motionPreviewService.attachWebContents(Number(webContentsId))
+  })
+  ipcMain.handle(IpcChannel.Preview_ReadMedia, async (event, target: string) => {
+    const guest = motionPreviewService.getGuest()
+    if (!guest || guest.id !== event.sender.id) {
+      throw new Error('Preview media reads are only allowed from the preview page')
+    }
+    return motionPreviewService.readMedia(String(target || ''))
   })
 
   // store sync
