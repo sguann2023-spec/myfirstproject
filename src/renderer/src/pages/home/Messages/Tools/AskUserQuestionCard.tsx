@@ -6,6 +6,7 @@ import {
   optionId,
   groupId,
   questionType,
+  resolveQuestionOptions,
   summarizeAnswer,
   type QuestionAnswer
 } from '@shared/askUserQuestion'
@@ -53,13 +54,18 @@ interface CardHeaderProps {
   currentIndex: number
   totalQuestions: number
   extra?: ReactNode
+  /** What the answer of another question narrowed this page to, e.g. the picked model. */
+  subtitle?: string
 }
 
-function CardHeader({ question, currentIndex, totalQuestions, extra }: CardHeaderProps) {
+function CardHeader({ question, currentIndex, totalQuestions, extra, subtitle }: CardHeaderProps) {
   return (
     <div className="ask-user-question-header">
-      <div className="ask-user-question-header-title" role="heading" aria-level={3}>
-        <SkeletonValue value={question} width="100%" />
+      <div className="ask-user-question-header-main">
+        <div className="ask-user-question-header-title" role="heading" aria-level={3}>
+          <SkeletonValue value={question} width="100%" />
+        </div>
+        {subtitle && <div className="ask-user-question-header-subtitle">{subtitle}</div>}
       </div>
       <span className="ask-user-question-header-meta">
         <SkeletonValue value={totalQuestions > 0 ? `${currentIndex + 1} / ${totalQuestions}` : null} width="40px" />
@@ -680,6 +686,28 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     setSubmittedAnswers({})
   }, [toolResponse.toolCallId])
   const isSubmitting = request?.status === 'submitting'
+  const resolvedQuestion = (q: AskUserQuestionItem, idx: number) =>
+    q.optionsBy
+      ? {
+          ...q,
+          options: resolveQuestionOptions(
+            q,
+            questions,
+            Object.fromEntries(questions.map((item, i) => [questionId(item, i), getAnswer(item, i)]))
+          )
+        }
+      : q
+  /** Name the choice this page was narrowed to, so a dependent page never hides which answer it belongs to. */
+  const dependentSourceLabel = (q: AskUserQuestionItem) => {
+    if (!q.optionsBy) return undefined
+    const sourceIndex = questions.findIndex((item, i) => questionId(item, i) === q.optionsBy!.questionId)
+    if (sourceIndex < 0) return undefined
+    const source = questions[sourceIndex]
+    const answer = getAnswer(source, sourceIndex)
+    const selectedId = answer?.selectedIds?.[0]
+    const option = selectedId ? (source.options ?? []).find((o, i) => optionId(o, i) === selectedId) : undefined
+    return option?.label ?? (answer?.text?.trim() || undefined)
+  }
   const pages = questions.flatMap((q, index) =>
     q.type?.startsWith('group_')
       ? (q.groups ?? []).map((g, gi) => ({
@@ -693,7 +721,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
             required: g.required ?? q.required
           }
         }))
-      : [{ index, group: undefined as string | undefined, question: q }]
+      : [{ index, group: undefined as string | undefined, question: resolvedQuestion(q, index) }]
   )
   const page = pages[currentIndex]
   const currentQuestion = isPending ? page?.question : questions[page?.index ?? currentIndex]
@@ -725,7 +753,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
           }
         : getAnswer(currentQuestion, page?.index ?? currentIndex)
     )
-  const allAnswered = questions.length > 0 && questions.every((q, i) => !answerError(q, getAnswer(q, i)))
+  const allAnswered = questions.length > 0 && questions.every((q, i) => !answerError(resolvedQuestion(q, i), getAnswer(q, i)))
 
   const handleSelect = useCallback(
     (questionIndex: number, label: string, checked?: boolean) => {
@@ -774,7 +802,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     questions.forEach((q, idx) => {
       const answer = getAnswer(q, idx) ?? { type: questionType(q) }
       collectedStructured[questionId(q, idx)] = answer
-      collectedAnswers[q.question] = summarizeAnswer(q, answer)
+      collectedAnswers[q.question] = summarizeAnswer(resolvedQuestion(q, idx), answer)
     })
 
     logger.info('AskUserQuestion submit start', {
@@ -901,6 +929,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
           question={currentQuestion?.question}
           currentIndex={currentIndex}
           totalQuestions={totalQuestions}
+          subtitle={isPending && page && !page.group ? dependentSourceLabel(questions[page.index]) : undefined}
           extra={
             !isPending && answeredCount > 0 ? ` · ${answeredCount} ${t('agent.askUserQuestion.answered')}` : undefined
           }

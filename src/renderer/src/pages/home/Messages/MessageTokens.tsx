@@ -108,7 +108,6 @@ const MessageTokens: React.FC<MessageTokensProps> = ({ message }) => {
   const getPrice = () => getMessageConversationPoints(currentMessage) + toolBillingPoints
 
   const hasReportedUsage = Boolean(displayUsage) || Number(currentMessage?.metrics?.completion_tokens ?? 0) > 0
-  const incompleteUsage = !displayUsage || internalToolUsage.missing || Boolean(currentMessage.error) || currentMessage.status === 'error' || currentMessage.aborted
 
   const getCacheReadSummaryString = () => {
     const cacheReadTokens = getCacheInputTokens(displayUsage).cacheReadTokens
@@ -153,8 +152,7 @@ const MessageTokens: React.FC<MessageTokensProps> = ({ message }) => {
     const price = getPrice()
     const missingModelBilling = !isThirdPartyModel && !displayUsage
     if (missingModelBilling || internalToolUsage.missingBilling) {
-      if (price > 0) return `≥${price.toFixed(2)}`
-      if (missingModelBilling || !internalToolUsage.hasKnownBilling) return t('message.accounting.unavailable')
+      if (price <= 0 && (missingModelBilling || !internalToolUsage.hasKnownBilling)) return t('message.accounting.unavailable')
     }
     return price.toFixed(2)
   }
@@ -205,7 +203,6 @@ const MessageTokens: React.FC<MessageTokensProps> = ({ message }) => {
           </EstimatedPriceValue>
         </EstimatedPriceSpan>
         {cacheSavingText ? <span>{cacheSavingText}</span> : null}
-        {incompleteUsage ? <span>| {t('message.accounting.incomplete')}</span> : null}
       </span>
     )
 

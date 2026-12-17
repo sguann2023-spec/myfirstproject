@@ -11,6 +11,7 @@ import { makeCancelSignal, openBrowser, renderMedia, renderStill, selectComposit
 import { getResourcePath, toAsarUnpackedPath } from '@main/utils'
 import { resolveFfprobePath } from '@main/utils/prepare-subtitle-audio'
 import { validatePath } from '../filesystem/types'
+import { compositeAlphaOverlay } from './alpha-overlay'
 import { cueSchema, resolveCaptionStyle, prepareCaptionPages, TEMPLATE_VERSION } from './model'
 import type { PreviewInput, RenderInput, RenderProps } from './model'
 import { captionFontWarnings, resolveCaptionFont } from './fonts'
@@ -189,8 +190,10 @@ async function renderLocally(props: RenderProps, outputPath: string, context: Re
     outputPath = await validatePath(outputPath, context.workspaceRoot)
     if (fs.existsSync(outputPath)) throw new Error('Output already exists; choose a new output_path')
     temporaryDirectory = await fsp.mkdtemp(path.join(path.dirname(outputPath), '.caption-render-'))
-    sourceServer = await serveCaptionAssets({ font: font.filePath, ...(videoPath ? { video: videoPath } : {}) })
-    props = { ...props, font: { ...props.font, src: sourceServer.urls.font }, videoSrc: sourceServer.urls.video || null }
+    // 有底片时 Remotion 只渲染带 alpha 的字幕层，底片交给 ffmpeg 叠加，避免按时间戳采样源视频。
+    const overlayOnly = Boolean(videoPath)
+    sourceServer = await serveCaptionAssets(overlayOnly ? { font: font.filePath } : { font: font.filePath, ...(videoPath ? { video: videoPath } : {}) })
+    props = { ...props, font: { ...props.font, src: sourceServer.urls.font }, videoSrc: overlayOnly ? null : sourceServer.urls.video || null, transparentBackground: overlayOnly }
     context.signal.throwIfAborted()
     browser = await openBrowser('chrome', { browserExecutable: executable, logLevel: 'error' })
     context.signal.throwIfAborted()
@@ -199,7 +202,14 @@ async function renderLocally(props: RenderProps, outputPath: string, context: Re
     const composition = await selectComposition({ ...common, id: 'CaptionTemplate' })
     context.signal.throwIfAborted()
     const temporaryVideo = path.join(temporaryDirectory, 'video.mp4')
-    await renderMedia({ ...common, composition, codec: 'h264', audioCodec: 'aac', crf: 18, pixelFormat: 'yuv420p', concurrency: 2, outputLocation: temporaryVideo, cancelSignal })
+    if (overlayOnly && videoPath) {
+      const temporaryOverlay = path.join(temporaryDirectory, 'overlay.mov')
+      await renderMedia({ ...common, composition, codec: 'prores', proResProfile: '4444', pixelFormat: 'yuva444p10le', imageFormat: 'png', muted: true, concurrency: 2, outputLocation: temporaryOverlay, cancelSignal })
+      context.signal.throwIfAborted()
+      await compositeAlphaOverlay({ baseVideo: videoPath, overlayVideo: temporaryOverlay, audio: { kind: 'base' }, outputPath: temporaryVideo, width: props.width, height: props.height, fps: props.fps, signal: context.signal })
+    } else {
+      await renderMedia({ ...common, composition, codec: 'h264', audioCodec: 'aac', crf: 18, pixelFormat: 'yuv420p', concurrency: 2, outputLocation: temporaryVideo, cancelSignal })
+    }
     let posterPath: string | undefined
     if (withPoster) {
       const temporaryPoster = path.join(temporaryDirectory, 'poster.png')

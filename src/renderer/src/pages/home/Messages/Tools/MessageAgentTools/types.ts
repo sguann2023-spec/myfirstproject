@@ -408,6 +408,12 @@ export const AskUserQuestionItemSchema = z.object({
     .enum(['single_select', 'multi_select', 'text', 'upload', 'group_single_check', 'group_multi_check'])
     .optional(),
   required: z.boolean().optional(),
+  optionsBy: z
+    .object({
+      questionId: z.string(),
+      options: z.record(z.string(), z.array(AskUserQuestionOptionSchema))
+    })
+    .optional(),
   groups: z
     .array(
       z.object({

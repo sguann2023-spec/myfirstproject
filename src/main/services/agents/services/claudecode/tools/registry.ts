@@ -41,7 +41,6 @@ import PointsTransactionsServer from '@main/mcpServers/points-transactions'
 import VideoPortraitMatteServer from '@main/mcpServers/video-portrait-matte'
 import ScraptToolServer from '@main/mcpServers/scrapt-tool'
 import DouyinShopSearchServer from '@main/mcpServers/douyin-shop-search'
-import DouyinOpenServer from '@main/mcpServers/douyin-open'
 import SeedAudioServer from '@main/mcpServers/seed-audio'
 import SocialCopywritingServer from '@main/mcpServers/social-copywriting'
 import SkillsServer from '@main/mcpServers/skills'
@@ -216,12 +215,6 @@ export async function mountRuntimeMcpServers(input: {
       name: 'douyin-shop-search',
       instance: new DouyinShopSearchServer().mcpServer,
       timeout: 180
-    })
-    mountMcpServer('douyin-open', {
-      type: 'sdk',
-      name: 'douyin-open',
-      instance: new DouyinOpenServer().mcpServer,
-      timeout: 600
     })
   }
 

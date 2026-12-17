@@ -20,14 +20,26 @@
   gap: 12px;
 }
 
-.ask-user-question-header-title {
+.ask-user-question-header-main {
   flex: 1;
+  min-width: 0;
+}
+
+.ask-user-question-header-title {
   min-width: 0;
   word-break: break-word;
   color: #000;
   font-size: 14px;
   font-weight: 500;
   line-height: 1.4;
+}
+
+.ask-user-question-header-subtitle {
+  margin-top: 2px;
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
 }
 
 .ask-user-question-header-meta {

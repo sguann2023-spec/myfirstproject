@@ -73,10 +73,9 @@ buildConfig.extraResources = (buildConfig.extraResources || [])
 // Resource mappings need their own platform filters; files only governs ASAR.
 const platformResourceFilters = {
   win: [
-    '!{ffmpeg,douyin-open-cli,remotion/compositor}/linux{,/**/*}',
-    '!{ffmpeg,douyin-open-cli,remotion/compositor}/win32/{arm64,ia32}{,/**/*}',
+    '!{ffmpeg,remotion/compositor}/linux{,/**/*}',
+    '!{ffmpeg,remotion/compositor}/win32/{arm64,ia32}{,/**/*}',
     '!ffmpeg/darwin{,/**/*}',
-    '!douyin-open-cli/darwin{,/**/*}',
     '!remotion/compositor/darwin{,/**/*}',
     '!python/darwin{,/**/*}',
     '!python/arm64{,/**/*}',
@@ -88,17 +87,16 @@ const platformResourceFilters = {
     '!**/._*'
   ],
   mac: [
-    '!{ffmpeg,douyin-open-cli,remotion/compositor}/linux{,/**/*}',
+    '!{ffmpeg,remotion/compositor}/linux{,/**/*}',
     '!python/linux{,/**/*}',
     '!ffmpeg/win32{,/**/*}',
-    '!douyin-open-cli/win32{,/**/*}',
     '!remotion/compositor/win32{,/**/*}',
     '!python/x64{,/**/*}',
     '!python/arm64{,/**/*}',
     '!python/win32{,/**/*}',
     '!gitbash{,/**/*}',
     // Per-arch slices are re-added by mac.extraResources using ${arch}.
-    '!{python,ffmpeg,douyin-open-cli}/darwin{,/**/*}',
+    '!{python,ffmpeg}/darwin{,/**/*}',
     '!**/*.map',
     '!**/__pycache__{,/**/*}',
     '!**/*.{pyc,pyo}',
@@ -129,19 +127,16 @@ delete buildConfig.files
 buildConfig.mac = buildConfig.mac || {}
 buildConfig.mac.extraFiles = buildConfig.mac.extraFiles || []
 const ffmpegHooks = require('./util/ffmpeg-builder-hooks')
-const douyinOpenCliHooks = require('./util/douyin-open-cli-builder-hooks')
 const remotionHooks = require('./util/remotion-builder-hooks')
 buildConfig.beforePack = async context => {
   await remotionHooks.beforePack(context)
   await ffprobeHooks.beforePack(context)
   await ffmpegHooks.beforePack(context)
-  await douyinOpenCliHooks.beforePack(context)
 }
 buildConfig.afterPack = async context => {
   await remotionHooks.afterPack(context)
   await ffprobeHooks.afterPack(context)
   await ffmpegHooks.afterPack(context)
-  await douyinOpenCliHooks.afterPack(context)
   require('./util/packaging-audit.cjs').auditAppAsar(context)
   if (process.env.EVSIGN_REQUIRED === '1' && context.electronPlatformName === 'win32') {
     const path = require('node:path')

@@ -1179,3 +1179,62 @@ it.each([['en-US', enUS], ['zh-CN', zhCN], ['zh-TW', zhTW]] as const)(
     expect(container.textContent).not.toContain(locale.agent.askUserQuestion.loading)
   }
 )
+
+it('narrows a dependent page to the option picked in the source question and names it', async () => {
+  const questions = [
+    {
+      id: 'video-model', type: 'single_select', header: '视频模型', question: '视频用哪个模型生成？',
+      options: [
+        { id: 'minimax-h3', label: 'MiniMax H3', description: '2K/768P' },
+        { id: 'minimax-h3-max', label: 'MiniMax H3 Max', description: '480P/768P' }
+      ]
+    },
+    {
+      id: 'video-resolution', type: 'single_select', header: '分辨率', question: '视频用哪个分辨率生成？',
+      options: [
+        { id: '1080P', label: '1080P', description: '支持模型：HappyWan' },
+        { id: '768P', label: '768P', description: '支持模型：MiniMax H3、MiniMax H3 Max' },
+        { id: '480P', label: '480P', description: '支持模型：MiniMax H3 Max' },
+        { id: '2K', label: '2K', description: '支持模型：MiniMax H3' }
+      ],
+      optionsBy: {
+        questionId: 'video-model',
+        options: {
+          'minimax-h3': [
+            { id: '768P', label: '768P', description: '~20 pts/s' },
+            { id: '2K', label: '2K', description: '~30 pts/s' }
+          ],
+          'minimax-h3-max': [
+            { id: '768P', label: '768P', description: '~60 pts/s' },
+            { id: '480P', label: '480P', description: '~40 pts/s' }
+          ]
+        }
+      }
+    }
+  ]
+  mocks.state.userQuestions.requests.request.input = { questions }
+  await render({ ...toolResponse, arguments: { questions } })
+
+  const options = () => Array.from(container.querySelectorAll('.ask-user-question-option')) as HTMLElement[]
+  const optionTexts = () =>
+    options()
+      .map((option) => option.textContent ?? '')
+      .filter((text) => text !== 'agent.askUserQuestion.other')
+  const clickButton = async (text: string) => {
+    const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === text)!
+    await act(async () => button.click())
+  }
+
+  expect(container.querySelector('.ask-user-question-header-subtitle')).toBeNull()
+
+  await act(async () => options()[0].click())
+  await clickButton('agent.askUserQuestion.next')
+  expect(optionTexts()).toEqual(['768P~20 pts/s', '2K~30 pts/s'])
+  expect(container.querySelector('.ask-user-question-header-subtitle')?.textContent).toBe('MiniMax H3')
+
+  await clickButton('agent.askUserQuestion.previous')
+  await act(async () => options()[1].click())
+  await clickButton('agent.askUserQuestion.next')
+  expect(optionTexts()).toEqual(['768P~60 pts/s', '480P~40 pts/s'])
+  expect(container.querySelector('.ask-user-question-header-subtitle')?.textContent).toBe('MiniMax H3 Max')
+})

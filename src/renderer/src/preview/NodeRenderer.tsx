@@ -66,9 +66,15 @@ const NodeItem = ({ node }: { node: PreviewNode }) => {
 }
 
 /** code 缺省时的内置渲染器：按 nodes 清单铺一层文字 / 图片 / 视频 / 音频。 */
-export default function NodeRenderer({ nodes }: { nodes: PreviewNode[] }) {
+export default function NodeRenderer({
+  nodes,
+  transparentBackground
+}: {
+  nodes: PreviewNode[]
+  transparentBackground?: boolean
+}) {
   return (
-    <AbsoluteFill style={{ backgroundColor: '#000' }}>
+    <AbsoluteFill style={{ backgroundColor: transparentBackground ? 'transparent' : '#000' }}>
       {nodes.map((node) => (
         <NodeItem key={node.id} node={node} />
       ))}

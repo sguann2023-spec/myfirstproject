@@ -76,12 +76,15 @@ export function extractBillingPointsFromPayload(
 
   const nestedBilling = asRecord(record.billing)
   if (nestedBilling) {
-    return asFiniteNumber(
+    const settled = asFiniteNumber(
       nestedBilling.total_consumed_points ??
         nestedBilling.points_consumed ??
         nestedBilling.deduct_points ??
         nestedBilling.consume
     )
+    if (settled !== null) return settled
+    // Backend settles after the result is delivered, so the client quotes list price to keep a cost visible.
+    return asFiniteNumber(nestedBilling.estimated_points)
   }
 
   if ('total_consumed_points' in record) {

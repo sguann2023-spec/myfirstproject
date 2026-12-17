@@ -40,7 +40,6 @@ vi.mock('@renderer/services/EventService', () => ({
 vi.mock('i18next', () => ({
   t: (key: string) => {
     if (key === 'message.accounting.unavailable') return '未返回'
-    if (key === 'message.accounting.incomplete') return '用量可能不完整'
     if (key === 'settings.messages.estimated_price') {
       return '预估花费'
     }
@@ -195,7 +194,7 @@ describe('MessageTokens', () => {
     expect(html).toContain('↑2.00K')
     expect(html).toContain('↓1.00K')
     expect(html).toContain('24.00')
-    expect(html).toContain('用量可能不完整')
+    expect(html).not.toContain('用量可能不完整')
   })
 
   it('does not equate missing model usage with zero consumption when a tool charged 20 points', () => {
@@ -208,9 +207,24 @@ describe('MessageTokens', () => {
       } }]
     } as any} />)
     expect(html).toContain('未返回')
-    expect(html).toContain('≥20.00')
+    expect(html).toContain('>20.00</span>')
+    expect(html).not.toContain('≥')
     expect(html).not.toContain('↑0')
     expect(html).not.toContain('↓0')
+  })
+
+  it('counts the client-side list-price quote when the backend has not settled yet', () => {
+    mockState.messages.entities = {}
+    mockState.messageBlocks.entities = {}
+    const html = renderToStaticMarkup(<MessageTokens message={{
+      id: 'video-estimated-billing', role: 'assistant', status: 'success',
+      blocks: [{ id: 'video', type: 'tool', toolName: 'generate_video', metadata: {
+        rawMcpToolResponse: { responseRaw: { billing: { status: 'pending', estimated_points: 72, project_id: '339', resource_amount: 2, resource_points_per_unit: 36 } } }
+      } }]
+    } as any} />)
+    expect(html).toContain('>72.00</span>')
+    const tooltip = renderToStaticMarkup(<>{popover.content}</>)
+    expect(tooltip).toContain('72.00')
   })
 
   it('preserves explicit zero usage and fallback steps when the live store has not received accounting', () => {
@@ -966,7 +980,7 @@ describe('MessageTokens', () => {
       }]
     } as any} />)
     expect(html).toContain('>150</span>')
-    expect(html).toContain('>≥1.80</span>')
+    expect(html).toContain('>1.80</span>')
     expect(html).toContain('↑100')
     expect(html).toContain('↓50')
     expect(html).not.toContain('151.80')
@@ -1010,7 +1024,8 @@ describe('MessageTokens', () => {
         } } }
       }]
     } as any} />)
-    expect(html).toContain('>≥19.71</span>')
+    expect(html).toContain('>19.71</span>')
+    expect(html).not.toContain('≥')
     expect(html).not.toContain('（已知）')
   })
 })

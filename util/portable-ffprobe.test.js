@@ -176,7 +176,6 @@ test('builder config removes old mappings and ships only the target arch slice',
   const macResources = JSON.stringify(config.mac.extraResources)
   assert.match(macResources, /resources\/ffmpeg\/darwin\/\$\{arch\}/)
   assert.match(macResources, /resources\/python\/darwin\/\$\{arch\}/)
-  assert.match(macResources, /resources\/douyin-open-cli\/darwin\/\$\{arch\}/)
 })
 test('builder removes legacy and new ffprobe mappings but preserves unrelated files', () => {
   const vm = require('node:vm')

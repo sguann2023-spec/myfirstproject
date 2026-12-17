@@ -180,7 +180,7 @@ const CaptionVideo: React.FC<RenderProps> = (props) => {
   const page = props.pages[pageIndex]
   const position = props.style.position
   const builtin = getCaptionTemplate(props.templateId).provider === 'builtin'
-  return <AbsoluteFill style={{ backgroundColor: '#18202b' }}>
+  return <AbsoluteFill style={{ backgroundColor: props.transparentBackground ? 'transparent' : '#18202b' }}>
     {props.videoSrc ? <OffthreadVideo src={props.videoSrc} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : null}
     <AbsoluteFill style={{ alignItems: 'center', justifyContent: position === 'top' ? 'flex-start' : position === 'center' ? 'center' : 'flex-end', paddingTop: props.height * 0.08, paddingBottom: props.height * 0.12 }}>
       {builtin && loadedKey === fontKey && page ? <Page key={`${props.font.id}:${pageIndex}`} page={page} timeMs={timeMs} props={props} /> : null}

@@ -27,6 +27,8 @@ export type PreviewRenderProps = {
   /** 场景里出现的本地路径 → 主进程本地资产服务给出的 URL。 */
   mediaUrls: Record<string, string>
   props?: Record<string, unknown>
+  /** 只渲染叠加层时置 true：内置渲染器不出黑底，渲染出的 ProRes 4444 才带 alpha。 */
+  transparentBackground?: boolean
 }
 
 /** 渲染页与预览页共用同一份模块实例，AI 代码编译时 external 化的 import 在这里落地。 */
@@ -117,6 +119,7 @@ const PreviewScene: React.FC<PreviewRenderProps> = (inputProps) => {
       width={inputProps.width}
       height={inputProps.height}
       durationInFrames={inputProps.durationInFrames}
+      transparentBackground={inputProps.transparentBackground}
     />
   )
 }

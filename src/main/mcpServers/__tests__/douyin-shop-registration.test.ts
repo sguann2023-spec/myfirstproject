@@ -105,8 +105,6 @@ describe('Douyin shop runtime registration', () => {
     expect(result.mountedRuntimeMcpServers).not.toContain('subtitle-template')
     expect(result.mountedRuntimeMcpServers).not.toContain('blender')
     expect(result.mountedRuntimeMcpServers).toContain('douyin-shop-search')
-    expect(options.mcpServers['douyin-open']).toMatchObject({ type: 'sdk', name: 'douyin-open', timeout: 600 })
-    expect(result.mountedRuntimeMcpServers).toContain('douyin-open')
     const server = options.mcpServers['douyin-shop-search'].instance
     const tools = await server.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
     expect(tools.tools).toHaveLength(40)
@@ -127,13 +125,6 @@ describe('Douyin shop runtime registration', () => {
     expect(entries.find((entry: any) => entry.serverId === 'local-vision')).toMatchObject({
       serverName: 'local-vision', timeoutMs: 6 * 60 * 1000
     })
-    const douyinOpenEntry = entries.find((entry: any) => entry.serverId === 'douyin-open')
-    expect(douyinOpenEntry).toMatchObject({ serverName: 'douyin-open', timeoutMs: 10 * 60 * 1000 })
-    const douyinOpenServer = douyinOpenEntry.createInstance()
-    const douyinOpenTools = await douyinOpenServer.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
-    expect(douyinOpenTools.tools).toHaveLength(17)
-    expect(douyinOpenTools.tools.map((tool: any) => tool.name)).toContain('publish_video')
-    await douyinOpenServer.close()
     const captionEntry = entries.find((entry: any) => entry.serverId === 'caption-template')
     const projectEntry = entries.find((entry: any) => entry.serverId === 'local-video-project')
     expect(projectEntry).toMatchObject({ serverName: 'local-video-project', timeoutMs: 6 * 60 * 1000 })

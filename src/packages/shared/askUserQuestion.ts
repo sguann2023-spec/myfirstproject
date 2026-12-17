@@ -80,6 +80,8 @@ export interface Question {
   multiSelect?: boolean
   required?: boolean
   options?: QuestionOption[]
+  /** Show only the options belonging to the option selected in another question; `options` stays the fallback. */
+  optionsBy?: { questionId: string; options: Record<string, QuestionOption[]> }
   groups?: QuestionGroup[]
   placeholder?: string
   multiline?: boolean
@@ -101,6 +103,18 @@ export interface QuestionAnswer {
   files?: Array<{ path: string; name: string; size?: number }>
 }
 export const questionId = (q: { id?: string }, index: number) => q.id || `question-${index}`
+/** Narrow a dependent question to the options matching another question's answer; `options` is the fallback. */
+export function resolveQuestionOptions(
+  q: Question,
+  questions: Question[],
+  answers?: Record<string, QuestionAnswer>
+): QuestionOption[] {
+  if (!q.optionsBy) return q.options ?? []
+  const sourceIndex = questions.findIndex((item, i) => questionId(item, i) === q.optionsBy!.questionId)
+  const selected =
+    sourceIndex < 0 ? undefined : answers?.[questionId(questions[sourceIndex], sourceIndex)]?.selectedIds?.[0]
+  return (selected && q.optionsBy.options[selected]) || (q.options ?? [])
+}
 export const optionId = (q: { id?: string }, index: number) => q.id || `option-${index}`
 export const groupId = (q: { id?: string }, index: number) => q.id || `group-${index}`
 export const questionType = (q: Question): QuestionType => q.type ?? (q.multiSelect ? 'multi_select' : 'single_select')

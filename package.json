@@ -21,9 +21,6 @@
     "prepare:portable-ffprobe": "node ./util/prepare-portable-ffprobe.js",
     "prepare:portable-ffprobe:mac": "node ./util/prepare-portable-ffprobe.js --target-platform darwin --target-arches x64,arm64",
     "prepare:portable-ffprobe:win": "node ./util/prepare-portable-ffprobe.js --target-platform win32 --target-arches x64",
-    "prepare:douyin-open-cli": "node ./util/prepare-douyin-open-cli.js",
-    "prepare:douyin-open-cli:mac": "node ./util/prepare-douyin-open-cli.js --target-platform darwin --target-arches x64,arm64",
-    "prepare:douyin-open-cli:win": "node ./util/prepare-douyin-open-cli.js --target-platform win32 --target-arches x64",
     "build:protect-util": "node ./util/obfuscate-update-media-metadata.js",
     "build:caption-templates": "node ./util/build-caption-templates.mjs",
     "build:caption-template-previews": "node ./util/build-caption-template-previews.mjs",
@@ -110,7 +107,6 @@
           "!python/arm64/python-3.14.5-embed-arm64.zip",
           "!python/**/python-*-embed-*.zip",
           "!ffmpeg/.downloads/**",
-          "!douyin-open-cli/.downloads/**",
           "!ffmpeg/**/.ffmpeg-*",
           "!ffmpeg/**/.ffmpeg-*/**",
           "!ffmpeg/**/.ffprobe-*",
@@ -191,15 +187,6 @@
             "**/*",
             "!ffprobe*",
             "!**/.ffmpeg-*",
-            "!**/.DS_Store",
-            "!**/._*"
-          ]
-        },
-        {
-          "from": "resources/douyin-open-cli/darwin/${arch}",
-          "to": "resources/douyin-open-cli/darwin/${arch}",
-          "filter": [
-            "**/*",
             "!**/.DS_Store",
             "!**/._*"
           ]

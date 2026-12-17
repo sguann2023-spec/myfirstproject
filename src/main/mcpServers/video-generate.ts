@@ -15,7 +15,7 @@ import { net } from 'electron'
 
 import { ossUploadService } from '@main/services/OssUploadService'
 import { getDataPath } from '@main/utils'
-import type { Question } from '@shared/askUserQuestion'
+import type { Question, QuestionOption } from '@shared/askUserQuestion'
 
 const logger = loggerService.withContext('MCPServer:VideoGenerate')
 
@@ -136,18 +136,18 @@ async function resolveSampleVideos(samples: Record<string, VideoModelSample>): P
 const VIDEO_GENERATE_TOOL: Tool = {
   name: PRIMARY_VIDEO_TOOL_NAME,
   description:
-    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Pass the compact picker argument { videoModelPicker: { mode: <generation_modes value>, duration: <seconds>, resolution: <tier>, realPersonReference: <true when a real person\'s likeness must be preserved> } }; the app builds the full card itself from live capabilities, listing EVERY eligible model with every resolution tier price and its sample preview, so never compose model options yourself. The card adds 其他 automatically. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. When the input or output involves a real person\'s face or portrait (a reference photo/video of a person, or a person requested on screen), filter to real_person_reference=true models and prioritize happywan and happywan-prime: pass realPersonReference: true and recommend these two first in the picker question; other eligible models remain user-selectable. When the video needs on-camera real-person speech (lip-synced dialogue, NOT off-screen narration/voiceover), first call generate_seed_audio to produce the dubbing track, then pass the returned audio url/filePath as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"} in content, and still prioritize the happywan family (happywan / happywan-prime) as the video model. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
+    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Pass the compact picker argument { videoModelPicker: { mode: <generation_modes value>, duration: <seconds>, realPersonReference: <true when a real person\'s likeness must be preserved> } }, always including mode and using reference whenever a reference video is supplied (that mode bills the reference clip\'s seconds too, at its own unit price), and omit resolution unless the user already named a tier; the app builds the full card itself from live capabilities, asking the model first (EVERY eligible model with every resolution tier price and its sample preview) and then the resolution tier (only the tiers the picked model offers, each with its price), so never compose model or resolution options yourself. The card adds 其他 automatically. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model and tier. If the picked model does not offer the picked tier, confirm via get_video_capabilities and re-ask with a picker whose resolution is that tier instead of silently substituting. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. When the input or output involves a real person\'s face or portrait (a reference photo/video of a person, or a person requested on screen), filter to real_person_reference=true models and prioritize happywan and happywan-prime: pass realPersonReference: true and recommend these two first in the picker question; other eligible models remain user-selectable. When the video needs on-camera real-person speech (lip-synced dialogue, NOT off-screen narration/voiceover), first call generate_seed_audio to produce the dubbing track, then pass the returned audio url/filePath as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"} in content, and still prioritize the happywan family (happywan / happywan-prime) as the video model. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
   inputSchema: {
     type: 'object',
     properties: {
       model: {
         type: 'string',
         description:
-          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion compact picker { videoModelPicker: { mode, duration, resolution, realPersonReference } } (see generate_video), then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. When faces/portraits appear in input or output, prioritize happywan and happywan-prime; for on-camera real-person speech (not off-screen narration), generate the dubbing via generate_seed_audio first and submit it as reference_audio, still preferring the happywan family. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
+          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion compact picker { videoModelPicker: { mode, duration, realPersonReference } } (see generate_video), then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. When faces/portraits appear in input or output, prioritize happywan and happywan-prime; for on-camera real-person speech (not off-screen narration), generate the dubbing via generate_seed_audio first and submit it as reference_audio, still preferring the happywan family. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
       },
       resolution: {
         type: 'string',
-        description: 'Optional output resolution, such as 1280x720 or 1080x1920.'
+        description: 'Optional output resolution, such as 1280x720 or 1080x1920. The picker answers with a tier (e.g. 1080P), so submit the size that tier lists for the needed aspect ratio in get_video_capabilities.'
       },
       gen_duration: {
         type: 'number',
@@ -183,7 +183,7 @@ const VIDEO_GENERATE_TOOL: Tool = {
 const VIDEO_CAPABILITIES_TOOL: Tool = {
   name: 'get_video_capabilities',
   description:
-    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: pass { videoModelPicker: { mode, duration, resolution, realPersonReference } } to the user-interaction AskUserQuestion tool and the app builds the full picker card itself (every eligible model, per-tier prices, sample previews); use this tool only to confirm supported generation modes, durations and exact model IDs. Do not auto-select by price. When the request involves real faces/portraits or on-camera real-person speech, happywan and happywan-prime are the preferred candidates; see generate_video for the generate_seed_audio dubbing-then-reference_audio flow. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
+    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: pass { videoModelPicker: { mode, duration, realPersonReference } } to the user-interaction AskUserQuestion tool and the app builds the full picker card itself (every eligible model, per-tier prices, sample previews, then a resolution tier page); pass resolution only when the user already named a tier, and use this tool only to confirm supported generation modes, durations, exact model IDs and the size each tier lists. Do not auto-select by price. When the request involves real faces/portraits or on-camera real-person speech, happywan and happywan-prime are the preferred candidates; see generate_video for the generate_seed_audio dubbing-then-reference_audio flow. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -1139,14 +1139,19 @@ class VideoGenerateServer {
     return status === 'failed' || status === 'not_found' || status === 'error'
   }
 
+  private hasSettledBilling(result: VideoTaskStatusResponse): boolean {
+    const billing = result.billing
+    if (!billing || typeof billing !== 'object' || Array.isArray(billing)) return false
+    return [billing.total_consumed_points, billing.points_consumed, billing.deduct_points, billing.consume].some(
+      (value) => typeof value === 'number' && Number.isFinite(value)
+    )
+  }
+
   // Billing settles asynchronously after completion; fall back to a list-price quote so consumers still see a cost.
   private async attachEstimatedBilling(result: VideoTaskStatusResponse) {
     const billing =
       result.billing && typeof result.billing === 'object' && !Array.isArray(result.billing) ? result.billing : null
-    const settled = [billing?.total_consumed_points, billing?.points_consumed, billing?.deduct_points, billing?.consume].some(
-      (value) => typeof value === 'number' && Number.isFinite(value)
-    )
-    if (settled) return
+    if (this.hasSettledBilling(result)) return
 
     const projectId = String(result.project_id ?? '').trim()
     const amount = Number(result.resource_amount)
@@ -1370,7 +1375,7 @@ type PickerModelEntry = {
   sample_video?: string
   gen_durations?: number[]
   generation_modes?: { value?: string; price_group?: string }[]
-  resolutions?: Record<string, { ratio?: string }[]>
+  resolutions?: Record<string, { ratio?: string; size?: string }[]>
   price?: Record<string, Record<string, { resource_points_per_unit?: number }>>
 }
 
@@ -1380,7 +1385,7 @@ export function buildVideoModelPickerQuestions(models: PickerModelEntry[], param
   // Backend tier keys are inconsistently cased (Seedance uses 1080p, others 1080P).
   const resolution = typeof params.resolution === 'string' ? params.resolution.trim().toLowerCase() : ''
   const ratio = typeof params.ratio === 'string' ? params.ratio.trim() : ''
-  const options = models
+  const eligible = models
     .filter((m) => m && typeof m.model === 'string')
     .filter((m) => !mode || (m.generation_modes ?? []).some((g) => g.value === mode))
     .filter((m) => params.duration == null || (m.gen_durations ?? []).includes(params.duration))
@@ -1393,45 +1398,102 @@ export function buildVideoModelPickerQuestions(models: PickerModelEntry[], param
         .map(([tier]) => tier)
     }))
     .filter(({ tiers }) => tiers.length > 0)
-    .map(({ model: m, tiers }) => {
-      const group =
-        (mode ? (m.generation_modes ?? []).find((g) => g.value === mode) : (m.generation_modes ?? [])[0])?.price_group ||
-        'standard'
-      const prices = tiers
-        .map((tier) => {
-          const pts = m.price?.[group]?.[tier]?.resource_points_per_unit
-          return typeof pts === 'number' ? `${tier.toUpperCase()} ~${pts} pts/s` : ''
-        })
-        .filter(Boolean)
-      const description = [
-        m.description,
-        prices.join('; '),
-        `分辨率：${tiers.map((tier) => tier.toUpperCase()).join('/')}`,
-        `真人参考：${m.real_person_reference ? '支持' : '不支持'}`
-      ]
-        .filter(Boolean)
-        .join(' | ')
-      return {
-        id: m.model,
-        label: m.display_name || m.model,
-        description,
-        ...(m.sample_video ? { video: m.sample_video } : {})
-      }
-    })
-  if (!options.length)
+  if (!eligible.length)
     throw new Error('no eligible video model for the requested generation settings; explain the limitation to the user instead of asking')
-  return [
+
+  const priceGroup = (m: PickerModelEntry) => {
+    const declared =
+      (mode ? (m.generation_modes ?? []).find((g) => g.value === mode) : (m.generation_modes ?? [])[0])?.price_group ||
+      'standard'
+    if (mode !== 'reference') return declared
+    // Some models map their reference mode to `standard` while still shipping a dedicated reference price group.
+    const groups = Object.keys(m.price ?? {})
+    if (groups.includes(declared) && /reference/i.test(declared)) return declared
+    return groups.find((group) => /reference/i.test(group)) ?? declared
+  }
+
+  // Reference generation bills the reference clip's seconds too, at a unit price that can differ from plain generation.
+  const priceNote = !mode
+    ? '（价格为每秒生成视频消耗的积分；带参考视频时，参考视频时长也按单价计费，单价可能不同）'
+    : mode === 'reference'
+      ? '（总消耗 =（参考视频时长 + 生成视频时长）× 每秒单价）'
+      : '（价格为每秒生成视频消耗的积分）'
+
+  const options = eligible.map(({ model: m, tiers }) => {
+    const prices = tiers
+      .map((tier) => {
+        const pts = m.price?.[priceGroup(m)]?.[tier]?.resource_points_per_unit
+        return typeof pts === 'number' ? `${tier.toUpperCase()} ~${pts} pts/s` : ''
+      })
+      .filter(Boolean)
+    const description = [
+      m.description,
+      prices.join('; '),
+      `分辨率：${tiers.map((tier) => tier.toUpperCase()).join('/')}`,
+      `真人参考：${m.real_person_reference ? '支持' : '不支持'}`
+    ]
+      .filter(Boolean)
+      .join(' | ')
+    return {
+      id: m.model,
+      label: m.display_name || m.model,
+      description,
+      ...(m.sample_video ? { video: m.sample_video } : {})
+    }
+  })
+
+  // Tiers are merged case-insensitively so one fallback option covers every model offering that tier.
+  const tierEntries = new Map<string, { id: string; models: string[] }>()
+  const tierOptionsByModel: Record<string, QuestionOption[]> = {}
+  const byTier = (a: { id?: string }, b: { id?: string }) =>
+    (parseInt(b.id ?? '', 10) || 0) - (parseInt(a.id ?? '', 10) || 0)
+  for (const { model: m, tiers } of eligible) {
+    const perModel: QuestionOption[] = []
+    for (const tier of tiers) {
+      const id = tier.toUpperCase()
+      const pts = m.price?.[priceGroup(m)]?.[tier]?.resource_points_per_unit
+      perModel.push({
+        id,
+        label: id,
+        ...(typeof pts === 'number' ? { description: `~${pts} pts/s` } : {})
+      })
+      const entry = tierEntries.get(tier.toLowerCase()) ?? { id, models: [] }
+      entry.models.push(`${m.display_name || m.model}${typeof pts === 'number' ? ` ~${pts} pts/s` : ''}`)
+      tierEntries.set(tier.toLowerCase(), entry)
+    }
+    tierOptionsByModel[m.model] = perModel.sort(byTier)
+  }
+
+  const questions: Question[] = [
     {
       id: 'video-model',
       type: 'single_select',
-      question:
-        typeof params.question === 'string' && params.question.trim()
-          ? params.question.trim()
-          : '视频用哪个模型生成？（价格为每秒生成视频消耗的积分）',
+      question: `${
+        typeof params.question === 'string' && params.question.trim() ? params.question.trim() : '视频用哪个模型生成？'
+      }${priceNote}`,
       header: '视频模型',
       options
     }
   ]
+
+  // The AI pinned a tier already, so every option left is that tier and asking again is noise.
+  if (!resolution) {
+    questions.push({
+      id: 'video-resolution',
+      type: 'single_select',
+      question: `视频用哪个分辨率生成？${priceNote}`,
+      header: '分辨率',
+      // Fallback for a free-text model answer; a picked model narrows the card to its own tiers.
+      options: [...tierEntries.values()].sort(byTier).map((entry) => ({
+        id: entry.id,
+        label: entry.id,
+        description: `支持模型：${entry.models.join('、')}`
+      })),
+      optionsBy: { questionId: 'video-model', options: tierOptionsByModel }
+    })
+  }
+
+  return questions
 }
 
 let pickerCapabilitiesServer: VideoGenerateServer | null = null

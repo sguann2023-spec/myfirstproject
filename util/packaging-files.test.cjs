@@ -118,14 +118,14 @@ test('extra resources retain offline assets but exclude downloads, archives and 
   for (const file of [
     'fonts/noto-sans-sc/NotoSansCJKsc-Regular.otf', 'fonts/bundled_font.py',
     'gitbash/x64/PortableGit/bin/git.exe', 'python/x64/python/python.exe',
-    'ffmpeg/win32/x64/ffmpeg.exe', 'douyin-open-cli/win32/x64/douyin-open-cli.exe',
+    'ffmpeg/win32/x64/ffmpeg.exe',
     'caption-templates/bundle/bundle.js', 'caption-templates/bundle/public/NotoSansCJKsc-Regular.otf',
     'caption-templates/previews/example.jpg', 'remocn/previews/example.jpg',
     'remocn/sources/example.tsx.gz', 'template-presets/personalized-welcome/logo/vectcut.png',
     'database/drizzle/0000.sql', 'skills/manifest.json'
   ]) assert.ok(accepts(matcher, file), file)
   for (const file of [
-    'ffmpeg/.downloads/win32/x64/ffmpeg.zip', 'douyin-open-cli/.downloads/win32/x64/cli.zip',
+    'ffmpeg/.downloads/win32/x64/ffmpeg.zip',
     'gitbash/x64/PortableGit-2.54.0-64-bit.7z.exe',
     'python/x64/python-3.14.5-embed-amd64.zip', 'python/arm64/python-3.15.0-embed-arm64.zip',
     'python/x64/python/__pycache__/example.pyc', 'skills/\u5f52\u6863.zip',
@@ -233,17 +233,17 @@ test('Mac resource filtering stages each tool slice for its own architecture onl
     assert.equal(resources.length, 1)
     const matcher = resources[0]
     // Per-arch slices come from their own matchers, never from the shared resource tree.
-    for (const file of [`ffmpeg/darwin/${arch}/ffmpeg`, `douyin-open-cli/darwin/${arch}/douyin-open-cli`,
+    for (const file of [`ffmpeg/darwin/${arch}/ffmpeg`,
       `python/darwin/${arch}/python/bin/python3`,
       `python/darwin/${arch}/python/lib/python3.12/site-packages/cv2/cv2.abi3.so`,
       `python/darwin/${arch}/python/lib/python3.12/site-packages/numpy/.dylibs/libopenblas.dylib`]) {
       assert.equal(accepts(matcher, file), false, file)
     }
-    for (const file of ['ffmpeg/win32/x64/ffmpeg.exe', 'douyin-open-cli/linux/x64/cli',
+    for (const file of ['ffmpeg/win32/x64/ffmpeg.exe',
       'python/x64/python/python.exe', 'python/arm64/python/python.exe', 'gitbash/x64/PortableGit/bin/git.exe']) {
       assert.equal(accepts(matcher, file), false, file)
     }
-    for (const [tool, file] of [['ffmpeg', 'ffmpeg'], ['douyin-open-cli', 'douyin-open-cli'],
+    for (const [tool, file] of [['ffmpeg', 'ffmpeg'],
       ['python', 'python/bin/python3'],
       ['python', 'python/lib/python3.12/site-packages/cv2/cv2.abi3.so']]) {
       const slice = matchers.find(entry => entry.from === path.join(root, 'resources', tool, 'darwin', arch))

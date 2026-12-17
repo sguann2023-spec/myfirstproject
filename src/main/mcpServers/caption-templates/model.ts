@@ -79,6 +79,8 @@ export type RenderProps = {
   height: number
   fps: number
   durationInFrames: number
+  /** 只渲染字幕层时置 true：根节点不出底色，渲染出的 ProRes 4444 才带 alpha。 */
+  transparentBackground?: boolean
 }
 
 /** Preserve spaces while splitting CJK into characters and Latin text into words. */

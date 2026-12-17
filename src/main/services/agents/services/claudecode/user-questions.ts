@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { loggerService } from '@logger'
 import { IpcChannel } from '@shared/IpcChannel'
 import {
-  answerError, askUserQuestionInputError, normalizeAskUserQuestionInput, questionId, summarizeAnswer,
+  answerError, askUserQuestionInputError, normalizeAskUserQuestionInput, questionId, resolveQuestionOptions, summarizeAnswer,
   type Question, type QuestionAnswer
 } from '@shared/askUserQuestion'
 import { ipcMain } from 'electron'
@@ -56,7 +56,10 @@ function registerAnswerHandler() {
     try {
       if (structured) {
         if (Object.keys(structured).some(id => !questions.some((q, i) => questionId(q, i) === id)) ||
-          questions.some((q, i) => answerError(q, structured[questionId(q, i)])))
+          questions.some((q, i) => answerError(
+            q.optionsBy ? { ...q, options: resolveQuestionOptions(q, questions, structured) } : q,
+            structured[questionId(q, i)]
+          )))
           return { success: false, error: 'invalid-answers' }
       } else if (questions.some(q => q.type || (q.required !== false &&
         (typeof (submitted.answers as Record<string, unknown>)?.[q.question] !== 'string' ||
