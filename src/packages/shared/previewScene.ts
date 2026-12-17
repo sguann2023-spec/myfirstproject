@@ -21,6 +21,42 @@ export const PREVIEW_MODULES = [
 
 export type PreviewModuleName = (typeof PREVIEW_MODULES)[number]
 
+/** 预构建渲染 bundle 里注册的无头渲染合成 id。 */
+export const PREVIEW_SCENE_COMPOSITION_ID = 'PreviewScene'
+
+const MEDIA_EXTENSION = /\.(mp4|mov|webm|mkv|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|gif|svg|otf|ttf|woff2?)$/i
+const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g
+
+const unquote = (literal: string) => literal.slice(1, -1).replace(/\\(["'\\/`])/g, '$1')
+
+export const isDirectMediaUrl = (src: string) => /^(https?:|data:|blob:)/i.test(src)
+
+export const mediaBasename = (value: string) => value.split(/[?#]/)[0].split(/[\\/]/).pop() || value
+
+export const looksLikeLocalMediaPath = (value: string) =>
+  /^(file:\/\/|\/|[A-Za-z]:[\\/])/.test(value) && MEDIA_EXTENSION.test(value.split(/[?#]/)[0])
+
+/** 从打包后的 code 里挑出本地媒体路径（只认字符串字面量，避免把任意文本当成路径）。 */
+export const collectLocalPaths = (text: string): string[] => {
+  const found = new Set<string>()
+  for (const match of text.matchAll(STRING_LITERAL)) {
+    const value = unquote(match[0])
+    if (looksLikeLocalMediaPath(value)) found.add(value)
+  }
+  return [...found]
+}
+
+export const collectLocalPathsFromValue = (value: unknown, found = new Set<string>()): string[] => {
+  if (typeof value === 'string') {
+    if (looksLikeLocalMediaPath(value)) found.add(value)
+  } else if (Array.isArray(value)) {
+    value.forEach((item) => collectLocalPathsFromValue(item, found))
+  } else if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) => collectLocalPathsFromValue(item, found))
+  }
+  return [...found]
+}
+
 const seconds = z.number().finite()
 const identifier = z.string().min(1).max(120)
 const mediaSrc = z.string().min(1).max(4096)
@@ -116,15 +152,6 @@ export const previewScreenshotSchema = z.object({
   format: z.enum(['png', 'jpeg']).default('png')
 }).strict()
 
-export const previewClipSchema = z.object({
-  start_sec: seconds.min(0).default(0),
-  /** 缺省截到场景结尾。 */
-  end_sec: seconds.min(0.01).optional(),
-  /** 输出帧率，缺省用场景帧率；可以比场景帧率低以减少帧数。 */
-  fps: z.number().int().min(1).max(120).optional(),
-  scale: seconds.min(0.1).max(2).default(1)
-}).strict()
-
 export const previewContactSheetSchema = z.object({
   /** 帧数（在整个时长内均匀采样）或显式帧号列表。 */
   frames: z.union([z.number().int().min(1).max(24), z.array(z.number().int().min(0)).min(1).max(24)]),
@@ -144,7 +171,6 @@ export type PreviewTextStyle = z.infer<typeof previewTextStyleSchema>
 export type PreviewTransform = z.infer<typeof previewTransformSchema>
 export type PreviewSetInput = z.infer<typeof previewSetSchema>
 export type PreviewScreenshotInput = z.infer<typeof previewScreenshotSchema>
-export type PreviewClipInput = z.infer<typeof previewClipSchema>
 export type PreviewContactSheetInput = z.infer<typeof previewContactSheetSchema>
 export type PreviewAudioInput = z.infer<typeof previewAudioSchema>
 

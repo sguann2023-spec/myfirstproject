@@ -19,7 +19,7 @@ import { createRenderPool } from './render-pool'
 
 export const CAPTION_RENDER_TIMEOUT_MS = 30 * 60 * 1000
 const execFileAsync = promisify(execFile)
-const acquireRenderSlot = createRenderPool(2)
+export const acquireRenderSlot = createRenderPool(2)
 export type RenderContext = { workspaceRoot: string; readRoots: string[]; signal: AbortSignal }
 export type RenderResult = {
   template_id: string
@@ -50,7 +50,7 @@ export async function resolveReadableFile(requestedPath: string, context: Render
   throw new Error('Input file is missing or outside the allowed workspace/read roots')
 }
 
-function browserExecutable(): string {
+export function browserExecutable(): string {
   const configured = process.env.CAPTION_TEMPLATE_BROWSER_EXECUTABLE
   if (configured) {
     if (!fs.existsSync(configured)) throw new Error('CAPTION_TEMPLATE_BROWSER_EXECUTABLE does not exist')

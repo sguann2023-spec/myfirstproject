@@ -2,10 +2,24 @@ import type { ComponentType } from 'react'
 
 import { toFrames, type PreviewNode, type PreviewScene } from '@shared/previewScene'
 
-import { renderAudio } from './audio'
-import { registerStaticFiles, resolveMediaUrl } from './media'
+import {
+  collectLocalPaths,
+  collectLocalPathsFromValue,
+  markFailedPath,
+  preloadLocalPaths,
+  registerStaticFiles,
+  resolveMediaUrl
+} from './media'
 import { ensureReady } from './ready'
-import { describeError, messageStore, playerRef, pushError, resetMessages, snapshotStore } from './store'
+import {
+  beginMessageBatch,
+  commitMessageBatch,
+  describeError,
+  messageStore,
+  playerRef,
+  pushError,
+  snapshotStore
+} from './store'
 
 export type PreviewStageRect = {
   x: number
@@ -31,13 +45,6 @@ export type PreviewApiContract = {
   }>
   seek(frame: number): Promise<void>
   ensureReady(timeoutMs: number): Promise<{ ok: boolean; pending: string[] }>
-  renderAudio(startSec: number, endSec: number): Promise<{
-    sampleRate: number
-    channels: number
-    durationSec: number
-    wavBase64: string
-    warnings: string[]
-  }>
   getStageRect(): PreviewStageRect | null
   getState(): {
     ready: boolean
@@ -72,55 +79,63 @@ const resolveNode = async (node: PreviewNode): Promise<PreviewNode> => {
     const src = await resolveMediaUrl(node.src)
     return { ...node, src } as PreviewNode
   } catch (error) {
+    markFailedPath(node.src)
     pushError(`node ${node.id}: failed to load ${node.src}: ${describeError(error)}`)
     return node
   }
 }
 
 const setScene = async (bundle: string | null, scene: PreviewScene) => {
-  resetMessages()
+  beginMessageBatch()
+  try {
+    await registerStaticFiles(scene.static_files)
+    await preloadLocalPaths([...collectLocalPaths(bundle ?? ''), ...collectLocalPathsFromValue(scene.props)])
+    // 放在 preloadLocalPaths 之后：它会清空失败记录，节点失败要留在新场景里。
+    const nodes = await Promise.all(scene.nodes.map(resolveNode))
 
-  const nodes = await Promise.all(scene.nodes.map(resolveNode))
-  await registerStaticFiles(scene.static_files)
-
-  let component: ComponentType<any> | null = null
-  if (bundle) {
-    try {
-      component = await loadBundleComponent(bundle)
-    } catch (error) {
-      pushError(`Failed to evaluate code: ${describeError(error)}`)
+    let component: ComponentType<any> | null = null
+    if (bundle) {
+      try {
+        component = await loadBundleComponent(bundle)
+      } catch (error) {
+        pushError(`Failed to evaluate code: ${describeError(error)}`)
+      }
     }
-  }
 
-  const durationInFrames = Math.max(1, toFrames(scene.duration_sec, scene.fps))
-  const previous = snapshotStore.get()
-  snapshotStore.set({
-    revision: previous.revision + 1,
-    width: scene.width,
-    height: scene.height,
-    fps: scene.fps,
-    durationInFrames,
-    frame: 0,
-    nodes,
-    component,
-    inputProps: {
-      fps: scene.fps,
+    const durationInFrames = Math.max(1, toFrames(scene.duration_sec, scene.fps))
+    const previous = snapshotStore.get()
+    snapshotStore.set({
+      revision: previous.revision + 1,
       width: scene.width,
       height: scene.height,
+      fps: scene.fps,
       durationInFrames,
+      frame: 0,
       nodes,
-      ...(scene.props ?? {})
-    }
-  })
+      component,
+      inputProps: {
+        fps: scene.fps,
+        width: scene.width,
+        height: scene.height,
+        durationInFrames,
+        nodes,
+        ...(scene.props ?? {})
+      }
+    })
+    commitMessageBatch()
 
-  const messages = messageStore.get()
-  return {
-    errors: messages.errors,
-    warnings: messages.warnings,
-    fps: scene.fps,
-    duration_in_frames: durationInFrames,
-    width: scene.width,
-    height: scene.height
+    const messages = messageStore.get()
+    return {
+      errors: messages.errors,
+      warnings: messages.warnings,
+      fps: scene.fps,
+      duration_in_frames: durationInFrames,
+      width: scene.width,
+      height: scene.height
+    }
+  } catch (error) {
+    commitMessageBatch()
+    throw error
   }
 }
 
@@ -171,6 +186,6 @@ export const installPreviewApi = () => {
     pushError(`Unhandled rejection: ${describeError(event.reason)}`)
   })
 
-  const api: PreviewApiContract = { setScene, seek, ensureReady, renderAudio, getStageRect, getState }
+  const api: PreviewApiContract = { setScene, seek, ensureReady, getStageRect, getState }
   ;(window as unknown as { __preview?: PreviewApiContract }).__preview = api
 }

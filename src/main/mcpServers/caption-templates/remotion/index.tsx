@@ -9,6 +9,8 @@ import type { CaptionPage, RenderProps, TimedWord } from '../model'
 import { getCaptionTemplate } from '../catalog'
 import { ProviderPage } from './providers'
 import { alignCaptionBaselines } from './baseline'
+import PreviewScene, { previewSceneDefaults, previewSceneMetadata } from '../../preview/remotion/previewScene'
+import { PREVIEW_SCENE_COMPOSITION_ID } from '../../../../packages/shared/previewScene'
 
 const fallbackFontFamily = 'VectCutCaptionCJK'
 const fontWeight = '400'
@@ -206,8 +208,14 @@ const defaults: RenderProps = {
   }
 }
 
-const Root: React.FC = () => <Composition
-  id="CaptionTemplate" component={CaptionVideo} width={720} height={1280} fps={30} durationInFrames={120} defaultProps={defaults}
-  calculateMetadata={({ props }) => ({ width: props.width, height: props.height, fps: props.fps, durationInFrames: props.durationInFrames })}
-/>
+const Root: React.FC = () => <>
+  <Composition
+    id="CaptionTemplate" component={CaptionVideo} width={720} height={1280} fps={30} durationInFrames={120} defaultProps={defaults}
+    calculateMetadata={({ props }) => ({ width: props.width, height: props.height, fps: props.fps, durationInFrames: props.durationInFrames })}
+  />
+  <Composition
+    id={PREVIEW_SCENE_COMPOSITION_ID} component={PreviewScene} width={720} height={1280} fps={30} durationInFrames={120} defaultProps={previewSceneDefaults}
+    calculateMetadata={previewSceneMetadata}
+  />
+</>
 registerRoot(Root)

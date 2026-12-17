@@ -985,7 +985,7 @@ const ChatShell = ({
     if (nextPreview.activate !== false) setInlinePreviewCollapsed(false);
   }, []);
 
-  // 动效预览标签页由主进程（预览 MCP）按需打开，用户只在旁边旁观。
+  // 剪辑预览标签页由主进程（预览 MCP）按需打开，用户只在旁边旁观。
   React.useEffect(() => {
     const unsubscribe = window.api?.preview?.onOpen?.(() => {
       openInlinePreviewPane({ key: MOTION_PREVIEW_KEY, previewType: 'motion-preview', activate: true });

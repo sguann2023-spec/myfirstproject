@@ -1,17 +1,17 @@
-import { spawn } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import type { WebContents } from 'electron'
 import sharp from 'sharp'
 
 import { loggerService } from '@logger'
-import { resolveFfmpegPath } from '@main/utils/prepare-subtitle-audio'
 import { motionPreviewService } from '@main/services/MotionPreviewService'
+import { resolveFfprobePath } from '@main/utils/prepare-subtitle-audio'
 import {
   previewSceneSchema,
   toFrames,
   type PreviewAudioInput,
-  type PreviewClipInput,
   type PreviewContactSheetInput,
   type PreviewNode,
   type PreviewScene,
@@ -20,6 +20,7 @@ import {
 } from '@shared/previewScene'
 
 import { compilePreviewCode } from './compiler'
+import { renderPreviewScene, type PreviewRenderContext } from './renderer'
 
 const logger = loggerService.withContext('MCP:Preview')
 
@@ -28,16 +29,25 @@ const READY_TIMEOUT_MS = 20_000
 const CAPTURE_TIMEOUT_MS = 30_000
 const PAGE_LOAD_TIMEOUT_MS = 30_000
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
-const MAX_CLIP_FRAMES = 600
-const CLIP_FRAME_READY_TIMEOUT_MS = 10_000
-const MAX_AUDIO_SECONDS = 30
-const AUDIO_RENDER_TIMEOUT_MS = 120_000
+const MAX_CLIP_SECONDS = 30
+const MAX_EXPORT_FRAMES = 3600
+const MAX_EXPORT_SECONDS = 120
+const RENDER_JOB_TIMEOUT_MS = 30 * 60 * 1000
 const PREVIEW_TIMEOUT = 'preview-evaluate-timeout'
+
+const execFileAsync = promisify(execFile)
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** H.264 的 yuv420p 要求宽高为偶数。 */
-const evenSize = (value: number) => Math.max(2, Math.round(value / 2) * 2)
+/** 成片里是否真的混进了音轨（code 自己加的 <Audio> 也算）。 */
+const hasAudioTrack = async (filePath: string, signal: AbortSignal): Promise<boolean> => {
+  const { stdout } = await execFileAsync(
+    resolveFfprobePath(),
+    ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'json', filePath],
+    { signal, timeout: 30_000, windowsHide: true, maxBuffer: 1024 * 1024 }
+  )
+  return (JSON.parse(stdout).streams ?? []).length > 0
+}
 
 type GuestState = {
   ready: boolean
@@ -96,92 +106,6 @@ const labelTile = async (tile: Buffer, width: number, height: number, text: stri
     .toBuffer()
 }
 
-/** 逐帧 PNG 经管道喂给 ffmpeg 编成 H.264 MP4（无音轨）。 */
-const startEncoder = (outputPath: string, fps: number) => {
-  const child = spawn(
-    resolveFfmpegPath(),
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-f',
-      'image2pipe',
-      '-framerate',
-      String(fps),
-      '-c:v',
-      'png',
-      '-i',
-      'pipe:0',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'medium',
-      '-crf',
-      '18',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      '-an',
-      outputPath
-    ],
-    { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] }
-  )
-
-  let stderr = ''
-  child.stderr?.on('data', (chunk) => {
-    stderr += String(chunk)
-  })
-  child.stdin.on('error', () => {
-    // ffmpeg 提前退出时由 write 回调和 close 统一报错
-  })
-
-  const exited = new Promise<{ code: number | null; error?: Error }>((resolve) => {
-    child.once('error', (error) => resolve({ code: null, error }))
-    child.once('close', (code) => resolve({ code }))
-  })
-
-  return {
-    write: (chunk: Buffer) =>
-      new Promise<void>((resolve, reject) => {
-        child.stdin.write(chunk, (error) => (error ? reject(error) : resolve()))
-      }),
-    finish: async () => {
-      child.stdin.end()
-      const { code, error } = await exited
-      if (error) throw new Error(`ffmpeg could not start: ${error.message}`)
-      if (code !== 0) throw new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`)
-    },
-    abort: async () => {
-      child.stdin.destroy()
-      child.kill()
-      await exited
-    }
-  }
-}
-
-/** 跑一次性的 ffmpeg 命令（混音、封装等），非零退出时带上 stderr 报错。 */
-const runFfmpeg = async (args: string[]): Promise<void> => {
-  const child = spawn(resolveFfmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
-    windowsHide: true,
-    stdio: ['ignore', 'ignore', 'pipe']
-  })
-
-  let stderr = ''
-  child.stderr?.on('data', (chunk) => {
-    stderr += String(chunk)
-  })
-
-  const { code, error } = await new Promise<{ code: number | null; error?: Error }>((resolve) => {
-    child.once('error', (spawnError) => resolve({ code: null, error: spawnError }))
-    child.once('close', (exitCode) => resolve({ code: exitCode }))
-  })
-
-  if (error) throw new Error(`ffmpeg could not start: ${error.message}`)
-  if (code !== 0) throw new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`)
-}
-
 type GuestSetSceneResult = {
   errors: string[]
   warnings: string[]
@@ -189,14 +113,6 @@ type GuestSetSceneResult = {
   duration_in_frames: number
   width: number
   height: number
-}
-
-type GuestAudioResult = {
-  sampleRate: number
-  channels: number
-  durationSec: number
-  wavBase64: string
-  warnings: string[]
 }
 
 type CaptureOptions = {
@@ -244,24 +160,9 @@ export type PreviewContactSheetResult = {
   warnings: string[]
 }
 
-export type PreviewClipResult = {
-  path: string
-  mimeType: string
-  width: number
-  height: number
-  fps: number
-  frames: number
-  start_sec: number
-  end_sec: number
-  errors: string[]
-  warnings: string[]
-}
-
 export type PreviewAudioResult = {
   path: string
   mimeType: string
-  sampleRate: number
-  channels: number
   duration_sec: number
   start_sec: number
   end_sec: number
@@ -459,193 +360,100 @@ export class PreviewController {
     }
   }
 
-  public async captureClip(input: PreviewClipInput): Promise<PreviewClipResult> {
-    if (!this.scene) {
-      throw new Error('No preview scene has been set; call preview_set first')
+  /** 成片导出：把整个场景按合成分辨率完整渲染成带音轨的 MP4。 */
+  public async exportVideo(): Promise<PreviewExportResult> {
+    const scene = this.requireScene()
+    if (scene.duration_sec > MAX_EXPORT_SECONDS) {
+      throw new Error(`An export may cover at most ${MAX_EXPORT_SECONDS} seconds (${scene.duration_sec.toFixed(2)} requested)`)
+    }
+    const durationInFrames = this.sceneFrames(scene)
+    if (durationInFrames > MAX_EXPORT_FRAMES) {
+      throw new Error(`An export may contain at most ${MAX_EXPORT_FRAMES} frames (${durationInFrames} requested)`)
     }
 
-    const guest = await this.prepareGuest()
-    const state = await this.getState(guest)
-    const { startSec, endSec } = this.resolveRange(state, input)
-    const fps = input.fps ?? state.fps
-    const totalFrames = Math.max(1, Math.round((endSec - startSec) * fps))
-    if (totalFrames > MAX_CLIP_FRAMES) {
-      throw new Error(
-        `A clip may contain at most ${MAX_CLIP_FRAMES} frames (${totalFrames} requested); shorten the range or lower fps`
-      )
-    }
-
-    const outputWidth = evenSize(state.width * input.scale)
-    const outputHeight = evenSize(state.height * input.scale)
-    const outputPath = path.join(await this.ensureCaptureDir(), `preview-clip-${Date.now()}.mp4`)
-
-    const warnings: string[] = []
-    if (this.hasAudibleNodes()) {
-      warnings.push(
-        'The clip has no audio track; audio and unmuted video nodes are not mixed in — use preview_capture_audio for the sound, or preview_export_video for a finished MP4 with sound.'
-      )
-    }
-
-    warnings.push(
-      ...(await this.encodeSilentVideo(guest, state, {
-        startSec,
-        fps,
-        totalFrames,
-        outputWidth,
-        outputHeight,
-        outputPath
-      }))
-    )
+    const outputPath = path.join(await this.ensureCaptureDir(), `preview-export-${Date.now()}.mp4`)
+    const context = this.renderContext()
+    const warnings = await renderPreviewScene({
+      scene,
+      bundle: this.bundle,
+      startFrame: 0,
+      endFrame: durationInFrames - 1,
+      scale: 1,
+      outputPath,
+      codec: 'h264',
+      context
+    })
     await this.assertNonEmpty(outputPath)
 
-    const finalState = await this.getState(guest)
+    const hasAudio = await hasAudioTrack(outputPath, context.signal)
+    if (!hasAudio) warnings.push('The exported video has no audio track.')
+
     return {
       path: outputPath,
       mimeType: 'video/mp4',
-      width: outputWidth,
-      height: outputHeight,
-      fps,
-      frames: totalFrames,
-      start_sec: startSec,
-      end_sec: endSec,
-      errors: finalState.errors,
-      warnings: [...finalState.warnings, ...warnings]
-    }
-  }
-
-  /** 成片导出：逐帧编码画面，再把离线渲染出的音轨混进去封装成一个带声音的 MP4。 */
-  public async exportVideo(input: PreviewClipInput): Promise<PreviewExportResult> {
-    if (!this.scene) {
-      throw new Error('No preview scene has been set; call preview_set first')
-    }
-
-    const guest = await this.prepareGuest()
-    const state = await this.getState(guest)
-    const { startSec, endSec } = this.resolveRange(state, input)
-    const fps = input.fps ?? state.fps
-    const totalFrames = Math.max(1, Math.round((endSec - startSec) * fps))
-    if (totalFrames > MAX_CLIP_FRAMES) {
-      throw new Error(
-        `An export may contain at most ${MAX_CLIP_FRAMES} frames (${totalFrames} requested); shorten the range or lower fps`
-      )
-    }
-    if (endSec - startSec > MAX_AUDIO_SECONDS) {
-      throw new Error(
-        `An export with sound may cover at most ${MAX_AUDIO_SECONDS} seconds (${(endSec - startSec).toFixed(2)} requested)`
-      )
-    }
-
-    const outputWidth = evenSize(state.width * input.scale)
-    const outputHeight = evenSize(state.height * input.scale)
-    const directory = await this.ensureCaptureDir()
-    const stamp = Date.now()
-    const silentPath = path.join(directory, `preview-export-silent-${stamp}.mp4`)
-    const audioPath = path.join(directory, `preview-export-audio-${stamp}.wav`)
-    const outputPath = path.join(directory, `preview-export-${stamp}.mp4`)
-
-    const warnings: string[] = []
-    let hasAudio = false
-    try {
-      if (this.hasAudibleNodes()) {
-        const rendered = await this.evaluate<GuestAudioResult>(
-          guest,
-          `window.__preview.renderAudio(${startSec}, ${endSec})`,
-          AUDIO_RENDER_TIMEOUT_MS
-        )
-        await fs.writeFile(audioPath, Buffer.from(rendered.wavBase64, 'base64'))
-        warnings.push(...rendered.warnings)
-        hasAudio = true
-      } else {
-        warnings.push('The scene has no audible nodes, so the exported video has no audio track.')
-      }
-
-      warnings.push(
-        ...(await this.encodeSilentVideo(guest, state, {
-          startSec,
-          fps,
-          totalFrames,
-          outputWidth,
-          outputHeight,
-          outputPath: silentPath
-        }))
-      )
-
-      if (hasAudio) {
-        await runFfmpeg([
-          '-i',
-          silentPath,
-          '-i',
-          audioPath,
-          '-map',
-          '0:v:0',
-          '-map',
-          '1:a:0',
-          '-c:v',
-          'copy',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '192k',
-          '-shortest',
-          '-movflags',
-          '+faststart',
-          outputPath
-        ])
-      } else {
-        await fs.rename(silentPath, outputPath)
-      }
-    } finally {
-      await fs.rm(silentPath, { force: true })
-      await fs.rm(audioPath, { force: true })
-    }
-    await this.assertNonEmpty(outputPath)
-
-    const finalState = await this.getState(guest)
-    return {
-      path: outputPath,
-      mimeType: 'video/mp4',
-      width: outputWidth,
-      height: outputHeight,
-      fps,
-      frames: totalFrames,
-      start_sec: startSec,
-      end_sec: endSec,
+      width: scene.width,
+      height: scene.height,
+      fps: scene.fps,
+      frames: durationInFrames,
+      start_sec: 0,
+      end_sec: scene.duration_sec,
       has_audio: hasAudio,
-      errors: finalState.errors,
-      warnings: [...finalState.warnings, ...warnings]
+      errors: [],
+      warnings
     }
   }
 
+  /** 音频片段：渲染一段区间的音轨。 */
   public async captureAudio(input: PreviewAudioInput): Promise<PreviewAudioResult> {
-    if (!this.scene) {
-      throw new Error('No preview scene has been set; call preview_set first')
+    const scene = this.requireScene()
+    const { startSec, endSec } = this.resolveRange(scene, input)
+    if (endSec - startSec > MAX_CLIP_SECONDS) {
+      throw new Error(`An audio clip may cover at most ${MAX_CLIP_SECONDS} seconds`)
     }
+    return this.renderAudio(scene, startSec, endSec, 'preview-audio')
+  }
 
-    const guest = await this.prepareGuest()
-    const state = await this.getState(guest)
-    const { startSec, endSec } = this.resolveRange(state, input)
-    if (endSec - startSec > MAX_AUDIO_SECONDS) {
-      throw new Error(`An audio clip may cover at most ${MAX_AUDIO_SECONDS} seconds`)
+  /** 音轨导出：渲染整个场景的音轨。 */
+  public async exportAudio(): Promise<PreviewAudioResult> {
+    const scene = this.requireScene()
+    if (scene.duration_sec > MAX_EXPORT_SECONDS) {
+      throw new Error(`An audio export may cover at most ${MAX_EXPORT_SECONDS} seconds`)
     }
+    return this.renderAudio(scene, 0, scene.duration_sec, 'preview-audio-export')
+  }
 
-    const rendered = await this.evaluate<GuestAudioResult>(
-      guest,
-      `window.__preview.renderAudio(${startSec}, ${endSec})`,
-      AUDIO_RENDER_TIMEOUT_MS
-    )
-    const outputPath = await this.writeCapture(Buffer.from(rendered.wavBase64, 'base64'), 'wav')
-    const finalState = await this.getState(guest)
+  private async renderAudio(
+    scene: PreviewScene,
+    startSec: number,
+    endSec: number,
+    prefix: string
+  ): Promise<PreviewAudioResult> {
+    const { startFrame, endFrame } = this.resolveFrames(scene, startSec, endSec)
+    const outputPath = path.join(await this.ensureCaptureDir(), `${prefix}-${Date.now()}.wav`)
+    const warnings = await renderPreviewScene({
+      scene,
+      bundle: this.bundle,
+      startFrame,
+      endFrame,
+      scale: 1,
+      outputPath,
+      codec: 'wav',
+      context: this.renderContext()
+    })
+    await this.assertNonEmpty(outputPath)
+
+    if (!this.hasAudibleNodes()) {
+      warnings.push('The scene declares no audible nodes; this file is silent unless the code adds audio itself.')
+    }
 
     return {
       path: outputPath,
       mimeType: 'audio/wav',
-      sampleRate: rendered.sampleRate,
-      channels: rendered.channels,
-      duration_sec: rendered.durationSec,
+      duration_sec: endSec - startSec,
       start_sec: startSec,
       end_sec: endSec,
-      errors: finalState.errors,
-      warnings: [...finalState.warnings, ...rendered.warnings]
+      errors: [],
+      warnings
     }
   }
 
@@ -655,8 +463,17 @@ export class PreviewController {
     return { ok: true }
   }
 
-  private resolveRange(state: GuestState, input: { start_sec: number; end_sec?: number }): { startSec: number; endSec: number } {
-    const sceneEnd = state.durationInFrames / state.fps
+  private requireScene(): PreviewScene {
+    if (!this.scene) throw new Error('No preview scene has been set; call preview_set first')
+    return this.scene
+  }
+
+  private sceneFrames(scene: PreviewScene): number {
+    return Math.max(1, toFrames(scene.duration_sec, scene.fps))
+  }
+
+  private resolveRange(scene: PreviewScene, input: { start_sec: number; end_sec?: number }): { startSec: number; endSec: number } {
+    const sceneEnd = this.sceneFrames(scene) / scene.fps
     const startSec = input.start_sec
     const endSec = Math.min(input.end_sec ?? sceneEnd, sceneEnd)
     if (endSec <= startSec) {
@@ -665,70 +482,26 @@ export class PreviewController {
     return { startSec, endSec }
   }
 
+  /** 秒区间换算成闭区间帧号，两端都夹在场景最后一帧以内。 */
+  private resolveFrames(scene: PreviewScene, startSec: number, endSec: number): { startFrame: number; endFrame: number } {
+    const lastFrame = this.sceneFrames(scene) - 1
+    const startFrame = Math.min(Math.max(0, toFrames(startSec, scene.fps)), lastFrame)
+    const endFrame = Math.min(Math.max(startFrame, toFrames(endSec, scene.fps) - 1), lastFrame)
+    return { startFrame, endFrame }
+  }
+
+  private renderContext(): PreviewRenderContext {
+    return {
+      workspaceRoot: this.options.workspaceRoot,
+      readRoots: this.options.readRoots,
+      signal: AbortSignal.timeout(RENDER_JOB_TIMEOUT_MS)
+    }
+  }
+
   private hasAudibleNodes(): boolean {
     return (this.scene?.nodes ?? []).some(
       (node: PreviewNode) => node.kind === 'audio' || (node.kind === 'video' && !node.muted && node.volume > 0)
     )
-  }
-
-  /** 逐帧抓取并编码成无声 MP4，返回抓帧过程中的告警。 */
-  private async encodeSilentVideo(
-    guest: WebContents,
-    state: GuestState,
-    plan: {
-      startSec: number
-      fps: number
-      totalFrames: number
-      outputWidth: number
-      outputHeight: number
-      outputPath: string
-    }
-  ): Promise<string[]> {
-    const warnings: string[] = []
-    const rect = await this.getStageRect(guest)
-    if (plan.outputWidth > rect.width * rect.devicePixelRatio * 1.05) {
-      warnings.push(
-        'The stage is rendered smaller than the export size on this screen, so frames were upscaled; they may look softer.'
-      )
-    }
-
-    const encoder = startEncoder(plan.outputPath, plan.fps)
-    try {
-      for (let index = 0; index < plan.totalFrames; index += 1) {
-        const frame = Math.min(state.durationInFrames - 1, toFrames(plan.startSec + index / plan.fps, state.fps))
-        await this.seekAndWait(guest, frame, CLIP_FRAME_READY_TIMEOUT_MS)
-        let buffer = await this.capture(guest, {
-          rect,
-          outputWidth: plan.outputWidth,
-          outputHeight: plan.outputHeight,
-          format: 'png'
-        })
-
-        if (index === 0 && (await isFlatImage(buffer))) {
-          await sleep(300)
-          await this.seekAndWait(guest, frame)
-          buffer = await this.capture(guest, {
-            rect,
-            outputWidth: plan.outputWidth,
-            outputHeight: plan.outputHeight,
-            format: 'png'
-          })
-          if (await isFlatImage(buffer)) {
-            warnings.push(
-              'The first captured frame is a single flat colour. If the scene should show content, the preview page did not paint — check runtime_errors and retry.'
-            )
-          }
-        }
-
-        await encoder.write(buffer)
-      }
-      await encoder.finish()
-    } catch (error) {
-      await encoder.abort()
-      throw error
-    }
-
-    return warnings
   }
 
   private async ensureCaptureDir(): Promise<string> {
@@ -739,7 +512,7 @@ export class PreviewController {
 
   private async assertNonEmpty(filePath: string): Promise<void> {
     if ((await fs.stat(filePath)).size === 0) {
-      throw new Error('ffmpeg produced an empty file')
+      throw new Error('The renderer produced an empty file')
     }
   }
 

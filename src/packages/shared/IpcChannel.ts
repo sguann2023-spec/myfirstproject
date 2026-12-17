@@ -93,7 +93,7 @@ export enum IpcChannel {
   BrowserPreview_Command = 'browser-preview:command',
   BrowserPreview_CommandResult = 'browser-preview:command-result',
 
-  // 动效预览面板：主进程让渲染进程打开/关闭预览标签页，渲染进程上报预览 webview 的 webContents id
+  // 剪辑预览面板：主进程让渲染进程打开/关闭预览标签页，渲染进程上报预览 webview 的 webContents id
   Preview_Open = 'preview:open',
   Preview_Close = 'preview:close',
   Preview_AttachWebview = 'preview:attach-webview',

@@ -2562,7 +2562,7 @@
           "subtitle_template": "字幕模板",
           "caption_template": "字幕動畫",
           "remocn": "文字動效",
-          "preview": "動效預覽",
+          "preview": "剪輯預覽",
           "video_understand": "影片理解",
           "voice_conversion": "聲音轉換",
           "voice_library": "音色庫",
@@ -2860,9 +2860,9 @@
             "preview_set": "設定預覽場景",
             "preview_screenshot": "擷取預覽幀",
             "preview_contact_sheet": "擷取預覽聯絡表",
-            "preview_capture_clip": "擷取預覽片段",
             "preview_export_video": "匯出預覽成片",
-            "preview_capture_audio": "匯出預覽音訊",
+            "preview_capture_audio": "渲染預覽音訊片段",
+            "preview_export_audio": "匯出預覽音軌",
             "preview_close": "關閉預覽"
           },
           "system": {
@@ -7431,7 +7431,7 @@
     },
     "browser": { "title": "瀏覽器", "description": "瀏覽網頁和預覽應用程式。", "addressPlaceholder": "輸入網址後按 Enter" },
     "artifacts": { "title": "產物", "description": "目前對話產生的產物" },
-    "preview": { "title": "動效預覽" },
+    "preview": { "title": "剪輯預覽" },
     "stats": {
       "title": "統計",
       "tokenTitle": "Token 統計",

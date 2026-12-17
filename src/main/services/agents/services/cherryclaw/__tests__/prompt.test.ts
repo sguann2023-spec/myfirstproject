@@ -81,7 +81,7 @@ describe('PromptBuilder', () => {
     expect(result).not.toContain('## Memories')
     expect(result).not.toContain('<soul>')
     expect(result).not.toContain('<user>')
-    expect(result.length).toBeLessThan(2000)
+    expect(result.length).toBeLessThan(2300)
   })
 
   it('registers producer-side system/environment and workspace injection attribution without prompt tags', async () => {
@@ -124,7 +124,7 @@ describe('PromptBuilder', () => {
     expect(result).toContain('Tool-catalog search is not web search')
     expect(result).toContain('no matching tool does not mean the information is unavailable')
     expect(result).not.toContain('## Web and browser')
-    expect(result.length).toBeLessThan(2000)
+    expect(result.length).toBeLessThan(2300)
   })
 
   it('includes compact speech-timed editing rules without a draft-first delivery policy', async () => {
@@ -143,7 +143,7 @@ describe('PromptBuilder', () => {
     expect(result).toContain('finalize the script and voiceover first')
     expect(result).toContain('actual speech timestamps and meaning, not estimated text duration')
     expect(result).toContain('Preserve source media and project state')
-    expect(result.length).toBeLessThan(2000)
+    expect(result.length).toBeLessThan(2300)
   })
 
   it.each([
@@ -158,7 +158,7 @@ describe('PromptBuilder', () => {
     expect(result).toContain('use draft-elements for timeline edits')
     expect(result).toContain('NEVER write draft files via scripts or file tools, even if MCP fails: they are unusable')
     const editing = result.split('# Editing\n')[1].split('\n\n# Environment')[0]
-    expect(editing.length).toBeLessThan(700)
+    expect(editing.length).toBeLessThan(950)
   })
 
   it('loads capped workspace instruction files instead of Soul memory files', async () => {

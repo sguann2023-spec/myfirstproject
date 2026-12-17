@@ -2563,7 +2563,7 @@
           "subtitle_template": "字幕模板",
           "caption_template": "字幕动画",
           "remocn": "文字动效",
-          "preview": "动效预览",
+          "preview": "剪辑预览",
           "video": "视频",
           "video_understand": "视频理解",
           "voice_conversion": "声音转换",
@@ -2865,9 +2865,9 @@
             "preview_set": "设置预览场景",
             "preview_screenshot": "截取预览帧",
             "preview_contact_sheet": "截取预览联系表",
-            "preview_capture_clip": "截取预览片段",
             "preview_export_video": "导出预览成片",
-            "preview_capture_audio": "导出预览音频",
+            "preview_capture_audio": "渲染预览音频片段",
+            "preview_export_audio": "导出预览音轨",
             "preview_close": "关闭预览"
           },
           "video": {
@@ -7440,7 +7440,7 @@
     },
     "browser": { "title": "浏览器", "description": "浏览网页和预览应用。", "addressPlaceholder": "输入网址后回车" },
     "artifacts": { "title": "产物", "description": "当前对话生成的产物" },
-    "preview": { "title": "动效预览" },
+    "preview": { "title": "剪辑预览" },
     "stats": {
       "title": "统计",
       "tokenTitle": "Token 统计",

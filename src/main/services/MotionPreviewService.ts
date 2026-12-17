@@ -25,7 +25,7 @@ const isGuestVisible = async (guest: WebContents): Promise<boolean> => {
 }
 
 /**
- * 动效预览面板的进程间协调：让渲染进程打开/关闭预览标签页，记住预览 webview 的 webContents，
+ * 剪辑预览面板的进程间协调：让渲染进程打开/关闭预览标签页，记住预览 webview 的 webContents，
  * 并为预览页提供受限的媒体读取。
  */
 class MotionPreviewService {

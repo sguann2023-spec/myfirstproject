@@ -314,7 +314,7 @@ export class WindowService {
     })
 
     mainWindow.webContents.on('will-attach-webview', (_, webPreferences, params) => {
-      // 动效预览页只拿到媒体读取这一个能力，和浏览器 guest 的 preload 分流。
+      // 剪辑预览页只拿到媒体读取这一个能力，和浏览器 guest 的 preload 分流。
       if (/preview\.html(\?|#|$)/.test(String(params?.src || ''))) {
         const previewPreloadPath = join(__dirname, '../preload/preview.js')
         webPreferences.preload = previewPreloadPath

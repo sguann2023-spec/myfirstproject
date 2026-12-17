@@ -12,7 +12,15 @@ await bundle({
   entryPoint: path.join(root, 'src/main/mcpServers/caption-templates/remotion/index.tsx'),
   outDir: output,
   publicDir: null,
-  rootDir: root
+  rootDir: root,
+  // 预览渲染合成复用了渲染进程里的 NodeRenderer，它按 @shared/* 路径别名 import。
+  webpackOverride: (config) => ({
+    ...config,
+    resolve: {
+      ...config.resolve,
+      alias: { ...config.resolve?.alias, '@shared': path.join(root, 'src/packages/shared') }
+    }
+  })
 })
 await fs.mkdir(path.join(output, 'public'), { recursive: true })
 await fs.copyFile(font, path.join(output, 'public/NotoSansCJKsc-Regular.otf'))

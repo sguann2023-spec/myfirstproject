@@ -256,6 +256,7 @@ function getEditingSection(): string {
   return [
     '# Editing',
     '- Default deliverable: direct-output video (local MP4). Jianying draft ONLY on explicit request (草稿/可编辑/导入剪映).',
+    '- Video: ALWAYS preview first (preview_set + preview_screenshot to check frames), export with preview_export_video only when finished.',
     '- When making drafts, MUST use VectCut MCP; use draft-elements for timeline edits. NEVER write draft files via scripts or file tools, even if MCP fails: they are unusable.',
     '- ALL video text: MUST discover both caption-template and remocn, read full tool descriptions, and call both; caption-template for speech captions, remocn for keyword/title effects. NEVER substitute scripts.',
     '- Talking-head: use source speech and transcript timestamps as the timeline. Narration-led: finalize the script and voiceover first, then align visuals to actual speech timestamps and meaning, not estimated text duration.',

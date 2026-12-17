@@ -55,17 +55,39 @@ export const messageStore = createStore<PreviewMessages>({ errors: [], warnings:
 
 export const playerRef: { current: PlayerRef | null } = { current: null }
 
+let messageBatch: PreviewMessages | null = null
+
 const push = (key: keyof PreviewMessages, message: string) => {
-  const current = messageStore.get()
+  const current = messageBatch ?? messageStore.get()
   if (current[key].includes(message)) return
-  messageStore.set({ ...current, [key]: [...current[key], message] })
+  const next = { ...current, [key]: [...current[key], message] }
+  if (messageBatch) {
+    messageBatch = next
+    return
+  }
+  messageStore.set(next)
 }
 
 export const pushError = (message: string) => push('errors', message)
 
 export const pushWarning = (message: string) => push('warnings', message)
 
-export const resetMessages = () => messageStore.set({ errors: [], warnings: [] })
+/**
+ * setScene 准备阶段先把消息攒起来，等新快照一起提交：清空消息会触发仍挂载的旧场景重渲染，
+ * 把过期告警重新推回刚清空的消息区。
+ */
+export const beginMessageBatch = () => {
+  messageBatch = { errors: [], warnings: [] }
+}
+
+export const commitMessageBatch = () => {
+  if (!messageBatch) return
+  const next = messageBatch
+  messageBatch = null
+  messageStore.set(next)
+}
+
+export const isMessageBatchOpen = () => messageBatch !== null
 
 export const describeError = (error: unknown): string => {
   if (error instanceof Error) return error.stack || error.message
