@@ -89,7 +89,7 @@ export default function PreviewApp() {
         ) : null}
       </div>
       <TrackPanel snapshot={snapshot} />
-      {lines.length > 0 ? <pre id="preview-messages">{lines.join('\n\n')}</pre> : null}
+      <pre id="preview-messages">{lines.join('\n\n')}</pre>
     </div>
   )
 }

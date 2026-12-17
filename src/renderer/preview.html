@@ -21,12 +21,15 @@
         height: 100%;
       }
 
+      /* 高度固定且始终渲染：消息出现或消失都不改变舞台可用区域，否则舞台会跟着重新缩放。 */
       #preview-messages {
+        flex: 0 0 48px;
+        height: 48px;
+        box-sizing: border-box;
         margin: 0;
-        padding: 12px;
+        padding: 6px 10px;
         max-width: 720px;
-        max-height: 30%;
-        overflow: auto;
+        overflow: hidden;
         color: #ff8a80;
         font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
         white-space: pre-wrap;
