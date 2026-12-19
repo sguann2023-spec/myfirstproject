@@ -11,6 +11,7 @@ import { feedbackMailService } from './FeedbackMailService'
 const logger = loggerService.withContext('CrashReportService')
 const MAX_EVENTS = 80
 const MAX_DUMP_BYTES = 12 * 1024 * 1024
+const MAX_DUMP_COUNT = 20
 const MAX_LOG_BYTES = 256 * 1024
 const MAX_PROCESS_MEMORY_SAMPLES = 120
 const REPORT_FILE = /^[0-9a-f-]{36}\.json$/
@@ -411,6 +412,12 @@ export class CrashReportService {
     for (const [index, dump] of dumps.entries()) {
       const entry: Record<string, unknown> = { name: dump.name, size: dump.size, modifiedAt: new Date(dump.mtimeMs).toISOString() }
       attachments.push(entry)
+      // A long session with a recurring child-process crash can accumulate hundreds
+      // of dumps; keep only the most recent few so the report stays bounded.
+      if (index >= MAX_DUMP_COUNT) {
+        entry.status = 'omitted-count-limit'
+        continue
+      }
       if (dumpBytes + dump.size > MAX_DUMP_BYTES) {
         entry.status = 'omitted-size-limit'
         continue

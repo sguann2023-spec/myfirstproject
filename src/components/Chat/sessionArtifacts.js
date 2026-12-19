@@ -1,4 +1,4 @@
-export const artifactPinnedField = { draft: 'pinnedDrafts', video: 'pinnedVideos', image: 'pinnedImages', audio: 'pinnedAudios', document: 'pinnedDocuments' };
+export const artifactPinnedField = { draft: 'pinnedDrafts', project: 'pinnedProjects', video: 'pinnedVideos', image: 'pinnedImages', audio: 'pinnedAudios', document: 'pinnedDocuments' };
 
 // Both live MCP registrations and index restoration use the same ownership and
 // deduplication rules. Never route an event to the active chat as a fallback.

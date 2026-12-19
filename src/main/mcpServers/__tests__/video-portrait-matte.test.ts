@@ -112,8 +112,7 @@ describe('VideoPortraitMatteServer', () => {
     'portrait matting',
     'human video cutout',
     'human segmentation',
-    'transparent video cutout',
-    '人像抠像', '视频去背景', '人像分割'
+    'transparent video cutout'
   ])('discovers portrait matting first for "%s" against real generation tools', async query => {
     const results = searchCatalog({ tools: await discoveryCatalog(), namespaces: [] }, query, 5)
     expect(results.map(tool => tool.name)).toEqual(expect.arrayContaining([
@@ -121,7 +120,6 @@ describe('VideoPortraitMatteServer', () => {
     ]))
     expect(results[0].name, JSON.stringify(results)).toBe('mcp__vectcut__video-portrait-matte__submit_video_portrait_matte_task')
     expect(results[0].description).toContain('transparent')
-    expect(results[0].description).toContain('人像抠像')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 

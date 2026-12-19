@@ -2,6 +2,8 @@ import { loggerService } from '@logger'
 const view = new URLSearchParams(window.location.search).get('view')
 const isSettingsView = view === 'settings'
 const isTemplateEditView = view === 'template-edit'
+// 剪辑工程预览跑在产物标签页的 webview 里，只有最小 preload，不能拉起主窗口的存储服务。
+const isProjectPreviewView = view === 'vectcut-project-preview'
 
 loggerService.initWindowSource(isSettingsView ? 'settingsWindow' : isTemplateEditView ? 'templateEditWindow' : 'mainWindow')
 const logger = loggerService.withContext('Init')
@@ -51,7 +53,7 @@ async function initMainWindowServices() {
   webTraceService.init()
 }
 
-if (!isSettingsView && !isTemplateEditView) {
+if (!isSettingsView && !isTemplateEditView && !isProjectPreviewView) {
   void initMainWindowServices().catch((error) => {
     logger.error('[init] main window services initialization failed', error)
     window.dispatchEvent(new CustomEvent('vectcut:startup-error', { detail: error }))

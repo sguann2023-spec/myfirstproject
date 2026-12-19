@@ -65,9 +65,7 @@ const DETECT_AIGC_IMAGE_TOOL: Tool = {
     'Accepts a public image URL, a local absolute file path, a file:// URL, or base64 (data:image/*;base64,... or plain base64).',
     'Consumes 3 points per call. Detection failure (e.g. upstream timeout) may still incur charges; do not auto-retry.',
     'Use THIS tool instead of image-understand/inspect_image when the user asks about AI origin, authenticity, forgery, or AIGC traces of an image. image-understand answers "what is in the image"; THIS tool answers "was this image made by AI". Even if you can see the image yourself, AI-authenticity questions must be answered from this tool result, not from your own visual guess.',
-    'This tool MUST be triggered when the user asks any of the following (Chinese or English):',
-    '  Chinese: "这张图是不是 AI 生成的" / "是不是 AI 画的" / "AI 生成的吗" / "AI 合成的吗" / "帮我看看这张图是 AI 画的还是实拍" / "有没有 AI 痕迹" / "检测/鉴别这张图片是否 AI 生成" / "判断真伪" / "鉴定真伪" / "这张图有没有 AI 生成标识/水印元数据"',
-    '  Chinese keywords to watch for: AI生成 | AI合成 | AI做的 | AI痕迹 | 实拍还是AI | 鉴别 | 鉴定真伪 | AI标识 | AI生成标识',
+    'This tool MUST be triggered when the user asks any of the following, in any language:',
     '  English: "is this image AI" / "is this image AI-generated" / "is this image real or AI" / "check if this image is AI" / "verify if this image is AI-generated" / "AI fake?" / "forgery check"',
     '  Any image attached together with "is it AI" / "AI generated?"',
     'Returns the FULL unmodified API payload: code, message, is_ai(bool) + label + confidence(%) + risk_level + service + data_id + request_id + image_url + results[](label/confidence/risk_level/description) + aigc_data + billing; no field is trimmed.'
@@ -78,12 +76,12 @@ const DETECT_AIGC_IMAGE_TOOL: Tool = {
       image_url: {
         type: 'string',
         description:
-          '公网可访问的图片地址，仅支持 http:// 或 https://，长度不超过 2048。本地图片请用 image 传路径。'
+          'Publicly reachable image URL; only http:// or https://, at most 2048 characters. For a local image pass its path in image.'
       },
       image: {
         type: 'string',
         description:
-          '本地图片。推荐直接传本地绝对路径、file:// URL 或相对工作区路径（工具内部读取并转 base64 后再请求服务端）；也可传 base64（data:image/png;base64,... 或纯 base64）。图片不超过 20MB。与 image_url 二选一。'
+          'Local image. Prefer an absolute local path, a file:// URL or a workspace-relative path (the tool reads it and converts it to base64 before calling the service); base64 is also accepted (data:image/png;base64,... or plain base64). At most 20MB. Use either image or image_url.'
       }
     },
     additionalProperties: true
@@ -100,9 +98,7 @@ const DETECT_AIGC_VIDEO_TOOL: Tool = {
     'Use THIS tool instead of video-understand when the user asks about AI generation / AI authenticity / AI segments / AIGC traces of a video.',
     'video-understand answers "what happens in this video"; THIS tool answers "which parts of this video were made by AI".',
     'When the user asks BOTH (e.g. "analyze this video AND tell me which parts are AI"), do both in sequence: first call THIS tool for AI verification, then call video-understand for content analysis.',
-    'This tool MUST be triggered when the user asks any of the following (Chinese or English):',
-    '  Chinese: "这个视频是不是 AI 生成的" / "检测视频里哪些片段是 AI 生成的" / "哪些片段是 AI" / "帮我定位视频里 AI 做的那几秒" / "哪段是 AI" / "这条视频是实拍还是 AI 合成" / "实拍还是 AI" / "鉴别这个视频有没有 AI 痕迹" / "鉴别真伪" / "检测视频第 X 秒到第 Y 秒是不是 AI" / "视频里混了 AI 片段，帮我找出来" / "视频 AI 做的" / "前30秒哪些时间是AI生成" / "哪些时间是 AI"',
-    '  Chinese keywords to watch for: AI生成 | AI合成 | AI做的 | AI痕迹 | 哪些片段是AI | 实拍还是AI | 鉴别 | 鉴定真伪 | AI标识',
+    'This tool MUST be triggered when the user asks any of the following, in any language:',
     '  English: "is this video AI" / "is this video AI-generated" / "is this video real or AI" / "which parts of this video are AI" / "find the AI parts in this video" / "locate AI segments" / "check if this clip is AI" / "which time range is AI"',
     '  Any video attached together with "is it AI" / "which part is AI" / "which time is AI"',
     'Returns: is_ai(bool, authoritative; true if any frame is AI-suspected) + aigc_segments[] (start_sec / end_sec / is_ai / label / confidence / risk_level / hit_labels) + frames[] (timestamp / is_ai / confidence / risk_level) + hit_labels[] + verdict (pure_real|mixed|mostly_ai|pure_ai) + billing.',

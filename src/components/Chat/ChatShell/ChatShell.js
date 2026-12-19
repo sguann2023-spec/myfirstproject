@@ -26,7 +26,7 @@ import SkillMembersSection from './SkillMembers/SkillMembersSection';
 import SkillSourcePreview from './SkillSourcePreview';
 import { parseSkillDisplayMetadata } from './SkillMembers/skillDisplayMetadata';
 import MCPSettings from './MCPSettings/MCPSettings';
-import WebPagePreview, { MOTION_PREVIEW_KEY } from './WebPagePreview';
+import WebPagePreview from './WebPagePreview';
 import { useWorkspaceController, WorkspaceDialogs } from './WorkSpace/WorkSpace';
 import { DownloadController } from '../../../shared/DownloadController.js';
 import { parseDraftDownloaderUrl } from '../../../shared/draftDownloaderUrl';
@@ -308,6 +308,7 @@ const ChatShell = ({
   onOpenWebPreview,
   onInlinePreviewVisibilityChange,
   pinnedDrafts = [],
+  pinnedProjects = [],
   pinnedAudios = [],
   pinnedImages = [],
   pinnedVideos = [],
@@ -392,6 +393,8 @@ const ChatShell = ({
       : null
   ));
   const [inlinePreviewCollapsed, setInlinePreviewCollapsed] = React.useState(false);
+  const panePreviewRef = React.useRef(panePreview);
+  panePreviewRef.current = panePreview;
   const inlinePreviewId = React.useId();
   const [webPreviewWidth, setWebPreviewWidth] = React.useState(() => readWebPreviewWidth());
   const [isResizingWebPreview, setIsResizingWebPreview] = React.useState(false);
@@ -981,17 +984,13 @@ const ChatShell = ({
   const openInlinePreviewPane = React.useCallback((nextPreview) => {
     if (!nextPreview) return;
 
-    setPanePreview(nextPreview);
-    if (nextPreview.activate !== false) setInlinePreviewCollapsed(false);
+    // 产物自动弹窗不能顶掉工程预览：登记产物的自动开页晚于工程开页到达时，
+    // 预览标签会被产物面板抢走焦点，guest 不挂载，截图/录屏干等超时。
+    const downgrade = nextPreview.auto && panePreviewRef.current?.previewType === 'project';
+    const effective = downgrade ? { ...nextPreview, activate: false } : nextPreview;
+    setPanePreview(effective);
+    if (effective.activate !== false) setInlinePreviewCollapsed(false);
   }, []);
-
-  // 剪辑预览标签页由主进程（预览 MCP）按需打开，用户只在旁边旁观。
-  React.useEffect(() => {
-    const unsubscribe = window.api?.preview?.onOpen?.(() => {
-      openInlinePreviewPane({ key: MOTION_PREVIEW_KEY, previewType: 'motion-preview', activate: true });
-    });
-    return () => unsubscribe?.();
-  }, [openInlinePreviewPane]);
 
   const openWebUrlInPreview = React.useCallback((url, title = '') => {
     const normalizedUrl = normalizeWebPreviewUrl(url);
@@ -1024,6 +1023,85 @@ const ChatShell = ({
       activate: true
     });
   }, [openInlinePreviewPane]);
+
+  const openProjectPreviewTab = React.useCallback(({ token, title }) => {
+    const normalizedToken = String(token || '').trim();
+    if (!normalizedToken) return;
+    openInlinePreviewPane({
+      // key 稳定：补推/拉取重复到达时只激活已有标签，不重挂载 guest（dev 冷编译要一分多钟）。
+      key: `chat-project:${normalizedToken}`,
+      tabId: `chat-project:${normalizedToken}`,
+      previewType: 'project',
+      token: normalizedToken,
+      title: String(title || '').trim() || '剪辑工程',
+      activate: true
+    });
+    // 回执给主进程：没收到回执前主进程会重推开页消息，避免消息早于会话解析被丢后再也不补发。
+    window.ipc?.send?.('vectcut-project:preview-tab-opened', { token: normalizedToken });
+  }, [openInlinePreviewPane]);
+
+  // 剪辑工程产物卡片：路径由主进程从产物索引解析，渲染进程只拿到一次性凭证。
+  const handleOpenProjectArtifact = React.useCallback(async (project) => {
+    const artifactId = String(project?.id || '').trim();
+    const sessionId = String(resolvedSessionId || '').trim();
+    if (!artifactId || !sessionId) return;
+    try {
+      const ticket = await window.ipc.invoke('app:project-preview-open', { sessionId, artifactId });
+      openProjectPreviewTab(ticket || {});
+    } catch (error) {
+      logger.warn('[ChatShell] failed to open project preview tab', {
+        artifactId,
+        error: error?.message || String(error || '')
+      });
+      message.error(error?.message || '打开剪辑工程预览失败');
+    }
+  }, [openProjectPreviewTab, resolvedSessionId]);
+
+  // MCP 建工程/改工程时主进程会推这条消息，把预览标签页开出来或切到前台。
+  const pendingPreviewTabRef = React.useRef(null);
+  React.useEffect(() => {
+    const bridge = window.electron?.ipcRenderer;
+    if (!bridge?.on) return undefined;
+    const handler = (_event, payload = {}) => {
+      const sessionId = String(payload.sessionId || '').trim();
+      const own = String(resolvedSessionId || '').trim();
+      // 首轮会话解析可能晚于建工程消息：先存下，解析完成后补开，否则自动开页会丢。
+      if (!own) {
+        pendingPreviewTabRef.current = payload;
+        return;
+      }
+      if (!sessionId || sessionId !== own) return;
+      openProjectPreviewTab(payload);
+    };
+    const unsubscribe = bridge.on('app:project-preview-tab', handler);
+    return () => {
+      if (typeof unsubscribe === 'function') unsubscribe();
+      else bridge.removeListener?.('app:project-preview-tab', handler);
+    };
+  }, [openProjectPreviewTab, resolvedSessionId]);
+
+  React.useEffect(() => {
+    const pending = pendingPreviewTabRef.current;
+    const own = String(resolvedSessionId || '').trim();
+    if (!pending || !own) return;
+    pendingPreviewTabRef.current = null;
+    if (String(pending.sessionId || '').trim() === own) openProjectPreviewTab(pending);
+  }, [resolvedSessionId, openProjectPreviewTab]);
+
+  // 推送是一次性消息，渲染端任何一环错过就丢：每 1.5s 主动拉未回执的开页请求兜底。
+  // 回执到达后主进程不再返回该凭证，拉取自然停止开页；多工程时一次拉回多张凭证开多个标签。
+  React.useEffect(() => {
+    const sessionId = String(resolvedSessionId || '').trim();
+    if (!sessionId || !window.ipc?.invoke) return undefined;
+    let active = true;
+    const timer = setInterval(() => {
+      window.ipc.invoke('vectcut-project:preview-pending', { sessionId }).then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        list.forEach((ticket) => openProjectPreviewTab(ticket));
+      }).catch(() => undefined);
+    }, 1500);
+    return () => { active = false; clearInterval(timer); };
+  }, [resolvedSessionId, openProjectPreviewTab]);
 
   const handleWebPreviewResizeStart = React.useCallback((event) => {
     if (!showTrailingWebPreview) return;
@@ -1577,6 +1655,8 @@ const ChatShell = ({
             renderSkillSource={renderSkillSource}
             artifactProps={{
               drafts: pinnedDrafts,
+              projects: pinnedProjects,
+              onOpenProjectPreview: handleOpenProjectArtifact,
               audios: pinnedAudios,
               images: pinnedImages,
               videos: pinnedVideos,

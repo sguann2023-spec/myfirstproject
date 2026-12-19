@@ -21,7 +21,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'blender_render',
-    description: 'Run local Blender Python or render an existing workspace .blend in one awaited call. Python builds the scene; the wrapper sets output/render settings, saves scene.blend and renders PNG or PNG frames plus local MP4. Files must be in the authorized workspace; outputs use unique artifact/blender directories. Executes local Python with user permissions, NOT a sandbox. No cloud service or billing, executable override, arbitrary CLI flags, or async submission/polling. Use only trusted scripts and projects.',
+    description: 'Run local Blender Python or render an existing workspace .blend in one awaited call. Provide exactly one of script/script_path (never both), or blend_path. Python builds the scene; the wrapper sets output/render settings, saves scene.blend and renders PNG or PNG frames plus local MP4. Files must be in the authorized workspace; outputs use unique artifact/blender directories. Executes local Python with user permissions, NOT a sandbox. No cloud service or billing, executable override, arbitrary CLI flags, or async submission/polling. Use only trusted scripts and projects.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -39,8 +39,6 @@ const TOOLS: Tool[] = [
         samples: integer(1, 65_536),
         timeout_seconds: { ...integer(1, BLENDER_RENDER_TIMEOUT_MS / 1000), default: BLENDER_RENDER_TIMEOUT_MS / 1000, description: 'Single deadline for preparation, Blender rendering, and local video encoding.' }
       },
-      anyOf: [{ required: ['script'] }, { required: ['script_path'] }, { required: ['blend_path'] }],
-      not: { required: ['script', 'script_path'] },
       additionalProperties: false
     }
   }

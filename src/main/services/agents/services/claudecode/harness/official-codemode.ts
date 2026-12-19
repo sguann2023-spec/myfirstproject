@@ -14,6 +14,26 @@ const SPEECH_TOOL_NAME = 'mcp__vectcut__speech__generate_speech'
 // cancels the in-flight call before the tool can answer.
 const SPEECH_SCRIPT_TIMEOUT_FLOOR_MS = 5 * 60 * 1000 + 30_000
 const CODEMODE_OPTIONS_LINE = /^[ \t]*\/\/ @options:(.*)$/
+// The sandbox resolves a nested call to its text content only, so images a tool returned never reach the model.
+// The host re-attaches them to the parent result; the cap keeps one script from flooding the context.
+const NESTED_IMAGE_LIMIT = 12
+type NestedImage = { type: 'image'; data: string; mimeType: string }
+const nestedImages = new Map<string, NestedImage[]>()
+
+function collectNestedImages(parentToolCallId: string, result: unknown) {
+  const content = (result as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return
+  const images = content.flatMap((part): NestedImage[] => {
+    if (!part || typeof part !== 'object') return []
+    const candidate = part as { type?: unknown; data?: unknown; mimeType?: unknown }
+    if (candidate.type !== 'image' || typeof candidate.data !== 'string' || !candidate.data) return []
+    return [{ type: 'image', data: candidate.data, mimeType: typeof candidate.mimeType === 'string' ? candidate.mimeType : 'image/png' }]
+  })
+  if (!images.length) return
+  const bucket = nestedImages.get(parentToolCallId)
+  if (bucket) bucket.push(...images)
+  else nestedImages.set(parentToolCallId, images)
+}
 
 /** Raise a script's own `timeout_ms` to the floor when it calls speech synthesis; never lowers it. */
 function withSpeechScriptTimeoutFloor<T>(args: T): T {
@@ -112,7 +132,10 @@ export async function createOfficialCodemodeBridge(input: {
     modelRuntime: input.models as CodingAgent.ModelRuntime,
     baseToolsOverride: {}, initialActiveToolNames: ['codemode'],
     customTools: input.tools.map(tool => ({ ...tool, exposure: 'codemode' as const,
-      ...(tool.name.startsWith('mcp__') ? { namespace: { name: tool.name.slice(0, tool.name.lastIndexOf('__')) } } : {}),
+      ...(tool.name.startsWith('mcp__') ? { namespace: {
+        name: tool.name.slice(0, tool.name.lastIndexOf('__')),
+        ...((tool as { namespaceInstructions?: string }).namespaceInstructions ? { instructions: (tool as { namespaceInstructions?: string }).namespaceInstructions } : {})
+      } } : {}),
       execute: async (id, args, signal, onUpdate) => {
         signal?.throwIfAborted()
         await input.beforeToolCall(tool.name, args, id)
@@ -133,6 +156,7 @@ export async function createOfficialCodemodeBridge(input: {
     } else if (event.type === 'tool_execution_end') {
       const args = pendingInputs.get(event.toolCallId) ?? {}
       pendingInputs.delete(event.toolCallId)
+      collectNestedImages(event.parentToolCallId, event.result)
       events = events.then(() => input.emitNestedToolEvent(event.isError
         ? { type: 'error', toolCallId: event.toolCallId, toolName: event.toolName, input: args, error: event.result }
         : { type: 'success', toolCallId: event.toolCallId, toolName: event.toolName, input: args, result: event.result }))
@@ -180,7 +204,12 @@ export async function createOfficialCodemodeBridge(input: {
             await writes
             await events
             if (!result) throw new Error('Official codemode execution produced no parent result')
-            return { content: result.content, details: { ...result.details as Record<string, unknown>,
+            const attached = nestedImages.get(id) ?? []
+            const content = [...result.content, ...attached.slice(0, NESTED_IMAGE_LIMIT)] as typeof result.content
+            if (attached.length > NESTED_IMAGE_LIMIT) {
+              content.push({ type: 'text', text: `// ${attached.length - NESTED_IMAGE_LIMIT} more images from nested tool calls were left out (at most ${NESTED_IMAGE_LIMIT} per codemode call)` } as typeof content[number])
+            }
+            return { content, details: { ...result.details as Record<string, unknown>,
               ...(result.nestedCalls ? { nestedCalls: result.nestedCalls } : {}) },
               ...(result.usage ? { usage: result.usage } : {}), isError: signal?.aborted || result.isError }
           } finally {
@@ -188,6 +217,7 @@ export async function createOfficialCodemodeBridge(input: {
             unsubscribeAbort()
             unsubscribeResult()
             replay = undefined
+            nestedImages.delete(id)
           }
         })
         queue = operation.then(() => {}, () => {})

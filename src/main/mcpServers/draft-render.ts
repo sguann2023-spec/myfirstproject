@@ -25,16 +25,15 @@ type ExecutionExtra = {
 }
 const TOOL: Tool = {
   name: 'render_draft',
-  description: '草稿样式预渲染（预渲染 / preview）：仅用于已获用户授权的草稿工作流，验收草稿内字幕、字体、文字动画、文字模版的实际样式。Only use within a user-authorized draft workflow to inspect subtitle, font, text animation or text template styles in the draft. Not a general video preview, sample-video production or final-video rendering tool. For direct video output, inspect the actual output video instead; do not create a draft just to preview or validate it. Browsing style libraries does not authorize draft creation. If the user says no drafts, do not use this tool or create temporary/test drafts. Prefer lightweight preview tools first; use render_draft as a last resort when those cannot verify the draft text styles in context. Render an existing cloud draft_id. Within that authorized draft workflow only, if the working draft exceeds the limits, create a separate cloud test draft <=5 seconds reproducing the relevant text styles and layers, then render it without changing the working draft. Use cloud-accessible HTTP(S) assets; full video/audio sources must be <=20 seconds and images <=20 MiB. Prepare eligible short source assets when needed: timeline trimming alone does not shorten the full source. No draft JSON, local output path, or MP4 download. Returns a cloud video URL and actual billing when reported.',
+  description: 'Draft style pre-render (pre-render / preview). Only use within a user-authorized draft workflow to inspect subtitle, font, text animation or text template styles in the draft. Not a general video preview, sample-video production or final-video rendering tool. For direct video output, inspect the actual output video instead; do not create a draft just to preview or validate it. Browsing style libraries does not authorize draft creation. If the user says no drafts, do not use this tool or create temporary/test drafts. Prefer lightweight preview tools first; use render_draft as a last resort when those cannot verify the draft text styles in context. Render an existing cloud draft_id. Within that authorized draft workflow only, if the working draft exceeds the limits, create a separate cloud test draft <=5 seconds reproducing the relevant text styles and layers, then render it without changing the working draft. Use cloud-accessible HTTP(S) assets; full video/audio sources must be <=20 seconds and images <=20 MiB. Prepare eligible short source assets when needed: timeline trimming alone does not shorten the full source. No draft JSON, local output path, or MP4 download. Returns a cloud video URL and actual billing when reported.',
   inputSchema: {
     type: 'object',
     properties: {
-      draft_id: { type: 'string', minLength: 1 },
-      draftId: { type: 'string', minLength: 1 },
-      resolution: { type: 'string', default: '720P', minLength: 1 },
-      framerate: { type: 'string', default: '24', pattern: '^[1-9][0-9]*$' }
+      draft_id: { type: 'string', minLength: 1, description: 'Cloud draft ID to render. Provide draft_id or draftId.' },
+      draftId: { type: 'string', minLength: 1, description: 'Camel-case alias of draft_id; provide one of the two.' },
+      resolution: { type: 'string', default: '720P', minLength: 1, description: 'Output resolution tier, such as 720P or 1080P.' },
+      framerate: { type: 'string', default: '24', pattern: '^[1-9][0-9]*$', description: 'Output frame rate as a positive integer string.' }
     },
-    anyOf: [{ required: ['draft_id'] }, { required: ['draftId'] }],
     additionalProperties: false
   }
 }
@@ -176,8 +175,8 @@ class DraftRenderServer {
 
   private setupHandlers(mcpServer: McpServer) {
     mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: this.options.external ? [
-      { ...TOOL, name: 'submit', description: `${TOOL.description} 提交后立即返回准备任务 task_id；后台校验后提交真实后端。通过 task_status 查询，不等待或轮询。准备 ID 仅在当前服务实例有效，有效期一小时；拿到后端 task_id 后可直接查询。` },
-      { name: 'task_status', description: '查询预渲染准备或后端任务状态；每次最多查询一次后端，不等待或轮询。查询异常返回 unknown，不代表任务失败。', inputSchema: { type: 'object', properties: { task_id: { type: 'string', minLength: 1 } }, required: ['task_id'], additionalProperties: false } }
+      { ...TOOL, name: 'submit', description: `${TOOL.description} Submit returns a preparation task_id immediately; the real backend task is submitted after background validation. Query it with task_status, without waiting or polling. The preparation ID is valid only for this server instance for one hour; once the backend task_id is known, query it directly.` },
+      { name: 'task_status', description: 'Query the pre-render preparation or backend task status; at most one backend query per call, without waiting or polling. A query error returns unknown, which does not mean the task failed.', inputSchema: { type: 'object', properties: { task_id: { type: 'string', minLength: 1 } }, required: ['task_id'], additionalProperties: false } }
     ] : [TOOL] }))
     mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       if (this.options.external) {

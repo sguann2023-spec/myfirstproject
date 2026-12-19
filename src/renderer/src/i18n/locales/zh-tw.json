@@ -2538,6 +2538,7 @@
           "draft_elements": "草稿處理",
           "draft_download": "草稿下載",
           "draft_management": "草稿管理",
+          "vectcut_project": "剪輯工程",
           "ffmpeg_media": "媒體處理",
           "file_upload": "檔案上傳",
           "filesystem_server": "檔案系統",
@@ -2561,7 +2562,6 @@
           "subtitle_template": "字幕模板",
           "caption_template": "字幕動畫",
           "remocn": "文字動效",
-          "preview": "剪輯預覽",
           "video_understand": "影片理解",
           "voice_conversion": "聲音轉換",
           "voice_library": "音色庫",
@@ -2679,6 +2679,36 @@
             "create_draft": "建立草稿",
             "modify_draft": "修改草稿",
             "query_script": "查詢草稿"
+          },
+          "vectcut_project": {
+            "open_project_preview": "開啟剪輯工程預覽視窗",
+            "record_project_preview": "錄製剪輯工程預覽",
+            "export_project_video": "匯出剪輯工程成片",
+            "create_project": "建立剪輯工程",
+            "query_project": "查詢剪輯工程",
+            "list_project_fonts": "查看字體列表",
+            "capture_project_preview": "預覽剪輯工程畫面",
+            "control_project_preview": "控制剪輯工程預覽",
+            "add_video": "添加影片",
+            "add_batch_video": "批次添加影片",
+            "modify_video": "修改影片",
+            "remove_video": "刪除影片",
+            "add_image": "添加圖片",
+            "add_batch_image": "批次添加圖片",
+            "modify_image": "修改圖片",
+            "remove_image": "刪除圖片",
+            "add_text": "添加文字",
+            "add_batch_text": "批次添加文字",
+            "modify_text": "修改文字",
+            "remove_text": "刪除文字",
+            "add_subtitle": "添加字幕",
+            "add_audio": "添加音訊",
+            "add_batch_audio": "批次添加音訊",
+            "modify_audio": "修改音訊",
+            "remove_audio": "刪除音訊",
+            "add_video_keyframe": "添加影片關鍵影格",
+            "add_code_layer": "新增程式碼動效圖層",
+            "remove_code_layer": "刪除程式碼動效圖層"
           },
           "color_grade": {
             "match_reference_grade": "複刻參考色調",
@@ -2834,15 +2864,6 @@
             "get_component": "檢視元件用法",
             "plan_video": "規劃文字展示影片",
             "preview_component": "預覽文字動效"
-          },
-          "preview": {
-            "preview_set": "設定預覽場景",
-            "preview_screenshot": "擷取預覽幀",
-            "preview_contact_sheet": "擷取預覽聯絡表",
-            "preview_export_video": "匯出預覽成片",
-            "preview_capture_audio": "渲染預覽音訊片段",
-            "preview_export_audio": "匯出預覽音軌",
-            "preview_close": "關閉預覽"
           },
           "system": {
             "open_deeplink": "開啟跳轉連結"
@@ -7410,7 +7431,6 @@
     },
     "browser": { "title": "瀏覽器", "description": "瀏覽網頁和預覽應用程式。", "addressPlaceholder": "輸入網址後按 Enter" },
     "artifacts": { "title": "產物", "description": "目前對話產生的產物" },
-    "preview": { "title": "剪輯預覽" },
     "stats": {
       "title": "統計",
       "tokenTitle": "Token 統計",

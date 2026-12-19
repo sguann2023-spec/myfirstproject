@@ -665,3 +665,36 @@ describe('session artifact cleanup', () => {
     expect(address()).toBe(initialPreview.url);
   });
 });
+
+describe('剪辑工程预览标签页', () => {
+  const projectPreview = { previewType: 'project', token: 'ticket-1', title: '第二到第五秒', tabId: 'chat-project:ticket-1', key: 'chat-project:ticket-1:1' };
+
+  it('在标签页里用 webview 承载预览页，而不是独立窗口', async () => {
+    await renderPreview(projectPreview);
+    expect(tabs()).toHaveLength(1);
+    expect(tabs()[0].textContent).toContain('第二到第五秒');
+    const guest = container.querySelector('.chat-web-preview__project-pane webview');
+    expect(guest).not.toBeNull();
+    expect(guest.getAttribute('src')).toContain('view=vectcut-project-preview');
+    expect(guest.getAttribute('src')).toContain('token=ticket-1');
+    expect(container.querySelector('.chat-web-preview__address')).toBeNull();
+  });
+
+  it('切到别的标签不销毁 guest，切回来还是同一个', async () => {
+    await renderPreview(projectPreview);
+    const guest = container.querySelector('.chat-web-preview__project-pane webview');
+    await addTab();
+    expect(tabs()).toHaveLength(2);
+    expect(container.querySelector('.chat-web-preview__project-pane').classList.contains('is-hidden')).toBe(true);
+    expect(container.querySelector('.chat-web-preview__project-pane webview')).toBe(guest);
+    await act(async () => tabs()[0].click());
+    expect(container.querySelector('.chat-web-preview__project-pane').classList.contains('is-hidden')).toBe(false);
+  });
+
+  it('同一个工程重复推送只复用一个标签页', async () => {
+    await renderPreview(projectPreview);
+    await renderPreview({ ...projectPreview, key: 'chat-project:ticket-1:2' });
+    expect(tabs()).toHaveLength(1);
+    expect(container.querySelectorAll('.chat-web-preview__project-pane')).toHaveLength(1);
+  });
+});

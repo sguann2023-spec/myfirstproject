@@ -13,7 +13,7 @@ const model = { id: 'local', provider: 'test', api: 'openai-completions', name: 
 const bridges: Awaited<ReturnType<typeof createOfficialCodemodeBridge>>[] = []
 afterEach(() => { for (const bridge of bridges.splice(0)) bridge.dispose() })
 
-async function setup(options: { session?: DurableSession; execute?: any; outputSchema?: any } = {}) {
+async function setup(options: { session?: DurableSession; execute?: any; outputSchema?: any; namespaceInstructions?: string } = {}) {
   const session = options.session ?? new DurableSession(new InMemorySessionStorage())
   const events: any[] = []
   const execute = options.execute ?? vi.fn(async (_id, args, _signal, onUpdate) => {
@@ -24,7 +24,7 @@ async function setup(options: { session?: DurableSession; execute?: any; outputS
     cwd: os.tmpdir(), session,
     tools: [{ name: 'mcp__vectcut__test__echo', label: 'Echo', description: 'Echo a message',
       parameters: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'], additionalProperties: false } as any,
-      outputSchema: options.outputSchema, execute }], beforeToolCall: async () => {}, emitNestedToolEvent: async event => { events.push(event) }
+      outputSchema: options.outputSchema, ...(options.namespaceInstructions ? { namespaceInstructions: options.namespaceInstructions } : {}), execute }], beforeToolCall: async () => {}, emitNestedToolEvent: async event => { events.push(event) }
   })
   bridges.push(bridge)
   let count = 0
@@ -147,6 +147,36 @@ describe('official 1.9 codemode extension with real AgentSession and QuickJS wor
     expect(saved).toEqual(expect.any(String))
     expect(await readFile(saved, 'utf8')).toContain('full-output'.repeat(10000))
     expect(text(result).length).toBeLessThan(3000)
+  })
+
+  it('re-attaches images from nested tool results, which the sandbox resolves to text only', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUg=='
+    const fixture = await setup({ execute: vi.fn(async () => ({ content: [
+      { type: 'text', text: '{"success":true}' }, { type: 'image', data: png, mimeType: 'image/png' }
+    ], details: {} })) })
+    const result = await fixture.run('return await tools.mcp__vectcut__test__echo({message: "shot"})')
+    expect(text(result)).toContain('{"success":true}')
+    expect(text(result)).not.toContain(png)
+    expect(result.content.filter((part: any) => part.type === 'image')).toEqual([{ type: 'image', data: png, mimeType: 'image/png' }])
+  })
+
+  it('caps re-attached images per call and reports what was left out', async () => {
+    const images = Array.from({ length: 15 }, (_unused, index) => ({ type: 'image', data: `png-${index}`, mimeType: 'image/png' }))
+    const fixture = await setup({ execute: vi.fn(async () => ({ content: [{ type: 'text', text: 'ok' }, ...images], details: {} })) })
+    const result = await fixture.run('return await tools.mcp__vectcut__test__echo({message: "sheet"})')
+    const attached = result.content.filter((part: any) => part.type === 'image')
+    expect(attached).toHaveLength(12)
+    expect(attached.at(-1)).toMatchObject({ data: 'png-11' })
+    expect(text(result)).toContain('3 more images')
+  })
+
+  it('shows namespace instructions once instead of in every tool description', async () => {
+    const without = await setup()
+    expect(text(await without.run('return await api({namespace: "mcp__vectcut__test"})'))).not.toContain('Only edit project.json')
+    const withInstructions = await setup({ namespaceInstructions: 'Only edit project.json in the workspace.' })
+    const answer = text(await withInstructions.run('return await api({namespace: "mcp__vectcut__test"})'))
+    expect(answer).toContain('Only edit project.json in the workspace.')
+    expect(answer.match(/Only edit project\.json/g)).toHaveLength(1)
   })
 
   it('does not expose models, host process, filesystem or network to scripts', async () => {

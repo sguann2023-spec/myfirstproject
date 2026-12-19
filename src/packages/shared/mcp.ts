@@ -133,6 +133,7 @@ export const VECTCUT_BUILTIN_MCP_SERVERS = new Set([
   'draft-management',
   'ffmpeg-media',
   'local-video-project',
+  'vectcut-project',
   'file-upload',
   'filesystem-server',
   'figure-search',

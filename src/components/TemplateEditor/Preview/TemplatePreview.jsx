@@ -233,6 +233,8 @@ const TextItem = ({ item, canvas, scale, selected, onSelect, disabled, onMove, o
       lineHeight: lineHeight / Math.max(fontSize, 0.5),
       availableWidth: displayWidth - padding * 2, availableHeight: displayHeight - padding * 2,
       fixedWidth: null, fixedHeight: null, verticalAlign,
+      // 必须与下面 PreviewTextNode 的 padding/字体完全一致，否则放大预览时会多折一行并裁掉末字。
+      padding, fontFamily: FONT_FAMILY,
     };
     return style.vertical ? measureVerticalPreviewText(options) : measurePreviewText(options);
   }, [style.text, style.vertical, fontSize, letterSpacing, lineHeight, padding, displayWidth, displayHeight, verticalAlign, style.bold, style.italic]);

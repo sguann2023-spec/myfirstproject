@@ -211,7 +211,7 @@ describe('Bundled social-media tools', () => {
       const tool = SCRAPT_TOOLS.find(item => item.name === name)!
       expect(tool.description).toContain('douyin-shop-search')
       expect(tool.description).toContain('anchor_info.extra')
-      expect(tool.description).toContain('不等于该达人独立成交')
+      expect(tool.description).toContain('are not the creator own transactions')
     }
   })
 
@@ -223,7 +223,7 @@ describe('Bundled social-media tools', () => {
       expect(description).toContain('share_url')
       expect(description).toContain('filesystem.download')
       expect(description).toContain('SAME downloaded local video path')
-      expect(description.indexOf('filesystem.download')).toBeLessThan(description.indexOf('抖音电商组合查询'))
+      expect(description.indexOf('filesystem.download')).toBeLessThan(description.indexOf('Douyin commerce combination queries'))
     }
   })
 

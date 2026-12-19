@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { TOOL_RESULT_OFFLOAD_BYTES, isOffloadedToolResult, offloadPiEntry, offloadToolResults } from '../toolResultOffload'
+import { TOOL_RESULT_OFFLOAD_BYTES, TOOL_RESULT_PREVIEW_BYTES, isOffloadedToolResult, offloadPiEntry, offloadToolResults } from '../toolResultOffload'
 
 describe('toolResultOffload', () => {
   let workspace: string
@@ -64,11 +64,26 @@ describe('toolResultOffload', () => {
     }
     const stored = await offloadPiEntry(entry, workspace)
 
-    const pointer = JSON.parse(stored.message.content[0].text)
+    const pointer = JSON.parse(stored.message.content.at(-1).text)
     expect(isOffloadedToolResult(pointer)).toBe(true)
     expect(await readFile(pointer.artifact.file_path, 'utf8')).toBe(JSON.stringify(entry.message.content, null, 2))
     expect(isOffloadedToolResult(stored.message.details.rawOutput)).toBe(true)
     expect(entry.message.content[0].text).toBe(big())
     expect(entry.message.details.rawOutput).toBe(big())
+  })
+
+  it('keeps a bounded inline preview of the body next to the artifact pointer', async () => {
+    const body = `HEAD-${'x'.repeat(TOOL_RESULT_OFFLOAD_BYTES * 2)}`
+    const entry = {
+      type: 'message',
+      message: { role: 'toolResult', toolCallId: 'call-1', content: [{ type: 'text', text: body }] }
+    }
+    const stored = await offloadPiEntry(entry, workspace)
+
+    const preview = stored.message.content[0].text
+    expect(preview.startsWith('HEAD-')).toBe(true)
+    expect(preview).toContain('已截断')
+    expect(Buffer.byteLength(preview, 'utf8')).toBeLessThanOrEqual(TOOL_RESULT_PREVIEW_BYTES)
+    expect(JSON.parse(stored.message.content.at(-1).text).offloaded).toBe(true)
   })
 })

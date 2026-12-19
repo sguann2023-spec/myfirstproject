@@ -183,6 +183,18 @@ describe('pre-request context compaction with real Pi Session', () => {
     expect(fixture.completeSimple.mock.calls.map(([, context]) => summaryRequestText(context)).join('\n')).not.toContain('[image]')
   })
 
+  it('charges images by the resize ceiling instead of their base64 payload', async () => {
+    const calls = ['image-1', 'image-2', 'image-3'].map(id => ({ type: 'toolCall' as const, id, name: 'ReadImageAsContent', arguments: { file_path: `${id}.jpg` } }))
+    const results = calls.map(call => ({
+      role: 'toolResult' as const, toolCallId: call.id, toolName: call.name, isError: false,
+      content: [{ type: 'image' as const, data: 'A'.repeat(500_000), mimeType: 'image/jpeg' }], timestamp: 1
+    }))
+    const fixture = await setup([user('inspect these images'), assistant('', { stopReason: 'toolUse', content: calls }), ...results])
+    const messages = (await fixture.session.buildContext()).messages
+    expect(await fixture.compactor.project(messages)).toBe(messages)
+    expect(fixture.completeSimple).not.toHaveBeenCalled()
+  })
+
   it('retains the newest complete discovery schema above the tail target', async () => {
     const schemaText = JSON.stringify([{ name: 'mcp__video', inputSchema: { enum: ['SCHEMA '.repeat(2500)] } }])
     const call = assistant('', { stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'discovery', name: 'codemode', arguments: {} }] })

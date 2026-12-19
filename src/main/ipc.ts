@@ -60,7 +60,6 @@ import { ExportService } from './services/ExportService'
 import { externalAppsService } from './services/ExternalAppsService'
 import { localMcpAgentService } from './services/LocalMcpAgentService'
 import { localBlenderService } from './services/LocalBlenderService'
-import { motionPreviewService } from './services/MotionPreviewService'
 import { feedbackMailService } from './services/FeedbackMailService'
 import { crashReportService } from './services/CrashReportService'
 import { createErrorDiagnostic } from './services/ErrorDiagnostics'
@@ -1692,20 +1691,14 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     return browserPreviewService.resolveCommandResult(payload)
   })
 
-  // motion preview panel
-  ipcMain.handle(IpcChannel.Preview_AttachWebview, (_event, webContentsId: number) => {
-    motionPreviewService.attachWebContents(Number(webContentsId))
-  })
-  ipcMain.handle(IpcChannel.Preview_ReadMedia, async (event, target: string) => {
-    const guest = motionPreviewService.getGuest()
-    if (!guest || guest.id !== event.sender.id) {
-      throw new Error('Preview media reads are only allowed from the preview page')
-    }
-    return motionPreviewService.readMedia(String(target || ''))
-  })
-
   // store sync
   storeSyncService.registerIpcHandler()
+
+  // 剪辑工程预览的 handler 必须开机就注册：渲染端每 1.5s 轮询 preview-pending，
+  // 没注册时每次调用都会在主进程刷一条 "No handler registered"。
+  void import('@main/mcpServers/vectcut-project/previewTab')
+    .then((module) => module.registerPreviewIpc())
+    .catch((error) => logger.warn('注册剪辑工程预览 IPC 失败', { error: String(error) }))
 
   // selection assistant
   SelectionService.registerIpcHandler()

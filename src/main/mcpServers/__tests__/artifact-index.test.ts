@@ -57,6 +57,19 @@ describe('session artifact index', () => {
     expect(() => listArtifacts('')).toThrow('runtime session')
     expect(() => registerArtifact({ runtimeSessionId: '', type: 'draft', draftId: 'd' })).toThrow('runtime session')
   })
+  it('rejects drafting a registered project and absorbs drafts registered before the project', () => {
+    const file = '/ws/projects/p1/project.json'
+    registerArtifact({ runtimeSessionId: 'a', type: 'project', projectId: 'p1', filePath: file, workspaceRoot: '/ws' })
+    expect(() => registerArtifact({ runtimeSessionId: 'a', type: 'draft', draftId: 'p1', filePath: file, name: '手工草稿' })).toThrow('剪辑工程')
+    expect(() => registerArtifact({ runtimeSessionId: 'a', type: 'draft', draftId: 'other', filePath: file })).toThrow('剪辑工程')
+    expect(listArtifacts('a')).toHaveLength(1)
+    registerArtifact({ runtimeSessionId: 'b', type: 'draft', draftId: 'p2', filePath: '/ws/projects/p2/project.json', name: '误登记' })
+    registerArtifact({ runtimeSessionId: 'b', type: 'draft', draftId: 'real', name: '真草稿' })
+    const project = registerArtifact({ runtimeSessionId: 'b', type: 'project', projectId: 'p2', filePath: '/ws/projects/p2/project.json', workspaceRoot: '/ws' })
+    expect(listArtifacts('b')).toHaveLength(2)
+    expect(listArtifacts('b', 'draft').map((item) => item.draftId)).toEqual(['real'])
+    expect(listArtifacts('b', 'project')[0].id).toBe(project.id)
+  })
   it('remaps file paths and aliases inside the renamed workspace only', () => {
     registerArtifact({ runtimeSessionId: 'a', type: 'video', url: 'https://example.com/a', filePath: '/ws/old/artifact/a.mp4', aliases: ['/ws/old/raw/a.mp4'] })
     registerArtifact({ runtimeSessionId: 'a', type: 'document', filePath: '/ws/older/b.md' })

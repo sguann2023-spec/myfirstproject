@@ -121,7 +121,7 @@ const CREATE_OMNI_IMAGE_DRIVEN_DIGITAL_HUMAN_TOOL: Tool = {
 const CREATE_DEFAULT_IMAGE_DRIVEN_DIGITAL_HUMAN_TOOL: Tool = {
   name: 'create_default_image_driven_digital_human',
   description:
-    '图片驱动数字人: preferred default when only a photo is available. Requires a script and an ElevenLabs voice ID; cannot accept arbitrary audio. seedance is the legacy mode key for default image-driven, not a user-facing model choice. Create an image-driven digital human video from one portrait image, one copywriting text, and one ElevenLabs voice ID, and wait until the same tool call finishes with the final video result. Remote image URLs are accepted directly, and local file URLs or absolute local paths are uploaded internally when needed.',
+    'Image-driven digital human: preferred default when only a photo is available. Requires a script and an ElevenLabs voice ID; cannot accept arbitrary audio. seedance is the legacy mode key for default image-driven, not a user-facing model choice. Create an image-driven digital human video from one portrait image, one copywriting text, and one ElevenLabs voice ID, and wait until the same tool call finishes with the final video result. Remote image URLs are accepted directly, and local file URLs or absolute local paths are uploaded internally when needed.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -272,7 +272,7 @@ class DigitalHumanServer {
       tools: this.options.external ? [
         {
           name: 'submit',
-          description: 'For only a photo prefer image_driven, the default 图片驱动数字人: requires imageUrl, copywriting script and an ElevenLabs voiceId; cannot accept arbitrary audio. Prefer lip_sync for an original person video: prepare speech audio with separate TTS first. Omni supports photo + audio + prompt, costs 10x default; never auto-upgrade, require explicit informed user choice. External submit requires prepared public audio URLs for Omni and lip_sync; no automatic TTS. Submit a real backend avatar task immediately, without uploads or polling. Retain the returned mode for task_status.',
+          description: 'For only a photo prefer image_driven, the default image-driven digital human: requires imageUrl, copywriting script and an ElevenLabs voiceId; cannot accept arbitrary audio. Prefer lip_sync for an original person video: prepare speech audio with separate TTS first. Omni supports photo + audio + prompt, costs 10x default; never auto-upgrade, require explicit informed user choice. External submit requires prepared public audio URLs for Omni and lip_sync; no automatic TTS. Submit a real backend avatar task immediately, without uploads or polling. Retain the returned mode for task_status.',
           inputSchema: {
             type: 'object',
             properties: {

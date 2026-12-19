@@ -30,7 +30,7 @@ const OAUTH_CLIENT_ID = '6901dd145dafc6f1f3143938'
 const OAUTH_CLIENT_SECRET = '16a94e467e927cc09b3c8dc7ec92d420'
 const SUBTITLE_RECOGNITION_EFFECT_MODES = ['basic', 'nlp', 'llm', 'llm_vad'] as const
 const SUBTITLE_RECOGNITION_TASK_WAIT_TIME = '15-30 minutes'
-const SUBTITLE_RECOGNITION_POLL_INTERVAL_MS = 5 * 1000
+const SUBTITLE_RECOGNITION_POLL_INTERVAL_MS = 3 * 1000
 const SUBTITLE_RECOGNITION_POLL_TIMEOUT_MS = 35 * 60 * 1000
 const FILE_UPLOAD_BUCKET = 'oss-hangzhou-mp4'
 const FILE_UPLOAD_REGION = 'oss-cn-hangzhou'
@@ -39,18 +39,183 @@ const FILE_UPLOAD_OBJECT_KEY_PREFIX = 'vectcut_subtitle_recognition_'
 const FILE_UPLOAD_SIGN_EXPIRES_SECONDS = 60 * 60
 const isHttpLikeUrl = (value: string) => /^https?:\/\//i.test(value)
 
+// 逐词时间戳、气口、标点、语气词候选：识别结果里直接给齐，模型不用再写脚本解析原始 payload。
+const TRANSCRIPT_MIN_GAP_MS = 300
+// 超过这个体积的结果会被 harness 落盘成指针，而指针会让模型回去用 Bash/jq，所以只在内联后仍放得下时才内联。
+const INLINE_RESULT_LIMIT_BYTES = 16 * 1024
+const TRANSCRIPT_ARTIFACT_PATHS = {
+  words: 'transcript.words[]',
+  utterances: 'transcript.utterances[]',
+  gaps: 'transcript.gaps[]',
+  filler_candidates: 'transcript.filler_candidates[]',
+  srt: 'transcript.srt'
+} as const
+const FILLER_TOKENS = new Set(['嗯', '呃', '额', '唔', 'uh', 'um', 'er', 'erm'])
+const WORD_CHAR = /[\p{L}\p{N}]/u
+
+type TranscriptWord = {
+  i: number
+  text: string
+  start: number
+  end: number
+  utterance: number
+  punct_after: string
+  space_before: boolean
+}
+
+function readMilliseconds(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** 把带标点的整段文本按字符对齐回逐词序列：返回每个词的前置空格与后置标点，对不齐就整体放弃。 */
+function alignPunctuation(text: string, words: string[]): { punctAfter: string; spaceBefore: boolean }[] | null {
+  const positions: number[] = []
+  for (let index = 0; index < text.length; index += 1) {
+    if (WORD_CHAR.test(text[index])) positions.push(index)
+  }
+  const starts: number[] = []
+  const ends: number[] = []
+  let cursor = 0
+  for (const word of words) {
+    const chars = Array.from(word)
+    const slice = positions.slice(cursor, cursor + chars.length)
+    if (slice.length !== chars.length || chars.some((char, offset) => text[slice[offset]] !== char)) return null
+    starts.push(slice[0])
+    ends.push(slice[slice.length - 1])
+    cursor += chars.length
+  }
+  if (cursor !== positions.length) return null
+  return words.map((_word, index) => {
+    const leading = text.slice(index === 0 ? 0 : ends[index - 1] + 1, starts[index])
+    const trailing = text.slice(ends[index] + 1, index + 1 < words.length ? starts[index + 1] : text.length)
+    return { punctAfter: trailing.trim(), spaceBefore: /\s/.test(leading) }
+  })
+}
+
+type TranscriptRawPayload = {
+  audio_info?: { duration?: unknown }
+  result?: { text?: unknown; utterances?: unknown }
+}
+
+type TranscriptSource = {
+  raw?: TranscriptRawPayload
+  srt?: unknown
+  result?: { raw?: TranscriptRawPayload; srt?: unknown }
+}
+
+function buildTranscriptAnalysis(result: unknown) {
+  // 后端把 raw/srt 包在 result.result 里，早先的形态直接放在本层，两种都认。
+  const source = (result ?? {}) as TranscriptSource
+  const nested = source.result && typeof source.result === 'object' ? source.result : undefined
+  const raw = nested?.raw ?? source.raw
+  const payload = raw?.result
+  const utterances = Array.isArray(payload?.utterances) ? (payload.utterances as Record<string, unknown>[]) : []
+  if (!utterances.length) return undefined
+
+  const text = typeof payload?.text === 'string' ? payload.text : ''
+  const words: TranscriptWord[] = []
+  const utteranceSummaries: Record<string, unknown>[] = []
+  let untimedWords = 0
+
+  utterances.forEach((utterance, utteranceIndex) => {
+    const wordFrom = words.length
+    const tokens = Array.isArray(utterance?.words) ? (utterance.words as Record<string, unknown>[]) : []
+    for (const token of tokens) {
+      const tokenText = typeof token?.text === 'string' ? token.text.trim() : ''
+      if (!tokenText) continue
+      const start = readMilliseconds(token?.start_time)
+      const end = readMilliseconds(token?.end_time)
+      if (start === undefined || end === undefined || start < 0 || end < start) {
+        untimedWords += 1
+        continue
+      }
+      words.push({
+        i: words.length,
+        text: tokenText,
+        start: Math.round(start),
+        end: Math.round(end),
+        utterance: utteranceIndex,
+        punct_after: '',
+        space_before: false
+      })
+    }
+    utteranceSummaries.push({
+      i: utteranceIndex,
+      start: Math.round(readMilliseconds(utterance?.start_time) ?? words[wordFrom]?.start ?? 0),
+      end: Math.round(readMilliseconds(utterance?.end_time) ?? words[words.length - 1]?.end ?? 0),
+      text: typeof utterance?.text === 'string' ? utterance.text : '',
+      word_from: wordFrom,
+      word_to: words.length - 1
+    })
+  })
+  if (!words.length) return undefined
+
+  const aligned = text ? alignPunctuation(text, words.map((word) => word.text)) : null
+  if (aligned) {
+    words.forEach((word, index) => {
+      word.punct_after = aligned[index].punctAfter
+      word.space_before = aligned[index].spaceBefore
+    })
+  }
+
+  const gaps: Record<string, unknown>[] = []
+  for (let index = 1; index < words.length; index += 1) {
+    const duration = words[index].start - words[index - 1].end
+    if (duration < TRANSCRIPT_MIN_GAP_MS) continue
+    gaps.push({
+      after_word: words[index - 1].i,
+      before_word: words[index].i,
+      start: words[index - 1].end,
+      end: words[index].start,
+      duration,
+      prev_text: words[index - 1].text,
+      next_text: words[index].text
+    })
+  }
+
+  const fillerCandidates: Record<string, unknown>[] = []
+  words.forEach((word, index) => {
+    const reason = FILLER_TOKENS.has(word.text.toLowerCase())
+      ? 'filler'
+      : index > 0 && words[index - 1].text === word.text
+        ? 'repeat'
+        : ''
+    if (!reason) return
+    fillerCandidates.push({ i: word.i, text: word.text, start: word.start, end: word.end, reason })
+  })
+
+  const durationMs = Math.round(readMilliseconds(raw?.audio_info?.duration) ?? words[words.length - 1].end)
+  const speechMs = words.reduce((total, word) => total + (word.end - word.start), 0)
+
+  return {
+    duration_ms: durationMs,
+    word_count: words.length,
+    untimed_words: untimedWords,
+    speech_ms: speechMs,
+    silence_ms: Math.max(0, durationMs - speechMs),
+    min_gap_ms: TRANSCRIPT_MIN_GAP_MS,
+    punctuation_aligned: Boolean(aligned),
+    text,
+    srt: typeof nested?.srt === 'string' ? nested.srt : typeof source.srt === 'string' ? source.srt : '',
+    utterances: utteranceSummaries,
+    words,
+    gaps,
+    filler_candidates: fillerCandidates
+  }
+}
+
 type SubtitleRecognitionEffectMode = (typeof SUBTITLE_RECOGNITION_EFFECT_MODES)[number]
 
 const SUBMIT_SUBTITLE_RECOGNITION_TASK_TOOL: Tool = {
   name: 'submit_subtitle_recognition_task',
   description:
-    'Run subtitle recognition for an audio or video source and wait until the same tool call finishes. This extracts subtitle text and timed segments only, without writing anything back into a draft. Remote media is downloaded first. All media is duration-checked (maximum 2 hours), converted to a compact MP3 audio track, then uploaded internally for recognition using an OSS signed URL.',
+    'Run subtitle recognition on an audio or video source and wait until the same tool call finishes. The source may be an HTTP(S) link, a file:// URL, or an absolute local file path; video is accepted and only its audio track is used, so a source without an audio track fails. Remote media is downloaded first. All media is duration-checked (maximum 2 hours), converted to a compact MP3 audio track, then uploaded internally for recognition using an OSS signed URL. This extracts subtitle text and timed segments only, without writing anything back into a draft. The result carries a ready-made transcript block under `transcript`: words[] (per-word start/end in ms with punctuation re-attached), utterances[], gaps[] (silences of 300 ms or more), filler_candidates[] and srt. It is inlined when the result stays small; otherwise `transcript_paths` names those same fields inside the workspace artifact. Use those fields as they are; do not write scripts to re-parse the raw recognition payload under `result`.',
   inputSchema: {
     type: 'object',
     properties: {
       url: {
         type: 'string',
-        description: 'Required audio or video URL, file URL, or absolute local path.'
+        description: 'Required source: an HTTP(S) link to an audio or video file, a file:// URL, or an absolute local file path.'
       },
       language: {
         type: 'string',
@@ -58,19 +223,13 @@ const SUBMIT_SUBTITLE_RECOGNITION_TASK_TOOL: Tool = {
         description:
           'Optional source recognition language, not a translation target. Use a listed language code, e.g. en-US for English, ja-JP for Japanese, or ms-MY for Malay. Omit or leave empty to recognize Chinese, English, and Chinese dialects including Shanghainese, Minnan, Sichuan, Shaanxi, Cantonese, Jilu, Lanyin, and Jianghuai Mandarin.'
       },
-      effectMode: {
-        type: 'string',
-        enum: [...SUBTITLE_RECOGNITION_EFFECT_MODES],
-        description:
-          'Optional recognition strength. Use basic without length-based sentence splitting, nlp for sentence splitting using maxSentenceLength, llm for smarter splitting plus translation and keywords, and llm_vad for the llm mode with extra cleanup of pauses, repeats, and incorrect words. Defaults to basic.'
-      },
       maxSentenceLength: {
         type: 'integer',
         minimum: 3,
         maximum: 80,
         default: 12,
         description:
-          'Maximum subtitle segment length in nlp mode, for both ASR and STA: characters for Chinese, Japanese, and Korean; whitespace-separated words for Latin-script languages such as English and French. Defaults to 12 when omitted. Ignored in other modes; for no sentence splitting use effectMode basic and omit this parameter.'
+          'Maximum subtitle segment length in nlp mode, for both ASR and STA: characters for Chinese, Japanese, and Korean; whitespace-separated words for Latin-script languages such as English and French. Defaults to 12 when omitted. Ignored in other modes.'
       },
       content: {
         type: 'string',
@@ -347,6 +506,18 @@ class SubtitleRecognitionServer {
         }
       ]
     }
+  }
+
+  private formatTranscriptResult(payload: Record<string, unknown>, transcript: unknown, isError = false) {
+    if (transcript) {
+      const text = JSON.stringify({ ...payload, transcript })
+      // 按 harness 判定内联的同一口径量体积：包成 content 之后的大小。
+      const wrapped = Buffer.byteLength(JSON.stringify({ content: [{ type: 'text', text }] }), 'utf8')
+      if (wrapped <= INLINE_RESULT_LIMIT_BYTES) {
+        return { ...(isError ? { isError: true } : {}), content: [{ type: 'text' as const, text }] }
+      }
+    }
+    return this.formatJsonResult(payload, isError)
   }
 
   private summarizeTaskStatusResult(result: SubtitleRecognitionTaskStatusResponse) {
@@ -702,9 +873,22 @@ class SubtitleRecognitionServer {
       task_id: undefined
     }
 
+    const transcript = finalResult.result ? buildTranscriptAnalysis(finalResult.result) : undefined
+    const transcriptSummary = transcript
+      ? {
+          duration_ms: transcript.duration_ms,
+          word_count: transcript.word_count,
+          untimed_words: transcript.untimed_words,
+          gap_count: transcript.gaps.length,
+          filler_candidate_count: transcript.filler_candidates.length,
+          punctuation_aligned: transcript.punctuation_aligned
+        }
+      : undefined
+
     if (finalResult.result) {
       const artifactPayload = {
         ...summaryPayload,
+        ...(transcript ? { transcript } : {}),
         result: finalResult.result
       }
 
@@ -717,7 +901,7 @@ class SubtitleRecognitionServer {
       })
 
       if (artifact) {
-        return this.formatJsonResult({
+        return this.formatTranscriptResult({
           ...summaryPayload,
           ...(includeResult ? { result: finalResult.result } : {}),
           artifact: {
@@ -725,16 +909,19 @@ class SubtitleRecognitionServer {
             file_path: artifact.filePath,
             relative_path: artifact.relativePath
           },
+          ...(transcriptSummary ? { transcript_summary: transcriptSummary } : {}),
+          ...(transcript ? { transcript_paths: TRANSCRIPT_ARTIFACT_PATHS } : {}),
           result_summary: this.summarizeTaskStatusResult(finalResult)
-        }, isError)
+        }, transcript, isError)
       }
     }
 
-    return this.formatJsonResult({
+    return this.formatTranscriptResult({
       ...summaryPayload,
       ...(includeResult ? { result: finalResult.result } : {}),
+      ...(transcriptSummary ? { transcript_summary: transcriptSummary } : {}),
       result_summary: this.summarizeTaskStatusResult(finalResult)
-    }, isError)
+    }, transcript, isError)
   }
 }
 

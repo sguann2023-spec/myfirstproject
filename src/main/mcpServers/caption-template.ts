@@ -15,7 +15,7 @@ const emphasisTextGuidance = 'This service is for timestamped speech captions, n
 // First sentence of every tool description: codemode namespace summaries keep only the first sentence, so the default design rule must lead and contain no internal ". ".
 const captionDesignRule = 'DEFAULT DESIGN RULE: use varied fonts and animation effects — a non-default CJK-capable font plus a preset family matched to the speech energy, never the plain white noto-sans-cjk-sc default unless the user explicitly wants plain captions — and add remocn keyword emphasis for key spoken terms.'
 const captionCoreBoundary = 'ROLE: caption-template is exclusively for adding timestamped animated subtitles to a person\'s speech; never implement it through Remocn or a scripted substitute.'
-const captionRoutingGuidance = captionCoreBoundary + ' remocn handles independent keyword emphasis and full-screen motion graphics; text-animation handles static captions plus intro/outro/loop titles with no word timing; Jianying 花字 presets belong to draft-elements. CLOSED PRESET CATALOG: only returned preset ids exist; for a reference clip match the closest family and state it is an approximation, never a replica.'
+const captionRoutingGuidance = captionCoreBoundary + ' remocn handles independent keyword emphasis and full-screen motion graphics; text-animation handles static captions plus intro/outro/loop titles with no word timing; Jianying decorative text presets belong to draft-elements. CLOSED PRESET CATALOG: only returned preset ids exist; for a reference clip match the closest family and state it is an approximation, never a replica.'
 const captionCraftGuidance = 'Preview 2-3 meaningfully different font/animation pairings before choosing; check CJK glyphs and readability, then reuse the selected style. Use only returned IDs and supported style fields; one template/font per render, do not invent per-cue styling parameters. Default to finished direct-output video; editable Jianying draft only on explicit user request.'
 
 const tools: Tool[] = [
@@ -34,10 +34,7 @@ const tools: Tool[] = [
   {
     name: 'render_caption_template', title: 'Render Caption Video',
     description: captionDesignRule + ' Burn a caption animation into a LOCAL video and return a new MP4; this renderer does not create editable draft text layers (use draft-elements for editable text). Supply exactly one of captions/srt_path/text; timestamps are absolute ms, word timestamps give speech sync else timing is estimated. Keeps source size/audio, H.264/AAC, max 10 min/4K; workspace-only writes, never overwrites; long-running (31-min timeout). ' + captionCoreBoundary + ' ' + captionCraftGuidance,
-    inputSchema: {
-      ...z.toJSONSchema(renderSchema, { target: 'draft-7' }),
-      oneOf: [{ required: ['captions'] }, { required: ['srt_path'] }, { required: ['text'] }]
-    } as Tool['inputSchema'],
+    inputSchema: z.toJSONSchema(renderSchema, { target: 'draft-7' }) as Tool['inputSchema'],
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
   }
 ]

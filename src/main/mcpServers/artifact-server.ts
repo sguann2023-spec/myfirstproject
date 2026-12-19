@@ -7,11 +7,13 @@ import { artifactTypes, listArtifacts, registerArtifact, type ArtifactType } fro
 import { validatePath } from './filesystem/types'
 import { saveArtifactFile } from './filesystem/tools/download'
 
+const addableArtifactTypes = artifactTypes.filter((type) => type !== 'project')
+
 export default class ArtifactServer {
   public mcpServer = new McpServer({ name: 'artifact_server', version: '1.0.0' }, { capabilities: { tools: {} } })
   constructor(private cwd: string, private runtimeSessionId?: string, private accessiblePaths: string[] = [], private wechatDelivery = false) {
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
-      { name: 'add_artifact', description: 'Save and register an existing session artifact in workspace/artifact; cloud drafts are registered without downloading. Documents must be local txt/html/md/markdown files in the authorized workspace. Skip temporary/test files and outputs already auto-registered; use list_artifacts when unsure. Register updated deliverables again to refresh the existing entry.', inputSchema: { type: 'object', properties: { type: { type: 'string', enum: [...artifactTypes] }, url: { type: 'string' }, filePath: { type: 'string' }, draftId: { type: 'string' }, taskId: { type: 'string' }, source: { type: 'string' }, name: { type: 'string' } }, required: ['type'], additionalProperties: false } },
+      { name: 'add_artifact', description: 'Save and register an existing session artifact in workspace/artifact; cloud drafts are registered without downloading. Documents must be local txt/html/md/markdown files in the authorized workspace. Skip temporary/test files and outputs already auto-registered; use list_artifacts when unsure. Register updated deliverables again to refresh the existing entry. Editing projects (projects/*/project.json) are registered automatically by vectcut-project as project; never register them again as draft.', inputSchema: { type: 'object', properties: { type: { type: 'string', enum: [...addableArtifactTypes] }, url: { type: 'string' }, filePath: { type: 'string' }, draftId: { type: 'string' }, taskId: { type: 'string' }, source: { type: 'string' }, name: { type: 'string' } }, required: ['type'], additionalProperties: false } },
       { name: 'list_artifacts', description: 'List current runtime session artifacts, including automatically generated artifacts.', inputSchema: { type: 'object', properties: { type: { type: 'string', enum: [...artifactTypes] } }, additionalProperties: false } }
     ] }))
     this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async request => {
@@ -24,6 +26,8 @@ export default class ArtifactServer {
         if (request.params.name === 'list_artifacts') result = listArtifacts(this.runtimeSessionId, type)
         else if (request.params.name === 'add_artifact') {
           if (!type) throw new Error('type is required')
+          // 剪辑工程只能由 vectcut-project 登记：手工登记会丢掉 workspaceRoot，预览窗口就打不开。
+          if (type === 'project') throw new Error('剪辑工程由 vectcut-project 自动登记，不支持手工登记')
           const fields: Record<string, string> = {}
           for (const key of ['url', 'filePath', 'draftId', 'taskId', 'source', 'name']) {
             if (args[key] !== undefined) {

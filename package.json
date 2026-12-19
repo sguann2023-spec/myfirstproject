@@ -5,7 +5,7 @@
   "main": "./out/main/index.js",
   "scripts": {
     "start": "NODE_OPTIONS=--max-old-space-size=8192 electron-vite preview",
-    "dev": "pnpm run build:caption-templates && pnpm run rebuild:sqlite:electron && electron-vite",
+    "dev": "pnpm run build:caption-templates && pnpm run build:vectcut-project && pnpm run rebuild:sqlite:electron && electron-vite",
     "debug:vite": "electron-vite -- --inspect --sourcemap --remote-debugging-port=9222",
     "prepare:portable-git:win": "node ./util/prepare-portable-git.js",
     "prepare:portable-python:win": "node ./util/prepare-portable-python.js",
@@ -23,10 +23,12 @@
     "prepare:portable-ffprobe:win": "node ./util/prepare-portable-ffprobe.js --target-platform win32 --target-arches x64",
     "build:protect-util": "node ./util/obfuscate-update-media-metadata.js",
     "build:caption-templates": "node ./util/build-caption-templates.mjs",
+    "build:vectcut-project": "node ./util/build-vectcut-project.mjs",
     "build:caption-template-previews": "node ./util/build-caption-template-previews.mjs",
     "build:remocn-previews": "node ./util/build-remocn-previews.mjs",
     "typecheck:caption-templates": "tsc -p tsconfig.caption-templates.json",
-    "build:vite": "pnpm run build:caption-templates && electron-vite build",
+    "typecheck:vectcut-project": "tsc -p tsconfig.vectcut-project.json",
+    "build:vite": "pnpm run build:caption-templates && pnpm run build:vectcut-project && electron-vite build",
     "build:main": "tsc -p tsconfig.main.json --noEmitOnError false || true && tsc-alias -p tsconfig.main.json && node -e \"const fs=require('fs');const path=require('path');const src=path.join(process.cwd(),'src/main/integration/nutstore/sso/lib/index.mjs');const dst=path.join(process.cwd(),'dist-main/src/main/integration/nutstore/sso/lib/index.mjs');fs.mkdirSync(path.dirname(dst),{recursive:true});fs.copyFileSync(src,dst);\"",
     "build": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64 && pnpm run prepare:portable-git:win && pnpm run prepare:portable-python:win && pnpm run prepare:portable-ffmpeg:win && pnpm run prepare:portable-ffprobe:win && electron-builder --config electron-builder.config.cjs --win",
     "build:mac": "pnpm run build:vite && pnpm run build:protect-util && pnpm run prepare:portable-python:mac && pnpm run prepare:portable-ffmpeg:mac && pnpm run prepare:portable-ffprobe:mac && electron-builder --config electron-builder.config.cjs --mac dmg zip --x64 --arm64",
@@ -664,6 +666,7 @@
       ]
     },
     "patchedDependencies": {
+      "@earendil-works/pi-codemode@1.9.0": "patches/@earendil-works__pi-codemode@1.9.0.patch",
       "@libsql/client@0.17.3": "patches/@libsql__client@0.17.3.patch",
       "app-builder-lib@26.8.1": "patches/app-builder-lib@26.8.1.patch",
       "remotion-captioneer@1.1.0": "patches/remotion-captioneer@1.1.0.patch",

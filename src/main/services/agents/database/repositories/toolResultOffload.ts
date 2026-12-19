@@ -2,10 +2,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, open, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 
-import { getUtf8ByteLength } from '@shared/sessionPayloadLimits'
+import { getUtf8ByteLength, limitInlineToolText } from '@shared/sessionPayloadLimits'
 
 /** Raw tool-result copies above this size live in the workspace, not the database. */
 export const TOOL_RESULT_OFFLOAD_BYTES = 16 * 1024
+/** Inline text kept next to the artifact pointer, so a restored history still shows the result body. */
+export const TOOL_RESULT_PREVIEW_BYTES = 8 * 1024
 export const TOOL_RESULT_DIRECTORY = '.tool-results'
 /** Only the untruncated copies; inline previews stay in the database. */
 const OFFLOADED_KEYS = new Set(['responseRaw', 'rawOutput', 'rawError'])
@@ -183,6 +185,24 @@ export async function offloadToolResults<T>(payload: T, workspace: WorkspaceReso
 }
 
 /**
+ * Keep a bounded inline preview of the tool-result body next to the artifact pointer.
+ * Without it a restored history shows only a file path: the model cannot tell what the
+ * result contained, and re-reading the artifact just produces another pointer.
+ */
+function previewContent(content: unknown[], pointer: OffloadedToolResult): unknown[] {
+  let remaining = TOOL_RESULT_PREVIEW_BYTES
+  const parts = content.map((part) => {
+    const entry = asRecord(part)
+    if (!entry || entry.type !== 'text' || typeof entry.text !== 'string') return part
+    if (remaining <= 0) return { ...entry, text: '[已截断：完整内容见下方文件指针]' }
+    const text = limitInlineToolText(entry.text, { label: '工具结果', maxBytes: remaining })
+    remaining -= getUtf8ByteLength(text)
+    return { ...entry, text }
+  })
+  return [...parts, { type: 'text', text: JSON.stringify(pointer) }]
+}
+
+/**
  * Slim a PI history entry for storage. The in-memory entry keeps its full body;
  * the persisted copy points at the workspace file for oversized tool results.
  */
@@ -193,5 +213,5 @@ export async function offloadPiEntry<T>(entry: T, workspace: WorkspaceResolver):
   if (!message || message.role !== 'toolResult' || !Array.isArray(message.content)) return slimmed
   const pointer = await offloadToolResultValue(message.content, workspace)
   if (!isOffloadedToolResult(pointer)) return slimmed
-  return { ...record, message: { ...message, content: [{ type: 'text', text: JSON.stringify(pointer) }] } } as T
+  return { ...record, message: { ...message, content: previewContent(message.content, pointer) } } as T
 }

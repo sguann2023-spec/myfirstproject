@@ -5,6 +5,7 @@ import enUs from '../../../../../../i18n/locales/en-us.json'
 import zhCn from '../../../../../../i18n/locales/zh-cn.json'
 import zhTw from '../../../../../../i18n/locales/zh-tw.json'
 import { createMissingKeyHandler } from '../../../../../../i18n/missingKeyHandler'
+import { VECTCUT_PROJECT_TOOLS } from '../../../../../../../../main/mcpServers/vectcut-project/tools'
 
 import { getMcpToolDisplayName, parseMcpToolName, shouldHideSearchToolDetails } from '../mcpToolDisplay'
 
@@ -450,6 +451,31 @@ describe('mcpToolDisplay', () => {
       expect(Object.keys(titles).sort()).toEqual([...names].sort())
       expect(Object.values(titles).every((title) => title.length > 0 && !title.includes('Scrapt'))).toBe(true)
     }
+  })
+
+  it.each([
+    ['zh-CN', zhCn, '剪辑工程：创建剪辑工程', '剪辑工程：预览剪辑工程画面'],
+    ['zh-TW', zhTw, '剪輯工程：建立剪輯工程', '剪輯工程：預覽剪輯工程畫面'],
+    ['en-US', enUs, 'Edit Project: Create Project', 'Edit Project: Preview Project Frame']
+  ] as const)('localizes every vectcut-project tool without missing keys in %s', async (language, locale, createTitle, previewTitle) => {
+    const missing = vi.fn()
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, saveMissing: true,
+      missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
+    // The server-level tools are declared in vectcut-project.ts, not in the shared tool table.
+    const names = [...VECTCUT_PROJECT_TOOLS.map((tool) => tool.name),
+      'create_project', 'query_project', 'list_project_fonts', 'open_project_preview', 'capture_project_preview', 'control_project_preview', 'record_project_preview', 'export_project_video', 'add_code_layer', 'remove_code_layer']
+    expect(Object.keys(locale.message.tools.mcp.tools.vectcut_project).sort()).toEqual([...names].sort())
+    for (const tool of names) {
+      for (const name of [`mcp__vectcut__vectcut-project__${tool}`, `mcp__vectcut-project__${tool}`, `vectcut-project:${tool}`]) {
+        const title = getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })
+        expect(title).not.toContain('_')
+        expect(title).not.toContain('Vectcut')
+      }
+    }
+    expect(getMcpToolDisplayName({ serverName: 'vectcut-project', toolName: 'create_project', t: i18n.t })).toBe(createTitle)
+    expect(getMcpToolDisplayName({ serverName: 'vectcut-project', toolName: 'capture_project_preview', t: i18n.t })).toBe(previewTitle)
+    expect(missing).not.toHaveBeenCalled()
   })
   it.each([
     [zhCn, '联网搜索：联网搜索PRO'],

@@ -294,6 +294,26 @@ describe('preview layout', () => {
     expect(layout.height).toBeGreaterThan(49);
     node.destroy();
   });
+  // 草稿预览窗口把画面铺满整窗，scale 会大于 1；padding 跟着放大时末字曾被挤到第二行裁掉。
+  it.each([0.5, 1, 1.5, 2])('keeps every glyph of a scaled draft caption at scale %s', (scale) => {
+    const text = '预览验证 SMOKE';
+    const fontFamily = 'Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const fontSize = 48 * scale;
+    const padding = 8 * scale;
+    const lineHeight = (57.6 * scale) / fontSize;
+    const options = {
+      text, fontSize, fontStyle: 'normal', letterSpacing: 0, lineHeight,
+      availableWidth: 640 * scale - padding * 2, availableHeight: 360 * scale - padding * 2,
+      fixedWidth: null, fixedHeight: null, padding, fontFamily,
+    };
+    const layout = measurePreviewText(options);
+    const node = new PreviewText({
+      text, fontFamily, fontSize, letterSpacing: 0, lineHeight,
+      padding, width: layout.width, height: layout.height, wrap: 'char',
+    });
+    expect(node.textArr.map((row) => row.text).join('')).toBe(text);
+    node.destroy();
+  });
   it.each(['3', '123', '123\n45', 'A\u0301中'])('counts only gaps between characters in %s', (text) => {
     const node = new PreviewText({ text, fontSize: 14, letterSpacing: 0 });
     const widths = node.textArr.map((line) => line.width);

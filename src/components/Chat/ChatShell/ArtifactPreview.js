@@ -1,7 +1,7 @@
 import { AudioGenerationToolBody } from '@renderer/pages/home/Messages/Tools/MessageAgentTools/AudioGenerationTool';
 import { pinnedAudioToOutput } from '../pinnedAudioMetadata';
 import React from 'react';
-import { FileChartLine } from 'lucide-react';
+import { FileChartLine, Clapperboard } from 'lucide-react';
 import MediaPreviewModal from '../MediaPreviewModal';
 
 const VideoItem = ({ video, onOpen, onContextMenu }) => {
@@ -57,11 +57,13 @@ const DraftCover = ({ cover }) => {
 // 点击条目展开轨道预览，导出按钮入队下载。
 const ArtifactPreview = ({
   drafts = [],
+  projects = [],
   audios = [],
   images = [],
   videos = [],
   documents = [],
   onOpenDocument,
+  onOpenProjectPreview,
   sessionActive = false,
   sessionFulfilled = false,
   onPreviewItem,
@@ -115,7 +117,7 @@ const ArtifactPreview = ({
     onPreviewItem?.(draft);
   }, [onPreviewItem, previewDraftKey]);
 
-  const isEmpty = [drafts, audios, images, videos, documents].every((items) => items.length === 0);
+  const isEmpty = [drafts, projects, audios, images, videos, documents].every((items) => items.length === 0);
 
   return (
     <div className="artifact-preview">
@@ -176,6 +178,30 @@ const ArtifactPreview = ({
             ))}
           </div>
         )}
+        {projects.length > 0 && <section aria-label="剪辑工程">
+          <h3 className="artifact-preview__section-title">剪辑工程</h3>
+          <div className="artifact-preview__list">
+            {projects.map((project) => {
+              const title = project.name || project.projectId || '剪辑工程';
+              return <div className="artifact-preview__card" key={project.id}>
+                <div className="artifact-preview__item artifact-preview__item--completed">
+                  <div className="artifact-preview__cover is-placeholder"><Clapperboard size={24} /></div>
+                  <div className="artifact-preview__item-main">
+                    <Text className="artifact-preview__item-title" title={title}>{title}</Text>
+                    <div className="artifact-preview__item-time">{formatDraftUpdatedAt(project.createdAt)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="artifact-preview__open"
+                    onClick={() => onOpenProjectPreview?.(project)}
+                    aria-label={`打开剪辑工程预览 ${title}`}>
+                    打开
+                  </button>
+                </div>
+              </div>;
+            })}
+          </div>
+        </section>}
         {videos.length > 0 && <section aria-label="视频">
           <h3 className="artifact-preview__section-title">视频</h3>
           <div className="artifact-preview__video-grid">

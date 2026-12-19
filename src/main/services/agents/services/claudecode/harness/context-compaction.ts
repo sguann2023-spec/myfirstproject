@@ -5,6 +5,7 @@ import { SessionHistoryChangedError } from './durable-session'
 import type * as AgentCore from './pi-runtime'
 import type { AssistantMessage, Model, Models } from '@earendil-works/pi-ai'
 import type { ContextCompactionEvent } from '@shared/agents/claudecode/types'
+import { MODEL_IMAGE_RESIZE_OPTIONS } from './model-images'
 
 export type ContextCompactionProgress = Omit<ContextCompactionEvent, 'type'>
 
@@ -35,6 +36,13 @@ export function resolveContextBudget(model: Model<any>, limits?: TokenLimits) {
   const triggerTokens = Math.min(Math.floor(contextWindowTokens * 0.7), positive(limits?.compactionTriggerTokens, contextWindowTokens), hardInputTokens)
   return { contextWindowTokens, outputReserve, safetyTokens, hardInputTokens, triggerTokens }
 }
+
+// Providers bill images by pixels, not by their encoded payload. Every image that
+// reaches this estimate has been resized to MODEL_IMAGE_RESIZE_OPTIONS, so charge
+// that ceiling per image (~750 pixels per token). Charging base64 characters
+// instead cost a 500KB image ~170k tokens against ~1-3k real ones, which fired
+// compaction on every request and made image-heavy tails impossible to shrink.
+const MAX_IMAGE_TOKENS = Math.ceil(MODEL_IMAGE_RESIZE_OPTIONS.maxWidth * MODEL_IMAGE_RESIZE_OPTIONS.maxHeight / 750)
 
 // Pi's chars/4 heuristic undercounts CJK. Keep it as a lower bound, but charge
 // non-ASCII code points individually; these are estimates, not tokenizer counts.
@@ -79,11 +87,7 @@ export function createContextCompactor(input: {
     let imageTokens = 0
     if ('content' in message && Array.isArray(message.content)) {
       for (const part of message.content as Array<{ type: string; data?: string }>) {
-        if (part.type === 'image' && typeof part.data === 'string') {
-          // Base64 data URLs tokenize at ~1 token per 3 chars; the previous flat
-          // 1200/image drastically underestimated real payloads (300KB ≈ 100k tokens).
-          imageTokens += Math.ceil(part.data.length / 3)
-        }
+        if (part.type === 'image' && typeof part.data === 'string') imageTokens += MAX_IMAGE_TOKENS
       }
     }
     return Math.max(core.estimateTokens(message), estimateContextText(messageText(message)) + imageTokens) + 8

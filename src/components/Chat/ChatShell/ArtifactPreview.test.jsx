@@ -49,6 +49,22 @@ it('shows audio after drafts and passes only actual billing and duration', async
   expect(container.textContent).toContain('My draft');
   expect(player.mock.calls[0][0].output).toEqual({ status: 'completed', audio_url: 'test.mp3', billing, duration_seconds: 12 });
 });
+it('offers only a preview action for edit projects, never an export', async () => {
+  const open = vi.fn();
+  const project = { id: 'p1', projectId: 'demo', name: '我的剪辑工程', createdAt: 1 };
+  await act(async () => root.render(<ArtifactPreview projects={[project]} onOpenProjectPreview={open} />));
+  const section = container.querySelector('section[aria-label="剪辑工程"]');
+  expect(section).not.toBeNull();
+  expect(section.querySelector('h3').textContent).toBe('剪辑工程');
+  expect(section.textContent).toContain('我的剪辑工程');
+  expect(section.querySelector('.artifact-preview__export')).toBeNull();
+  expect(section.textContent).not.toContain('导出');
+  const button = section.querySelector('button.artifact-preview__open');
+  expect(button.textContent).toBe('打开');
+  await act(async () => button.click());
+  expect(open).toHaveBeenCalledWith(project);
+  expect(container.querySelector('.artifact-preview__track')).toBeNull();
+});
 it('renders audio-only pinned panel and supports keyboard activation', async () => {
   const onClick = vi.fn();
   await act(async () => root.render(<PinnedArtifactPannel audios={[audio]} onClick={onClick} />));
@@ -113,7 +129,7 @@ it('renders document source entry after media and opens only on click', async ()
   expect(previewCss).toMatch(/\.artifact-preview__cover\s*\{[^}]*width: 48px;[^}]*height: 48px;[^}]*border-radius: 12px;[^}]*background: #f0f0f0;/);
   expect(previewCss).toMatch(/\.artifact-preview__item-title\s*\{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/);
   expect(previewCss).toMatch(/\.artifact-preview__list\s*\{[^}]*padding: 0 16px 16px;/);
-  expect(previewCss).toMatch(/\.artifact-preview__export\s*\{[^}]*border-radius: 999px;/);
+  expect(previewCss).toMatch(/\.artifact-preview__export,\s*\.artifact-preview__open\s*\{[^}]*border-radius: 999px;/);
   expect(container.querySelector('iframe')).toBeNull();
   expect(open).not.toHaveBeenCalled();
   await act(async () => container.querySelector('section[aria-label="文档"] button').click());

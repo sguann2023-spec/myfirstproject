@@ -32,6 +32,14 @@ async function bootstrap() {
     return
   }
 
+  if (view === 'vectcut-project-preview') {
+    const { default: ProjectPreviewPage } = await import('../../page/ProjectPreviewPage/ProjectPreviewPage.jsx')
+    document.title = '剪辑工程预览'
+    document.getElementById('spinner')?.remove()
+    root.render(<ProjectPreviewPage />)
+    return
+  }
+
   if (view === 'settings') {
     const { default: SettingPage } = await import('../../page/SettingPage/SettingPage.jsx');
     root.render(

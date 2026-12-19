@@ -130,7 +130,10 @@ type PiStopReason = import('@earendil-works/pi-ai').StopReason
 type PiUsage = import('@earendil-works/pi-ai').Usage
 type PiTextContent = import('@earendil-works/pi-ai').TextContent
 type PiImageContent = import('@earendil-works/pi-ai').ImageContent
-type PiAgentHarnessTool = import('./native-tools').HostTool
+type PiAgentHarnessTool = import('./native-tools').HostTool & { namespaceInstructions?: string }
+
+// The MCP tool catalog is English-only, so BM25 tool search matches English text only: a Chinese query finds nothing.
+const CODEMODE_SEARCH_LANGUAGE_GUIDANCE = 'Tool search in scripts matches English text only. Search with English keywords or exact tool names, for example `await api({ query: "add video clip" })`; a query in another language matches no tool.'
 
 type PiPackageBridge = {
   agentCore: PiAgentCoreModule
@@ -911,6 +914,8 @@ export async function buildMcpTools(input: {
         })
         continue
       }
+      // Server instructions describe the whole namespace once, instead of every tool repeating them in its description.
+      const namespaceInstructions = bridge.client.getInstructions()
 
       for (const tool of listedTools) {
         const namespacedName = buildVectcutMcpToolName(runtimeNamespace, tool.name)
@@ -932,6 +937,7 @@ export async function buildMcpTools(input: {
           description: tool.description ? `[${serverKey}] ${tool.description}` : `[${serverKey}] ${tool.name}`,
           parameters: (tool.inputSchema as any) ?? {},
           outputSchema: tool.outputSchema,
+          ...(namespaceInstructions ? { namespaceInstructions } : {}),
           async execute(
             toolCallId: string,
             rawParams: unknown,
@@ -1414,7 +1420,8 @@ export async function buildPiRuntimeBridge(input: {
     const systemPrompt = [
       invokeContext.prompt.systemPrompt,
       buildImageInputGuidance(invokeContext.runtime.model?.supportsImageInput === true),
-      codemode.promptSection
+      codemode.promptSection,
+      CODEMODE_SEARCH_LANGUAGE_GUIDANCE
     ].filter(Boolean).join('\n\n')
     const harness = new packageBridge.agentCore.DurableAgentAdapter({
       session,
@@ -1500,7 +1507,10 @@ export async function buildPiRuntimeBridge(input: {
       if (context.isError) return undefined
       const artifact = mcpToolNames.has(context.toolName)
         ? projectMcpArtifactForContext(context, invokeContext.runtime.workspacePath) : undefined
-      if (artifact) return artifact
+      if (artifact) {
+        if (!artifact.content.some((part: any) => part.type === 'image')) return artifact
+        return { ...artifact, content: await normalizeModelImageContent(artifact.content, input.signal) }
+      }
       if (!Array.isArray(context.content) || !context.content.some((part: any) => part.type === 'image')) return undefined
       return {
         content: await normalizeModelImageContent(context.content, input.signal),

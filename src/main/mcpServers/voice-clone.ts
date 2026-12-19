@@ -8,7 +8,7 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 export const CLONE_VOICE_TOOL: Tool = {
   name: 'clone_voice',
   description:
-    'Clone a voice from reference audio you own or have explicit permission to use. Supports minimax (default), fish and elevenlabs. HTTP(S) URLs, file URLs and absolute local audio paths are supported; local files are uploaded without transcoding. ElevenLabs supports multiple samples and requires an eligible membership with a free clone slot. The backend handles billing and saves the voice to the current account. Use the returned voice_id and request.provider with generate_speech. This creates a new voice and is not idempotent; do not automatically retry a failed or interrupted request.',
+    'Clone a voice from reference audio you own or have explicit permission to use. Supports minimax (default), fish and elevenlabs. Provide file_url or file_urls (at least one). HTTP(S) URLs, file URLs and absolute local audio paths are supported; local files are uploaded without transcoding. ElevenLabs supports multiple samples and requires an eligible membership with a free clone slot. The backend handles billing and saves the voice to the current account. Use the returned voice_id and request.provider with generate_speech. This creates a new voice and is not idempotent; do not automatically retry a failed or interrupted request.',
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   inputSchema: {
     type: 'object',
@@ -30,8 +30,7 @@ export const CLONE_VOICE_TOOL: Tool = {
       },
       remove_background_noise: { type: 'boolean', description: 'Remove background noise from reference samples. Only supported by elevenlabs; defaults to false.' }
     },
-    additionalProperties: false,
-    anyOf: [{ required: ['file_url'] }, { required: ['file_urls'] }]
+    additionalProperties: false
   }
 }
 

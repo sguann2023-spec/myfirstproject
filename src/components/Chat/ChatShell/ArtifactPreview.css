@@ -126,7 +126,8 @@
   font-weight: 500;
 }
 
-.artifact-preview__export {
+.artifact-preview__export,
+.artifact-preview__open {
   flex-shrink: 0;
   padding: 4px 12px;
   border-radius: 999px;

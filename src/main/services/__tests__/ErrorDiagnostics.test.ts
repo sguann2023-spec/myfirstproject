@@ -54,4 +54,12 @@ describe('createErrorDiagnostic update network guidance', () => {
     const diagnostic = updateError('sha512 checksum mismatch, expected abc, got def')
     expect(diagnostic.code).toBe('UPDATE_NETWORK_OR_PACKAGE')
   })
+
+  it('classifies the macOS ditto "No space left on device" install failure as disk space', () => {
+    const diagnostic = updateError(
+      'ditto: /Users/x/Library/Caches/com.vectcut.app.ShipIt/update.abc/流光剪辑.app/Contents/Resources/app.asar: No space left on device\nditto: Couldn\'t read pkzip signature.'
+    )
+    expect(diagnostic.code).toBe('UPDATE_DISK_SPACE')
+    expect(diagnostic.guidance).toContain('磁盘空间不足')
+  })
 })

@@ -13,7 +13,7 @@ export function createErrorDiagnostic(
   let guidance = kind === 'update-error'
     ? '更新失败不影响继续登录。请关闭安装器和应用后重试；仍失败时，重启电脑并使用完整安装包覆盖安装到原目录。不要删除用户数据。'
     : '请检查网络后点击“重新初始化”；仍失败时，完全退出并重启应用。请勿删除用户数据，将错误详情截图发给客服。'
-  if (/ENOSPC|disk.*full|not enough space/i.test(original.message)) {
+  if (/ENOSPC|disk.*full|not enough space|no space left/i.test(original.message)) {
     code = 'UPDATE_DISK_SPACE'
     guidance = '磁盘空间不足。请清理系统盘和安装盘空间，然后重新下载更新。'
   } else if (/EACCES|EPERM|access.*denied|permission/i.test(original.message)) {

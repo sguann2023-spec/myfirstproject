@@ -367,6 +367,16 @@ describe('CrashReportService', () => {
     ])
   })
 
+  it('caps the number of dumps attached to a single report', async () => {
+    nextSession().record('render-process-gone', { reason: 'crashed' }, true)
+    for (let index = 0; index < 25; index++) addDump(`dump-${index}.dmp`)
+    await nextSession().sendPendingReports()
+    const report = JSON.parse(archive().readAsText('report.json'))
+    expect(report.attachments).toHaveLength(25)
+    expect(report.attachments.filter((entry: any) => entry.status === 'attached')).toHaveLength(20)
+    expect(report.attachments.filter((entry: any) => entry.status === 'omitted-count-limit')).toHaveLength(5)
+  })
+
   it('does not follow dump symlinks outside Crashpad', async () => {
     nextSession().record('render-process-gone', { reason: 'crashed' }, true)
     const outside = path.join(directory, 'private.dmp')

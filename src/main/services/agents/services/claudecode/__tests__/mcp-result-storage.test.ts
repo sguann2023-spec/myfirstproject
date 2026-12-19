@@ -44,7 +44,7 @@ describe('MCP result preservation', () => {
     expect(payload.content[1].data).not.toContain('aaaa')
   })
 
-  it.each(['image', 'base64-json', 'structured-image'] as const)('offloads %s without retaining base64 in model content or details', async kind => {
+  it.each(['image', 'base64-json', 'structured-image'] as const)('keeps image blocks inline and out of the artifact for %s', async kind => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'mcp-results-'))
     try {
       const base64 = 'a'.repeat(40 * 1024)
@@ -56,27 +56,55 @@ describe('MCP result preservation', () => {
             image_base64: base64, billing: { total_consumed_points: 2 }
           } }
       const preserved = await preserveMcpResult(original, directory)
+      // Raw results remain available to nested Codemode scripts.
+      expect(preserved.content).toBe(original.content)
+      const details = preserved.details as any
+      if (kind === 'image') {
+        // 图片本身不算体积：没有可落盘的非图片内容，就不该产生 artifact。
+        expect(details?.artifact).toBeUndefined()
+        expect(projectMcpArtifactForContext(preserved, directory)).toBeUndefined()
+        return
+      }
       const projected = projectMcpArtifactForContext(preserved, directory)!
-      expect(projected.content).toHaveLength(1)
-      expect(projected.content[0].type).toBe('text')
-      const reference = JSON.parse(projected.content[0].text)
+      const pointer = projected.content[0] as { type: 'text'; text: string }
+      expect(pointer.type).toBe('text')
+      const reference = JSON.parse(pointer.text)
       expect(reference.offloaded).toBe(true)
-      expect(reference.artifact.file_path).toBe((preserved.details as any).artifact.file_path)
+      expect(reference.artifact.file_path).toBe(details.artifact.file_path)
       expect(projected.details.artifact).toEqual(reference.artifact)
-      expect(JSON.stringify(projected)).not.toContain(base64)
-      expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(16 * 1024)
       const saved = JSON.parse(await readFile(reference.artifact.file_path, 'utf8'))
       if (kind === 'base64-json') {
         expect(saved.image_base64).toBe(base64)
       } else {
-        expect(saved).toEqual(original)
+        expect(saved.structuredContent.image_base64).toBe(base64)
       }
       if (kind === 'structured-image') {
         expect(projected.details.billing).toEqual({ total_consumed_points: 2 })
         expect(projected.details).not.toHaveProperty('image_base64')
       }
-      // Raw results remain available to nested Codemode scripts.
-      expect(preserved.content).toBe(original.content)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('offloads large non-image results with a pointer and no base64 anywhere', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'mcp-results-'))
+    try {
+      const base64 = 'b'.repeat(40 * 1024)
+      const original = {
+        content: [
+          { type: 'text', text: JSON.stringify({ rows: Array.from({ length: 400 }, (_, id) => ({ id, desc: 'x'.repeat(120) })) }) },
+          { type: 'image', data: base64, mimeType: 'image/jpeg' }
+        ]
+      }
+      const preserved = await preserveMcpResult(original, directory)
+      const projected = projectMcpArtifactForContext(preserved, directory)!
+      expect(projected.content).toHaveLength(2)
+      expect(projected.content[1]).toEqual({ type: 'image', data: base64, mimeType: 'image/jpeg' })
+      const saved = await readFile((preserved.details as any).artifact.file_path, 'utf8')
+      expect(saved).not.toContain(base64)
+      expect(saved).toContain('image base64 omitted from artifact')
+      expect(JSON.parse(saved).content[1].data).toContain('omitted')
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -92,11 +120,16 @@ describe('MCP result preservation', () => {
     } }, '/unused')).toBeUndefined()
   })
 
-  it('projects tool results before Pi persists them and builds the next model context', async () => {
+  it('projects tool results before Pi persists them and keeps images in the model context', async () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'mcp-results-'))
     try {
       const base64 = 'a'.repeat(40 * 1024)
-      const original = { content: [{ type: 'image', data: base64, mimeType: 'image/png' }] }
+      const original = {
+        content: [
+          { type: 'text', text: JSON.stringify({ rows: Array.from({ length: 400 }, (_, id) => ({ id, desc: 'x'.repeat(120) })) }) },
+          { type: 'image', data: base64, mimeType: 'image/png' }
+        ]
+      }
       const session = new DurableSession(new InMemorySessionStorage())
       const requests: string[] = []
       const model = { id: 'test', provider: 'test', api: 'openai-completions' }
@@ -125,15 +158,16 @@ describe('MCP result preservation', () => {
       await harness.prompt('inspect')
       expect(requests).toHaveLength(2)
       expect(requests[1]).toContain('offloaded')
-      expect(requests[1]).not.toContain(base64)
+      // 图片必须留在模型上下文里，而不是让模型去 artifact 里翻 base64。
+      expect(requests[1]).toContain(base64)
       const context = await session.buildContext()
-      expect(JSON.stringify(context)).not.toContain(base64)
+      expect(JSON.stringify(context)).toContain(base64)
       const toolResult = context.messages.find(message => message.role === 'toolResult') as any
       expect(toolResult.toolCallId).toBe('call-1')
       expect(toolResult.toolName).toBe('mcp__test__image')
       expect(toolResult.isError).toBe(false)
-      const saved = JSON.parse(await readFile(toolResult.details.artifact.file_path, 'utf8'))
-      expect(saved).toEqual(original)
+      const saved = await readFile(toolResult.details.artifact.file_path, 'utf8')
+      expect(saved).not.toContain(base64)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

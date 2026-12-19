@@ -1,0 +1,647 @@
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import sharp from 'sharp'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const state = vi.hoisted(() => ({ handlers: new Map<string, any>(), resources: '', sent: [] as [string, any][], opened: [] as string[], waited: [] as string[], instructions: '' }))
+vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }) } }))
+vi.mock('@main/services/artifactIndex', () => ({ registerArtifact: (input: any) => ({ id: 'artifact-1', createdAt: 1, ...input }) }))
+vi.mock('@main/services/WindowService', () => ({
+  windowService: { getMainWindow: () => ({ webContents: { send: (channel: string, payload: any) => state.sent.push([channel, payload]) } }) }
+}))
+vi.mock('../vectcut-project/previewTab', () => ({
+  isPreviewOpen: (file: string) => state.opened.includes(file),
+  showPreviewTab: async (file: string) => { state.opened.push(file); return { width: 960, height: 540 } },
+  openProjectPreview: async (file: string) => { state.waited.push(file); return { width: 960, height: 540 } }
+}))
+vi.mock('@main/utils', () => ({
+  getResourcePath: () => state.resources,
+  toAsarUnpackedPath: (value: string) => value
+}))
+vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
+  McpServer: class {
+    server = { setRequestHandler: (schema: any, handler: any) => state.handlers.set(schema.shape.method.value, handler) }
+    constructor(_info: any, options?: { instructions?: string }) { state.instructions = options?.instructions ?? '' }
+  }
+}))
+
+import VectCutProjectServer from '../vectcut-project'
+import { compileCodeLayer } from '../vectcut-project/codeLayer'
+import { buildProps, captureProjectFrames } from '../vectcut-project/render'
+import { ProjectStore } from '../vectcut-project/store'
+
+const resources = fileURLToPath(new URL('../../../../resources', import.meta.url))
+const ffmpeg = path.join(resources, 'ffmpeg', process.platform, process.arch, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
+const RED_CODE = `import { AbsoluteFill, useCurrentFrame, interpolate } from 'remotion';
+export default function Red() {
+  const frame = useCurrentFrame();
+  return <AbsoluteFill style={{ backgroundColor: 'rgb(255,0,0)', opacity: interpolate(frame, [0, 30], [0, 1]) }} />;
+}`
+let root: string
+let store: ProjectStore
+
+const FONT_PROBE = `import { AbsoluteFill, continueRender, delayRender } from 'remotion';
+import { useEffect, useState } from 'react';
+import { loadFont } from '@remotion/google-fonts/Manrope';
+const { fontFamily, waitUntilDone } = loadFont('normal', { weights: ['600'], subsets: ['latin'] });
+export default function FontProbe() {
+  const [handle] = useState(() => delayRender('font probe'));
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    waitUntilDone().then(async () => {
+      setReady(true);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      continueRender(handle);
+    });
+  }, [handle]);
+  const loaded = ready && [...document.fonts].some((face) => face.family.replace(/["']/g, '') === 'VectCutGoogleFont-Manrope' && face.status === 'loaded');
+  return <AbsoluteFill style={{ backgroundColor: loaded ? 'rgb(0,255,0)' : 'rgb(255,0,0)', fontFamily }} />;
+}`
+
+const FONTSOURCE_PROBE = `import { AbsoluteFill, continueRender, delayRender } from 'remotion';
+import { useEffect, useState } from 'react';
+import '@fontsource/manrope/latin-800.css';
+export default function FontsourceProbe() {
+  const [handle] = useState(() => delayRender('fontsource probe'));
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const started = Date.now();
+    const check = () => {
+      const loaded = [...document.fonts].some((face) => face.family.replace(/["']/g, '') === 'Manrope' && face.status === 'loaded');
+      if (loaded || Date.now() - started > 15000) {
+        setReady(loaded);
+        requestAnimationFrame(() => requestAnimationFrame(() => continueRender(handle)));
+        return;
+      }
+      requestAnimationFrame(check);
+    };
+    check();
+  }, [handle]);
+  return <AbsoluteFill style={{ backgroundColor: ready ? 'rgb(0,255,0)' : 'rgb(255,0,0)' }} />;
+}`
+
+const call = async (name: string, args: Record<string, unknown> = {}) =>
+  state.handlers.get('tools/call')({ params: { name, arguments: args } }, { signal: new AbortController().signal })
+const data = (result: any) => JSON.parse(result.content[0].text)
+const ok = async (name: string, args: Record<string, unknown> = {}) => {
+  const result = await call(name, args)
+  const payload = data(result)
+  if (!payload.success) throw new Error(`${name} failed: ${payload.error}`)
+  return payload.output
+}
+
+beforeEach(async () => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vectcut-project-')))
+  state.resources = resources
+  state.handlers.clear()
+  state.sent.length = 0
+  state.opened.length = 0
+  state.waited.length = 0
+  store = new ProjectStore(root)
+  new VectCutProjectServer(root)
+  await sharp({ create: { width: 320, height: 240, channels: 3, background: '#2244aa' } }).png().toFile(path.join(root, 'photo.png'))
+  execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=30:duration=2', '-pix_fmt', 'yuv420p', '-y', path.join(root, 'clip.mp4')])
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe('vectcut-project 本地剪辑工程', () => {
+  it('工具表覆盖核心编辑与预览', async () => {
+    const { tools } = await state.handlers.get('tools/list')({ params: {} })
+    const names = tools.map((tool: any) => tool.name)
+    for (const name of ['create_project', 'query_project', 'capture_project_preview', 'list_project_fonts',
+      'add_video', 'add_image', 'add_text', 'add_audio', 'add_subtitle', 'add_video_keyframe',
+      'modify_text', 'remove_video', 'add_batch_text', 'add_code_layer', 'modify_code_layer', 'remove_code_layer',
+      'add_caption_layer', 'modify_caption_layer', 'remove_caption_layer']) {
+      expect(names).toContain(name)
+    }
+    expect(names).not.toContain('add_sticker')
+  })
+
+  it('创建工程就打开预览标签页，后续编辑不重复抢焦点', async () => {
+    new VectCutProjectServer(root, 'runtime-preview-owner')
+    const created = await ok('create_project', { project_id: 'autoopen', width: 640, height: 360 })
+    expect(created.preview).toEqual({ width: 960, height: 540 })
+    expect(state.opened).toEqual([path.join(root, 'projects/autoopen/project.json')])
+    // 开页即返回，不等 guest 冷启动就绪（dev 下要一分多钟）。
+    expect(state.waited).toHaveLength(0)
+    await ok('add_text', { project_id: 'autoopen', text: '你好', start: 0, end: 1 })
+    expect(state.opened).toHaveLength(1)
+    expect(state.waited).toHaveLength(0)
+  })
+
+  it('没有 create_project 也会为隐式默认工程开标签页', async () => {
+    new VectCutProjectServer(root, 'runtime-preview-owner')
+    await ok('add_text', { text: '你好', start: 0, end: 1 })
+    expect(state.opened).toHaveLength(1)
+  })
+
+  it('没有会话时不开预览标签页', async () => {
+    await ok('create_project', { project_id: 'nosession', width: 640, height: 360 })
+    expect(state.opened).toHaveLength(0)
+  })
+
+  it('有会话时把工程登记成产物，供产物面板打开预览', async () => {
+    new VectCutProjectServer(root, 'runtime-project-owner')
+    await ok('create_project', { project_id: 'artifacted', width: 640, height: 360, name: '产物工程' })
+    await ok('add_text', { project_id: 'artifacted', text: '你好', start: 0, end: 1 })
+    expect(state.sent.length).toBe(2)
+    for (const [channel, payload] of state.sent) {
+      expect(channel).toBe('app:artifact-registered')
+      expect(payload).toMatchObject({
+        type: 'project',
+        runtimeSessionId: 'runtime-project-owner',
+        projectId: 'artifacted',
+        name: '产物工程',
+        filePath: path.join(root, 'projects/artifacted/project.json'),
+        workspaceRoot: root
+      })
+    }
+  })
+
+  it('没有会话时不登记产物', async () => {
+    await ok('create_project', { project_id: 'anonymous', width: 640, height: 360 })
+    expect(state.sent).toHaveLength(0)
+  })
+
+  it('编辑只改写本地 project.json 并持久化', async () => {
+    const created = await ok('create_project', { project_id: 'demo', width: 640, height: 360 })
+    expect(created.path).toBe(path.join(root, 'projects/demo/project.json'))
+    expect(fs.existsSync(created.path)).toBe(true)
+
+    const video = await ok('add_video', { project_id: 'demo', video_url: 'clip.mp4', start: 0, end: 1 })
+    const text = await ok('add_text', { project_id: 'demo', text: '你好，剪辑工程', start: 0, end: 1, font_size: 12 })
+    const project = await store.load('demo')
+    expect(project.duration).toBe(1_000_000)
+    expect(project.materials.videos[0].id).toBe(video.material_id)
+    expect(project.materials.texts[0].id).toBe(text.material_id)
+    expect(JSON.parse(project.materials.texts[0].content).text).toBe('你好，剪辑工程')
+
+    const queried = await ok('query_project', { project_id: 'demo' })
+    expect(queried.duration).toBe(1)
+    expect(queried.tracks.flatMap((track: any) => track.segments).map((segment: any) => segment.material_id))
+      .toEqual(expect.arrayContaining([video.material_id, text.material_id]))
+  })
+
+  it('modify_text 保留未指定的样式，remove 回收素材', async () => {
+    const text = await ok('add_text', { text: '原文', start: 0, end: 2, font_color: '#FF0000', font_size: 10 })
+    await ok('modify_text', { material_id: text.material_id, text: '改后' })
+    let project = await store.load('default')
+    let material = project.materials.texts[0]
+    expect(JSON.parse(material.content).text).toBe('改后')
+    expect(JSON.parse(material.content).styles[0].fill.content.solid.color).toEqual([1, 0, 0])
+    expect(material.font_size).toBe(10)
+
+    await ok('remove_text', { material_id: text.material_id })
+    project = await store.load('default')
+    expect(project.materials.texts).toHaveLength(0)
+    expect(project.tracks).toHaveLength(0)
+    expect(project.duration).toBe(0)
+  })
+
+  it('关键帧按时间排序写入，px 位移换算成半画布比例', async () => {
+    const video = await ok('add_video', { video_url: 'clip.mp4', start: 0, end: 2 })
+    await ok('add_video_keyframe', {
+      material_id: video.material_id,
+      property_types: ['position_x_px', 'uniform_scale', 'uniform_scale'],
+      times: [1, 0, 1],
+      values: [108, 1, 1.5]
+    })
+    const project = await store.load('default')
+    const segment = project.tracks[0].segments[0]
+    for (const type of ['scale_x', 'scale_y']) {
+      const scale = segment.common_keyframes.find((group) => group.property_type === type)!
+      expect(scale.keyframe_list.map((frame) => frame.time_offset)).toEqual([0, 1_000_000])
+      expect(scale.keyframe_list.map((frame) => frame.values[0])).toEqual([1, 1.5])
+    }
+    const position = segment.common_keyframes.find((group) => group.property_type === 'position_x')!
+    expect(position.keyframe_list[0].values[0]).toBeCloseTo(108 / 540, 6)
+  })
+
+  it('同轨时间重叠自动换轨：后加的文字压在新轨道上', async () => {
+    const first = await ok('add_text', { text: '你好vectcut', start: 0, end: 3 })
+    const second = await ok('add_text', { text: 'hello,', start: 2, end: 2.5 })
+    expect(second.track_name).not.toBe(first.track_name)
+    const project = await store.load('default')
+    const textTracks = project.tracks.filter((track) => track.type === 'text')
+    expect(textTracks).toHaveLength(2)
+    expect(textTracks[0].segments).toHaveLength(1)
+    expect(textTracks[1].segments).toHaveLength(1)
+    expect(textTracks[1].render_index).toBeGreaterThan(textTracks[0].render_index)
+  })
+
+  it('首尾相接的片段留在同一条轨道', async () => {
+    await ok('add_video', { video_url: 'clip.mp4', start: 0, end: 1 })
+    const second = await ok('add_video', { video_url: 'clip.mp4', start: 0, end: 1, target_start: 1 })
+    expect(second.track_name).toBe('video_main')
+    const project = await store.load('default')
+    expect(project.tracks.filter((track) => track.type === 'video')).toHaveLength(1)
+    expect(project.tracks[0].segments).toHaveLength(2)
+  })
+
+  it('显式指定的轨道重叠时报错，不静默叠在一起', async () => {
+    await ok('add_text', { text: '甲', start: 0, end: 3 })
+    const payload = data(await call('add_text', { text: '乙', start: 2, end: 2.5, track_name: 'text_main' }))
+    expect(payload.success).toBe(false)
+    expect(payload.error).toContain('重叠')
+  })
+
+  it('modify_text 改时间改出重叠时自动换轨', async () => {
+    const first = await ok('add_text', { text: '甲', start: 0, end: 1 })
+    const second = await ok('add_text', { text: '乙', start: 2, end: 3 })
+    const moved = await ok('modify_text', { material_id: second.material_id, start: 0.5, end: 0.8 })
+    expect(moved.track_name).not.toBe(first.track_name)
+    const project = await store.load('default')
+    for (const track of project.tracks) {
+      const ranges = track.segments.map((segment) => [segment.target_timerange.start, segment.target_timerange.start + segment.target_timerange.duration])
+      for (let index = 1; index < ranges.length; index++) expect(ranges[index][0]).toBeGreaterThanOrEqual(ranges[index - 1][1])
+    }
+  })
+
+  it('代码图层live渲染：预览帧里是代码画出来的画面，不是先合成的视频', async () => {
+    await ok('create_project', { project_id: 'code', width: 320, height: 240 })
+    const layer = await ok('add_code_layer', {
+      project_id: 'code',
+      name: '红色动效',
+      code: RED_CODE,
+      start: 0,
+      end: 2
+    })
+    expect(layer.track_name).toBe('code_main')
+    const project = await store.load('code')
+    expect(project.materials.codes).toHaveLength(1)
+    expect(project.tracks.find((track) => track.type === 'code')!.render_index).toBeGreaterThan(15000)
+    const [frame] = await captureProjectFrames(project, [1], root, new AbortController().signal)
+    const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let red = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] > 200 && pixels[index + 1] < 60 && pixels[index + 2] < 60) red++
+    }
+    expect(red).toBeGreaterThan(320 * 240 * 0.9)
+  }, 180_000)
+
+  it('代码图层编译失败直接报错，不留下坏工程', async () => {
+    const payload = data(await call('add_code_layer', { code: 'export default function ( {', start: 0, end: 1 }))
+    expect(payload.success).toBe(false)
+    expect(payload.error).toContain('编译失败')
+    const project = await store.load('default')
+    expect(project.materials.codes).toHaveLength(0)
+    expect(project.tracks).toHaveLength(0)
+  })
+
+  it('代码图层只允许桥接内的 import，外部依赖报错', async () => {
+    const payload = data(await call('add_code_layer', { code: "import lodash from 'lodash'; export default () => lodash.camelCase('a b');", start: 0, end: 1 }))
+    expect(payload.success).toBe(false)
+    expect(payload.error).toContain('lodash')
+  })
+
+  it('代码图层写死素材路径直接编译失败，不等导出时才 404', async () => {
+    const payload = data(await call('add_code_layer', {
+      code: "import { OffthreadVideo } from 'remotion';\nexport default function () { return <OffthreadVideo src=\"assets/cutout.webm\" /> }",
+      start: 0,
+      end: 1
+    }))
+    expect(payload.success).toBe(false)
+    expect(payload.error).toContain('asset(')
+    expect((await store.load('default')).materials.codes).toHaveLength(0)
+  })
+
+  it('code_file 与 assets：不用内联源码，素材登记后用 asset() 取 URL', async () => {
+    fs.mkdirSync(path.join(root, 'layers'))
+    fs.writeFileSync(path.join(root, 'layers', 'Sticker.tsx'), `import { AbsoluteFill, Img } from 'remotion';
+import { asset } from 'vectcut';
+export default function Sticker() { return <AbsoluteFill><Img src={asset('photo.png')} /></AbsoluteFill> }`)
+    await ok('add_code_layer', { code_file: 'layers/Sticker.tsx', assets: ['photo.png'], start: 0, end: 1 })
+    const project = await store.load('default')
+    expect(project.materials.codes[0].code).toContain("asset('photo.png')")
+    expect(project.materials.codes[0].assets).toEqual(['photo.png'])
+    const { props, files } = await buildProps(project, { workspaceRoot: root })
+    expect(files[props.layerAssets['photo.png']]).toBe(path.join(root, 'photo.png'))
+    const both = data(await call('add_code_layer', { code: RED_CODE, code_file: 'layers/Sticker.tsx', start: 0, end: 1 }))
+    expect(both.success).toBe(false)
+    const missing = data(await call('add_code_layer', { code: RED_CODE, assets: ['nope.png'], start: 0, end: 1 }))
+    expect(missing.success).toBe(false)
+    expect(missing.error).toContain('不存在')
+  })
+
+  it('同一段代码挂到不同图层各自编译，缓存不串全局名', async () => {
+    const code = `import { AbsoluteFill } from 'remotion';
+export default function Sticker() { return <AbsoluteFill /> }`
+    const first = await compileCodeLayer(code, 'code-aaa', root)
+    const second = await compileCodeLayer(code, 'code-bbb', root)
+    expect(first).not.toBe(second)
+    expect(fs.readFileSync(first, 'utf8')).toContain('__vectcutCode_code_aaa')
+    expect(fs.readFileSync(second, 'utf8')).toContain('__vectcutCode_code_bbb')
+    expect(await compileCodeLayer(code, 'code-aaa', root)).toBe(first)
+  })
+
+  it('直接引用工作区外的原始素材，拒绝远程 URL', async () => {
+    const outside = path.join(os.tmpdir(), 'vectcut-project-outside.png')
+    await sharp({ create: { width: 8, height: 8, channels: 3, background: '#000000' } }).png().toFile(outside)
+    try {
+      await ok('add_image', { image_url: outside, end: 1 })
+      expect(fs.readFileSync(outside).length).toBeGreaterThan(0)
+      expect(data(await call('add_video', { video_url: 'https://example.com/a.mp4' })).success).toBe(false)
+    } finally {
+      fs.rmSync(outside, { force: true })
+    }
+  })
+
+  it('srt 字幕按时间轴落成多个文本片段', async () => {
+    fs.writeFileSync(path.join(root, 'lines.srt'), '1\n00:00:00,000 --> 00:00:01,000\n第一句\n\n2\n00:00:01,000 --> 00:00:02,500\n第二句\n')
+    await ok('add_video', { video_url: 'clip.mp4', start: 0, end: 2 })
+    const output = await ok('add_subtitle', { srt: 'lines.srt' })
+    expect(output.material_ids).toHaveLength(2)
+    const project = await store.load('default')
+    const texts = project.tracks.find((track) => track.type === 'text')!.segments
+    expect(texts.map((segment) => segment.target_timerange.start)).toEqual([0, 1_000_000])
+    expect(texts[1].target_timerange.duration).toBe(1_500_000)
+  })
+
+  it('后加的同类轨道压在上方，文字永远在画面之上', async () => {
+    await ok('create_project', { project_id: 'layer', width: 64, height: 64 })
+    await ok('add_video', { project_id: 'layer', video_url: 'clip.mp4', start: 0, end: 1 })
+    await sharp({ create: { width: 64, height: 64, channels: 3, background: '#ff0000' } }).png().toFile(path.join(root, 'red.png'))
+    await ok('add_image', { project_id: 'layer', image_url: 'red.png', start: 0, end: 1 })
+    const project = await store.load('layer')
+    const [videoTrack, imageTrack] = project.tracks
+    expect(videoTrack.name).toBe('video_main')
+    expect(imageTrack.name).toBe('image_main')
+    expect(imageTrack.render_index).toBe(videoTrack.render_index)
+    expect(project.materials.videos.find((item) => item.type === 'photo')).toMatchObject({ width: 64, height: 64 })
+
+    const [frame] = await captureProjectFrames(project, [0.5], root, new AbortController().signal)
+    const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let red = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] > 200 && pixels[index + 1] < 60 && pixels[index + 2] < 60) red++
+    }
+    expect(red).toBeGreaterThan(64 * 64 * 0.9)
+  }, 180_000)
+
+  it('离屏渲染器输出真实画面 PNG（成片链路）', async () => {
+    await ok('create_project', { project_id: 'shot', width: 320, height: 240 })
+    await ok('add_video', { project_id: 'shot', video_url: 'clip.mp4', start: 0, end: 2 })
+    await ok('add_text', { project_id: 'shot', text: '预览验证', start: 0, end: 2, font_size: 14, font_color: '#FFDD00' })
+    const project = await store.load('shot')
+    const frames = await captureProjectFrames(project, [0.5, 1.5], root, new AbortController().signal)
+    expect(frames).toHaveLength(2)
+    for (const frame of frames) {
+      const metadata = await sharp(frame.png).metadata()
+      expect(metadata.width).toBe(320)
+      expect(metadata.height).toBe(240)
+      const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+      let lit = 0
+      for (let index = 0; index < pixels.length; index += info.channels) {
+        if (pixels[index] > 200 && pixels[index + 1] > 150 && pixels[index + 2] < 120) lit++
+      }
+      expect(lit).toBeGreaterThan(200)
+    }
+    expect(fs.readdirSync(root).filter((name) => name.startsWith('.vectcut-project-'))).toHaveLength(0)
+  }, 180_000)
+
+  it('预览标签页工具已声明：打开、截图、录屏、操控、导出', async () => {
+    const { tools } = await state.handlers.get('tools/list')({ params: {} })
+    const byName = new Map(tools.map((tool: any) => [tool.name, tool]))
+    for (const name of ['open_project_preview', 'capture_project_preview', 'record_project_preview', 'control_project_preview', 'export_project_video']) {
+      expect(byName.has(name)).toBe(true)
+    }
+    expect(byName.get('record_project_preview').inputSchema.properties.output_path).toBeTruthy()
+    expect(byName.get('export_project_video').inputSchema.properties.output_path).toBeTruthy()
+    expect(byName.get('capture_project_preview').description).toContain('preview tab')
+    expect(byName.get('record_project_preview').description).toContain('export_project_video')
+    expect(byName.get('export_project_video').description).toContain('never substitute a recording')
+    expect(byName.get('export_project_video').description).toContain('runs once at the very end')
+    expect(byName.get('control_project_preview').inputSchema.properties.action.enum).toEqual(['play', 'pause', 'seek', 'rate', 'volume', 'state'])
+    expect(byName.get('capture_project_preview').description).toContain('record_project_preview')
+  })
+
+  it('服务器总纲只声明一次，不在每个工具描述里重复', async () => {
+    const { tools } = await state.handlers.get('tools/list')({ params: {} })
+    expect(state.instructions).toContain('never an MP4 first')
+    for (const tool of tools) expect(tool.description).not.toContain('never an MP4 first')
+  })
+
+  it('工具目录纯英文：描述与总纲都不含中文，BM25 搜索才只匹配一种语言', async () => {
+    const { tools } = await state.handlers.get('tools/list')({ params: {} })
+    const cjk = /[\u4e00-\u9fff]/
+    expect(cjk.test(state.instructions)).toBe(false)
+    for (const tool of tools) expect(cjk.test(String(tool.description)), tool.name).toBe(false)
+  })
+
+  it('导出成片：离屏渲染整条时间线，拒绝覆盖已有文件', async () => {
+    await ok('create_project', { project_id: 'export', width: 320, height: 240 })
+    await ok('add_video', { project_id: 'export', video_url: 'clip.mp4', start: 0, end: 2 })
+    const exported = await ok('export_project_video', { project_id: 'export', output_path: 'exports/final.mp4' })
+    expect(exported.file).toBe(path.join(root, 'exports/final.mp4'))
+    expect(exported.width).toBe(320)
+    expect(exported.height).toBe(240)
+    expect(exported.duration).toBeCloseTo(2, 1)
+    expect(fs.statSync(exported.file).size).toBe(exported.bytes)
+    expect(exported.bytes).toBeGreaterThan(1000)
+    expect(fs.readdirSync(root).filter((name) => name.startsWith('.vectcut-export-'))).toHaveLength(0)
+    const again = data(await call('export_project_video', { project_id: 'export', output_path: 'exports/final.mp4' }))
+    expect(again.success).toBe(false)
+    expect(again.error).toContain('已存在')
+  }, 180_000)
+
+  it('字幕动画图层：模板、样式和逐句时间都留在工程里，改起来只动这一条素材', async () => {
+    await ok('create_project', { project_id: 'caption', width: 320, height: 240 })
+    const layer = await ok('add_caption_layer', {
+      project_id: 'caption',
+      template_id: 'word-highlight',
+      captions: [
+        { text: '第一句', start_ms: 0, end_ms: 1000 },
+        { text: '第二句', start_ms: 1000, end_ms: 2000 }
+      ],
+      style: { color: '#FFFF00', font_size: 48 }
+    })
+    expect(layer.track_name).toBe('caption_main')
+    let project = await store.load('caption')
+    const material = project.materials.captions[0]
+    expect(material.id).toBe(layer.material_id)
+    expect(material.template_id).toBe('word-highlight')
+    expect(material.style.color).toBe('#FFFF00')
+    expect(material.cues.map((cue) => cue.text)).toEqual(['第一句', '第二句'])
+    expect(project.tracks.find((track) => track.type === 'caption')!.render_index).toBeGreaterThan(15000)
+    expect(project.duration).toBe(2_000_000)
+
+    const { props, files } = await buildProps(project, { workspaceRoot: root })
+    expect(props.captions[layer.material_id].pages.length).toBeGreaterThan(0)
+    expect(files[props.captionFonts['noto-sans-cjk-sc']]).toContain('NotoSansCJKsc-Regular.otf')
+
+    // 快速修改：换模板、改样式、改时间都只重写这条素材，material_id 不变。
+    const modified = await ok('modify_caption_layer', {
+      project_id: 'caption',
+      material_id: layer.material_id,
+      template_id: 'karaoke',
+      style: { color: '#00FF00' },
+      end: 3
+    })
+    expect(modified.material_id).toBe(layer.material_id)
+    project = await store.load('caption')
+    expect(project.materials.captions[0].template_id).toBe('karaoke')
+    expect(project.materials.captions[0].style.color).toBe('#00FF00')
+    // 换模板按新模板默认样式重算，只保留这次显式传入的覆盖项。
+    expect(project.materials.captions[0].style.font_size).toBe(64)
+    expect(project.duration).toBe(3_000_000)
+
+    await ok('remove_caption_layer', { project_id: 'caption', material_id: layer.material_id })
+    project = await store.load('caption')
+    expect(project.materials.captions).toHaveLength(0)
+    expect(project.tracks).toHaveLength(0)
+  })
+
+  it('字幕动画图层：非法模板、越界样式和缺来源直接报错', async () => {
+    const badTemplate = data(await call('add_caption_layer', { template_id: 'nope', text: '你好', end_ms: 1000 }))
+    expect(badTemplate.success).toBe(false)
+    expect(badTemplate.error).toContain('template_id')
+    const badStyle = data(await call('add_caption_layer', { template_id: 'word-highlight', text: '你好', end_ms: 1000, style: { color: 'red' } }))
+    expect(badStyle.success).toBe(false)
+    const noSource = data(await call('add_caption_layer', { template_id: 'word-highlight' }))
+    expect(noSource.success).toBe(false)
+    expect(noSource.error).toContain('captions')
+    expect((await store.load('default')).materials.captions ?? []).toHaveLength(0)
+  })
+
+  it('字幕动画图层live渲染：预览帧里是模板直接画的字，不是先烧好的视频', async () => {
+    await ok('create_project', { project_id: 'caption-live', width: 320, height: 240 })
+    const layer = await ok('add_caption_layer', {
+      project_id: 'caption-live',
+      template_id: 'word-highlight',
+      captions: [{ text: 'HELLO', start_ms: 0, end_ms: 2000 }],
+      style: { color: '#FFFF00', highlight_color: '#FFFF00', font_size: 64, position: 'center' }
+    })
+    const project = await store.load('caption-live')
+    expect(project.materials.videos).toHaveLength(0)
+    const [frame] = await captureProjectFrames(project, [1], root, new AbortController().signal)
+    const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let yellow = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] > 200 && pixels[index + 1] > 200 && pixels[index + 2] < 120) yellow++
+    }
+    expect(yellow).toBeGreaterThan(100)
+    // 改样式后同一 material_id 重新出图，颜色跟着变，证明是现场绘制。
+    await ok('modify_caption_layer', { project_id: 'caption-live', material_id: layer.material_id, style: { color: '#FF0000', highlight_color: '#FF0000' } })
+    const [changed] = await captureProjectFrames(await store.load('caption-live'), [1], root, new AbortController().signal)
+    const next = await sharp(changed.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let red = 0
+    for (let index = 0; index < next.data.length; index += next.info.channels) {
+      if (next.data[index] > 200 && next.data[index + 1] < 80 && next.data[index + 2] < 80) red++
+    }
+    expect(red).toBeGreaterThan(100)
+  }, 180_000)
+
+  it('remocn 组件直接装进工程：编译器解析离线注册表源码，不往工作区落文件', async () => {
+    const layer = await ok('add_code_layer', { component: 'abacus-count', props: { value: 48216 }, start: 0, end: 2 })
+    const project = await store.load('default')
+    const material = project.materials.codes[0]
+    expect(material.component).toBe('abacus-count')
+    expect(material.code).toBe("export { AbacusCount as default } from '@remocn/abacus-count'")
+    expect(material.props).toEqual({ value: 48216 })
+    expect(material.name).toBe('remocn · abacus-count')
+    expect(layer.track_name).toBe('code_main')
+    // 注册表源码、@/lib 依赖和 npm 依赖都在编译期解析，工作区里只多出编译缓存。
+    const entries = fs.readdirSync(root)
+    expect(entries).toContain('.vectcut-code-cache')
+    expect(entries.some((entry) => entry.startsWith('registry'))).toBe(false)
+    expect(fs.readdirSync(path.join(root, '.vectcut-code-cache'))).toHaveLength(1)
+  })
+
+  it('remocn 组件的模板图随离线包提供，未知组件、库依赖和互斥参数直接报错', async () => {
+    const bundled = data(await call('add_code_layer', { component: 'peek-shut', start: 0, end: 2 }))
+    expect(bundled.success).toBe(true)
+    const project = await store.load('default')
+    const { props, files } = await buildProps(project, { workspaceRoot: root })
+    expect(files[props.layerAssets['hero.png']]).toBe(path.join(resources, 'remocn', 'assets', 'hero.png'))
+    expect(props.registryFonts.length).toBeGreaterThan(0)
+    const unknown = data(await call('add_code_layer', { component: 'nope-not-real', start: 0, end: 2 }))
+    expect(unknown.success).toBe(false)
+    expect(unknown.error).toContain('nope-not-real')
+    const lib = data(await call('add_code_layer', { component: 'timeline', start: 0, end: 2 }))
+    expect(lib.success).toBe(false)
+    expect(lib.error).toContain('库依赖')
+    const both = data(await call('add_code_layer', { component: 'abacus-count', code: RED_CODE, start: 0, end: 2 }))
+    expect(both.success).toBe(false)
+    expect((await store.load('default')).materials.codes).toHaveLength(1)
+  })
+
+  it('modify_code_layer 原地改 props、名字和时间，不用重建图层', async () => {
+    const layer = await ok('add_code_layer', { component: 'abacus-count', props: { value: 1, label: '旧' }, start: 0, end: 2 })
+    const modified = await ok('modify_code_layer', { material_id: layer.material_id, props: { value: 2 }, name: '算盘', start: 1, end: 4 })
+    expect(modified.material_id).toBe(layer.material_id)
+    const project = await store.load('default')
+    const material = project.materials.codes[0]
+    expect(material.props).toEqual({ value: 2, label: '旧' })
+    expect(material.name).toBe('算盘')
+    const segment = project.tracks.find((track) => track.type === 'code')!.segments[0]
+    expect(segment.target_timerange.start).toBe(1_000_000)
+    expect(segment.target_timerange.duration).toBe(3_000_000)
+    expect(project.materials.codes).toHaveLength(1)
+    expect(data(await call('modify_code_layer', { material_id: 'nope' })).success).toBe(false)
+  })
+
+  it('remocn 组件live渲染：预览帧里是组件现场画的画面', async () => {
+    await ok('create_project', { project_id: 'remocn-live', width: 640, height: 360 })
+    await ok('add_code_layer', { project_id: 'remocn-live', component: 'abacus-count', props: { value: 48216 }, start: 0, end: 3 })
+    const project = await store.load('remocn-live')
+    const [frame] = await captureProjectFrames(project, [2], root, new AbortController().signal)
+    const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let lit = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] > 40 || pixels[index + 1] > 40 || pixels[index + 2] > 40) lit++
+    }
+    expect(lit).toBeGreaterThan(500)
+  }, 180_000)
+
+  it('离线包里的模板图与 Google 字体真的画进预览帧', async () => {
+    await ok('create_project', { project_id: 'remocn-offline', width: 640, height: 360 })
+    await ok('add_code_layer', { project_id: 'remocn-offline', code: FONT_PROBE, start: 0, end: 2 })
+    await ok('add_code_layer', { project_id: 'remocn-offline', component: 'peek-shut', start: 2, end: 4 })
+    const project = await store.load('remocn-offline')
+    const [fontFrame, assetFrame] = await captureProjectFrames(project, [0.5, 3], root, new AbortController().signal)
+    // 探针用底色报告字体是否真的注册成功：绿=已加载，红=只有兜底字体。
+    const { data: fontPixels, info: fontInfo } = await sharp(fontFrame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let green = 0
+    for (let index = 0; index < fontPixels.length; index += fontInfo.channels) {
+      if (fontPixels[index] < 80 && fontPixels[index + 1] > 200 && fontPixels[index + 2] < 80) green++
+    }
+    expect(green).toBeGreaterThan(1000)
+    // 组件自带的模板图走本地服务，404 会让图层报错（洋红占位）。
+    const { data: assetPixels, info: assetInfo } = await sharp(assetFrame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let lit = 0
+    let magenta = 0
+    for (let index = 0; index < assetPixels.length; index += assetInfo.channels) {
+      if (assetPixels[index] > 40 || assetPixels[index + 1] > 40 || assetPixels[index + 2] > 40) lit++
+      if (assetPixels[index] > 240 && assetPixels[index + 1] < 20 && assetPixels[index + 2] > 240) magenta++
+    }
+    expect(magenta).toBe(0)
+    expect(lit).toBeGreaterThan(1000)
+  }, 180_000)
+
+  it('@fontsource 组件的字体按组件 CSS 里的族名注册进浏览器', async () => {
+    await ok('create_project', { project_id: 'fontsource-offline', width: 640, height: 360 })
+    await ok('add_code_layer', { project_id: 'fontsource-offline', code: FONTSOURCE_PROBE, start: 0, end: 2 })
+    await ok('add_code_layer', { project_id: 'fontsource-offline', component: 'fomo-limit-orders', start: 2, end: 4 })
+    const project = await store.load('fontsource-offline')
+    const [probeFrame, componentFrame] = await captureProjectFrames(project, [0.5, 3], root, new AbortController().signal)
+    const { data: probePixels, info: probeInfo } = await sharp(probeFrame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let green = 0
+    for (let index = 0; index < probePixels.length; index += probeInfo.channels) {
+      if (probePixels[index] < 80 && probePixels[index + 1] > 200 && probePixels[index + 2] < 80) green++
+    }
+    expect(green).toBeGreaterThan(1000)
+    // 真组件里的 @fontsource 导入同样编译通过并画出画面。
+    const { data: pixels, info } = await sharp(componentFrame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let lit = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] > 40 || pixels[index + 1] > 40 || pixels[index + 2] > 40) lit++
+    }
+    expect(lit).toBeGreaterThan(1000)
+  }, 180_000)
+})

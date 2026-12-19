@@ -40,11 +40,14 @@ export const SCRAPT_TOOLS: Tool[] = ENTRIES.map((entry) => {
       ' Download the selected direct media URL using filesystem.download for editing; do not save the YouTube watch page as a video.'
   }
   if (/^douyin_/.test(tool.name) && /user_search|user_profile|user_post_videos|fetch_one_video/.test(tool.name)) {
-    tool.description = (tool.description || '') + ' 抖音电商组合查询：需要商品月销、每日销量、SKU、评论或店铺商品列表时，配合 douyin-shop-search 的 search_products/get_product_details/get_shop_products 等工具。先确认达人身份，再从单条视频 anchor_info.extra 的JSON商品卡取 product_id；主页列表 promotions/anchors 为空不代表没挂车。网页视频详情可设置 need_anchor_info=true。字段缺失时核对其他可用详情接口，不凭商品标题猜ID。商品月销/累计已售不等于该达人独立成交，不能由当前价乘销量或点赞量推断GMV。'
+    tool.description = (tool.description || '') + ' Douyin commerce combination queries: when monthly sales, daily sales, SKU, reviews or a shop product list are needed, combine with douyin-shop-search search_products/get_product_details/get_shop_products. Confirm the creator identity first, then read product_id from the JSON product card in a single video anchor_info.extra; empty promotions/anchors in a profile list do not mean the video has no product link. Web video detail accepts need_anchor_info=true. When fields are missing, check another available detail endpoint instead of guessing an ID from the product title. Product monthly sales and cumulative sold are not the creator own transactions, and GMV cannot be inferred from current price times sales or from like counts.'
   }
   if (/^douyin_/.test(tool.name) && /fetch_one_video|user_post_videos/.test(tool.name)) {
     // Media retrieval is the primary intent; commerce guidance must not bury it.
     tool.description = SOCIAL_MEDIA_SOURCE_ROUTING + (tool.description || '')
+  }
+  if (/^wechat_channels_/.test(tool.name)) {
+    tool.description = (tool.description || '') + ' WeChat Channels media URLs are NOT directly playable: the first 131072 bytes of the file are encrypted with the media decodeKey. Never download them with filesystem.download; call wx-channels-download wx_channels_download_video instead, which resolves the detail, downloads and decrypts the file.'
   }
   // Hosted MCP schemas omit useful parameter descriptions from the REST contract.
   for (const parameter of entry.route.parameters) {
@@ -52,7 +55,7 @@ export const SCRAPT_TOOLS: Tool[] = ENTRIES.map((entry) => {
     if (!isRecord(property)) continue
     if (parameter.schema.description) property.description = parameter.schema.description
     if (entry.tool.name === 'tiktok_web_fetch_search_video' && parameter.name === 'count') {
-      property.description = '每页数量，官方建议保持默认值 20。Number per page; the provider recommends keeping the default of 20.'
+      property.description = 'Number per page; the provider recommends keeping the default of 20.'
     }
   }
   return tool
@@ -108,6 +111,74 @@ export function buildScraptRequest(name: string, args: Record<string, unknown>) 
   }
 }
 
+export async function callScraptTool(name: string, args: Record<string, unknown>, signal: AbortSignal) {
+  const built = buildScraptRequest(name, args)
+  try {
+    const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+    if (requestSignal.aborted) throw new Error('Request cancelled')
+    const fetchWithToken = (token: string) => net.fetch(built.url, {
+      method: built.method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'X-Client-Type': 'desktop',
+        ...(built.contentType ? { 'Content-Type': built.contentType } : {})
+      },
+      ...(built.body !== undefined ? { body: built.body } : {}),
+      signal: requestSignal,
+      redirect: 'error'
+    })
+    let token = await agentRuntimeAuthService.ensureValidAccessToken()
+    if (requestSignal.aborted) throw new Error('Request cancelled')
+    let response = await fetchWithToken(token)
+    // Only local pre-execution auth rejection is safe to retry.
+    const authError = response.status === 401
+      ? await response.clone().json().catch(() => null) : null
+    if (isRecord(authError) && authError.errorcode === 'UNAUTHORIZED') {
+      await response.body?.cancel()
+      token = await agentRuntimeAuthService.ensureValidAccessToken(true)
+      if (requestSignal.aborted) throw new Error('Request cancelled')
+      response = await fetchWithToken(token)
+    }
+    const text = await response.text()
+    let billing: Record<string, unknown> | undefined
+    try {
+      const metadata: unknown = JSON.parse(response.headers.get('X-VectCut-Billing') || 'null')
+      if (isRecord(metadata)) billing = metadata
+    } catch {
+      // Older proxy deployments do not provide billing metadata.
+    }
+    let isError = !response.ok
+    try {
+      const result: unknown = JSON.parse(text)
+      if (!billing && isRecord(result) && isRecord(result.billing)) {
+        billing = result.billing
+      }
+      if (isRecord(result) && (result.success === false || ('code' in result && result.code !== 200))) {
+        isError = true
+      }
+    } catch {
+      // Non-JSON responses are returned as received.
+    }
+    return {
+      content: [{ type: 'text' as const, text }],
+      ...(billing ? { structuredContent: { billing } } : {}),
+      ...(isError ? { isError: true } : {})
+    }
+  } catch (error) {
+    return {
+      content: [{
+        type: 'text' as const,
+        text: signal.aborted ? 'Media request cancelled' :
+          error instanceof Error && error.message.startsWith('No refresh token')
+            ? 'Please sign in before calling media tools'
+            : 'Media request failed. Check your login and network; the request was not automatically retried.'
+      }],
+      isError: true
+    }
+  }
+}
+
 class ScraptToolServer {
   public readonly mcpServer: McpServer
 
@@ -116,73 +187,8 @@ class ScraptToolServer {
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: structuredClone(SCRAPT_TOOLS)
     }))
-    this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-      const built = buildScraptRequest(request.params.name, request.params.arguments ?? {})
-      try {
-        const signal = AbortSignal.any([extra.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
-        if (signal.aborted) throw new Error('Request cancelled')
-        const fetchWithToken = (token: string) => net.fetch(built.url, {
-          method: built.method,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/json',
-            'X-Client-Type': 'desktop',
-            ...(built.contentType ? { 'Content-Type': built.contentType } : {})
-          },
-          ...(built.body !== undefined ? { body: built.body } : {}),
-          signal,
-          redirect: 'error'
-        })
-        let token = await agentRuntimeAuthService.ensureValidAccessToken()
-        if (signal.aborted) throw new Error('Request cancelled')
-        let response = await fetchWithToken(token)
-        // Only local pre-execution auth rejection is safe to retry.
-        const authError = response.status === 401
-          ? await response.clone().json().catch(() => null) : null
-        if (isRecord(authError) && authError.errorcode === 'UNAUTHORIZED') {
-          await response.body?.cancel()
-          token = await agentRuntimeAuthService.ensureValidAccessToken(true)
-          if (signal.aborted) throw new Error('Request cancelled')
-          response = await fetchWithToken(token)
-        }
-        const text = await response.text()
-        let billing: Record<string, unknown> | undefined
-        try {
-          const metadata: unknown = JSON.parse(response.headers.get('X-VectCut-Billing') || 'null')
-          if (isRecord(metadata)) billing = metadata
-        } catch {
-          // Older proxy deployments do not provide billing metadata.
-        }
-        let isError = !response.ok
-        try {
-          const result: unknown = JSON.parse(text)
-          if (!billing && isRecord(result) && isRecord(result.billing)) {
-            billing = result.billing
-          }
-          if (isRecord(result) && (result.success === false || ('code' in result && result.code !== 200))) {
-            isError = true
-          }
-        } catch {
-          // Non-JSON responses are returned as received.
-        }
-        return {
-          content: [{ type: 'text' as const, text }],
-          ...(billing ? { structuredContent: { billing } } : {}),
-          ...(isError ? { isError: true } : {})
-        }
-      } catch (error) {
-        return {
-          content: [{
-            type: 'text' as const,
-            text: extra.signal.aborted ? 'Media request cancelled' :
-              error instanceof Error && error.message.startsWith('No refresh token')
-                ? 'Please sign in before calling media tools'
-                : 'Media request failed. Check your login and network; the request was not automatically retried.'
-          }],
-          isError: true
-        }
-      }
-    })
+    this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
+      callScraptTool(request.params.name, request.params.arguments ?? {}, extra.signal))
   }
 }
 

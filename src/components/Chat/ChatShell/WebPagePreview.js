@@ -2,12 +2,12 @@ import React from 'react';
 import {
   BarChart3,
   ChevronLeft,
+  Clapperboard,
   LayoutGrid,
   Package,
   ChevronRight,
   ExternalLink,
   FileText,
-  Film,
   FolderOpen,
   Globe,
   Plus,
@@ -20,8 +20,8 @@ import { IpcChannel } from '@shared/IpcChannel';
 import ImageContextMenu from './ImageContextMenu';
 import TextFilePreview from './TextFilePreview';
 import ArtifactPreview from './ArtifactPreview';
-import MotionPreview from './MotionPreview';
 import NewPreviewTab from './NewPreviewTab';
+import ProjectPreviewTab from './ProjectPreviewTab';
 import SessionTokenStats from './SessionTokenStats';
 import WorkspacePreview from './WorkspacePreview';
 import { useTranslation } from 'react-i18next';
@@ -39,16 +39,15 @@ const ARTIFACT_PREVIEW_TYPE = 'artifact';
 const NEW_TAB_PREVIEW_TYPE = 'new-tab';
 const STATS_PREVIEW_TYPE = 'stats';
 const WORKSPACE_PREVIEW_TYPE = 'workspace';
+const PROJECT_PREVIEW_TYPE = 'project';
 const SKILL_SOURCE_PREVIEW_TYPE = 'skill-source';
-const MOTION_PREVIEW_TYPE = 'motion-preview';
-export const MOTION_PREVIEW_KEY = 'motion-preview';
-const isSessionPreviewType = (type) => [ARTIFACT_PREVIEW_TYPE, STATS_PREVIEW_TYPE, WORKSPACE_PREVIEW_TYPE].includes(type);
+const isSessionPreviewType = (type) => [ARTIFACT_PREVIEW_TYPE, STATS_PREVIEW_TYPE, WORKSPACE_PREVIEW_TYPE, PROJECT_PREVIEW_TYPE].includes(type);
 
 const createTabId = () => `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const readPreviewTabId = (preview, fallback = 'initial-tab') => String(preview?.tabId || fallback).trim() || fallback;
 const getPreviewType = (preview) => {
   const type = String(preview?.previewType || '').trim();
-  if ([FILE_PREVIEW_TYPE, ARTIFACT_PREVIEW_TYPE, NEW_TAB_PREVIEW_TYPE, STATS_PREVIEW_TYPE, WORKSPACE_PREVIEW_TYPE, SKILL_SOURCE_PREVIEW_TYPE, MOTION_PREVIEW_TYPE].includes(type)) return type;
+  if ([FILE_PREVIEW_TYPE, ARTIFACT_PREVIEW_TYPE, NEW_TAB_PREVIEW_TYPE, STATS_PREVIEW_TYPE, WORKSPACE_PREVIEW_TYPE, PROJECT_PREVIEW_TYPE, SKILL_SOURCE_PREVIEW_TYPE].includes(type)) return type;
   return type === WEB_PREVIEW_TYPE || preview?.url ? WEB_PREVIEW_TYPE : NEW_TAB_PREVIEW_TYPE;
 };
 const getFallbackFaviconUrl = (value = '') => {
@@ -73,7 +72,17 @@ const createPreviewTab = (preview, overrides = {}) => {
       activate: preview?.activate !== false
     };
   }
-  if ([ARTIFACT_PREVIEW_TYPE, NEW_TAB_PREVIEW_TYPE, STATS_PREVIEW_TYPE, WORKSPACE_PREVIEW_TYPE, MOTION_PREVIEW_TYPE].includes(previewType)) {
+  if (previewType === PROJECT_PREVIEW_TYPE) {
+    return {
+      id: overrides.id || createTabId(),
+      type: PROJECT_PREVIEW_TYPE,
+      previewKey: String(preview?.key || '').trim(),
+      title: String(preview?.title || '').trim() || '剪辑工程',
+      token: String(preview?.token || '').trim(),
+      activate: preview?.activate !== false
+    };
+  }
+  if ([ARTIFACT_PREVIEW_TYPE, NEW_TAB_PREVIEW_TYPE, STATS_PREVIEW_TYPE, WORKSPACE_PREVIEW_TYPE].includes(previewType)) {
     return {
       id: overrides.id || createTabId(),
       type: previewType,
@@ -188,7 +197,6 @@ const WebPagePreview = ({
     if (tab.type === NEW_TAB_PREVIEW_TYPE) return t('previewTab.newTab');
     if (tab.type === ARTIFACT_PREVIEW_TYPE) return t('previewTab.artifacts.title');
     if (tab.type === STATS_PREVIEW_TYPE) return t('previewTab.stats.title');
-    if (tab.type === MOTION_PREVIEW_TYPE) return t('previewTab.preview.title');
     if (tab.type === WORKSPACE_PREVIEW_TYPE) return workspaceController?.currentWorkspacePath?.replace(/\\/g, '/').replace(/\/$/, '').split('/').pop() || t('previewTab.workspace.title');
     return tab.title || t('previewTab.newTab');
   };
@@ -208,11 +216,12 @@ const WebPagePreview = ({
   React.useLayoutEffect(() => {
     if (previousSessionRef.current === sessionId) return;
     previousSessionRef.current = sessionId;
-    staleArtifactKeyRef.current = isSessionPreviewType(getPreviewType(preview)) ? preview?.key : null;
+    // 工程预览属于工程而非会话：切会话保留标签，多工程并发时 guest 不被反复销毁重建。
+    staleArtifactKeyRef.current = isSessionPreviewType(getPreviewType(preview)) && getPreviewType(preview) !== PROJECT_PREVIEW_TYPE ? preview?.key : null;
     workspaceRequestRef.current = null;
     setOpeningWorkspace(false);
     setWorkspaceError('');
-    const remaining = tabsStateRef.current.filter((tab) => !isSessionPreviewType(tab.type));
+    const remaining = tabsStateRef.current.filter((tab) => !isSessionPreviewType(tab.type) || tab.type === PROJECT_PREVIEW_TYPE);
     tabsStateRef.current = remaining;
     setTabs(remaining);
     if (!remaining.length) {
@@ -665,14 +674,6 @@ const WebPagePreview = ({
       return nextTabs;
     });
   }, [activeTabId, onClose, onTabClose]);
-
-  React.useEffect(() => {
-    const unsubscribe = window.api?.preview?.onClose?.(() => {
-      const motionTab = tabsStateRef.current.find((tab) => tab.type === MOTION_PREVIEW_TYPE);
-      if (motionTab) handleCloseTab(motionTab.id);
-    });
-    return () => unsubscribe?.();
-  }, [handleCloseTab]);
 
   React.useEffect(() => {
     const webview = webviewRef.current;
@@ -1141,10 +1142,10 @@ const WebPagePreview = ({
                       <LayoutGrid size={14} />
                     ) : tab.type === ARTIFACT_PREVIEW_TYPE ? (
                       <Package size={14} />
+                    ) : tab.type === PROJECT_PREVIEW_TYPE ? (
+                      <Clapperboard size={14} />
                     ) : tab.type === STATS_PREVIEW_TYPE ? (
                       <BarChart3 size={14} />
-                    ) : tab.type === MOTION_PREVIEW_TYPE ? (
-                      <Film size={14} />
                     ) : [WORKSPACE_PREVIEW_TYPE, SKILL_SOURCE_PREVIEW_TYPE].includes(tab.type) ? (
                       <FolderOpen size={14} />
                     ) : tab.type === FILE_PREVIEW_TYPE ? (
@@ -1253,6 +1254,14 @@ const WebPagePreview = ({
           partition="persist:webview"
           useragent={MOBILE_CHROME_USER_AGENT}
         />
+        {/* 工程预览常驻挂载：切走标签不销毁 guest，MCP 截图录屏随时能用，也不会在每次编辑时抢焦点。 */}
+        {tabs.filter((tab) => tab.type === PROJECT_PREVIEW_TYPE).map((tab) => (
+          <div
+            key={tab.id}
+            className={`chat-web-preview__project-pane ${tab.id === activeTabId ? '' : 'is-hidden'}`.trim()}>
+            <ProjectPreviewTab token={tab.token} />
+          </div>
+        ))}
         {activeTab?.type === NEW_TAB_PREVIEW_TYPE ? (
           <NewPreviewTab
             onOpenWorkspace={workspaceController ? () => handleOpenWorkspace() : undefined}
@@ -1265,8 +1274,6 @@ const WebPagePreview = ({
             error={workspaceError}
             renderSkillMembers={renderSkillMembers}
           />
-        ) : activeTab?.type === MOTION_PREVIEW_TYPE ? (
-          <MotionPreview />
         ) : activeTab?.type === SKILL_SOURCE_PREVIEW_TYPE ? (
           <React.Fragment key={activeTab.id}>{renderSkillSource?.(activeTab)}</React.Fragment>
         ) : activeTab?.type === WORKSPACE_PREVIEW_TYPE ? (

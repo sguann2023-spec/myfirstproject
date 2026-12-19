@@ -208,10 +208,32 @@ export async function getExposedMcpServersForAgent(
 }
 
 export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcpExternalAgentId): Promise<Server> {
-  const server = new Server({ name: 'vectcut', version: '0.1.0' }, { capabilities: { tools: {} } })
   const toolMappings = new Map<string, { serverId: string; toolName: string; bridge: AggregateSdkBridge; timeoutMs?: number }>()
   // Keep bridges alive across relists, including concurrent discovery requests.
   const bridges = new Map<string, Promise<AggregateSdkBridge>>()
+  const bridgeFor = (entry: AggregateServerEntry) => {
+    let pendingBridge = bridges.get(entry.serverId)
+    if (!pendingBridge) {
+      pendingBridge = createAggregateSdkBridge(entry).catch((error) => {
+        bridges.delete(entry.serverId)
+        throw error
+      })
+      bridges.set(entry.serverId, pendingBridge)
+    }
+    return pendingBridge
+  }
+
+  // Instructions are answered at initialize, before any listTools call, so they have to be collected up front;
+  // otherwise the per-server guidance would only be reachable through tool descriptions.
+  const instructions = (await Promise.all(getAggregateServerEntries().map(async (entry) => {
+    try {
+      return (await bridgeFor(entry)).client.getInstructions()
+    } catch {
+      return undefined
+    }
+  }))).filter((text): text is string => !!text).join('\n\n')
+
+  const server = new Server({ name: 'vectcut', version: '0.1.0' }, { capabilities: { tools: {} }, ...(instructions ? { instructions } : {}) })
 
   const closeBridges = async () => {
     const pendingBridges = Array.from(bridges.values())
@@ -234,15 +256,7 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
 
     for (const entry of entries) {
       try {
-        let pendingBridge = bridges.get(entry.serverId)
-        if (!pendingBridge) {
-          pendingBridge = createAggregateSdkBridge(entry).catch((error) => {
-            bridges.delete(entry.serverId)
-            throw error
-          })
-          bridges.set(entry.serverId, pendingBridge)
-        }
-        const bridge = await pendingBridge
+        const bridge = await bridgeFor(entry)
         const result = await bridge.client.listTools()
         for (const tool of Array.isArray(result?.tools) ? result.tools : []) {
           const bridgedName = buildMcpToolName('vectcut', `${entry.serverId}__${tool.name}`, {

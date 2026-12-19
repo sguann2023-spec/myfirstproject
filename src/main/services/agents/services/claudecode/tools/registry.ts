@@ -12,7 +12,6 @@ import BlenderLocalServer from '@main/mcpServers/blender-local'
 import CaptionTemplateServer from '@main/mcpServers/caption-template'
 import ChannelMediaServer, { CHANNEL_MEDIA_SERVER } from '@main/mcpServers/channel-media'
 import RemocnServer from '@main/mcpServers/remocn'
-import PreviewServer from '@main/mcpServers/preview/server'
 import type BrowserServer from '@main/mcpServers/browser/server'
 import ClawServer from '@main/mcpServers/claw'
 import CutWorkflowServer from '@main/mcpServers/cut-workflow'
@@ -23,7 +22,7 @@ import DraftElementsServer from '@main/mcpServers/draft-elements'
 import DraftManagementServer from '@main/mcpServers/draft-management'
 import DraftRenderServer from '@main/mcpServers/draft-render'
 import FfmpegMediaServer from '@main/mcpServers/ffmpeg-media'
-import LocalVideoProjectServer from '@main/mcpServers/local-video-project'
+import VectCutProjectServer from '@main/mcpServers/vectcut-project'
 import FileSystemServer from '@main/mcpServers/filesystem'
 import FileUploadServer from '@main/mcpServers/file-upload'
 import FigureSearchServer from '@main/mcpServers/figure-search'
@@ -54,6 +53,7 @@ import VideoUnderstandServer from '@main/mcpServers/video-understand'
 import VoiceConversionServer from '@main/mcpServers/voice-conversion'
 import VoiceLibraryServer from '@main/mcpServers/voice-library'
 import WorkspaceMemoryServer from '@main/mcpServers/workspaceMemory'
+import WxChannelsDownloadServer from '@main/mcpServers/wx-channels-download'
 import ZhipuSearchServer from '@main/mcpServers/zhipu-search'
 import { BLENDER_MCP_TIMEOUT_SECONDS } from '@shared/blender'
 
@@ -216,6 +216,13 @@ export async function mountRuntimeMcpServers(input: {
       instance: new DouyinShopSearchServer().mcpServer,
       timeout: 180
     })
+    mountMcpServer('wx-channels-download', {
+      type: 'sdk',
+      name: 'wx-channels-download',
+      instance: new WxChannelsDownloadServer(cwd, session.accessible_paths || []).mcpServer,
+      longRunning: true,
+      timeout: 10 * 60
+    })
   }
 
   if (hasWorkspaceDomain) {
@@ -308,9 +315,9 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   if (hasCutDomain) {
-    mountMcpServer('local-video-project', {
-      type: 'sdk', name: 'local-video-project',
-      instance: new LocalVideoProjectServer(cwd, session.accessible_paths || []).mcpServer,
+    mountMcpServer('vectcut-project', {
+      type: 'sdk', name: 'vectcut-project',
+      instance: new VectCutProjectServer(cwd, session.id).mcpServer,
       longRunning: true, timeout: 6 * 60
     })
   }
@@ -342,13 +349,6 @@ export async function mountRuntimeMcpServers(input: {
     })
     mountMcpServer('remocn', {
       type: 'sdk', name: 'remocn', instance: new RemocnServer().mcpServer, timeout: 70
-    })
-    mountMcpServer('preview', {
-      type: 'sdk',
-      name: 'preview',
-      instance: new PreviewServer(cwd, session.accessible_paths || []).mcpServer,
-      longRunning: true,
-      timeout: 10 * 60
     })
   }
 

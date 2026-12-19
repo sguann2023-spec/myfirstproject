@@ -12,6 +12,7 @@ export interface PinnedArtifactPanelItem {
 
 interface PinnedArtifactPanelProps {
   drafts?: PinnedArtifactPanelItem[]
+  projects?: PinnedArtifactPanelItem[]
   audios?: PinnedArtifactPanelItem[]
   videos?: PinnedArtifactPanelItem[]
   documents?: PinnedArtifactPanelItem[]
@@ -19,10 +20,10 @@ interface PinnedArtifactPanelProps {
   onClick?: () => void
 }
 
-// 消息区右上角的产物概要胶囊：按类别展示草稿、图片与音频数量，
+// 消息区右上角的产物概要胶囊：按类别展示草稿、剪辑工程、图片与音频数量，
 // 点击后由宿主打开 ArtifactPreview 预览窗格。
-export default function PinnedArtifactPannel({ drafts = [], audios = [], images = [], videos = [], documents = [], onClick }: PinnedArtifactPanelProps) {
-  const summary = [drafts.length ? `${drafts.length} 草稿` : '', videos.length ? `${videos.length} 视频` : '', images.length ? `${images.length} 图片` : '', audios.length ? `${audios.length} 音频` : '', documents.length ? `${documents.length} 文档` : '']
+export default function PinnedArtifactPannel({ drafts = [], projects = [], audios = [], images = [], videos = [], documents = [], onClick }: PinnedArtifactPanelProps) {
+  const summary = [drafts.length ? `${drafts.length} 草稿` : '', projects.length ? `${projects.length} 剪辑工程` : '', videos.length ? `${videos.length} 视频` : '', images.length ? `${images.length} 图片` : '', audios.length ? `${audios.length} 音频` : '', documents.length ? `${documents.length} 文档` : '']
     .filter(Boolean)
     .join(' ')
   if (!summary) {
@@ -49,6 +50,10 @@ export default function PinnedArtifactPannel({ drafts = [], audios = [], images 
             {drafts.length > 0 && <>
               <span className="pinned-draft-panel__header-count">{` ${drafts.length} `}</span>
               {'草稿'}
+            </>}
+            {projects.length > 0 && <>
+              <span className="pinned-draft-panel__header-count">{` ${projects.length} `}</span>
+              {'剪辑工程'}
             </>}
             {videos.length > 0 && <>
               <span className="pinned-draft-panel__header-count">{` ${videos.length} `}</span>

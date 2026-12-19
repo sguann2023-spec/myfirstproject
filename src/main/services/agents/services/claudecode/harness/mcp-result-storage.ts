@@ -4,10 +4,35 @@ import { randomUUID } from 'node:crypto'
 
 const INLINE_LIMIT_BYTES = 16 * 1024
 
+type ImageBlock = { type: 'image'; data: string; mimeType?: string }
+
+function isImageBlock(value: unknown): value is ImageBlock {
+  return !!value && typeof value === 'object'
+    && (value as { type?: unknown }).type === 'image'
+    && typeof (value as { data?: unknown }).data === 'string'
+}
+
+function imageBlocksOf(content: unknown): ImageBlock[] {
+  return Array.isArray(content) ? content.filter(isImageBlock) : []
+}
+
+// 图片留给模型直接看；落盘只留占位，免得模型再从 artifact 里翻 base64。
+function stripImagesForArtifact(content: unknown): unknown {
+  if (!Array.isArray(content)) return content
+  return content.map((part) => isImageBlock(part)
+    ? { ...part, data: `[image base64 omitted from artifact, ${part.data.length} chars; the image stays inline in the conversation]` }
+    : part)
+}
+
+function sizeWithoutImages(result: { content?: unknown; structuredContent?: unknown }): number {
+  const content = Array.isArray(result.content) ? result.content.filter((part) => !isImageBlock(part)) : result.content
+  return Buffer.byteLength(JSON.stringify({ ...result, content }), 'utf8')
+}
+
 export function projectMcpArtifactForContext(
-  result: { details?: unknown },
+  result: { details?: unknown; content?: unknown },
   workspacePath: string
-): { content: Array<{ type: 'text'; text: string }>; details: Record<string, unknown> } | undefined {
+): { content: Array<{ type: 'text'; text: string } | ImageBlock>; details: Record<string, unknown> } | undefined {
   const details = result.details as Record<string, unknown> | undefined
   const artifact = details?.artifact as { file_path?: unknown; bytes?: unknown } | undefined
   // Only project artifacts saved by the local preservation path, not remote references.
@@ -23,10 +48,10 @@ export function projectMcpArtifactForContext(
       type: 'text',
       text: JSON.stringify({
         offloaded: true,
-        reason: 'Full MCP result saved outside context. Inspect only needed fields with Bash/jq; do not inline the full file or Base64. Do not repeat the API call. Load images only when visual inspection is needed.',
+        reason: 'Full MCP result saved outside context. Inspect only needed fields with Bash/jq; do not inline the full file. Images stay in this message as image blocks, so the artifact holds no Base64. Do not repeat the API call.',
         artifact: savedArtifact
       })
-    }],
+    }, ...imageBlocksOf(result.content)],
     // Do not retain structuredContent copies of images in Pi history either.
     details: { artifact: savedArtifact, ...(details?.billing !== undefined ? { billing: details.billing } : {}) }
   }
@@ -36,7 +61,6 @@ export async function preserveMcpResult(
   result: { content?: unknown; structuredContent?: unknown },
   workspacePath: string
 ): Promise<{ content: unknown; details: unknown }> {
-  const text = JSON.stringify(result)
   const details = result.structuredContent && typeof result.structuredContent === 'object'
     ? { ...result.structuredContent as Record<string, unknown> }
     : {}
@@ -51,15 +75,16 @@ export async function preserveMcpResult(
       }
     }
   }
-  if (Buffer.byteLength(text, 'utf8') > INLINE_LIMIT_BYTES) {
+  // Image blocks are the model's eyes: they never trigger an offload and never reach the artifact.
+  if (sizeWithoutImages(result) > INLINE_LIMIT_BYTES) {
     const directory = path.join(workspacePath, '.tool-results')
     await fsp.mkdir(directory, { recursive: true })
     const filePath = path.join(directory, `${randomUUID()}.json`)
     // Save standalone text directly for jq, but retain structured data when present.
-    const content = result.content
+    const content = stripImagesForArtifact(result.content)
     const raw = result.structuredContent === undefined
-      && Array.isArray(content) && content.length === 1 && content[0]?.type === 'text'
-      ? content[0].text : text
+      && Array.isArray(content) && content.length === 1 && (content[0] as { type?: unknown })?.type === 'text'
+      ? (content[0] as { text: string }).text : JSON.stringify({ ...result, content })
     await fsp.writeFile(filePath, raw, { encoding: 'utf8', mode: 0o600 })
     details.artifact = { file_path: filePath, bytes: Buffer.byteLength(raw, 'utf8') }
   }

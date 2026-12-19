@@ -91,13 +91,46 @@ const LEGACY_CAPCUTHELPER_SERVER_ENV_SECTION_HEADER = '[mcp_servers.capcuthelper
 const LEGACY_CHATCUT_SERVER_SECTION_HEADER = '[mcp_servers.chatcut_desktop]'
 const LEGACY_CHATCUT_SERVER_ENV_SECTION_HEADER = '[mcp_servers.chatcut_desktop.env]'
 
+// `where` / `command -v` only search the PATH the app inherited at launch, which can
+// lag behind a freshly installed Node/npm or Homebrew (e.g. npm's global bin added to
+// the user PATH after explorer started). Probe the common global bin directories
+// directly so a CLI agent installed there is still detected.
+function findCommandInKnownLocations(command: string): string | null {
+  const candidates: string[] = []
+  if (isWin) {
+    const npmGlobal = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'npm')
+    const nodejsDir = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs')
+    for (const directory of [npmGlobal, nodejsDir]) {
+      for (const extension of ['.cmd', '.exe', '.ps1', '']) {
+        candidates.push(path.join(directory, `${command}${extension}`))
+      }
+    }
+  } else {
+    candidates.push(
+      `/opt/homebrew/bin/${command}`,
+      `/usr/local/bin/${command}`,
+      path.join(os.homedir(), '.npm-global', 'bin', command),
+      path.join(os.homedir(), '.volta', 'bin', command),
+      path.join(os.homedir(), '.local', 'bin', command)
+    )
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate
+    } catch {
+      // Candidate absent; keep probing.
+    }
+  }
+  return null
+}
+
 async function findCommandPathForDetection(command: string): Promise<string | null> {
   return new Promise((resolve) => {
     let resolved = false
     const safeResolve = (value: string | null) => {
       if (resolved) return
       resolved = true
-      resolve(value)
+      resolve(value ?? findCommandInKnownLocations(command))
     }
 
     if (isWin) {

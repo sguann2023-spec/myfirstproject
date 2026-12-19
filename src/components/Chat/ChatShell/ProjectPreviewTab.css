@@ -1,0 +1,212 @@
+.chat-project-preview-tab {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: #000;
+}
+
+.chat-project-preview {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+
+.chat-project-preview__webview {
+  width: 100%;
+  height: 100%;
+}
+
+.chat-project-preview__error {
+  position: absolute;
+  inset: auto 16px 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 12px;
+}
+.chat-project-preview__hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+/* 导出按钮浮在画面右上角，绝对定位不占布局，视窗大小不变。 */
+.chat-project-preview__export {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 2;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-project-preview__export:disabled {
+  cursor: default;
+}
+
+/* 导出中按钮原地换成圆环进度：绝对定位不占布局，视窗大小不变。 */
+.chat-project-preview__export-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-project-preview__export-ring {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+
+.chat-project-preview__export-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-width: 4;
+}
+
+.chat-project-preview__export-ring-value {
+  fill: none;
+  stroke: #02c1cd;
+  stroke-width: 4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s linear;
+}
+
+.chat-project-preview__note {
+  position: absolute;
+  top: 42px;
+  right: 12px;
+  z-index: 2;
+  max-width: 60%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 12px;
+  word-break: break-all;
+  pointer-events: none;
+}
+
+.chat-project-preview__bar {
+  flex: none;
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  background: #1c1c1e;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+}
+
+/* 控制行三栏：时间居左、播放居中、音量/倍速/比例居右，窄 pane 下播放按钮也保持正中。 */
+.chat-project-preview__controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-project-preview__right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-project-preview__play {
+  flex: none;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-project-preview__play:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.chat-project-preview__spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: chat-project-spin 0.8s linear infinite;
+}
+
+@keyframes chat-project-spin {
+  to { transform: rotate(360deg); }
+}
+
+.chat-project-preview__time {
+  flex: none;
+  justify-self: start;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.chat-project-preview__time-current {
+  color: #02c1cd;
+}
+
+/* 剪映同款实时电平表：左右声道各 5 格横条，自下而上点亮；点击静音/取消静音。 */
+.chat-project-preview__meter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.chat-project-preview__meter-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.chat-project-preview__meter-seg {
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.chat-project-preview__meter-seg.is-on {
+  background: #23b33d;
+}
+
+/* 倍速/比例只展示当前值，不做人工调整入口。 */
+.chat-project-preview__rate,
+.chat-project-preview__ratio {
+  flex: none;
+  color: rgba(255, 255, 255, 0.6);
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,131 @@
+{
+  "note": "Static assets referenced by remocn components through staticFile(). Paths relative to this file.",
+  "files": [
+    "bg.jpg",
+    "hero.png",
+    "reel/reel-1.jpg",
+    "reel/reel-2.jpg",
+    "reel/reel-3.jpg",
+    "reel/reel-4.jpg",
+    "reel/reel-5.jpg",
+    "reel/reel-6.jpg",
+    "studio.png",
+    "templates/brand-guidelines/ceramics.jpg",
+    "templates/brand-guidelines/chair.jpg",
+    "templates/brand-guidelines/materials.jpg",
+    "templates/launch-anything/desk.jpg",
+    "templates/launch-anything/earth.jpg",
+    "templates/launch-anything/horizon.jpg",
+    "templates/launch-anything/rocket.jpg",
+    "templates/product-showcase/courtyard.jpg",
+    "templates/product-showcase/gallery.jpg",
+    "templates/product-showcase/sculpture.jpg",
+    "templates/product-showcase/workbench.jpg"
+  ],
+  "missing": [
+    {
+      "asset": "hero.jpg",
+      "owners": [
+        "multi-file-drop"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-0.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-10.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-11.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-12.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-13.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-14.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-15.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-7.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-8.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "reel/reel-9.jpg",
+      "owners": [
+        "device-morph",
+        "invite-team",
+        "whats-new-modal"
+      ],
+      "reason": "HTTP 404"
+    },
+    {
+      "asset": "wireframe.png",
+      "owners": [
+        "multi-file-drop"
+      ],
+      "reason": "HTTP 404"
+    }
+  ]
+}

@@ -1244,7 +1244,7 @@ const TOOLS: Tool[] = [
       orientation: {
         type: 'string',
         enum: ['portrait', 'landscape'],
-        description: 'Optional orientation filter: portrait for vertical 竖屏 drafts, landscape for horizontal 横屏 drafts.'
+        description: 'Optional orientation filter: portrait for vertical drafts, landscape for horizontal drafts.'
       }
     },
     []

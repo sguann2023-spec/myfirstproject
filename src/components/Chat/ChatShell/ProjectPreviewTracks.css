@@ -1,0 +1,26 @@
+.chat-project-tracks {
+  flex: none;
+  height: 200px;
+  min-height: 0;
+  background: #fff;
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.chat-project-tracks__surface {
+  height: 100%;
+  padding: 8px;
+}
+
+/* Timeline 暂停时仍允许拖光标，这里只让它跟着播放走。 */
+.chat-project-tracks .timeline-editor-cursor {
+  pointer-events: none;
+}
+
+.chat-project-tracks__empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+}

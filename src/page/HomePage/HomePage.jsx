@@ -3612,7 +3612,7 @@ const HomePage = () => {
       }));
     }).catch((error) => console.warn('Artifact restore failed', error));
     return () => { cancelled = true; };
-  }, [activeChatSession?.id, activeChatSession?.runtimeSessionId, activeChatSession?.pinnedDrafts?.length, activeChatSession?.pinnedVideos?.length, activeChatSession?.pinnedImages?.length, activeChatSession?.pinnedAudios?.length]);
+  }, [activeChatSession?.id, activeChatSession?.runtimeSessionId, activeChatSession?.pinnedDrafts?.length, activeChatSession?.pinnedProjects?.length, activeChatSession?.pinnedVideos?.length, activeChatSession?.pinnedImages?.length, activeChatSession?.pinnedAudios?.length]);
 
   const activeStreamingAssistantMessageId = useMemo(() => {
     const messages = Array.isArray(activeChatSession?.messages) ? activeChatSession.messages : [];

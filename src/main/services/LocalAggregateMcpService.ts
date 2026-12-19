@@ -36,7 +36,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: DraftManagementServer },
       { default: DraftRenderServer },
       { default: FfmpegMediaServer },
-      { default: LocalVideoProjectServer },
       { default: FileSystemServer },
       { default: FileUploadServer },
       { default: ImageGenerateServer },
@@ -70,7 +69,8 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: ColorGradeServer },
       { default: CaptionTemplateServer },
       { default: RemocnServer },
-      { default: PreviewServer }
+      { default: VectCutProjectServer },
+      { default: WxChannelsDownloadServer }
     ] = await Promise.all([
       import('@main/mcpServers/aigc-detect'),
       import('@main/mcpServers/ai-library'),
@@ -86,7 +86,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/draft-management'),
       import('@main/mcpServers/draft-render'),
       import('@main/mcpServers/ffmpeg-media'),
-      import('@main/mcpServers/local-video-project'),
       import('@main/mcpServers/filesystem'),
       import('@main/mcpServers/file-upload'),
       import('@main/mcpServers/image-generate'),
@@ -120,7 +119,8 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/color-grade'),
       import('@main/mcpServers/caption-template'),
       import('@main/mcpServers/remocn'),
-      import('@main/mcpServers/preview/server')
+      import('@main/mcpServers/vectcut-project'),
+      import('@main/mcpServers/wx-channels-download')
     ])
 
     const imageGenerateServer = new ImageGenerateServer({ external: true })
@@ -227,6 +227,12 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         createInstance: () => new ScraptToolServer().mcpServer
       },
       {
+        serverId: 'wx-channels-download',
+        serverName: 'wx-channels-download',
+        timeoutMs: 10 * 60 * 1000,
+        createInstance: () => new WxChannelsDownloadServer(workspacePath).mcpServer
+      },
+      {
         serverId: 'douyin-shop-search',
         serverName: 'douyin-shop-search',
         createInstance: () => new DouyinShopSearchServer().mcpServer
@@ -245,12 +251,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverId: 'image-ocr',
         serverName: 'image-ocr',
         createInstance: () => new ImageOcrServer(workspacePath).mcpServer
-      },
-      {
-        serverId: 'local-video-project',
-        serverName: 'local-video-project',
-        timeoutMs: 6 * 60 * 1000,
-        createInstance: () => new LocalVideoProjectServer(workspacePath).mcpServer
       },
       {
         serverId: 'image-contact-sheet',
@@ -281,10 +281,10 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         createInstance: () => new RemocnServer().mcpServer
       },
       {
-        serverId: 'preview',
-        serverName: 'preview',
-        timeoutMs: 10 * 60 * 1000,
-        createInstance: () => new PreviewServer(workspacePath).mcpServer
+        serverId: 'vectcut-project',
+        serverName: 'vectcut-project',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new VectCutProjectServer(workspacePath).mcpServer
       },
       {
         serverId: 'draft-management',

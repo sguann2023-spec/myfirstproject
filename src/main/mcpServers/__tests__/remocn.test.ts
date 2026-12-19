@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
+import { gunzipSync } from 'node:zlib'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 vi.mock('@main/utils', () => ({ getResourcePath: () => path.join(process.cwd(), 'resources'), toAsarUnpackedPath: (value: string) => value }))
@@ -15,7 +16,7 @@ import { createExposedAggregateMcpServerForAgent, setAggregateServerEntries } fr
 const resources = path.join(process.cwd(), 'resources', 'remocn')
 const catalog = JSON.parse(fs.readFileSync(path.join(resources, 'catalog.json'), 'utf8')).components as { name: string }[]
 const bundledNames = new Set((JSON.parse(fs.readFileSync(path.join(resources, 'index.json'), 'utf8')).components as { name: string }[]).map((c) => c.name))
-const unbundledName = catalog.find((c) => !bundledNames.has(c.name))!.name
+const unbundledName = catalog.find((c) => !bundledNames.has(c.name))?.name
 
 describe('Remocn offline service', () => {
   let client: Client
@@ -40,9 +41,9 @@ describe('Remocn offline service', () => {
     expect(tools.map((tool) => tool.name)).toEqual(['search_components', 'get_component', 'plan_video', 'preview_component'])
     expect(tools.every((tool) => tool.annotations?.readOnlyHint && tool.inputSchema.additionalProperties === false)).toBe(true)
     expect(tools[0].description).toContain('PPT-style')
-    expect(tools[0].description).toContain('花字/字卡')
+    expect(tools[0].description).toContain('decorative text stickers')
     expect(tools[0].description).toContain('keyword emphasis')
-    expect(tools[1].description).toContain('Materialize the source files verbatim')
+    expect(tools[1].description).toContain('Materialize each content VERBATIM')
     expect(tools[3].description).toContain('no local MP4')
     for (const tool of tools) {
       expect(tool.description).toContain('independent GIF-like motion graphics')
@@ -61,7 +62,8 @@ describe('Remocn offline service', () => {
     expect(structured.results.length).toBeGreaterThan(0)
     expect(structured.results.some((r) => r.bundled && r.local_preview_image_path)).toBe(true)
     for (const r of structured.results.filter((x) => x.bundled)) {
-      expect(fs.existsSync(r.local_preview_image_path!)).toBe(true)
+      // 离线包里有源码和文档即可安装；九宫格只有站点给得出演示 props 的组件才有。
+      if (r.local_preview_image_path) expect(fs.existsSync(r.local_preview_image_path)).toBe(true)
       expect(fs.existsSync(r.local_source_path!)).toBe(true)
       expect(r.docs.endsWith('.md.gz')).toBe(true)
       expect(r.install).toContain('no install needed')
@@ -69,11 +71,11 @@ describe('Remocn offline service', () => {
     expect((result.content as { type: string, text: string }[])[0].text).toContain('Local offline preview')
     const content = result.content as { type: string, text?: string, mimeType?: string, data?: string }[]
     const images = content.filter((c) => c.type === 'image')
-    const bundledCount = new Set(structured.results.filter((r) => r.bundled).map((r) => r.name)).size
-    expect(images.length).toBe(bundledCount)
+    const sheetCount = new Set(structured.results.filter((r) => r.local_preview_image_path).map((r) => r.name)).size
+    expect(images.length).toBe(sheetCount)
     expect(images.length).toBeGreaterThan(0)
     expect(images.every((i) => i.mimeType === 'image/jpeg' && Buffer.from(i.data!, 'base64').length > 1000)).toBe(true)
-    for (const r of structured.results.filter((x) => x.bundled)) {
+    for (const r of structured.results.filter((x) => x.local_preview_image_path)) {
       expect(content.some((c) => c.type === 'text' && c.text!.includes(`Preview of \`${r.name}\``))).toBe(true)
     }
     expect(fetchSpy).not.toHaveBeenCalled()
@@ -87,6 +89,26 @@ describe('Remocn offline service', () => {
     const results = (filtered.structuredContent as { results: { vibe: string, length: number }[] }).results
     expect(results.every((r) => r.vibe === 'clean' && r.length <= 150)).toBe(true)
   })
+  it('filters by scenario tags, accepts Chinese aliases and reports decision fields', async () => {
+    const tagged = await client.callTool({ name: 'search_components', arguments: { tags: ['口播'], limit: 5 } })
+    expect(tagged.isError).not.toBe(true)
+    const results = (tagged.structuredContent as { results: { name: string, tags: string[], deps: string[], offline_preview: boolean, offline_source: boolean, offline_docs: boolean }[] }).results
+    expect(results.length).toBeGreaterThan(0)
+    expect(results.every((r) => r.tags.includes('talking-head'))).toBe(true)
+    expect(results.every((r) => typeof r.offline_preview === 'boolean' && typeof r.offline_source === 'boolean' && typeof r.offline_docs === 'boolean')).toBe(true)
+    expect((tagged.content as { type: string, text: string }[])[0].text).toContain('Filtered by scenario tags: talking-head')
+
+    const englishTag = await client.callTool({ name: 'search_components', arguments: { tags: ['talking-head'], query: 'keyword emphasis', limit: 5 } })
+    expect(englishTag.isError).not.toBe(true)
+
+    const bundledOnly = await client.callTool({ name: 'search_components', arguments: { query: 'title', bundledOnly: true, limit: 10 } })
+    expect(bundledOnly.isError).not.toBe(true)
+    expect((bundledOnly.structuredContent as { results: { bundled: boolean }[] }).results.every((r) => r.bundled)).toBe(true)
+
+    const unknown = await client.callTool({ name: 'search_components', arguments: { tags: ['量子力学'] } })
+    expect(unknown.isError).toBe(true)
+    expect((unknown.content as { type: string, text: string }[])[0].text).toContain('Unknown tag')
+  })
   it('ranks bundled components first and ships font-cycle offline', async () => {
     const result = await client.callTool({ name: 'search_components', arguments: { query: 'font switch', limit: 5 } })
     const results = (result.structuredContent as { results: { name: string, bundled: boolean }[] }).results
@@ -99,7 +121,7 @@ describe('Remocn offline service', () => {
     expect(fs.existsSync(structured.source_path)).toBe(true)
     expect(structured.missing_dependencies).toEqual([])
   })
-  it('returns bundled docs, source, dependency closure and reuse protocol for get_component', async () => {
+  it('returns bundled docs, inline source files with targets and the reuse protocol for get_component', async () => {
     const result = await client.callTool({ name: 'get_component', arguments: { name: 'inline-highlight' } })
     expect(result.isError).not.toBe(true)
     const text = (result.content as { type: string, text: string }[]).find((c) => c.type === 'text')!.text
@@ -107,12 +129,21 @@ describe('Remocn offline service', () => {
     expect(text).toContain('Registry source (gzip JSON)')
     expect(text).toContain('REUSE PROTOCOL')
     expect(text).toContain('VERBATIM')
-    expect(text).toContain('Dependency sources to materialize as well')
-    const structured = result.structuredContent as { bundled: boolean, source_path: string, local_preview_image_path: string, dependency_sources: { name: string, source_path: string }[], npm_dependencies: string[], missing_dependencies: string[] }
+    expect(text).toContain('Source files to materialize')
+    expect(text).not.toContain('gunzip each registry JSON')
+    const structured = result.structuredContent as { bundled: boolean, source_path: string, local_preview_image_path: string, files: { component: string, target: string, chars: number, inlined: boolean }[], npm_dependencies: string[], missing_dependencies: string[] }
     expect(structured.bundled).toBe(true)
     expect(fs.existsSync(structured.source_path)).toBe(true)
-    expect(structured.dependency_sources.map((d) => d.name)).toEqual(expect.arrayContaining(['frame-rate', 'timeline']))
-    for (const d of structured.dependency_sources) expect(fs.existsSync(d.source_path)).toBe(true)
+    expect(structured.files.length).toBeGreaterThan(0)
+    expect(structured.files.map((f) => f.component)).toEqual(expect.arrayContaining(['inline-highlight', 'frame-rate', 'timeline']))
+    for (const f of structured.files) {
+      expect(f.target.length).toBeGreaterThan(0)
+      expect(f.chars).toBeGreaterThan(0)
+      if (f.inlined) expect(text).toContain(`### ${f.target} (${f.chars} chars, from ${f.component})`)
+    }
+    // 每个内联文件的内容必须原样出现在正文里，模型无需再解压或读盘。
+    const registry = JSON.parse(gunzipSync(fs.readFileSync(structured.source_path)).toString('utf8')) as { files: { target?: string, path?: string, content: string }[] }
+    for (const file of registry.files) expect(text).toContain(file.content)
     expect(structured.npm_dependencies).toContain('remotion')
     expect(structured.missing_dependencies).toEqual([])
     expect((result.content as { type: string }[]).some((c) => c.type === 'resource_link')).toBe(true)
@@ -130,8 +161,8 @@ describe('Remocn offline service', () => {
     const preview = await client.callTool({ name: 'preview_component', arguments: { name: 'frame-rate' } })
     expect(preview.isError).toBe(true)
   })
-  it('degrades to catalog metadata for unbundled components and forbids hand-writing', async () => {
-    const result = await client.callTool({ name: 'get_component', arguments: { name: unbundledName } })
+  it.runIf(unbundledName)('degrades to catalog metadata for unbundled components and forbids hand-writing', async () => {
+    const result = await client.callTool({ name: 'get_component', arguments: { name: unbundledName! } })
     expect(result.isError).not.toBe(true)
     const text = (result.content as { type: string, text: string }[]).find((c) => c.type === 'text')!.text
     expect(text).toContain('NOT in the offline bundle')
@@ -147,7 +178,9 @@ describe('Remocn offline service', () => {
     expect((plain.structuredContent as { props_reflected: boolean }).props_reflected).toBe(false)
     const withProps = await client.callTool({ name: 'preview_component', arguments: { name: 'inline-highlight', props: { sentence: '巨划算' } } })
     expect((withProps.content as { type: string, text: string }[])[0].text).toContain('NOT reflected')
-    const missing = await client.callTool({ name: 'preview_component', arguments: { name: unbundledName } })
+  })
+  it.runIf(unbundledName)('refuses to preview an unbundled component', async () => {
+    const missing = await client.callTool({ name: 'preview_component', arguments: { name: unbundledName! } })
     expect(missing.isError).toBe(true)
   })
   it('plans from cached recipes with archetype and duration variant selection', async () => {
@@ -163,6 +196,21 @@ describe('Remocn offline service', () => {
     expect(JSON.stringify(plan.beats)).not.toContain('https://')
     const auto = await client.callTool({ name: 'plan_video', arguments: { brief: 'demo of our terminal cli tool' } })
     expect((auto.structuredContent as { archetype: string }).archetype).toBe('cli-tool-demo')
+  })
+  it('returns nothing and says so when BM25 matches no component', async () => {
+    const result = await client.callTool({ name: 'search_components', arguments: { query: 'lower third', vibe: 'social', limit: 10 } })
+    expect(result.isError).not.toBe(true)
+    expect((result.structuredContent as { results: unknown[] }).results).toEqual([])
+    expect((result.content as { type: string, text: string }[])[0].text).toContain('No component matched: "lower third"')
+  })
+  it('rejects Chinese and keyword-less queries instead of padding with unrelated components', async () => {
+    for (const args of [{ query: '口播 关键词 字卡 标题' }, { queries: ['keyword emphasis', '字卡'] }, { query: '!!!' }, {}]) {
+      const result = await client.callTool({ name: 'search_components', arguments: args })
+      expect(result.isError).toBe(true)
+      expect((result.content as { type: string, text: string }[])[0].text).toContain('英文')
+    }
+    const english = await client.callTool({ name: 'search_components', arguments: { query: 'keyword emphasis' } })
+    expect(english.isError).not.toBe(true)
   })
   it('rejects unknown tools and invalid arguments', async () => {
     for (const args of [

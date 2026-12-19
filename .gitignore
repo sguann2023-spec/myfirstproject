@@ -38,6 +38,7 @@ ZCode-main/
 
 resources/ffmpeg
 resources/caption-templates/bundle/
+resources/vectcut-project/bundle/
 .caption-template-validation/
 resources/python/*/python/
 resources/python/darwin/

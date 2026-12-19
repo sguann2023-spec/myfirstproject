@@ -21,6 +21,7 @@ export default defineConfig({
     environment: 'node',
     include: [
       'src/main/services/__tests__/LocalMcpAgentService.test.ts',
+      'src/main/services/__tests__/LocalMcpAgentService.windows.test.ts',
       'src/components/Chat/ChatShell/MCPSettings/MCPSettings.test.js'
     ]
   }

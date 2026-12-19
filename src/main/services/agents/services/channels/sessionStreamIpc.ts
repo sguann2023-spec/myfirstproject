@@ -5349,6 +5349,18 @@ export function registerSessionStreamIpc(): void {
     if (!sessionId || !await resolveSessionById(sessionId)) throw new Error('Unknown session')
     return syncLegacyArtifacts(sessionId, payload.items)
   })
+  // 路径只从产物索引取，渲染进程传不了任意路径。
+  ipcMain.handle('app:project-preview-open', async (event, payload = {}) => {
+    if (event.sender !== windowService.getMainWindow()?.webContents) throw new Error('Untrusted sender')
+    const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
+    const artifactId = typeof payload.artifactId === 'string' ? payload.artifactId.trim() : ''
+    if (!sessionId || !await resolveSessionById(sessionId)) throw new Error('Unknown session')
+    const { listArtifacts } = await import('@main/services/artifactIndex')
+    const artifact = listArtifacts(sessionId, 'project').find((item) => item.id === artifactId)
+    if (!artifact?.filePath || !artifact.workspaceRoot) throw new Error('剪辑工程产物不存在')
+    const { requestPreviewTab } = await import('@main/mcpServers/vectcut-project/previewTab')
+    return requestPreviewTab(artifact.filePath, artifact.workspaceRoot)
+  })
   ipcMain.handle(IpcChannel.CherryChatStream_WorkspaceRename, async (_event, payload = {}) => {
     const isBusy = () => isWorkspaceRunning(payload.source)
       || [...pendingWorkspaceRequests.values()].some((paths) => paths === null || workspacePathsOverlap(payload.source, paths))

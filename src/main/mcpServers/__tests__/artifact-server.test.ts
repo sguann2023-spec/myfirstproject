@@ -43,6 +43,7 @@ describe('artifact MCP document authorization', () => {
       }
       expect((await call({ type: 'draft', draftId: 'manual' })).isError).toBeUndefined()
       expect(state.send).toHaveBeenLastCalledWith('app:artifact-registered', expect.objectContaining({ type: 'draft' }))
+      expect((await call({ type: 'project', filePath: 'a.md' })).isError).toBe(true)
       new ArtifactServer(root)
       expect((await call({}, 'list_artifacts')).isError).toBe(true)
     } finally { await fs.rm(root, { recursive: true, force: true }); await fs.rm(outside, { recursive: true, force: true }) }

@@ -2,11 +2,12 @@ import Store from 'electron-store'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-export const artifactTypes = ['draft', 'video', 'image', 'audio', 'document'] as const
+export const artifactTypes = ['draft', 'project', 'video', 'image', 'audio', 'document'] as const
 export type ArtifactType = typeof artifactTypes[number]
 export type Artifact = {
   id: string; type: ArtifactType; runtimeSessionId: string; createdAt: number
   url?: string; filePath?: string; draftId?: string; taskId?: string; source?: string; name?: string; aliases?: string[]
+  projectId?: string; workspaceRoot?: string
 }
 let store: Store | undefined
 function storage() { return store ??= new Store({ name: 'session-artifacts' }) }
@@ -43,9 +44,24 @@ export function remapArtifactPaths(runtimeSessionId: string, remap: (value: stri
 
 export function registerArtifact(input: Omit<Artifact, 'id' | 'createdAt'> & Partial<Pick<Artifact, 'id' | 'createdAt'>>): Artifact {
   if (!artifactTypes.includes(input.type)) throw new Error('Unsupported artifact type')
-  const items = listArtifacts(input.runtimeSessionId)
+  let items = listArtifacts(input.runtimeSessionId)
   const target = location(input)
   if (!input.draftId && !target) throw new Error('An artifact location is required')
+  // 同一份 project.json 不能既是草稿又是剪辑工程：模型手工 add_artifact 会造出重复卡片，这里硬兜底。
+  const sameDeliverable = (item: Artifact) =>
+    (input.projectId && item.draftId === input.projectId)
+    || (input.draftId && item.projectId === input.draftId)
+    || (target && location(item) === target)
+  if (input.type === 'draft' && items.some((item) => item.type === 'project' && sameDeliverable(item))) {
+    throw new Error('该交付物已是剪辑工程产物，不能再登记为草稿')
+  }
+  if (input.type === 'project') {
+    const pruned = items.filter((item) => !(item.type === 'draft' && sameDeliverable(item)))
+    if (pruned.length !== items.length) {
+      items = pruned
+      storage().set(key(input.runtimeSessionId), items)
+    }
+  }
   const existing = items.find(item => item.type === input.type && (
     (input.id && item.id === input.id && item.source === input.source) ||
     (input.draftId && item.draftId === input.draftId) ||

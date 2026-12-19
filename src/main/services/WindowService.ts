@@ -314,17 +314,18 @@ export class WindowService {
     })
 
     mainWindow.webContents.on('will-attach-webview', (_, webPreferences, params) => {
-      // 剪辑预览页只拿到媒体读取这一个能力，和浏览器 guest 的 preload 分流。
-      if (/preview\.html(\?|#|$)/.test(String(params?.src || ''))) {
-        const previewPreloadPath = join(__dirname, '../preload/preview.js')
+      const src = String(params?.src || '')
+      // 剪辑工程预览是自家页面：要播 file:// 素材、要无手势自动播、录屏时不能被后台节流。
+      if (src.includes('view=vectcut-project-preview')) {
+        const previewPreloadPath = join(__dirname, '../preload/projectPreviewEnv.js')
         webPreferences.preload = previewPreloadPath
         ;(webPreferences as typeof webPreferences & { preloadURL?: string }).preloadURL =
           pathToFileURL(previewPreloadPath).toString()
-        webPreferences.contextIsolation = true
-        webPreferences.nodeIntegration = false
+        webPreferences.webSecurity = false
+        webPreferences.autoplayPolicy = 'no-user-gesture-required'
+        webPreferences.backgroundThrottling = false
         return
       }
-
       // Use a dedicated preload for guest webviews instead of exposing the full app bridge.
       const guestPreloadPath = join(__dirname, '../preload/webviewEnv.js')
       webPreferences.preload = guestPreloadPath
@@ -332,7 +333,7 @@ export class WindowService {
         pathToFileURL(guestPreloadPath).toString()
       webPreferences.additionalArguments = [
         ...(webPreferences.additionalArguments || []),
-        `--vectcut-webview-src=${encodeURIComponent(String(params?.src || ''))}`
+        `--vectcut-webview-src=${encodeURIComponent(src)}`
       ]
     })
   }

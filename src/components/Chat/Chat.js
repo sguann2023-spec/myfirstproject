@@ -130,6 +130,7 @@ const buildHomeChatTopicId = (chatId) => {
   return normalizedChatId ? `home-chat-${normalizedChatId}` : '';
 };
 const PINNED_DRAFTS = [];
+const PINNED_PROJECTS = [];
 const LOCAL_MCP_AGENTS_UPDATED_EVENT = 'vectcut-local-mcp-agents-updated';
 const hasRegisteredExternalAgent = (agents = []) => (
   Array.isArray(agents) && agents.some((agent) => agent?.registrationStatus === 'registered')
@@ -166,20 +167,21 @@ const enqueuePinnedDraftDownload = (draft) => {
 };
 
 // 草稿变化时自动打开产物预览，也支持点击胶囊重新打开。
-const ChatPinnedDraftPanel = ({ drafts, audios, images, videos, documents, sessionId, historyLoading }) => {
+const ChatPinnedDraftPanel = ({ drafts, projects, audios, images, videos, documents, sessionId, historyLoading }) => {
   const taskContext = React.useContext(ChatTaskContext);
   const previewSequence = React.useRef(0);
-  const openPreview = () => taskContext?.openAttachmentPreview?.({
+  const openPreview = ({ auto = false } = {}) => taskContext?.openAttachmentPreview?.({
     key: `${ARTIFACT_PREVIEW_KEY}:${sessionId}:${Date.now()}:${++previewSequence.current}`,
     tabId: `${ARTIFACT_PREVIEW_KEY}:${sessionId}`,
     sessionId,
     previewType: 'artifact',
     title: '产物',
-    activate: true
+    activate: true,
+    auto
   });
-  useArtifactAutoPreview({ sessionId, drafts, audios, images, videos, documents, historyLoading, onOpen: openPreview });
+  useArtifactAutoPreview({ sessionId, drafts, projects, audios, images, videos, documents, historyLoading, onOpen: () => openPreview({ auto: true }) });
 
-  if (!drafts?.length && !audios?.length && !images?.length && !videos?.length && !documents?.length) {
+  if (!drafts?.length && !projects?.length && !audios?.length && !images?.length && !videos?.length && !documents?.length) {
     return null;
   }
 
@@ -187,6 +189,7 @@ const ChatPinnedDraftPanel = ({ drafts, audios, images, videos, documents, sessi
     <div className="pinned-draft-floating-anchor">
       <PinnedArtifactPannel
         drafts={drafts}
+        projects={projects}
         audios={audios}
         images={images} videos={videos} documents={documents}
         onClick={openPreview}
@@ -281,6 +284,7 @@ const Chat = ({
   const pinnedImages = session?.pinnedImages || [];
   const pinnedDocuments = session?.pinnedDocuments || [];
   const pinnedVideos = session?.pinnedVideos || [];
+  const pinnedProjects = session?.pinnedProjects || PINNED_PROJECTS;
   const sourceDrafts = session?.pinnedDrafts || PINNED_DRAFTS;
   const [previewState, setPreviewState] = React.useState({});
   const { loading: pinnedDraftPreviewLoadingKey = null, error: pinnedDraftPreviewErrorKey = null,
@@ -594,6 +598,7 @@ const Chat = ({
       pinnedVideos={pinnedVideos}
       pinnedDocuments={pinnedDocuments}
       pinnedDrafts={pinnedDrafts}
+      pinnedProjects={pinnedProjects}
       pinnedDraftSessionActive={hasInProgressPinnedDraft}
       pinnedDraftSessionFulfilled={!hasInProgressPinnedDraft && pinnedDrafts.length > 0}
       onPinnedDraftPreviewItem={handlePinnedDraftPreviewItem}
@@ -634,7 +639,7 @@ const Chat = ({
         childrensBookQuickPromptRef={childrensBookQuickPromptRef}
         beginnerGuideQuickSkillsViewportRef={beginnerGuideQuickSkillsViewportRef}
       />
-      <ChatPinnedDraftPanel drafts={pinnedDrafts} audios={pinnedAudios} images={pinnedImages} videos={pinnedVideos} documents={pinnedDocuments} sessionId={ownerId} historyLoading={historyLoading} />
+      <ChatPinnedDraftPanel drafts={pinnedDrafts} projects={pinnedProjects} audios={pinnedAudios} images={pinnedImages} videos={pinnedVideos} documents={pinnedDocuments} sessionId={ownerId} historyLoading={historyLoading} />
       <ChatPinnedTodoPanel topicId={chatTopicId} sessionFulfilled={sessionFulfilled} />
       <div className="chat-panel__composer-anchor">
         <div className="chat-panel__queue-overlay">

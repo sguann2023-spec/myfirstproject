@@ -84,7 +84,7 @@ const normalizeTrackType = (type: unknown) => {
   return 'video'
 }
 
-const formatTimelineTick = (value: number) => {
+export const formatTimelineTick = (value: number) => {
   const totalSeconds = Math.max(0, Number(value || 0))
   const roundedSeconds = Math.round(totalSeconds * 10) / 10
   const hours = Math.floor(roundedSeconds / 3600)
@@ -604,7 +604,7 @@ const LabelSegment = ({ action, type }: { action: any; type: string }) => (
   </div>
 )
 
-const TrackActionRender = ({ action }: { action: any }) => {
+export const TrackActionRender = ({ action }: { action: any }) => {
   const effectId = normalizeTrackType(action?.effectId)
 
   if (action?.planned) return (

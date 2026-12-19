@@ -19,7 +19,7 @@ const VIDEO_USAGE_GUIDANCE =
   'For an editing task, prefer automatically downloading the selected video into the workspace using filesystem.download(url, file_path), rather than returning only a link. Do not download every search hit. When only a segment is needed, use ffmpeg-media.trim_media_segment with the local source and verified start/end or duration. For a selected YouTube result, obtain a direct media URL using scrapt.youtube_web_v2_get_video_streams with video_id or video_url before downloading; never save a watch page as a video. If the user explicitly asks only to search or preview, return candidates without downloading. '
 
 const COMMON_PROPERTIES = {
-  q: { type: 'string', minLength: 1, maxLength: 100, description: 'Search keywords, not a long AI prompt. English keywords usually work well; set lang for other languages.' },
+  q: { type: 'string', minLength: 1, maxLength: 100, description: 'Search keywords, not a long AI prompt. English keywords usually work well; set lang for other languages. Required unless id is given.' },
   lang: { type: 'string', enum: LANGUAGES, default: 'en' },
   id: { type: 'string', pattern: '^[0-9]+$', description: 'Retrieve a specific asset by ID instead of keywords.' },
   category: { type: 'string', enum: CATEGORIES },
@@ -47,7 +47,6 @@ const TOOLS: Tool[] = [
         orientation: { type: 'string', enum: ['all', 'horizontal', 'vertical'], default: 'all' },
         colors: { type: 'string', description: `Comma-separated color filters: ${COLORS.join(', ')}.` }
       },
-      anyOf: [{ required: ['q'] }, { required: ['id'] }],
       additionalProperties: false
     }
   },
@@ -62,7 +61,6 @@ const TOOLS: Tool[] = [
         ...COMMON_PROPERTIES,
         video_type: { type: 'string', enum: ['all', 'film', 'animation'], default: 'all' }
       },
-      anyOf: [{ required: ['q'] }, { required: ['id'] }],
       additionalProperties: false
     }
   }

@@ -41,7 +41,7 @@ describe('draft pre-render', () => {
     const { tools } = await handler({ method: 'tools/list', params: {} })
     const tool = tools.find((item: any) => item.name === (external ? 'submit' : 'render_draft'))
     const summary = tool.description.slice(0, 240)
-    for (const keyword of ['草稿样式预渲染', '字幕', '字体', '文字动画', '文字模版', '已获用户授权']) {
+    for (const keyword of ['Draft style pre-render', 'subtitle', 'font', 'text animation', 'text template', 'user-authorized']) {
       expect(summary).toContain(keyword)
     }
     expect(tool.description).toContain('Not a general video preview, sample-video production or final-video rendering tool')

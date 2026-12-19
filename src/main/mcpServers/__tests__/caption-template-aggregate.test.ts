@@ -17,14 +17,14 @@ afterEach(async () => {
   setAggregateServerEntries([])
 })
 
-async function connect(timeoutMs: number) {
+async function connect(timeoutMs: number, instructions?: string) {
   let notifyStarted: () => void = () => undefined
   const started = new Promise<void>((resolve) => { notifyStarted = resolve })
   let receivedSignal: AbortSignal | undefined
   setAggregateServerEntries([{
     serverId: 'caption-template', serverName: 'caption-template', timeoutMs,
     createInstance: () => {
-      const server = new McpServer({ name: 'caption-test', version: '1' }, { capabilities: { tools: {} } })
+      const server = new McpServer({ name: 'caption-test', version: '1' }, { capabilities: { tools: {} }, ...(instructions ? { instructions } : {}) })
       server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'render_caption_template', inputSchema: { type: 'object' } }] }))
       server.server.setRequestHandler(CallToolRequestSchema, async (_request, extra) => {
         receivedSignal = extra.signal
@@ -63,5 +63,9 @@ describe('Caption renders through the external aggregate MCP', () => {
     await expect(pending).rejects.toThrow()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(connection.signal()?.aborted).toBe(true)
+  })
+  it('exposes mounted server instructions at initialize instead of repeating them per tool', async () => {
+    const connection = await connect(1000, 'Only edit project.json in the workspace.')
+    expect(connection.client.getInstructions()).toContain('Only edit project.json in the workspace.')
   })
 })

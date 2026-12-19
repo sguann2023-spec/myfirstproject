@@ -422,7 +422,6 @@
         {
           "name": "Features",
           "components": [
-            "check-list",
             "animated-bar-chart",
             "animated-line-chart",
             "per-word-crossfade",
@@ -433,19 +432,14 @@
           "startFrame": 435,
           "endFrame": 885,
           "preview": {
-            "name": "check-list",
-            "embedUrl": "https://remocn.dev/embed/check-list",
+            "name": "animated-bar-chart",
+            "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
             "durationInFrames": 720,
             "fps": 60,
             "width": 1280,
             "height": 720
           },
           "options": [
-            {
-              "name": "check-list",
-              "embedUrl": "https://remocn.dev/embed/check-list",
-              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
-            },
             {
               "name": "animated-bar-chart",
               "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
@@ -480,7 +474,6 @@
             "number-wheel",
             "slot-machine-roll",
             "animated-bar-chart",
-            "github-stars",
             "x-followers-overview"
           ],
           "buildNew": [],
@@ -514,11 +507,6 @@
               "name": "animated-bar-chart",
               "embedUrl": "https://remocn.dev/embed/animated-bar-chart",
               "docs": "https://remocn.dev/docs/ui-blocks/animated-bar-chart.md"
-            },
-            {
-              "name": "github-stars",
-              "embedUrl": "https://remocn.dev/embed/github-stars",
-              "docs": "https://remocn.dev/docs/social/github-stars.md"
             },
             {
               "name": "x-followers-overview",
@@ -862,28 +850,22 @@
           "name": "StarsTraction",
           "startFrame": 90,
           "endFrame": 195,
-          "what": "`github-stars` entrance: star icon `spring-scale-in`, count rolls up to value; forks and issues `rolling-number` cascade 8f apart; `shimmer-sweep` sweeps the star count at peak",
+          "what": "star counter entrance: star icon `spring-scale-in`, count rolls up to value; forks and issues `rolling-number` cascade 8f apart; `shimmer-sweep` sweeps the star count at peak",
           "components": [
-            "github-stars",
             "rolling-number",
             "shimmer-sweep",
             "spring-scale-in"
           ],
           "buildNew": [],
           "preview": {
-            "name": "github-stars",
-            "embedUrl": "https://remocn.dev/embed/github-stars",
+            "name": "rolling-number",
+            "embedUrl": "https://remocn.dev/embed/rolling-number",
             "durationInFrames": 240,
             "fps": 60,
             "width": 1280,
             "height": 720
           },
           "options": [
-            {
-              "name": "github-stars",
-              "embedUrl": "https://remocn.dev/embed/github-stars",
-              "docs": "https://remocn.dev/docs/social/github-stars.md"
-            },
             {
               "name": "rolling-number",
               "embedUrl": "https://remocn.dev/embed/rolling-number",
@@ -1099,7 +1081,6 @@
           "endFrame": 480,
           "what": "Success callout — a metric, file count, or elapsed time — lands with the accent; plain dark hold if no visual artifact",
           "components": [
-            "check-list",
             "spring-scale-in",
             "typewriter",
             "soft-blur-in"
@@ -1108,19 +1089,14 @@
             "browser-frame"
           ],
           "preview": {
-            "name": "check-list",
-            "embedUrl": "https://remocn.dev/embed/check-list",
+            "name": "spring-scale-in",
+            "embedUrl": "https://remocn.dev/embed/spring-scale-in",
             "durationInFrames": 720,
             "fps": 60,
             "width": 1280,
             "height": 720
           },
           "options": [
-            {
-              "name": "check-list",
-              "embedUrl": "https://remocn.dev/embed/check-list",
-              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
-            },
             {
               "name": "spring-scale-in",
               "embedUrl": "https://remocn.dev/embed/spring-scale-in",
@@ -1356,7 +1332,6 @@
           "endFrame": 1260,
           "what": "Pipeline steps completing OR result artifact visible; plain dark hold if result needs no visual",
           "components": [
-            "check-list",
             "spring-scale-in",
             "typewriter",
             "soft-blur-in"
@@ -1365,19 +1340,14 @@
             "browser-frame"
           ],
           "preview": {
-            "name": "check-list",
-            "embedUrl": "https://remocn.dev/embed/check-list",
+            "name": "spring-scale-in",
+            "embedUrl": "https://remocn.dev/embed/spring-scale-in",
             "durationInFrames": 720,
             "fps": 60,
             "width": 1280,
             "height": 720
           },
           "options": [
-            {
-              "name": "check-list",
-              "embedUrl": "https://remocn.dev/embed/check-list",
-              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
-            },
             {
               "name": "spring-scale-in",
               "embedUrl": "https://remocn.dev/embed/spring-scale-in",
@@ -1611,13 +1581,12 @@
           "name": "Aggregate close",
           "startFrame": 345,
           "endFrame": 435,
-          "what": "`spring-scale-in` enters the metric block; `rolling-number` counts to the aggregate figure; tagline \"Join X+ [phrase]\" arrives via `staggered-fade-up`; optional `x-followers-overview` or `github-stars` anchors the number in a recognizable social surface",
+          "what": "`spring-scale-in` enters the metric block; `rolling-number` counts to the aggregate figure; tagline \"Join X+ [phrase]\" arrives via `staggered-fade-up`; optional `x-followers-overview` anchors the number in a recognizable social surface",
           "components": [
             "spring-scale-in",
             "rolling-number",
             "staggered-fade-up",
-            "x-followers-overview",
-            "github-stars"
+            "x-followers-overview"
           ],
           "buildNew": [],
           "preview": {
@@ -1648,11 +1617,6 @@
               "name": "x-followers-overview",
               "embedUrl": "https://remocn.dev/embed/x-followers-overview",
               "docs": "https://remocn.dev/docs/social/x-followers-overview.md"
-            },
-            {
-              "name": "github-stars",
-              "embedUrl": "https://remocn.dev/embed/github-stars",
-              "docs": "https://remocn.dev/docs/social/github-stars.md"
             }
           ]
         }
@@ -2115,8 +2079,7 @@
           "what": "Recommended column lifts and scales up; flanking columns dim; feature checks draw in; \"Popular\" badge springs in",
           "components": [
             "micro-scale-fade",
-            "spring-scale-in",
-            "check-list"
+            "spring-scale-in"
           ],
           "buildNew": [
             "plan-table"
@@ -2139,11 +2102,6 @@
               "name": "spring-scale-in",
               "embedUrl": "https://remocn.dev/embed/spring-scale-in",
               "docs": "https://remocn.dev/docs/typography/spring-scale-in.md"
-            },
-            {
-              "name": "check-list",
-              "embedUrl": "https://remocn.dev/embed/check-list",
-              "docs": "https://remocn.dev/docs/ui-blocks/check-list.md"
             }
           ]
         },

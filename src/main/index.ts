@@ -184,6 +184,7 @@ if (!app.requestSingleInstanceLock()) {
       hardwareAccelerationDisabled: disableHardwareAcceleration
     })
   }
+  let gpuCrashCount = 0
   app.on('child-process-gone', (_, details) => {
     const isQuitting = Boolean(app.isQuitting)
     let processMetrics: Array<Record<string, unknown>> = []
@@ -211,6 +212,23 @@ if (!app.requestSingleInstanceLock()) {
       { ...details, isQuitting, processMetrics },
       !isQuitting && details.reason !== 'clean-exit'
     )
+    // A GPU process that keeps crashing at startup (e.g. a driver fault exiting with
+    // code 5) never recovers on its own and floods crash dumps. After repeated GPU
+    // crashes, fall back to software rendering on the next launch. The flag guard
+    // makes this fire at most once, so a relaunch cannot loop.
+    if (!isQuitting && details.type === 'GPU' && details.reason === 'crashed' && !disableHardwareAcceleration) {
+      gpuCrashCount += 1
+      if (gpuCrashCount >= 3) {
+        logger.warn('Repeated GPU process crashes; disabling hardware acceleration and relaunching', {
+          gpuCrashCount,
+          exitCode: details.exitCode
+        })
+        crashReportService.record('gpu-crash-fallback', { gpuCrashCount, exitCode: details.exitCode })
+        configManager.setDisableHardwareAcceleration(true)
+        app.relaunch()
+        app.exit(0)
+      }
+    }
   })
   app.on('quit', (_, exitCode) => crashReportService.finish(exitCode))
   process.on('exit', (exitCode) => crashReportService.finish(exitCode))

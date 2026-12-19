@@ -948,7 +948,7 @@ describe('image-generate codemode 可发现性', () => {
   // 邻居描述为对应源文件的逐字摘录，作为真实竞争项
   const neighborFixtures = [
     entry('subtitle-recognition', 'submit_subtitle_recognition_task', 'Run subtitle recognition for an audio or video source and wait until the same tool call finishes. This extracts subtitle text and timed segments only, without writing anything back into a draft.'),
-    entry('video-understand', 'submit_video_detail_task', 'Video understanding / 视频理解、参考视频复刻、模仿、拆解: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues.'),
+    entry('video-understand', 'submit_video_detail_task', 'Video understanding / reference video recreation, imitation and breakdown: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues.'),
     entry('ffmpeg-media', 'capture_frame_at_timestamp', 'Capture a frame image from a video at a specific timestamp with the bundled ffmpeg.')
   ]
 

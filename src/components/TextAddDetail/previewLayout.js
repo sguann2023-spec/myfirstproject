@@ -159,25 +159,26 @@ export const drawVerticalPreviewText = (context, shape, layout) => {
 export const measurePreviewText = ({
   text, fontSize, fontStyle, letterSpacing, lineHeight,
   availableWidth, fixedWidth, fixedHeight,
+  padding = PREVIEW_TEXT_PADDING, fontFamily = PREVIEW_FONT_FAMILY,
 }) => {
   // Use the renderer's own wrapping and metrics for the selection and editor.
   const node = new PreviewText({
     text,
-    fontFamily: PREVIEW_FONT_FAMILY,
+    fontFamily,
     fontSize,
     fontStyle,
     letterSpacing,
     lineHeight,
-    padding: PREVIEW_TEXT_PADDING,
+    padding,
     wrap: 'char',
   });
   const width = isFixed(fixedWidth)
-    ? Math.max(PREVIEW_TEXT_PADDING * 2 + 1, fixedWidth)
+    ? Math.max(padding * 2 + 1, fixedWidth)
     : Math.min(Math.max(40, Math.ceil(node.width()) + 1), Math.max(1, availableWidth));
   node.width(width);
   const contentHeight = node.height();
   const height = isFixed(fixedHeight)
-    ? Math.max(PREVIEW_TEXT_PADDING * 2 + 1, fixedHeight)
+    ? Math.max(padding * 2 + 1, fixedHeight)
     : contentHeight;
   node.destroy();
   return { width, height, contentHeight };

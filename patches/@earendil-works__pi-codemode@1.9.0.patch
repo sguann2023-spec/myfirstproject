@@ -1,0 +1,19 @@
+diff --git a/dist/discovery.js b/dist/discovery.js
+index 494ec10..4ece0b7 100644
+--- a/dist/discovery.js
++++ b/dist/discovery.js
+@@ -232,11 +232,11 @@ function findTools(catalog, name) {
+     return catalog.tools.filter((tool) => looseName(tool.name).endsWith(`__${wanted}`)).slice(0, MAX_NAME_MATCHES);
+ }
+ /** Results of an `api()` search unless it says `limit`. */
+-const API_SEARCH_LIMIT = 6;
++const API_SEARCH_LIMIT = 12;
+ /** Search results after this many are one line each. */
+-const FULL_SEARCH_HITS = 2;
++const FULL_SEARCH_HITS = 4;
+ /** A namespace whose signatures are longer than this many characters is shown as an index of its tool names. */
+-const NAMESPACE_BUDGET = 6000;
++const NAMESPACE_BUDGET = 12000;
+ /** Namespace instructions longer than this are not shown in answers. */
+ const INSTRUCTIONS_CHARS = 400;
+ /**

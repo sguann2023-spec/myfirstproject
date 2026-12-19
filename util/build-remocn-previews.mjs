@@ -33,6 +33,8 @@ const nodeRequire = createRequire(import.meta.url)
 const root = fileURLToPath(new URL('../', import.meta.url))
 
 const FORCE = process.argv.includes('--force')
+// 只补齐注册表源码与官方 docs，不起浏览器、不渲染九宫格：给"全部组件都有源码"用，快且不装 npm 依赖。
+const SOURCE_ONLY = process.argv.includes('--source-only')
 const LIMIT = Number((process.argv.find((a) => a.startsWith('--limit=')) || '').split('=')[1] || 0)
 const TARGET = Number((process.argv.find((a) => a.startsWith('--target=')) || '').split('=')[1] || 400)
 const NAMES = process.argv
@@ -129,6 +131,49 @@ for (const line of catalogText.split('\n')) {
   }
 }
 
+// 离线跑不起来的组件（渲染时要联网拉字体或头像），以及站点给不出九宫格演示的组件，都不进离线包；重新生成时也不会被带回。
+const OFFLINE_EXCLUDED = new Set([
+  'glyph-anatomy',
+  'outline-trace',
+  'stretch-in',
+  'github-sponsors',
+  'github-stars',
+  // 站点给不出九宫格演示：embed 页 404、headless 下 canvas 抓不到画面、演示 props 与源码版本对不上。
+  'ai-prompt-flow',
+  'chat-flow',
+  'check-list',
+  'checkout-flow',
+  'displacement',
+  'ember-burn',
+  'field',
+  'glitch-cut',
+  'grid-wave',
+  'imessage-chat-flow',
+  'ink-arrow',
+  'onboarding-stepper-flow',
+  'particle-dissolve',
+  'pixelate-region',
+  'reel',
+  'rolodex-flip',
+  'settings-toggle-flow',
+  'signup-flow',
+  'slide-swap',
+  'spring-settle',
+  'telegram-chat-flow',
+  'value-swap',
+  ...(process.argv.find((a) => a.startsWith('--exclude=')) || '')
+    .slice('--exclude='.length)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+])
+for (const name of OFFLINE_EXCLUDED) catalog.delete(name)
+for (const entry of catalog.values()) {
+  if (Array.isArray(entry.avoid_when)) {
+    entry.avoid_when = entry.avoid_when.filter((line) => ![...OFFLINE_EXCLUDED].some((name) => line.includes(name)))
+  }
+}
+
 // canvas-presentation 的 transition 无 fallback 开关，headless 下 capture 为空 → 不候选（filters 有 fallback，保留）。
 const excluded = (name) => {
   const c = catalog.get(name)
@@ -142,14 +187,16 @@ for (const c of catalog.values()) {
 }
 const attemptOrder = [...PICKS]
 const queues = [...bySection.values()]
-for (let round = 0; attemptOrder.length < catalog.size; round++) {
+for (let round = 0; ; round++) {
   let progressed = false
   for (const q of queues) {
     if (round < q.length) { attemptOrder.push(q[round]); progressed = true }
   }
   if (!progressed) break
 }
-const order = [...new Set(attemptOrder)]
+// 轮转可能因为 PICKS 里混着目录外的名字而提前凑够长度，尾部组件会被漏掉；目录里没排到的补在最后。
+for (const name of catalog.keys()) if (!attemptOrder.includes(name)) attemptOrder.push(name)
+const order = [...new Set(attemptOrder)].filter((name) => !OFFLINE_EXCLUDED.has(name))
 
 function pascal(name) {
   return name.split('-').map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join('')
@@ -172,6 +219,8 @@ function unresolvedImports(item) {
     const content = file.content || ''
     const specs = [...content.matchAll(/(?:import|export)[^'"]*?from\s*['"]([^'"]+)['"]/g), ...content.matchAll(/import\s*['"]([^'"]+)['"]/g)].map((m) => m[1])
     for (const spec of specs) {
+      // 源码里的示例代码字符串会被上面的正则扫出 ","、"export const X =" 这类假模块名，不是真的 import。
+      if (!/^[A-Za-z0-9@._\-/]+$/.test(spec)) continue
       const base = spec.startsWith('.')
         ? path.join(libDir, path.dirname(rel), spec)
         : spec.startsWith('@/lib/')
@@ -310,7 +359,11 @@ async function prepare(name, i) {
   const isTransition = /TransitionPresentation</.test(src) && exported.includes(camel(name))
   const needsChildren = /children: React\.ReactNode|children: ReactNode/.test(src) || /makeCanvasFilter/.test(src)
   const wanted = isTransition ? camel(name) : pascal(name)
-  const exp = exported.includes(wanted) ? wanted : exported.find((e) => e.toLowerCase() === wanted.toLowerCase())
+  // 名字对不上时与 add_code_layer 的 resolveRemocnComponent 取同一个组件：先写子部件、最后写组合根。
+  const components = exported.filter((e) => /^[A-Z]/.test(e) && !/^[A-Z0-9_$]+$/.test(e))
+  const exp = exported.includes(wanted)
+    ? wanted
+    : exported.find((e) => e.toLowerCase() === wanted.toLowerCase()) ?? components[components.length - 1]
   if (!exp) throw new Error(`${name}: export ${wanted} not found in [${exported.join(', ')}]`)
   const entryPath = path.join(libDir, indexFile.target || indexFile.path.replace(/^registry\//, ''))
   // embed 演示 props 与注册表源码版本偶有错位（backdrop 旧版 fillType/color/gradient 对应新版 fill）。
@@ -391,11 +444,31 @@ function labelSvg(seconds) {
   return Buffer.from(`<svg width="${CELL_W}" height="${CELL_H}"><rect x="0" y="0" width="86" height="20" fill="black" opacity="0.65"/><text x="6" y="14" font-family="monospace" font-size="12" fill="white">t=${seconds.toFixed(2)}s</text></svg>`)
 }
 
-// 注册表只给源码；staticFile() 引用的静态资产从站点 public 根补齐。
+// 注册表只给源码；staticFile() 引用的静态资产优先用离线包（resources/remocn/assets），站点上没有的再回源。
 const assetCache = path.join(cacheDir, 'public')
 await fsp.mkdir(assetCache, { recursive: true })
+const offlineAssetsDir = path.join(root, 'resources', 'remocn', 'assets')
+const stripComments = (code) => code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+function offlineAssetFiles() {
+  const files = []
+  const walk = (directory, prefix) => {
+    let entries = []
+    try { entries = fs.readdirSync(directory, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory()) walk(path.join(directory, entry.name), relative)
+      else if (entry.name !== 'manifest.json') files.push(relative)
+    }
+  }
+  walk(offlineAssetsDir, '')
+  return files
+}
+const OFFLINE_ASSET_FILES = offlineAssetFiles()
+// staticFile(`reel/reel-${i}.jpg`) 这类模板串：按前缀把离线包里同一组文件全部铺进 public。
+const patternToRegExp = (pattern) => new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\$\\\{[^}]*\\\}/g, '[^/]*')}$`)
 async function stageAssets(specs, publicDir) {
   const assetNames = new Set()
+  const patterns = new Set()
   const seen = new Set()
   const collect = (name) => {
     if (seen.has(name)) return
@@ -403,11 +476,15 @@ async function stageAssets(specs, publicDir) {
     const item = loaded.get(name)
     if (!item) return
     for (const file of item.files || []) {
-      const content = file.content || ''
+      const content = stripComments(file.content || '')
       for (const m of content.matchAll(/staticFile\(\s*([^)]*?)\s*\)/g)) {
         const arg = m[1].trim()
         const literal = arg.match(/^["'`]([^"'`]+)["'`]$/)
-        if (literal) { assetNames.add(literal[1]); continue }
+        if (literal) {
+          if (literal[1].includes('${')) patterns.add(literal[1])
+          else assetNames.add(literal[1])
+          continue
+        }
         const decl = content.match(new RegExp(`(?:const|let|var)\\s+${arg}\\s*=\\s*["'\`]([^"'\`]+)["'\`]`))
         if (decl) assetNames.add(decl[1])
       }
@@ -415,16 +492,53 @@ async function stageAssets(specs, publicDir) {
     for (const dep of item.registryDependencies || []) collect(dep.replace('@remocn/', ''))
   }
   for (const s of specs) collect(s.name)
+  const stage = async (asset, source) => {
+    const dest = path.join(publicDir, asset)
+    await fsp.mkdir(path.dirname(dest), { recursive: true })
+    await fsp.copyFile(source, dest)
+  }
+  // 离线包的模板图整包铺进 public：演示 props 里带来的图片路径不经过源码里的 staticFile() 字面量，扫源码抓不到。
+  for (const asset of OFFLINE_ASSET_FILES) await stage(asset, path.join(offlineAssetsDir, asset))
+  // 生成的入口里内联了演示 props，从中再捞一遍图片/媒体路径，站点上有而离线包没有的回源。
+  const optionalNames = new Set()
+  for (const s of specs) {
+    for (const m of String(s.body || '').matchAll(/[A-Za-z0-9_\-./]+\.(?:jpe?g|png|svg|webp|gif|avif|mp4|webm|mov|mp3|wav)/gi)) {
+      const asset = m[0].replace(/^\.?\//, '').replace(/^public\//, '')
+      if (!asset || asset.includes('..')) continue
+      optionalNames.add(asset)
+    }
+  }
+  for (const pattern of patterns) {
+    const matcher = patternToRegExp(pattern)
+    for (const asset of OFFLINE_ASSET_FILES.filter((file) => matcher.test(file))) {
+      await stage(asset, path.join(offlineAssetsDir, asset))
+    }
+  }
   for (const asset of assetNames) {
+    const offline = path.join(offlineAssetsDir, asset)
+    if (fs.existsSync(offline)) { await stage(asset, offline); continue }
     const cacheFile = path.join(assetCache, asset.replace(/\//g, '_'))
     if (!fs.existsSync(cacheFile)) {
       const res = await fetch(`https://remocn.dev/${asset}`)
       if (!res.ok) throw new Error(`asset https://remocn.dev/${asset} -> ${res.status}`)
       await fsp.writeFile(cacheFile, Buffer.from(await res.arrayBuffer()))
     }
-    const dest = path.join(publicDir, asset)
-    await fsp.mkdir(path.dirname(dest), { recursive: true })
-    await fsp.copyFile(cacheFile, dest)
+    await stage(asset, cacheFile)
+  }
+  // props 里捞出来的路径只是猜测：站点上没有就跳过，不能因此把整批组件判失败。
+  for (const asset of optionalNames) {
+    if (assetNames.has(asset)) continue
+    const offline = path.join(offlineAssetsDir, asset)
+    if (fs.existsSync(offline)) { await stage(asset, offline); continue }
+    const cacheFile = path.join(assetCache, asset.replace(/\//g, '_'))
+    if (!fs.existsSync(cacheFile)) {
+      try {
+        const res = await fetch(`https://remocn.dev/${asset}`)
+        if (!res.ok) continue
+        await fsp.writeFile(cacheFile, Buffer.from(await res.arrayBuffer()))
+      } catch { continue }
+    }
+    await stage(asset, cacheFile)
   }
 }
 
@@ -463,7 +577,7 @@ async function pool(items, n, fn) {
   await Promise.all(workers)
 }
 
-const browser = await openBrowser('chrome', { browserExecutable: browserExecutable(), logLevel: 'error' })
+const browser = SOURCE_ONLY ? null : await openBrowser('chrome', { browserExecutable: browserExecutable(), logLevel: 'error' })
 const binaries = binariesDirectory()
 const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'remocn-stills-'))
 const failures = []
@@ -569,7 +683,7 @@ const oldIndex = fs.existsSync(path.join(outRoot, 'index.json'))
 let cursor = 0
 let batchNo = 0
 try {
-  while (successes.length < TARGET && cursor < order.length) {
+  while (!SOURCE_ONLY && successes.length < TARGET && cursor < order.length) {
     if (LIMIT && rendered >= LIMIT) break
     const batchNames = []
     while (batchNames.length < BATCH && cursor < order.length) {
@@ -625,7 +739,7 @@ try {
     console.log(`progress: ${successes.length}/${TARGET} successes, ${failures.length} failures`)
   }
 } finally {
-  await browser.close({ silent: true }).catch(() => undefined)
+  await browser?.close({ silent: true }).catch(() => undefined)
   await fsp.rm(tmpDir, { recursive: true, force: true })
   if (!process.env.KEEP_TMP) await fsp.rm(projDir, { recursive: true, force: true })
   else console.log('kept project dir:', projDir)
@@ -633,6 +747,42 @@ try {
 
 const mergedIndex = new Map(oldIndex)
 for (const s of successes) mergedIndex.set(s.name, s.meta)
+
+// --source-only：把目录里每个组件的注册表源码与官方 docs 补齐进离线包。
+// 已有九宫格的保留；没有的索引项 preview_image_path 记 null（与库依赖条目一致：可取源码、无预览图）。
+if (SOURCE_ONLY) {
+  const names = [...catalog.keys()]
+  const sourceFailures = []
+  let done = 0
+  await pool(names, 8, async (name) => {
+    try {
+      await writeSideAssets(name)
+      const cat = catalog.get(name)
+      const old = mergedIndex.get(name)
+      const hasPreview = fs.existsSync(path.join(previewsDir, `${name}.jpg`))
+      const hasDocs = fs.existsSync(path.join(docsOutDir, `${name}.md.gz`))
+      mergedIndex.set(name, {
+        name,
+        section: cat?.section || old?.section || 'unknown',
+        looks_like: cat?.looks_like || old?.looks_like || '',
+        length: cat?.length || old?.length || '',
+        durationInFrames: old?.durationInFrames ?? null,
+        fps: old?.fps ?? null,
+        width: old?.width ?? null,
+        height: old?.height ?? null,
+        preview_image_path: hasPreview ? path.join('previews', `${name}.jpg`) : null,
+        source_path: path.join('registry', `${name}.json.gz`),
+        ...(hasDocs ? { docs_path: path.join('docs', `${name}.md.gz`) } : {})
+      })
+    } catch (error) {
+      sourceFailures.push({ name, stage: 'source', error: String(error.message || error).slice(0, 300) })
+      console.warn(`FAIL source ${name}: ${String(error.message || error).slice(0, 200)}`)
+    }
+    if (++done % 100 === 0) console.log(`source backfill: ${done}/${names.length}`)
+  })
+  console.log(`source backfill: ${names.length - sourceFailures.length}/${names.length} ok, ${sourceFailures.length} failures`)
+  failures.push(...sourceFailures)
+}
 
 // 依赖源码补齐：registry gz 只含组件自身 files，registryDependencies 指向的库模块
 // （frame-rate/timeline/glide 等，多数不在公开目录、无 embed 页）必须同样离线可用，
@@ -690,8 +840,8 @@ await fsp.writeFile(path.join(outRoot, 'catalog.json'), JSON.stringify({
   components: [...catalog.values()]
 }, null, 2))
 await fsp.writeFile(path.join(outRoot, 'index.json'), JSON.stringify({
-  note: 'Prebuilt offline assets for bundled remocn components: 3×3 JPG contact sheet (9 sampled frames with time labels), registry source (gz) and official docs (gz). Paths relative to this file. Entries with preview_image_path null are library dependency sources (no sheet).',
-  components: [...mergedIndex.values()]
+  note: 'Prebuilt offline assets for bundled remocn components: 3×3 JPG contact sheet (9 sampled frames with time labels), registry source (gz) and official docs (gz). Paths relative to this file. Entries with preview_image_path null ship registry source and docs but no contact sheet (library dependency sources, or components whose sheet the site cannot provide); they still install and render offline.',
+  components: [...mergedIndex.values()].filter((entry) => !OFFLINE_EXCLUDED.has(entry.name))
 }, null, 2))
 await fsp.writeFile('/tmp/remocn-failures.json', JSON.stringify({ failures, depFailures }, null, 2))
 console.log(`done: ${successes.length} bundled (${rendered} rendered this run), ${(totalBytes / 1024 / 1024).toFixed(2)} MB new previews, ${failures.length} failures; catalog ${catalog.size}`)
