@@ -405,6 +405,39 @@ export default function Sticker() { return <AbsoluteFill /> }`
     expect(fs.readdirSync(root).filter((name) => name.startsWith('.vectcut-project-'))).toHaveLength(0)
   }, 180_000)
 
+  it('相接片段的切点不黑屏也不重叠：帧窗口按绝对边界取整', async () => {
+    for (const [name, color] of [['red.mp4', '0xFF0000'], ['green.mp4', '0x00FF00']] as const) {
+      execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `color=c=${color}:s=320x240:r=30:d=2`, '-pix_fmt', 'yuv420p', '-y', path.join(root, name)])
+    }
+    await ok('create_project', { project_id: 'join', width: 320, height: 240 })
+    // 两段各 10.401 帧：起点和时长单独取整都是 10 帧，按绝对边界取整则是 10..21 和 21..31。
+    await ok('add_batch_video', {
+      project_id: 'join',
+      video_urls: ['red.mp4', 'green.mp4'],
+      starts: [0, 0], ends: [0.3467, 0.3467], durations: [0.3467, 0.3467],
+      target_starts: [0.3467, 0.6934], target_ends: [0.6934, 1.0401]
+    })
+    const project = await store.load('join')
+    const frames = await captureProjectFrames(project, [19.5 / 30, 20.5 / 30, 21.5 / 30], root, new AbortController().signal)
+    const dominant = async (png: Buffer) => {
+      const { data: pixels, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+      let red = 0, green = 0, black = 0
+      for (let index = 0; index < pixels.length; index += info.channels) {
+        const [r, g, b] = [pixels[index], pixels[index + 1], pixels[index + 2]]
+        if (r > 180 && g < 90 && b < 90) red++
+        else if (g > 180 && r < 90 && b < 90) green++
+        else if (r < 40 && g < 40 && b < 40) black++
+      }
+      return { red, green, black, total: pixels.length / info.channels }
+    }
+    const [last, join, first] = await Promise.all(frames.map((frame) => dominant(frame.png)))
+    // 第 20 帧旧算法下没人画，只剩黑底；现在必须由前一段接着画。
+    expect(join.black / join.total).toBeLessThan(0.02)
+    expect(join.red / join.total).toBeGreaterThan(0.9)
+    expect(last.red / last.total).toBeGreaterThan(0.9)
+    expect(first.green / first.total).toBeGreaterThan(0.9)
+  }, 180_000)
+
   it('预览标签页工具已声明：打开、截图、录屏、操控、导出', async () => {
     const { tools } = await state.handlers.get('tools/list')({ params: {} })
     const byName = new Map(tools.map((tool: any) => [tool.name, tool]))
@@ -509,6 +542,33 @@ export default function Sticker() { return <AbsoluteFill /> }`
     expect((await store.load('default')).materials.captions ?? []).toHaveLength(0)
   })
 
+  it('字幕动画图层：识别 transcript 直接当来源，逐词时间原样落库', async () => {
+    await ok('create_project', { project_id: 'caption-transcript', width: 320, height: 240 })
+    const transcript = {
+      words: [
+        { i: 0, text: '你好', start: 0, end: 300, punct_after: '，', space_before: false },
+        { i: 1, text: '世界', start: 320, end: 700, punct_after: '。', space_before: false }
+      ],
+      utterances: [{ i: 0, start: 0, end: 700, text: '你好，世界。', word_from: 0, word_to: 1 }]
+    }
+    const layer = await ok('add_caption_layer', { project_id: 'caption-transcript', template_id: 'word-highlight', transcript })
+    expect(layer.warnings ?? []).toEqual([])
+    let project = await store.load('caption-transcript')
+    expect(project.materials.captions[0].cues).toEqual([{
+      text: '你好，世界。', start_ms: 0, end_ms: 700,
+      words: [{ text: '你好，', start_ms: 0, end_ms: 300 }, { text: '世界。', start_ms: 320, end_ms: 700 }]
+    }])
+
+    // sre_*.json 工件路径同样直接吃，transcript 在顶层。
+    fs.writeFileSync(path.join(root, 'sre_demo.json'), JSON.stringify({ success: true, transcript }))
+    await ok('modify_caption_layer', { project_id: 'caption-transcript', material_id: layer.material_id, transcript: 'sre_demo.json' })
+    project = await store.load('caption-transcript')
+    expect(project.materials.captions[0].cues[0].words).toHaveLength(2)
+
+    const bad = data(await call('add_caption_layer', { project_id: 'caption-transcript', template_id: 'word-highlight', transcript: { words: [] } }))
+    expect(bad.success).toBe(false)
+  })
+
   it('字幕动画图层live渲染：预览帧里是模板直接画的字，不是先烧好的视频', async () => {
     await ok('create_project', { project_id: 'caption-live', width: 320, height: 240 })
     const layer = await ok('add_caption_layer', {
@@ -585,6 +645,33 @@ export default function Sticker() { return <AbsoluteFill /> }`
     expect(project.materials.codes).toHaveLength(1)
     expect(data(await call('modify_code_layer', { material_id: 'nope' })).success).toBe(false)
   })
+
+  it('modify_code_layer 原地换源码：改完文件重新编译，不用删图层重建', async () => {
+    fs.mkdirSync(path.join(root, 'layers'))
+    const file = path.join(root, 'layers', 'Pill.tsx')
+    fs.writeFileSync(file, RED_CODE)
+    const layer = await ok('add_code_layer', { code_file: 'layers/Pill.tsx', props: { text: '旧' }, start: 0, end: 2 })
+    fs.writeFileSync(file, RED_CODE.replace('rgb(255,0,0)', 'rgb(0,255,0)'))
+    const modified = await ok('modify_code_layer', { material_id: layer.material_id, code_file: 'layers/Pill.tsx', props: { text: '新' } })
+    expect(modified.material_id).toBe(layer.material_id)
+    const project = await store.load('default')
+    expect(project.materials.codes).toHaveLength(1)
+    expect(project.materials.codes[0].code).toContain('rgb(0,255,0)')
+    expect(project.materials.codes[0].props).toEqual({ text: '新' })
+    const [frame] = await captureProjectFrames(project, [1], root, new AbortController().signal)
+    const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let green = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] < 60 && pixels[index + 1] > 200 && pixels[index + 2] < 60) green++
+    }
+    expect(green).toBeGreaterThan(320 * 240 * 0.9)
+    // 编译失败时旧代码留在工程里，图层不会变成坏工程。
+    const broken = data(await call('modify_code_layer', { material_id: layer.material_id, code: 'export default function ( {' }))
+    expect(broken.success).toBe(false)
+    expect((await store.load('default')).materials.codes[0].code).toContain('rgb(0,255,0)')
+    const both = data(await call('modify_code_layer', { material_id: layer.material_id, code: RED_CODE, code_file: 'layers/Pill.tsx' }))
+    expect(both.success).toBe(false)
+  }, 180_000)
 
   it('remocn 组件live渲染：预览帧里是组件现场画的画面', async () => {
     await ok('create_project', { project_id: 'remocn-live', width: 640, height: 360 })

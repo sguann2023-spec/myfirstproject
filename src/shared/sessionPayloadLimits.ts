@@ -46,10 +46,11 @@ function truncateUtf8ToBytes(text: string, maxBytes: number): string {
 }
 
 function buildInlineLimitNotice(label: string, originalBytes: number, maxBytes: number): string {
+  const limit = formatByteSize(maxBytes)
   return [
     '',
     '',
-    `[${label} 已截断：原始大小 ${formatByteSize(originalBytes)}，超过 ${formatByteSize(maxBytes)} 的硬限制。请将完整输入/输出写入工作空间文件，再用 shell、grep、jq、head、sed 等方式按需读取。]`
+    `[${label} 已截断：原始大小 ${formatByteSize(originalBytes)}，超过 ${limit} 的硬限制。别把整份内容读回来：Bash 的输出同样受 ${limit} 限制，整份 cat/sed 只会再被截断一次。用 Grep 工具（或 grep -n -o -C）按关键词定位，只取需要的几行；JSON 用 jq 选具体字段；能缩小查询参数就缩小后重试。]`
   ].join('')
 }
 

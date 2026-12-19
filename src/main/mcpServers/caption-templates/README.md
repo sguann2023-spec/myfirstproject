@@ -10,8 +10,8 @@
 
 真实 Chrome 基线回归：`CAPTION_TEMPLATE_BASELINE=1 pnpm exec vitest run --config src/main/mcpServers/__tests__/caption-template.vitest.config.mjs src/main/mcpServers/__tests__/caption-template-baseline.test.ts`。
 
-- `list_caption_templates`：返回模板 ID、描述、来源、字体目录及运行条件，不启动浏览器。
-- `preview_caption_template`：返回短 MP4、PNG 海报和 MCP 图片内容，默认使用中文示例。
+- `list_caption_templates`：返回紧凑文本索引（模板 ID、中文名、描述、动效族、默认样式，字体 ID 与 CJK 支持），不启动浏览器，并内联前 10 个模板的九宫格 JPG；其余模板走 `preview_caption_template`。
+- `preview_caption_template`：默认返回预置九宫格 JPG（`template_id` 单张或 `template_ids` 最多 10 张，不启动浏览器）；`live_render:true`（仅单个 `template_id`）返回短 MP4、JPG 海报和 MCP 图片内容，默认使用中文示例。
 - `render_caption_template`：使用同一套模板将字幕烧录到本地视频，返回 MP4 路径和 `file://` 链接。
 
 每个应用进程最多同时运行两个预览/成片任务，更多任务按先来先到自动排队，不再因另一任务占用直接报错。每个任务独立浏览器、素材服务和临时目录；排队可取消，等待时间计入原有超时。并行任务须使用不同输出路径，不覆盖已有成片；每个视频内部仍使用两个帧渲染 worker。4K/长视频同时渲染会增加 CPU 和内存负担。

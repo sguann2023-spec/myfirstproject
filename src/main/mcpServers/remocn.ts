@@ -11,7 +11,11 @@ type SearchCatalog = typeof import('@earendil-works/pi-codemode/discovery')['sea
 let discoveryModule: Promise<{ searchCatalog: SearchCatalog }> | undefined
 const loadDiscovery = () => (discoveryModule ??= import('@earendil-works/pi-codemode/discovery'))
 
-const guidance = 'ROLE BOUNDARY: Remocn components are independent GIF-like motion graphics or animated stickers expressed through replaceable text, not subtitle templates (GIF-like describes their visual role, not a guaranteed GIF output format). Use them for keyword emphasis, punchlines, decorative titles, full-screen effect demonstrations, product presentations and PPT-style explanations. They may accompany speech as a separate visual accent, but must not transcribe the speaker or replace timestamped speech captions. Always use caption-template for speech-synchronized caption animation; never implement it through Remocn. Always search first and read get_component before choosing props. BUNDLED-FIRST reuse: every component ships offline; inside the vectcut-project editing pipeline install one with add_code_layer({component:\'<name>\'}) — the project compiler resolves the registry source, its @/lib dependencies and its npm dependencies itself, renders it live in the preview tab and the export, and never writes registry files into the workspace or installs npm packages; only outside that pipeline (your own Remotion project) do you write the source files get_component returns to their target paths and install the listed npm dependencies. NEVER reimplement or approximate the effect animation yourself. This service only searches, plans and returns docs/previews/source; it does not install code, edit timelines or render MP4. Fully offline: the whole 798-component catalog is bundled for search, and the bundled subset (index.json) ships prebuilt 3×3 JPG contact sheets (9 sampled frames with time labels, default demo props), registry source and official docs; no network or login at call time. Offline search is BM25 over English catalog text — non-English queries are rejected with an error, so translate briefs into English keywords first, and a query that matches nothing returns no components; bundled components rank first. preview_component shows default demo props only; supplied props are not reflected offline, apply them through add_code_layer props or in your own composition using the registry source from get_component. plan_video serves cached archetype recipes, not live generation. Local font IDs from caption-template and Jianying draft font/animation/template names from draft-elements are not Remocn identifiers; the draft and direct-output pipelines keep separate catalogs. Load the selected font in the actual composition and verify Chinese layout. Use available local composition/rendering tools for independent effect production; never claim a preview sheet is a finished video.'
+// pi-codemode 只把 ≤400 字符的 namespace instructions 内联进每个 api() 答案头部，超了只剩一行 describeNamespace 指针，
+// 所以硬边界必须压进 400 字符；长版细节跟着入口工具 search_components，四个工具各背一份会把整个 namespace 顶出全文预算。
+const namespaceInstructions = 'Remocn = independent GIF-like motion graphics and animated text stickers, NOT speech subtitles: use caption-template for timestamped speech captions, never implement them here. Always search first, then read get_component before choosing props; queries must be English keywords. Fully offline, no MP4: install with add_code_layer({component}) and never reimplement the animation yourself.'
+
+const guidance = 'ROLE BOUNDARY: Remocn components are independent GIF-like motion graphics or animated stickers expressed through replaceable text, not subtitle templates (GIF-like describes their visual role, not a guaranteed GIF output format). Use them for keyword emphasis, punchlines, decorative titles, full-screen effect demonstrations, product presentations and PPT-style explanations. They may accompany speech as a separate visual accent, but must not transcribe the speaker or replace timestamped speech captions. Always use caption-template for speech-synchronized caption animation; never implement it through Remocn. Always search first and read get_component before choosing props. BUNDLED-FIRST reuse: every component ships offline; inside the vectcut-project editing pipeline install one with add_code_layer({component:\'<name>\'}) — the project compiler resolves the registry source, its @/lib dependencies and its npm dependencies itself, renders it live in the preview tab and the export, and never writes registry files into the workspace or installs npm packages; only outside that pipeline (your own Remotion project) do you gunzip the registry JSON get_component lists, write its files to their target paths and install the listed npm dependencies. NEVER reimplement or approximate the effect animation yourself. This service only searches, plans and returns docs/previews/source; it does not install code, edit timelines or render MP4. Fully offline: the whole 798-component catalog is bundled for search, and the bundled subset (index.json) ships prebuilt 3×3 JPG contact sheets (9 sampled frames with time labels, default demo props), registry source and official docs; no network or login at call time. Offline search is BM25 over English catalog text — non-English queries are rejected with an error, so translate briefs into English keywords first, and a query that matches nothing returns no components; bundled components rank first. preview_component shows default demo props only; supplied props are not reflected offline, apply them through add_code_layer props or in your own composition using the registry source from get_component. plan_video serves cached archetype recipes, not live generation. Local font IDs from caption-template and Jianying draft font/animation/template names from draft-elements are not Remocn identifiers; the draft and direct-output pipelines keep separate catalogs. Load the selected font in the actual composition and verify Chinese layout. Use available local composition/rendering tools for independent effect production; never claim a preview sheet is a finished video.'
 
 // 场景标签：离线目录是英文词法文本，标签用高信号英文词组在组件文本里命中，命中数即相关度。
 // 中文别名只用于把用户口语场景映射到标签 id，不参与 BM25 索引。
@@ -67,16 +71,42 @@ const schemas = {
 }
 type ToolName = keyof typeof schemas
 const descriptions: Record<ToolName, string> = {
-  search_components: 'Pick ready-made independent text/motion effects: keyword emphasis, decorative text stickers, punchline pops, title & logo stings, full-screen effect demos, product presentations, PPT-style explanations (independent text effects, keyword emphasis, text cards, title stings, product demos, PPT explainers; NOT speech captions). Searches the bundled 798-component catalog offline by English keywords. ENGLISH ONLY, ENFORCED: the catalog is English text and matching is lexical, so a non-English query matches nothing and is rejected with an error instead of returning unrelated components — translate the brief into English keywords BEFORE calling (for example "keyword emphasis", "text sticker", "title", "outline"). Pass short keyword phrases, never a sentence and never another language: 1–5 phrases via `queries` (max 5). Ranking is BM25 over the catalog text, so a query that matches nothing returns zero components instead of unrelated filler — read the miss note and re-search with other English keywords. Optional `tags` (1–6) narrows to a video scenario before ranking: ' + TAG_IDS + ' (English ids; Chinese aliases such as 口播/混剪/带货/知识科普/线下门店引流/IP/宣传 are accepted and mapped to ids). Tags alone work without a query, and every hit reports the tags it matches. Optional `bundledOnly:true` keeps only components whose registry source ships offline. Returns docs, source/install info, registry deps and an inline 3×3 preview sheet image for each bundled hit (default limit 10, max 50; up to 20 images per call).',
-  get_component: 'Get one component ready to reuse offline: official docs, props, npm/registry dependencies, and every source file with its target path, char count and content inline (the component plus its registry dependencies; files above the inline budget list their gzip path instead). In the vectcut-project editing pipeline you only need the docs and props here: install the component with add_code_layer({component:\'<name>\'}) instead of writing these files. Outside that pipeline: Materialize each content VERBATIM to its target path and import it — never reimplement the effect animation.',
+  search_components: 'Pick ready-made independent text/motion effects: keyword emphasis, decorative text stickers, punchline pops, title & logo stings, full-screen effect demos, product presentations, PPT-style explanations (independent text effects, keyword emphasis, text cards, title stings, product demos, PPT explainers; NOT speech captions). Searches the bundled 798-component catalog offline by English keywords. ENGLISH ONLY, ENFORCED: the catalog is English text and matching is lexical, so a non-English query matches nothing and is rejected with an error instead of returning unrelated components — translate the brief into English keywords BEFORE calling (for example "keyword emphasis", "text sticker", "title", "outline"). Pass short keyword phrases, never a sentence and never another language: 1–5 phrases via `queries` (max 5). Ranking is BM25 over the catalog text, so a query that matches nothing returns zero components instead of unrelated filler — read the miss note and re-search with other English keywords. Optional `tags` (1–6) narrows to a video scenario before ranking: ' + TAG_IDS + ' (English ids; Chinese aliases such as 口播/混剪/带货/知识科普/线下门店引流/IP/宣传 are accepted and mapped to ids). Tags alone work without a query, and every hit reports the tags it matches. Optional `bundledOnly:true` keeps only components whose registry source ships offline. Returns docs, source/install info, registry deps and an inline 3×3 preview sheet image for each bundled hit (default limit 10, max 50; up to 10 images per call).',
+  get_component: 'Get one component ready to reuse offline: official docs, props, npm/registry dependencies, and the list of its source files with target paths, char counts and the gzip registry path holding them (source code is never inlined here). In the vectcut-project editing pipeline you only need the docs and props: install the component with add_code_layer({component:\'<name>\'}) and the project compiler resolves the source, its @/lib dependencies and its npm dependencies offline. Outside that pipeline: gunzip the listed registry JSON, materialize each files[].content VERBATIM to its files[].target and import it — never reimplement the effect animation.',
   plan_video: 'Plan a text-led video beat by beat (product demo, changelog, feature launch, OSS showcase, CLI demo, testimonial reel, year recap, pricing reveal, logo bumper) with component choices from cached offline recipes; planning only, no video generation.',
   preview_component: 'See a component before choosing it: local 3×3 JPG contact sheet of 9 sampled frames with time labels (default demo props; custom props are not reflected offline; no local MP4 is rendered).'
 }
 const tools: Tool[] = (Object.keys(schemas) as ToolName[]).map((name) => ({
-  name, description: `${descriptions[name]} ${guidance}`,
+  name, description: name === 'search_components' ? `${descriptions[name]} ${guidance}` : descriptions[name],
   inputSchema: z.toJSONSchema(schemas[name], { target: 'draft-7' }) as Tool['inputSchema'],
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 }))
+
+const MAX_SEARCH_QUERIES = 5
+const MAX_SEARCH_TAGS = 6
+const MAX_SEARCH_LIMIT = 50
+
+/** 超限参数截断并回一句说明：一次 zod 报错会让整个 codemode 脚本中止，模型连一条结果都拿不到。 */
+function clampSearchArguments(raw: Record<string, unknown>): { args: Record<string, unknown>; adjustments: string[] } {
+  const args = { ...raw }
+  const adjustments: string[] = []
+  const limit = args.limit
+  if (typeof limit === 'number' && Number.isInteger(limit)) {
+    const clamped = Math.min(Math.max(limit, 1), MAX_SEARCH_LIMIT)
+    if (clamped !== limit) {
+      args.limit = clamped
+      adjustments.push(`limit ${limit} → ${clamped} (max ${MAX_SEARCH_LIMIT})`)
+    }
+  }
+  for (const [key, max] of [['queries', MAX_SEARCH_QUERIES], ['tags', MAX_SEARCH_TAGS]] as const) {
+    const value = args[key]
+    if (Array.isArray(value) && value.length > max) {
+      args[key] = value.slice(0, max)
+      adjustments.push(`${key} truncated to the first ${max} of ${value.length}`)
+    }
+  }
+  return { args, adjustments }
+}
 
 type CatalogEntry = {
   name: string
@@ -270,9 +300,9 @@ function searchGroup(entries: CatalogEntry[], args: z.infer<typeof schemas.searc
 type RegistryFile = { path?: string, target?: string, content?: string }
 type Registry = { files?: RegistryFile[], registryDependencies?: string[], dependencies?: string[] }
 
-// 注册表 gz 只含组件自身 files；复用必须连同 registryDependencies 闭包一起落盘，所以这里直接把内容全带出来。
+// 只登记文件清单：源码正文不外发，模型在剪辑工程里用 add_code_layer({component}) 就能装，pipeline 外再自己解压注册表。
 function registrySource(root: string, hits: Map<string, BundledEntry>) {
-  const files: { component: string, target: string, content: string, chars: number, source_path: string }[] = []
+  const files: { component: string, target: string, chars: number, source_path: string }[] = []
   const npm = new Set<string>()
   const missing: string[] = []
   const seenComponents = new Set<string>()
@@ -293,7 +323,7 @@ function registrySource(root: string, hits: Map<string, BundledEntry>) {
       const target = file.target || file.path
       if (!target || typeof file.content !== 'string' || seenTargets.has(target)) continue
       seenTargets.add(target)
-      files.push({ component: n, target, content: file.content, chars: file.content.length, source_path: h.source })
+      files.push({ component: n, target, chars: file.content.length, source_path: h.source })
     }
     for (const raw of reg.registryDependencies || []) queue.push(raw.replace('@remocn/', ''))
   }
@@ -317,11 +347,8 @@ function resultMarkdown(results: ReturnType<typeof searchResult>[], headline: st
   return `${headline}\n\n${lines.join('\n')}`
 }
 
-// 源码内联上限：闭包中位数约 38k 字符，超过预算的文件只给 gzip 路径与大小。
-const INLINE_SOURCE_BUDGET = 48_000
-
 // 描述字段只能放文本；让模型"看见"效果，靠搜索结果内嵌每个命中组件的九宫格预览。
-const MAX_SEARCH_PREVIEW_IMAGES = 20
+const MAX_SEARCH_PREVIEW_IMAGES = 10
 function searchPreviewContent(results: ReturnType<typeof searchResult>[]): CallToolResult['content'] {
   const seen = new Set<string>()
   const content: CallToolResult['content'] = []
@@ -353,14 +380,18 @@ export default class RemocnServer {
   public readonly mcpServer: McpServer
 
   constructor() {
-    this.mcpServer = new McpServer({ name: 'remocn', version: '2.0.0' }, { capabilities: { tools: {} } })
+    this.mcpServer = new McpServer({ name: 'remocn', version: '2.0.0' }, { capabilities: { tools: {} }, instructions: namespaceInstructions })
     // 纯离线：list 与 call 均不触网、不需要登录。
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
     this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
       try {
         const name = request.params.name as ToolName
         if (!Object.prototype.hasOwnProperty.call(schemas, name)) throw new Error('Unknown Remocn tool')
-        const args = schemas[name].parse(request.params.arguments || {})
+        const raw = (request.params.arguments || {}) as Record<string, unknown>
+        const { args: clamped, adjustments } = name === 'search_components'
+          ? clampSearchArguments(raw)
+          : { args: raw, adjustments: [] as string[] }
+        const args = schemas[name].parse(clamped)
         if (Buffer.byteLength(JSON.stringify(args)) > 64 * 1024) throw new Error('Remocn arguments too large')
         const entries = [...(await loadCatalog()).values()]
         if (!entries.length) throw new Error('Remocn offline catalog missing. Run `pnpm run build:remocn-previews` to generate resources/remocn.')
@@ -386,10 +417,13 @@ export default class RemocnServer {
             ? `\n\nNo component matched: ${misses.map((g) => `"${g.query}"`).join(', ')}. Ranking is BM25 over English catalog text, so a miss means those keywords are absent — try other English keywords or drop vibe/maxLength/tags.${tagIds.length ? ' Few components carry a tag, so a tagged search can legitimately come back empty: retry without tags or with another tag.' : ''} Never hand-write the effect: search again or pick a bundled alternative.`
             : ''
           const tagNote = tagIds.length ? ` Filtered by scenario tags: ${tagIds.join(', ')}.` : ''
-          const text = resultMarkdown(flat, headline) + tagNote + missNote + '\n\nOffline BM25 search over the bundled catalog; each bundled hit\'s 3×3 contact sheet is embedded below as an image, labeled by component name.'
+          const adjustNote = adjustments.length ? `\n\nArguments adjusted to the tool limits: ${adjustments.join('; ')}. Re-run with the capped values if you need the rest.` : ''
+          const text = resultMarkdown(flat, headline) + tagNote + missNote + adjustNote + '\n\nOffline BM25 search over the bundled catalog; each bundled hit\'s 3×3 contact sheet is embedded below as an image, labeled by component name.'
           return {
             content: [{ type: 'text', text }, ...searchPreviewContent(flat)],
-            structuredContent: queries.length > 1 ? { groups } : { results: flat }
+            structuredContent: queries.length > 1
+              ? { groups, ...(adjustments.length ? { adjustments } : {}) }
+              : { results: flat, ...(adjustments.length ? { adjustments } : {}) }
           }
         }
 
@@ -428,30 +462,18 @@ export default class RemocnServer {
             ].join('\n')
             let tail: string
             let source: ReturnType<typeof registrySource> | null = null
-            const inlinedTargets = new Set<string>()
             if (hit) {
               source = hit.source ? registrySource(hit.name, hits) : null
               tail = `\n\nOffline bundle assets:\n- Preview sheet (default demo props): ${hit.preview ?? 'none (library source only)'}\n- Registry source (gzip JSON): ${hit.source}\n- Docs (gzip markdown): ${hit.docs ?? 'none'}`
               if (source?.files.length) {
                 const total = source.files.reduce((sum, f) => sum + f.chars, 0)
-                // 大闭包（整套 UI 依赖）整包内联会淹没上下文：按顺序内联到预算为止，其余给路径与大小。
-                let budget = INLINE_SOURCE_BUDGET
-                const inlined: typeof source.files = []
-                const overflow: typeof source.files = []
-                for (const file of source.files) {
-                  if (file.chars <= budget) { inlined.push(file); budget -= file.chars } else overflow.push(file)
-                }
-                for (const file of inlined) inlinedTargets.add(file.target)
-                tail += `\n\nSource files to materialize (${source.files.length} files, ${total} chars — the component plus its registry dependencies):`
-                for (const file of inlined) tail += `\n\n### ${file.target} (${file.chars} chars, from ${file.component})\n\`\`\`\`tsx\n${file.content}\n\`\`\`\``
-                if (overflow.length) {
-                  tail += `\n\n${overflow.length} file(s) exceed the ${INLINE_SOURCE_BUDGET}-char inline budget and are NOT inlined. Gunzip the listed registry JSON and write its files[].content VERBATIM to files[].target:`
-                  for (const file of overflow) tail += `\n- ${file.target} (${file.chars} chars, from ${file.component}): ${file.source_path}`
-                }
+                // 源码正文一律不内联：模型靠 docs 和 props 选型，装组件走 add_code_layer({component})。
+                tail += `\n\nSource files in the registry JSON (${source.files.length} files, ${total} chars — the component plus its registry dependencies; content is NOT inlined here):`
+                for (const file of source.files) tail += `\n- ${file.target} (${file.chars} chars, from ${file.component}): ${file.source_path}`
               }
               if (source?.npm.length) tail += `\n\nnpm dependencies to install: ${source.npm.join(', ')}`
               if (source?.missing.length) tail += `\nMissing dependency sources offline: ${source.missing.join(', ')} — pick another bundled component.`
-              tail += '\n\nREUSE PROTOCOL: in the vectcut-project editing pipeline do not write any file — call add_code_layer({component:\'<name>\', props}) and the project compiler resolves this source, its @/lib dependencies and its npm dependencies offline, rendering it live in the preview tab and the export. Outside that pipeline (your own Remotion project) write every inline source block above VERBATIM to the path in its heading (keep the @/lib and @/components alias layout), install the npm dependencies, then import the component and wire props/Sequence/fonts. NEVER reimplement or approximate the effect animation yourself.'
+              tail += '\n\nREUSE PROTOCOL: in the vectcut-project editing pipeline do not write any file — call add_code_layer({component:\'<name>\', props}) and the project compiler resolves this source, its @/lib dependencies and its npm dependencies offline, rendering it live in the preview tab and the export. Outside that pipeline (your own Remotion project) gunzip the listed registry JSON, write each files[].content VERBATIM to its files[].target (keep the @/lib and @/components alias layout), install the npm dependencies, then import the component and wire props/Sequence/fonts. NEVER reimplement or approximate the effect animation yourself.'
             } else {
               tail = '\n\nNOT in the offline bundle: no source is available offline. Do NOT hand-write or approximate this effect — pick a bundled alternative via search_components (bundledOnly:true), or install it from the registry only when network is acceptable.'
             }
@@ -467,7 +489,7 @@ export default class RemocnServer {
                 local_preview_image_path: hit?.preview ?? null,
                 source_path: hit?.source ?? null,
                 docs_path: hit?.docs ?? null,
-                files: source?.files.map((f) => ({ component: f.component, target: f.target, chars: f.chars, inlined: inlinedTargets.has(f.target), source_path: f.source_path })) ?? [],
+                files: source?.files ?? [],
                 npm_dependencies: source?.npm ?? [],
                 missing_dependencies: source?.missing ?? []
               }

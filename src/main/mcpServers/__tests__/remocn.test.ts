@@ -43,16 +43,23 @@ describe('Remocn offline service', () => {
     expect(tools[0].description).toContain('PPT-style')
     expect(tools[0].description).toContain('decorative text stickers')
     expect(tools[0].description).toContain('keyword emphasis')
-    expect(tools[1].description).toContain('Materialize each content VERBATIM')
+    expect(tools[1].description).toContain('materialize each files[].content VERBATIM')
     expect(tools[3].description).toContain('no local MP4')
-    for (const tool of tools) {
-      expect(tool.description).toContain('independent GIF-like motion graphics')
-      expect(tool.description).toContain('must not transcribe the speaker')
-      expect(tool.description).toContain('Always use caption-template for speech-synchronized caption animation')
-      expect(tool.description).toContain('BUNDLED-FIRST reuse')
-      expect(tool.description).toContain('NEVER reimplement or approximate the effect animation yourself')
-      expect(tool.description).toContain('Fully offline')
+    // 长版边界只跟入口工具走；共享的硬边界压进 ≤400 字符的 namespace instructions，codemode 才会内联进每个 api() 答案头部。
+    expect(tools[0].description).toContain('must not transcribe the speaker')
+    expect(tools[0].description).toContain('Always use caption-template for speech-synchronized caption animation')
+    expect(tools[0].description).toContain('BUNDLED-FIRST reuse')
+    expect(tools[0].description).toContain('Fully offline')
+    for (const tool of tools.slice(1)) {
+      expect(tool.description).not.toContain('BUNDLED-FIRST reuse')
+      expect(tool.description).not.toContain('must not transcribe the speaker')
     }
+    const instructions = client.getInstructions() ?? ''
+    expect(instructions.replace(/\s+/g, ' ').trim().length).toBeLessThanOrEqual(400)
+    expect(instructions).toContain('NOT speech subtitles')
+    expect(instructions).toContain('caption-template')
+    expect(instructions).toContain('English keywords')
+    expect(instructions).toContain('never reimplement the animation yourself')
     expect(fetchSpy).not.toHaveBeenCalled()
   })
   it('searches the bundled catalog offline and attaches local previews', async () => {
@@ -121,7 +128,7 @@ describe('Remocn offline service', () => {
     expect(fs.existsSync(structured.source_path)).toBe(true)
     expect(structured.missing_dependencies).toEqual([])
   })
-  it('returns bundled docs, inline source files with targets and the reuse protocol for get_component', async () => {
+  it('returns bundled docs, a source file manifest without code, and the reuse protocol for get_component', async () => {
     const result = await client.callTool({ name: 'get_component', arguments: { name: 'inline-highlight' } })
     expect(result.isError).not.toBe(true)
     const text = (result.content as { type: string, text: string }[]).find((c) => c.type === 'text')!.text
@@ -129,9 +136,9 @@ describe('Remocn offline service', () => {
     expect(text).toContain('Registry source (gzip JSON)')
     expect(text).toContain('REUSE PROTOCOL')
     expect(text).toContain('VERBATIM')
-    expect(text).toContain('Source files to materialize')
-    expect(text).not.toContain('gunzip each registry JSON')
-    const structured = result.structuredContent as { bundled: boolean, source_path: string, local_preview_image_path: string, files: { component: string, target: string, chars: number, inlined: boolean }[], npm_dependencies: string[], missing_dependencies: string[] }
+    expect(text).toContain('Source files in the registry JSON')
+    expect(text).toContain('content is NOT inlined here')
+    const structured = result.structuredContent as { bundled: boolean, source_path: string, local_preview_image_path: string, files: { component: string, target: string, chars: number, source_path: string }[], npm_dependencies: string[], missing_dependencies: string[] }
     expect(structured.bundled).toBe(true)
     expect(fs.existsSync(structured.source_path)).toBe(true)
     expect(structured.files.length).toBeGreaterThan(0)
@@ -139,11 +146,11 @@ describe('Remocn offline service', () => {
     for (const f of structured.files) {
       expect(f.target.length).toBeGreaterThan(0)
       expect(f.chars).toBeGreaterThan(0)
-      if (f.inlined) expect(text).toContain(`### ${f.target} (${f.chars} chars, from ${f.component})`)
+      expect(text).toContain(`- ${f.target} (${f.chars} chars, from ${f.component}): ${f.source_path}`)
     }
-    // 每个内联文件的内容必须原样出现在正文里，模型无需再解压或读盘。
+    // 源码正文一个字符都不许进回包：模型靠 docs 选型，装组件走 add_code_layer({component})。
     const registry = JSON.parse(gunzipSync(fs.readFileSync(structured.source_path)).toString('utf8')) as { files: { target?: string, path?: string, content: string }[] }
-    for (const file of registry.files) expect(text).toContain(file.content)
+    for (const file of registry.files) expect(text).not.toContain(file.content)
     expect(structured.npm_dependencies).toContain('remotion')
     expect(structured.missing_dependencies).toEqual([])
     expect((result.content as { type: string }[]).some((c) => c.type === 'resource_link')).toBe(true)
@@ -212,10 +219,22 @@ describe('Remocn offline service', () => {
     const english = await client.callTool({ name: 'search_components', arguments: { query: 'keyword emphasis' } })
     expect(english.isError).not.toBe(true)
   })
+  it('caps over-limit search arguments and says what it changed', async () => {
+    const result = await client.callTool({ name: 'search_components', arguments: { queries: ['title', 'sticker', 'outline', 'countdown', 'logo', 'wipe'], limit: 60 } })
+    expect(result.isError).not.toBe(true)
+    const structured = result.structuredContent as { groups: { results: unknown[] }[], adjustments: string[] }
+    expect(structured.groups).toHaveLength(5)
+    expect(structured.groups.flatMap((group) => group.results).length).toBeGreaterThan(0)
+    expect(structured.adjustments.join(' ')).toContain('limit 60 → 50')
+    expect(structured.adjustments.join(' ')).toContain('queries truncated to the first 5 of 6')
+    expect((result.content as { type: string, text: string }[])[0].text).toContain('Arguments adjusted to the tool limits')
+    // 九宫格每次调用最多内联 10 张，命中再多也不会把回包撑爆。
+    expect((result.content as { type: string }[]).filter((part) => part.type === 'image')).toHaveLength(10)
+  })
   it('rejects unknown tools and invalid arguments', async () => {
     for (const args of [
       { name: 'render_video', arguments: {} },
-      { name: 'search_components', arguments: { query: 'title', limit: 51 } },
+      { name: 'search_components', arguments: { query: 'title', limit: 'many' } },
       { name: 'plan_video', arguments: { brief: 'launch', durationSeconds: 601 } },
       { name: 'get_component', arguments: { name: 'inline-highlight', endpoint: 'https://bad.example' } }
     ]) expect((await client.callTool(args)).isError).toBe(true)

@@ -103,7 +103,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   add_code_layer: [],
   modify_code_layer: ['material_id'],
   remove_code_layer: ['material_id'],
-  // captions / srt / text 三选一，交给 applyMutation 校验。
+  // captions / transcript / srt / text 四选一，交给 applyMutation 校验。
   add_caption_layer: [],
   modify_caption_layer: ['material_id'],
   remove_caption_layer: ['material_id']
@@ -246,7 +246,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'modify_code_layer',
-    description: `Change a code layer in place: props are merged into the current props, so a remocn component's text, colors or numbers change without recompiling or re-adding the layer, and the preview tab picks the change up on its own. name renames the layer; start, end or duration move it on the timeline. An overlapping layer moves to a free lane by itself.`,
+    description: `Change a code layer in place: props are merged into the current props, so a remocn component's text, colors or numbers change without recompiling or re-adding the layer, and the preview tab picks the change up on its own. code or code_file replaces the layer source and recompiles it under the same material_id, so a layer added from a workspace file can be reloaded after editing that file — never remove and re-add a layer just to change its code. The new source is compiled before it is stored, so a compile error returns immediately and leaves the previous code in place. name renames the layer; start, end or duration move it on the timeline. An overlapping layer moves to a free lane by itself.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -254,6 +254,9 @@ const EXTRA_TOOLS: Tool[] = [
         projectId: { type: 'string', description: 'Alias of project_id.' },
         material_id: { type: 'string', description: 'The code layer material_id returned by add_code_layer.' },
         materialId: { type: 'string', description: 'Alias of material_id.' },
+        code: { type: 'string', description: 'Inline TSX source whose default export is a Remotion component. Mutually exclusive with code_file.' },
+        code_file: { type: 'string', description: 'Path to a .tsx/.ts file inside the workspace holding the layer source; the file is read again and replaces the stored code. Mutually exclusive with code.' },
+        codeFile: { type: 'string', description: 'Alias of code_file.' },
         props: { type: 'object', description: 'Props merged into the current props of the layer.' },
         name: { type: 'string', description: 'New layer name shown on the track panel.' },
         start: { type: 'number', description: 'New timeline start seconds.' },
@@ -279,7 +282,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'add_caption_layer',
-    description: `Add an animated caption layer: template_id picks a caption animation preset and the words are drawn live in the preview tab and in the final export, so a style or wording change later is a single edit instead of a re-render. Give exactly one source: captions (array of {text, start_ms, end_ms, words?} in milliseconds), srt (inline SRT text or a local .srt path) or text with end_ms. start places the layer on the timeline in seconds and time_offset shifts every cue. style accepts font_id, font_size, color, highlight_color, position (top/center/bottom), padding, stroke_width, stroke_color, shadow_color, shadow_blur, max_tokens_per_page; call list_caption_templates for the template ids and list_project_fonts for font ids. Without per-word timestamps the word timing is estimated from the cue intervals. Verify the animation with record_project_preview: a still screenshot cannot show it.`,
+    description: `Add an animated caption layer: template_id picks a caption animation preset and the words are drawn live in the preview tab and in the final export, so a style or wording change later is a single edit instead of a re-render. Give exactly one source: transcript (the subtitle-recognition transcript object, or a workspace path to its sre_*.json artifact — per-word timing comes straight from it, so no script is needed to convert it), captions (array of {text, start_ms, end_ms, words?} in milliseconds), srt (inline SRT text or a local .srt path) or text with end_ms. start places the layer on the timeline in seconds and time_offset shifts every cue. style accepts font_id, font_size, color, highlight_color, position (top/center/bottom), padding, stroke_width, stroke_color, shadow_color, shadow_blur, max_tokens_per_page; call list_caption_templates for the template ids and preview_caption_template to see a template's 3×3 contact sheet, and list_project_fonts for font ids. This tool is for speech-synchronized captions only; independent keyword emphasis, text stickers and full-screen motion graphics belong to remocn (search_components, then add_code_layer({component})). Without per-word timestamps the word timing is estimated from the cue intervals. Verify the animation with record_project_preview: a still screenshot cannot show it.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -313,7 +316,11 @@ const EXTRA_TOOLS: Tool[] = [
           },
           description: 'Cues with millisecond timing; mutually exclusive with srt and text.'
         },
-        srt: { type: 'string', description: 'Inline SRT text or a local .srt path; mutually exclusive with captions and text.' },
+        srt: { type: 'string', description: 'Inline SRT text or a local .srt path; mutually exclusive with captions, transcript and text.' },
+        transcript: {
+          oneOf: [{ type: 'object' }, { type: 'string' }],
+          description: 'Subtitle-recognition transcript: the `transcript` object (words[]/utterances[] with millisecond start/end) or a workspace path to the sre_*.json artifact; mutually exclusive with captions, srt and text. Word timing is taken from it as is.'
+        },
         text: { type: 'string', description: 'Single caption text; requires end_ms.' },
         start_ms: { type: 'number', description: 'Start in milliseconds for the single text source. Defaults to 0.' },
         end_ms: { type: 'number', description: 'End in milliseconds for the single text source.' },
@@ -328,7 +335,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'modify_caption_layer',
-    description: `Change an existing animated caption layer in place, keeping its material_id: template_id swaps the animation preset, style overrides single fields (colors, size, position, font, tokens per page), captions/srt/text replace the words, start/end move the layer. Only the fields you pass change, so tweaking a caption animation costs one call and never a re-render.`,
+    description: `Change an existing animated caption layer in place, keeping its material_id: template_id swaps the animation preset, style overrides single fields (colors, size, position, font, tokens per page), captions/transcript/srt/text replace the words, start/end move the layer. Only the fields you pass change, so tweaking a caption animation costs one call and never a re-render.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -340,6 +347,7 @@ const EXTRA_TOOLS: Tool[] = [
         templateId: { type: 'string', description: 'Alias of template_id.' },
         style: { type: 'object', description: 'Style fields to override; omitted fields keep their current value (template defaults apply when the template changes).' },
         captions: { type: 'array', items: { type: 'object' }, description: 'Replacement cues with millisecond timing.' },
+        transcript: { oneOf: [{ type: 'object' }, { type: 'string' }], description: 'Replacement subtitle-recognition transcript object or sre_*.json path.' },
         srt: { type: 'string', description: 'Replacement inline SRT text or local .srt path.' },
         text: { type: 'string', description: 'Replacement single caption text; requires end_ms.' },
         start_ms: { type: 'number', description: 'Start in milliseconds for the single text source.' },
@@ -559,11 +567,11 @@ export class VectCutProjectServer {
       const { capturePreviewFrames } = await import('./vectcut-project/previewTab')
       const frames = await capturePreviewFrames(this.store.projectPath(project.id), this.workspacePath, this.requireSession(), times)
       const content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[] = [
-        { type: 'text', text: JSON.stringify(envelope(name, { project_id: project.id, frames: frames.map((frame) => ({ time: frame.time, bytes: frame.png.byteLength })) })) }
+        { type: 'text', text: JSON.stringify(envelope(name, { project_id: project.id, frames: frames.map((frame) => ({ time: frame.time, bytes: frame.jpeg.byteLength })) })) }
       ]
       for (const frame of frames) {
-        if (frame.png.byteLength <= PROJECT_PREVIEW_LIMITS.inlineBytes) {
-          content.push({ type: 'image', data: frame.png.toString('base64'), mimeType: 'image/png' })
+        if (frame.jpeg.byteLength <= PROJECT_PREVIEW_LIMITS.inlineBytes) {
+          content.push({ type: 'image', data: frame.jpeg.toString('base64'), mimeType: 'image/jpeg' })
         }
       }
       return { content }

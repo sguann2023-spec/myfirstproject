@@ -48,7 +48,7 @@ export function projectMcpArtifactForContext(
       type: 'text',
       text: JSON.stringify({
         offloaded: true,
-        reason: 'Full MCP result saved outside context. Inspect only needed fields with Bash/jq; do not inline the full file. Images stay in this message as image blocks, so the artifact holds no Base64. Do not repeat the API call.',
+        reason: 'Full MCP result saved outside context. Bash output is capped at 16 KB too, so dumping or slicing the whole file only truncates it again: search the file with the Grep tool (or grep -n -o -C) and pull just the fields you need, jq for JSON. Images stay in this message as image blocks, so the artifact holds no Base64. Do not repeat the API call.',
         artifact: savedArtifact
       })
     }, ...imageBlocksOf(result.content)],
@@ -59,7 +59,8 @@ export function projectMcpArtifactForContext(
 
 export async function preserveMcpResult(
   result: { content?: unknown; structuredContent?: unknown },
-  workspacePath: string
+  workspacePath: string,
+  options: { offload?: boolean } = {}
 ): Promise<{ content: unknown; details: unknown }> {
   const details = result.structuredContent && typeof result.structuredContent === 'object'
     ? { ...result.structuredContent as Record<string, unknown> }
@@ -76,7 +77,7 @@ export async function preserveMcpResult(
     }
   }
   // Image blocks are the model's eyes: they never trigger an offload and never reach the artifact.
-  if (sizeWithoutImages(result) > INLINE_LIMIT_BYTES) {
+  if (options.offload !== false && sizeWithoutImages(result) > INLINE_LIMIT_BYTES) {
     const directory = path.join(workspacePath, '.tool-results')
     await fsp.mkdir(directory, { recursive: true })
     const filePath = path.join(directory, `${randomUUID()}.json`)

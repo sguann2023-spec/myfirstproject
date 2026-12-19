@@ -95,6 +95,67 @@ export function buildImageInputGuidance(supportsImageInput: boolean): string {
     : 'This model does not support image input. When the user provides an image path or URL or asks about image contents, first discover image-understand / inspect_image via codemode and call it with image set to that path or URL and question set to the visual question. Use its text analysis to answer. A file:// link is an image reference, not image contents; decode it to a local file path for the tool. Do not use Read, ReadImageAsContent, shell commands, or base64 output to visually inspect images, and do not infer image contents from filenames. If the image-understanding tool is unavailable or fails, explain the limitation instead of claiming to have seen the image.'
 }
 
+// 单次请求的图片预算：provider 拒的是整个请求体，所以按字节和条数双重设限。
+export const IMAGE_BUDGET_DEFAULTS = Object.freeze({ maxBytes: 6 * 1024 * 1024, keepRecentResults: 3 })
+
+/**
+ * 任何带图片的工具结果都受预算约束：最新的若干条保留，更早或超预算的退役成文件引用。
+ * 只做请求投影，不改写会话历史。
+ */
+export function createImageBudgetProjector(
+  workspacePath: string,
+  options: { maxBytes?: number; keepRecentResults?: number; supportsImageInput?: boolean } = {}
+) {
+  const maxBytes = options.maxBytes ?? IMAGE_BUDGET_DEFAULTS.maxBytes
+  const keepRecentResults = options.keepRecentResults ?? IMAGE_BUDGET_DEFAULTS.keepRecentResults
+  const cached = new WeakMap<object, Promise<AgentMessage>>()
+  const retire = (message: Extract<AgentMessage, { role: 'toolResult' }>): Promise<AgentMessage> => {
+    const pending = (async (): Promise<AgentMessage> => {
+      const content = []
+      for (const part of message.content) {
+        if (part.type !== 'image') {
+          content.push(part)
+          continue
+        }
+        const filePath = await saveImageReference(part, workspacePath)
+        content.push({
+          type: 'text' as const,
+          text: `Previously loaded image: ${JSON.stringify(filePath)}. Raw image omitted to keep this request within the image budget. ${options.supportsImageInput === false
+            ? 'Discover image-understand / inspect_image via codemode and call it with image set to this file path and question set to the visual question if visual inspection is needed again. This model cannot view images directly.'
+            : 'Use ReadImageAsContent with this file_path if visual inspection is needed again.'}`
+        })
+      }
+      return { ...message, content } as AgentMessage
+    })()
+    cached.set(message, pending)
+    return pending
+  }
+  return async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
+    const imageResults: number[] = []
+    for (let index = 0; index < messages.length; index++) {
+      const message = messages[index]
+      if (message.role !== 'toolResult' || !Array.isArray(message.content)
+        || !message.content.some(part => part.type === 'image')) continue
+      imageResults.push(index)
+    }
+    if (!imageResults.length) return messages
+    const projected = [...messages]
+    let remaining = maxBytes
+    let kept = 0
+    for (const index of [...imageResults].reverse()) {
+      const message = messages[index] as Extract<AgentMessage, { role: 'toolResult' }>
+      const bytes = message.content.reduce((sum, part) => sum + (part.type === 'image' ? Buffer.byteLength(part.data, 'utf8') : 0), 0)
+      if (kept < keepRecentResults && bytes <= remaining) {
+        remaining -= bytes
+        kept += 1
+        continue
+      }
+      projected[index] = await (cached.get(message) ?? retire(message))
+    }
+    return projected
+  }
+}
+
 export function createReadImageContextProjector(
   workspacePath: string,
   onSummary?: (summary: Record<string, number>) => void,

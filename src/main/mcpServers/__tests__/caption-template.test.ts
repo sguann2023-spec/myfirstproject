@@ -15,7 +15,7 @@ vi.mock('../caption-templates/runtime', () => ({
   CAPTION_RENDER_TIMEOUT_MS: 30 * 60 * 1000
 }))
 import CaptionTemplateServer from '../caption-template'
-import { cueSchema, prepareCaptionPages, splitCaptionText } from '../caption-templates/model'
+import { TEMPLATE_IDS, cueSchema, prepareCaptionPages, splitCaptionText } from '../caption-templates/model'
 
 describe('CaptionTemplateServer MCP protocol', () => {
   let client: Client
@@ -31,6 +31,9 @@ describe('CaptionTemplateServer MCP protocol', () => {
     await writeFile(path.join(fontsRoot, 'noto-sans-sc/NotoSansCJKsc-Regular.otf'), 'fixture font')
     await writeFile(path.join(fontsRoot, 'poppins.ttf'), 'fixture font')
     await writeFile(path.join(fontsRoot, 'FONT_MANIFEST.json'), JSON.stringify({ fonts: [{ family: 'Poppins', slug: 'poppins', file: 'poppins.ttf', subsets: ['latin'] }] }))
+    const previewsRoot = path.join(renderers.resources, 'caption-templates', 'previews')
+    await mkdir(previewsRoot, { recursive: true })
+    for (const id of TEMPLATE_IDS) await writeFile(path.join(previewsRoot, `${id}.jpg`), Buffer.from(`sheet ${id}`))
     server = new CaptionTemplateServer(workspace)
     client = new Client({ name: 'caption-test', version: '1.0.0' })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
@@ -60,22 +63,57 @@ describe('CaptionTemplateServer MCP protocol', () => {
       expect(tool.description).toContain('never the plain white noto-sans-cjk-sc default')
     }
     const result = await client.callTool({ name: 'list_caption_templates', arguments: {} })
-    const templates = result.structuredContent?.templates as Array<{ id: string }>
-    const emphasis = result.structuredContent?.emphasis_text as { note: string; recommendations: Array<{ template_ids: string[] }> }
-    expect(emphasis.note).toContain('not a complete Jianying decorative text-template library')
-    expect(emphasis.note).toContain('does not support per-cue template overrides')
-    expect(emphasis.recommendations).toEqual([])
-    expect(emphasis.note).toContain('independent keyword emphasis')
-    expect(result.structuredContent?.templates).toHaveLength(24)
-    for (const recommendation of emphasis.recommendations) {
-      for (const id of recommendation.template_ids) expect(templates.some((template) => template.id === id)).toBe(true)
+    // 索引文本 + 前 10 张九宫格内联；索引不复制 structuredContent，避免同一份数据进两次上下文。
+    const content = result.content as Array<{ type: string; text?: string; mimeType?: string }>
+    expect(result.structuredContent).toBeUndefined()
+    const index = JSON.parse(content[0].text!) as { templates: Array<Record<string, unknown>>; fonts: Array<Record<string, unknown>>; inline_preview_ids: string[] }
+    expect(index.inline_preview_ids).toEqual(TEMPLATE_IDS.slice(0, 10))
+    expect(content.filter((item) => item.type === 'image')).toHaveLength(10)
+    expect(content.filter((item) => item.type === 'image').every((item) => item.mimeType === 'image/jpeg')).toBe(true)
+    for (const id of index.inline_preview_ids) {
+      expect(content.some((item) => item.type === 'text' && item.text!.includes(`Preview of \`${id}\``))).toBe(true)
     }
-    const fonts = result.structuredContent?.fonts as Array<{ id: string; supports_cjk: boolean }>
-    expect(fonts.find((font) => font.id === 'poppins')).toMatchObject({ supports_cjk: false })
+    const templates = index.templates
+    expect(templates).toHaveLength(24)
+    for (const template of templates) {
+      expect(Object.keys(template).sort()).toEqual(['animation_family', 'default_style', 'description', 'id', 'name_zh'])
+    }
+    const fonts = index.fonts
+    expect(fonts.find((font) => font.id === 'poppins')).toEqual({ id: 'poppins', family: 'Poppins', supports_cjk: false })
     expect(fonts.find((font) => font.id === 'noto-sans-cjk-sc')).toMatchObject({ supports_cjk: true })
+    expect(tools[0].description).toContain('compact text index')
+    expect(tools[0].description).toContain('Jianying decorative text presets belong to draft-elements')
+    expect(tools[0].description).toContain('one template/font per render')
     expect(tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true)
     expect(renderers.preview).not.toHaveBeenCalled()
     expect(renderers.render).not.toHaveBeenCalled()
+  })
+  it('inlines up to ten contact sheets per preview call without launching a renderer', async () => {
+    const ids = TEMPLATE_IDS.slice(0, 10)
+    const batch = await client.callTool({ name: 'preview_caption_template', arguments: { template_ids: ids } }) as CallToolResult
+    expect(batch.isError).not.toBe(true)
+    const content = batch.content as Array<{ type: string; mimeType?: string; text?: string }>
+    expect(content.filter((item) => item.type === 'image')).toHaveLength(10)
+    expect((batch.structuredContent as { previews: { template_id: string }[] }).previews.map((p) => p.template_id)).toEqual(ids)
+    const overLimit = await client.callTool({ name: 'preview_caption_template', arguments: { template_ids: TEMPLATE_IDS.slice(0, 11) } }) as CallToolResult
+    expect(overLimit.isError).toBe(true)
+    const single = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: 'moving-pill' } }) as CallToolResult
+    expect(single.isError).not.toBe(true)
+    expect((single.content as Array<{ type: string }>).filter((item) => item.type === 'image')).toHaveLength(1)
+    expect(renderers.preview).not.toHaveBeenCalled()
+  })
+  it('rejects ambiguous template selectors and batch previews of templates without a sheet', async () => {
+    await rm(path.join(renderers.resources, 'caption-templates', 'previews', `${TEMPLATE_IDS[1]}.jpg`))
+    for (const args of [
+      { template_id: 'moving-pill', template_ids: ['karaoke'] },
+      {},
+      { template_ids: ['moving-pill', TEMPLATE_IDS[1]] },
+      { template_ids: ['moving-pill', 'karaoke'], live_render: true }
+    ]) {
+      const result = await client.callTool({ name: 'preview_caption_template', arguments: args }) as CallToolResult
+      expect(result.isError).toBe(true)
+    }
+    expect(renderers.preview).not.toHaveBeenCalled()
   })
   it('rejects ambiguous sources, invalid styles, unknown templates and arbitrary code before rendering', async () => {
     for (const args of [
@@ -91,14 +129,15 @@ describe('CaptionTemplateServer MCP protocol', () => {
     }
     expect(renderers.render).not.toHaveBeenCalled()
   })
-  it('returns the rendered video link and an embedded PNG poster for animation preview', async () => {
-    const poster = path.join(workspace, 'preview.png')
+  it('falls back to rendering and embeds a JPG poster when no contact sheet exists', async () => {
+    await rm(path.join(renderers.resources, 'caption-templates', 'previews', 'moving-pill.jpg'))
+    const poster = path.join(workspace, 'preview.jpg')
     await writeFile(poster, Buffer.from('poster'))
     renderers.preview.mockResolvedValue({ template_id: 'moving-pill', output_path: path.join(workspace, 'preview.mp4'), video_url: pathToFileURL(path.join(workspace, 'preview.mp4')).href, poster_path: poster })
     const result = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: 'moving-pill', style: { font_id: 'poppins' } } }) as CallToolResult
     expect(result.isError).not.toBe(true)
     expect(result.content.some((item) => item.type === 'resource_link' && item.mimeType === 'video/mp4')).toBe(true)
-    expect(result.content.some((item) => item.type === 'image' && item.mimeType === 'image/png')).toBe(true)
+    expect(result.content.some((item) => item.type === 'image' && item.mimeType === 'image/jpeg')).toBe(true)
     expect(renderers.preview.mock.calls[0][0]).toMatchObject({ template_id: 'moving-pill', width: 720, height: 1280, duration_seconds: 4 })
     expect(renderers.preview.mock.calls[0][0].style.font_id).toBe('poppins')
   })

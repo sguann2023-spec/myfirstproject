@@ -18,6 +18,8 @@ const logger = loggerService.withContext('VectCutProject:PreviewTab')
 const execute = promisify(execFile)
 
 const PREVIEW_LONG_EDGE = 960
+// 只换编码格式，不降分辨率：截图走 JPEG 后体积约为 PNG 的几分之一。
+const PREVIEW_CAPTURE_JPEG_QUALITY = 85
 const COMMAND_TIMEOUT_MS = 60_000
 // dev 下 vite 要为 guest 冷编译整张渲染模块图，实测最慢一次 90 秒才挂载，留一点余量。
 const ATTACH_TIMEOUT_MS = 120_000
@@ -405,10 +407,10 @@ async function captureGuestPicture(target: PreviewTarget) {
 }
 
 /** 在预览标签页里把光标移到指定时间，等媒体 seek 完成后截取真实画面。 */
-export async function capturePreviewFrames(projectFile: string, workspaceRoot: string, sessionId: string, times: number[]): Promise<{ time: number; png: Buffer }[]> {
+export async function capturePreviewFrames(projectFile: string, workspaceRoot: string, sessionId: string, times: number[]): Promise<{ time: number; jpeg: Buffer }[]> {
   await openProjectPreview(projectFile, workspaceRoot, sessionId)
   const target = liveTarget(projectFile)!
-  const frames: { time: number; png: Buffer }[] = []
+  const frames: { time: number; jpeg: Buffer }[] = []
   for (const time of times) {
     await ensurePaneInFront(projectFile, sessionId, target)
     try {
@@ -421,7 +423,7 @@ export async function capturePreviewFrames(projectFile: string, workspaceRoot: s
     }
     await ensurePaneInFront(projectFile, sessionId, target)
     const image = await captureGuestPicture(target)
-    frames.push({ time, png: image.toPNG() })
+    frames.push({ time, jpeg: image.toJPEG(PREVIEW_CAPTURE_JPEG_QUALITY) })
   }
   return frames
 }

@@ -1,6 +1,7 @@
 import type { Agent, AgentEvent, AgentMessage, AgentTool } from '@earendil-works/pi-agent-core'
 import type { AssistantMessage, ImageContent, Model, Models } from '@earendil-works/pi-ai'
 import { convertToLlm, DurableSession } from './durable-session'
+import { normalizeToolResultImagesForHistory, type ImageResizeOptions } from './model-images'
 import { isPromptCacheOptimizationEnabled, normalizePiHistoryToolSchemas, normalizePiToolSchemas } from './prompt-cache'
 
 export interface AgentResource { name: string; description?: string; content: string; filePath?: string }
@@ -93,7 +94,21 @@ export class DurableAgentAdapter {
             ...context.result, isError, toolName: context.toolCall.name,
             toolCallId: context.toolCall.id, input: context.args
           }, signal)
-          return signal?.aborted ? { isError } : { ...update, isError: update?.isError ?? isError }
+          if (signal?.aborted) return { isError }
+          // 入口归一化：进历史和落库的就是压缩后的图，避免超大图片让 provider 拒掉整个会话。
+          const content = update?.content ?? (context.result as { content?: unknown }).content
+          const normalized = Array.isArray(content)
+            ? await normalizeToolResultImagesForHistory(content as { type: string }[], {
+              // pi-ai 的 inputLimits 在本工程 moduleResolution 下退化成 unknown，按结构取字段。
+              resizeOptions: (this.options.model?.inputLimits as { images?: { resize?: ImageResizeOptions } } | undefined)?.images?.resize
+            }, signal)
+            : undefined
+          if (signal?.aborted) return { isError }
+          return {
+            ...update,
+            ...(normalized && normalized !== content ? { content: normalized } : {}),
+            isError: update?.isError ?? isError
+          }
         } catch (error) {
           if (signal?.aborted) return undefined
           throw error

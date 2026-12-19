@@ -47,7 +47,8 @@ export function resolveCaptionStyle(id: TemplateId, overrides?: z.infer<typeof s
 }
 export const listSchema = z.object({}).strict()
 export const previewSchema = z.object({
-  template_id: z.enum(TEMPLATE_IDS),
+  template_id: z.enum(TEMPLATE_IDS).optional(),
+  template_ids: z.array(z.enum(TEMPLATE_IDS)).min(1).max(10).optional(),
   text: text.default('\u4f60\u597d\uff0c\u8fd9\u662f\u9010\u5b57\u52a8\u753b\u5b57\u5e55\u3002'),
   width: z.number().int().min(240).max(1920).default(720),
   height: z.number().int().min(240).max(1920).default(1280),
@@ -55,6 +56,8 @@ export const previewSchema = z.object({
   live_render: z.boolean().default(false),
   style: styleSchema.optional()
 }).strict()
+// 渲染引擎一次只吃一个模板；九宫格快路径才允许 template_ids 批量。
+export const singlePreviewSchema = previewSchema.omit({ template_ids: true }).extend({ template_id: z.enum(TEMPLATE_IDS) })
 export const renderSchema = z.object({
   template_id: z.enum(TEMPLATE_IDS),
   video_path: z.string().min(1).max(4096),
@@ -68,7 +71,7 @@ export const renderSchema = z.object({
   style: styleSchema.optional()
 }).strict()
 export type RenderInput = z.infer<typeof renderSchema>
-export type PreviewInput = z.infer<typeof previewSchema>
+export type PreviewInput = z.infer<typeof singlePreviewSchema>
 export type RenderProps = {
   templateId: TemplateId
   pages: CaptionPage[]

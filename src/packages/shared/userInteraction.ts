@@ -27,11 +27,15 @@ export const USER_INTERACTION_SCHEMA = {
       ratio: { type: 'string' }, realPersonReference: { type: 'boolean' }, question: { type: 'string' }
     } },
     questions: { type: 'array', minItems: 1, items: { type: 'object', properties: {
-      ...fields, question: { type: 'string' }, header: { type: 'string' },
+      ...fields,
+      question: { type: 'string', description: 'Full question text shown to the user. Every question needs it; when omitted the app falls back to title, then to the top-level question for a single-question call.' },
+      header: { type: 'string', description: 'Very short chip label (max 12 chars). Every question needs it; when omitted the app falls back to title, then to 问题.' },
+      title: { type: 'string', description: 'Alias used as the question text and header when question/header are omitted.' },
+      accept: { type: 'string', description: 'Alias of extensions for upload questions: comma-separated, e.g. ".mp4,.mov".' },
       type: { enum: ['single_select', 'multi_select', 'text', 'upload', 'group_single_check', 'group_multi_check'] },
       multiSelect: { type: 'boolean' }, options: { type: 'array', items: option, description: 'Every candidate choice; there is NO maximum count and the card scrolls. For video model choice pass videoModelPicker instead of composing model options here. The card appends an 其他 free-text escape automatically, so do not add it yourself.' },
       groups: { type: 'array', items: { type: 'object', properties: { id: fields.id, label: { type: 'string' }, required: fields.required, options: { type: 'array', items: option } }, required: ['label', 'options'] } }
-    }, required: ['question', 'header'] } }
+    } } }
   },
   anyOf: [{ required: ['question'] }, { required: ['questions'] }, { required: ['videoModelPicker'] }]
 }

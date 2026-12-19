@@ -18,6 +18,35 @@ export function fileExtensions(extensions?: string[]): string[] {
   }))]
 }
 
+const nonEmptyText = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value : undefined
+
+const acceptExtensions = (accept: unknown): string[] | undefined => {
+  const values = typeof accept === 'string' ? accept.split(',') : Array.isArray(accept) ? accept : []
+  const extensions = values.flatMap((value) => (nonEmptyText(value) ? [value.trim()] : []))
+  return extensions.length ? extensions : undefined
+}
+
+/** Models reach for `title`/`accept` and drop `header`; fill those gaps without touching already valid questions. */
+function normalizeQuestion(item: unknown, fallbackQuestion?: string): unknown {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return item
+  const question = item as Record<string, unknown>
+  if (question.question != null && typeof question.question !== 'string') return item
+  const title = nonEmptyText(question.title)
+  const body = nonEmptyText(question.question) ?? fallbackQuestion ?? title ?? nonEmptyText(question.header)
+  if (!body) return item
+  const header = nonEmptyText(question.header) ?? title ?? '问题'
+  const extensions = Array.isArray(question.extensions) ? undefined : acceptExtensions(question.accept)
+  if (body === question.question && header === question.header && !extensions) return item
+  const normalized: Record<string, unknown> = { ...question, question: body, header }
+  if (extensions) {
+    normalized.extensions = extensions
+    delete normalized.accept
+  }
+  if (title) delete normalized.title
+  return normalized
+}
+
 /** Expand compact model input without changing legacy rich forms or answer metadata. */
 export function normalizeAskUserQuestionInput<T>(input: T): T | (T & { questions: Question[] }) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input
@@ -25,19 +54,8 @@ export function normalizeAskUserQuestionInput<T>(input: T): T | (T & { questions
   if ('questions' in value) {
     if (!Array.isArray(value.questions) || !value.questions.length) return input
     const originalQuestions = value.questions
-    const questions = originalQuestions.map((item: unknown) => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) return item
-      const question = item as Record<string, unknown>
-      if (
-        question.question != null &&
-        (typeof question.question !== 'string' || question.question.trim())
-      ) return item
-      const fallback =
-        originalQuestions.length === 1 && typeof value.question === 'string' && value.question.trim()
-          ? value.question
-          : question.header
-      return typeof fallback === 'string' && fallback.trim() ? { ...question, question: fallback } : item
-    })
+    const fallback = originalQuestions.length === 1 ? nonEmptyText(value.question) : undefined
+    const questions = originalQuestions.map((item: unknown) => normalizeQuestion(item, fallback))
     return questions.some((item, index) => item !== originalQuestions[index]) ? ({ ...input, questions } as T) : input
   }
   // Accept models wrapping a single rich question without discarding its options.

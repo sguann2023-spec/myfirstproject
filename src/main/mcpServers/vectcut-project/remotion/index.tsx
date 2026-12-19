@@ -113,6 +113,17 @@ function ensureFont(id: string, src: string | undefined, fallbackUrl: string) {
 const number = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
 
+/**
+ * 片段的帧窗口只从绝对边界取整：终点用 start+duration 推，而不是把 duration 单独取整。
+ * 相接两段（start_B = start_A + duration_A）因此必然首尾相接，不会留出一帧黑底或重叠一帧。
+ */
+export function segmentFrameWindow(segment: Segment, fps: number) {
+  const { start, duration } = segment.target_timerange
+  const from = Math.round(start / 1_000_000 * fps)
+  const to = Math.max(from + 1, Math.round((start + duration) / 1_000_000 * fps))
+  return { from, durationInFrames: to - from }
+}
+
 /** 关键帧只支持单值线性插值，与画布预览的约定一致。 */
 function sampleKeyframes(segment: Segment, localUs: number): Record<string, number> {
   const out: Record<string, number> = {}
@@ -274,7 +285,7 @@ const CaptionSegmentLayer: React.FC<{ segment: Segment; layer: CaptionLayerInput
   const dy = -number(keyframes.position_y, clip.transform.y) * height / 2
   const scaleX = number(keyframes.scale_x, clip.scale.x) * (clip.flip.horizontal ? -1 : 1)
   const scaleY = number(keyframes.scale_y, clip.scale.y) * (clip.flip.vertical ? -1 : 1)
-  const durationInFrames = Math.max(1, Math.round(segment.target_timerange.duration / 1_000_000 * fps))
+  const { durationInFrames } = segmentFrameWindow(segment, fps)
   if (!fontSrc || !fallbackFont) return null
   return <AbsoluteFill style={{
     transform: `translate(${dx}px, ${dy}px) rotate(${number(keyframes.rotation, clip.rotation)}deg) scale(${scaleX}, ${scaleY})`,
@@ -407,10 +418,12 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
   const fontFamily = (id: string) => `VectCutProject-${id}, ${FALLBACK_FAMILY}`
   // 切点黑屏的来源：片段到点才挂载，<video> 还在加载和 seek 时底下就是黑底。
   // premountFor 让下一段提前挂载并冻结在首帧（opacity 0），切过去时画面已经就位。
+  // 挂载判断必须和 Sequence 用同一套帧窗口，否则会漏挂 Sequence 本来要画的那一帧。
   const premountFrames = Math.round(fps * PREMOUNT_SECONDS)
-  const premountUs = (premountFrames / fps) * 1_000_000
-  const active = (segment: Segment) => timeUs >= segment.target_timerange.start - premountUs
-    && timeUs < segment.target_timerange.start + segment.target_timerange.duration
+  const active = (segment: Segment) => {
+    const { from, durationInFrames } = segmentFrameWindow(segment, fps)
+    return frame >= from - premountFrames && frame < from + durationInFrames
+  }
   // render_index 越大越接近前景；同层保持轨道数组顺序，绘制结果才稳定。
   const layers = project.tracks
     .flatMap((track, trackIndex) => track.segments.filter(active).map((segment) => ({ track, trackIndex, segment })))
@@ -420,8 +433,7 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
     {ready ? layers.map(({ track, segment }) => {
       // startFrom 是相对当前帧的偏移：片段必须包在 Sequence 里，否则素材会按「源起点 + 全局时间」播放，
       // 多片段工程会整体错位（字幕对不上画面、越界后黑屏/静音）。
-      const from = Math.round(segment.target_timerange.start / 1_000_000 * fps)
-      const durationInFrames = Math.max(1, Math.round(segment.target_timerange.duration / 1_000_000 * fps))
+      const { from, durationInFrames } = segmentFrameWindow(segment, fps)
       if (track.type === 'caption') {
         const layer = props.captions?.[segment.material_id]
         if (!layer) return null

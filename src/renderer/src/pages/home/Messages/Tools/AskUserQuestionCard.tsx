@@ -877,6 +877,10 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
   if (!isTerminal && !questions.length) {
     return <div className="ask-user-question-waiting">{t('agent.askUserQuestion.loading')}</div>
   }
+  // A finished call whose arguments never parsed must not leave a blank card behind.
+  if (!questions.length || !currentQuestion) {
+    return <div className="ask-user-question-waiting" role="alert">{t('agent.askUserQuestion.invalidInput')}</div>
+  }
 
   const answeredCount = Object.keys(displayAnswers).length
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Player } from '@remotion/player';
 import { Internals } from 'remotion';
-import { ProjectVideo } from '../../main/mcpServers/vectcut-project/remotion';
+import { ProjectVideo, segmentFrameWindow } from '../../main/mcpServers/vectcut-project/remotion';
 import './ProjectPreviewPage.css';
 
 const ipc = () => window.electron?.ipcRenderer || window.require?.('electron')?.ipcRenderer;
@@ -253,15 +253,17 @@ const ProjectPreviewPage = () => {
   const frameAt = useCallback((time) => Math.min(durationInFrames - 1, Math.max(0, Math.round(time * fps))), [durationInFrames, fps]);
 
   // 该时刻应挂载的视频层数量：waitSettled 用它堵住「视频元素还没挂载、空检查恒真」的黑帧窗口。
+  // 必须按合成实际画的那一帧的窗口数，否则拼接处会多等一层不存在的视频，或少等一层真在加载的视频。
   const expectedVideosAt = useCallback((time) => {
     if (!props) return 0;
-    const timeUs = time * 1_000_000;
+    const frame = frameAt(time);
     const videoIds = new Set(props.project.materials.videos.filter(item => item.type === 'video').map(item => item.id));
-    return props.project.tracks.reduce((count, track) => count + track.segments.filter(segment =>
-      videoIds.has(segment.material_id) && props.assets[segment.material_id]
-      && timeUs >= segment.target_timerange.start
-      && timeUs < segment.target_timerange.start + segment.target_timerange.duration).length, 0);
-  }, [props]);
+    return props.project.tracks.reduce((count, track) => count + track.segments.filter(segment => {
+      if (!videoIds.has(segment.material_id) || !props.assets[segment.material_id]) return false;
+      const { from, durationInFrames } = segmentFrameWindow(segment, fps);
+      return frame >= from && frame < from + durationInFrames;
+    }).length, 0);
+  }, [props, frameAt, fps]);
 
   const settleAt = useCallback(async (time) => {
     const player = playerRef.current;

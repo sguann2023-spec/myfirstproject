@@ -33,12 +33,12 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
     if (workspace && process.env.CAPTION_TEMPLATE_KEEP_SMOKE !== '1') await fs.rm(workspace, { recursive: true, force: true })
     else if (workspace) console.log(`Caption smoke outputs: ${workspace}`)
   })
-  it.each(['word-highlight', 'popping-word', 'moving-pill', 'karaoke', 'basic'])('renders %s preview with Chinese text and a PNG poster', async (template) => {
+  it.each(['word-highlight', 'popping-word', 'moving-pill', 'karaoke', 'basic'])('renders %s preview with Chinese text and a JPG poster', async (template) => {
     const result = await client.callTool({ name: 'preview_caption_template', arguments: { template_id: template, text: '\u4f60\u597d\uff0c\u8fd9\u662f\u5b57\u5e55\u3002', width: 360, height: 640, duration_seconds: 2, live_render: true, style: { font_size: 36 } } }, undefined, { timeout: 180_000 }) as CallToolResult
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
     const data = result.structuredContent as { output_path: string; poster_path: string }
     expect((await fs.stat(data.output_path)).size).toBeGreaterThan(1000)
-    expect((await fs.readFile(data.poster_path)).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect((await fs.readFile(data.poster_path)).subarray(0, 3).toString('hex')).toBe('ffd8ff')
     // A playable blank video is not proof that the bundled CJK font/caption layer rendered.
     const { data: pixels, info } = await sharp(data.poster_path).removeAlpha().raw().toBuffer({ resolveWithObject: true })
     let white = 0
@@ -138,7 +138,7 @@ describe.runIf(process.env.CAPTION_TEMPLATE_SMOKE === '1')('Real local Remotion 
   it('discovers current imported fonts and renders distinct Chinese glyphs rather than silently falling back', async () => {
     const listed = await client.callTool({ name: 'list_caption_templates', arguments: {} }) as CallToolResult
     expect(listed.isError, JSON.stringify(listed.content)).not.toBe(true)
-    const fonts = listed.structuredContent?.fonts as Array<{ id: string; supports_cjk: boolean }>
+    const fonts = (JSON.parse((listed.content as Array<{ type: string; text?: string }>)[0].text!) as { fonts: Array<{ id: string; supports_cjk: boolean }> }).fonts
     expect(fonts.find((font) => font.id === 'huninn')?.supports_cjk).toBe(true)
     const posters: Buffer[] = []
     for (const id of ['noto-sans-cjk-sc', 'huninn', 'dymon-handwriting', 'nanxi-chuxiasong']) {

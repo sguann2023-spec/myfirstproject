@@ -11,6 +11,16 @@ export const MODEL_IMAGE_RESIZE_OPTIONS = {
   jpegQuality: 75
 } as const
 
+// 工具结果进历史时的档位：比请求时的档位更紧，落库和每轮重发的体积一起降。
+export const HISTORY_IMAGE_RESIZE_OPTIONS = {
+  maxWidth: 1280,
+  maxHeight: 1280,
+  maxBytes: 200 * 1024,
+  jpegQuality: 70
+} as const
+
+export type ImageResizeOptions = { maxWidth?: number; maxHeight?: number; maxBytes?: number; jpegQuality?: number }
+
 const resizeMutex = new Mutex()
 const processedImages = new WeakSet<object>()
 let officialModule: Promise<typeof import('@earendil-works/pi-coding-agent')> | undefined
@@ -22,7 +32,7 @@ export class PiImageProcessingError extends Error {
   }
 }
 
-async function resizeForModel(bytes: Uint8Array, mimeType: string, signal?: AbortSignal) {
+async function resizeForModel(bytes: Uint8Array, mimeType: string, signal?: AbortSignal, options: ImageResizeOptions = MODEL_IMAGE_RESIZE_OPTIONS) {
   signal?.throwIfAborted()
   // Serialize across sessions too: each upstream call creates a Photon worker.
   return resizeMutex.runExclusive(async () => {
@@ -33,12 +43,12 @@ async function resizeForModel(bytes: Uint8Array, mimeType: string, signal?: Abor
     try {
       const module = await officialModule
       formatDimensionNote = module.formatDimensionNote
-      result = await module.resizeImage(bytes, mimeType, MODEL_IMAGE_RESIZE_OPTIONS)
+      result = await module.resizeImage(bytes, mimeType, options)
     } catch {
       throw new PiImageProcessingError()
     }
     signal?.throwIfAborted()
-    if (!result || Buffer.byteLength(result.data, 'utf8') >= MODEL_IMAGE_RESIZE_OPTIONS.maxBytes) {
+    if (!result || Buffer.byteLength(result.data, 'utf8') >= (options.maxBytes ?? MODEL_IMAGE_RESIZE_OPTIONS.maxBytes)) {
       throw new PiImageProcessingError()
     }
     const image: ImageContent = { type: 'image', data: result.data, mimeType: result.mimeType }
@@ -76,6 +86,42 @@ export async function normalizeModelImageContent<T extends { type: string }>(
     output.push(image, ...hints.map(text => ({ type: 'text' as const, text })))
   }
   return output
+}
+
+/**
+ * 入口归一化：工具结果进历史前把图片压进预算，和 pi 的 normalizeToolResultImages 同一语义——
+ * 处理失败时保留原图，不吞掉工具已经产出的输出。
+ */
+export async function normalizeToolResultImagesForHistory<T extends { type: string }>(
+  content: T[],
+  options?: { resizeOptions?: ImageResizeOptions },
+  signal?: AbortSignal
+): Promise<T[]> {
+  if (!content.some(part => part.type === 'image' && !processedImages.has(part))) return content
+  const output: T[] = []
+  let changed = false
+  for (const part of content) {
+    signal?.throwIfAborted()
+    if (part.type !== 'image' || processedImages.has(part)) {
+      output.push(part)
+      continue
+    }
+    const original = part as unknown as ImageContent
+    try {
+      const { image, hints } = await resizeForModel(
+        Buffer.from(original.data, 'base64'),
+        original.mimeType,
+        signal,
+        options?.resizeOptions ?? HISTORY_IMAGE_RESIZE_OPTIONS
+      )
+      output.push(image as unknown as T, ...hints.map(text => ({ type: 'text', text }) as unknown as T))
+      changed = true
+    } catch (error) {
+      if (!(error instanceof PiImageProcessingError)) throw error
+      output.push(part)
+    }
+  }
+  return changed ? output : content
 }
 
 // Project model-only copies; never rewrite original attachments or session history.

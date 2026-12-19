@@ -17,6 +17,8 @@ const CODEMODE_OPTIONS_LINE = /^[ \t]*\/\/ @options:(.*)$/
 // The sandbox resolves a nested call to its text content only, so images a tool returned never reach the model.
 // The host re-attaches them to the parent result; the cap keeps one script from flooding the context.
 const NESTED_IMAGE_LIMIT = 12
+// 声明按"最便宜优先、每个 namespace 轮流"填进预算；4000 token 约 16k 字符，够覆盖常用的小工具声明。
+const CODEMODE_INLINE_BUDGET_TOKENS = 4000
 type NestedImage = { type: 'image'; data: string; mimeType: string }
 const nestedImages = new Map<string, NestedImage[]>()
 
@@ -75,7 +77,9 @@ export async function createOfficialCodemodeBridge(input: {
   const { sdk, cwd } = input
   const settingsManager = sdk.SettingsManager.inMemory({
     compaction: { enabled: false }, retry: { enabled: false },
-    codemode: { mode: 'on' }
+    // inlineBudget 是提示词里 codemode 段落可内联的工具声明预算（估算 token）。默认 0 时模型只看到 namespace 名字，
+    // 每个工具都得先 api() 问一轮；给一个非 0 预算让便宜的声明直接进提示词。
+    codemode: { mode: 'on', inlineBudget: CODEMODE_INLINE_BUDGET_TOKENS }
   })
   const pendingInputs = new Map<string, Record<string, unknown>>()
   const loader = new sdk.DefaultResourceLoader({

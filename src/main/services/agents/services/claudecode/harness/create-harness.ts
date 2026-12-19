@@ -36,7 +36,7 @@ import { resolveMcpProgressCallIds } from './mcp-progress-call-id-map'
 import { preserveMcpResult, projectMcpArtifactForContext } from './mcp-result-storage'
 import { ImageInspectionState } from './image-inspection-state'
 import { normalizeImageGenerationArguments } from './image-generation-action'
-import { buildImageInputGuidance, createReadImageContextProjector } from './read-image-context'
+import { buildImageInputGuidance, createImageBudgetProjector, createReadImageContextProjector } from './read-image-context'
 import { createModelImageContextProjector, modelReadImageProcessor, normalizeModelImageContent } from './model-images'
 import { createContextCompactor, type ContextCompactionProgress } from './context-compaction'
 import { createTokenTelemetryCollector, type TokenTelemetryCollector } from './token-telemetry'
@@ -160,6 +160,9 @@ function resolveRuntimeMcpNamespace(serverKey: string): string {
   }
   return serverKey
 }
+
+// 这两个服务的回包必须整包给模型：命中列表和九宫格就是它选组件的依据，卸载成文件指针只会逼它再 Bash 读一遍。
+const INLINE_RESULT_MCP_SERVERS = new Set(['remocn', 'caption-template'])
 
 type PiRuntimeBridge = {
   storage: PiSessionStorage
@@ -1013,7 +1016,9 @@ export async function buildMcpTools(input: {
               throw imageInspectionState.inspectionError(namespacedName, params, error)
             }
             imageInspectionState.recordSuccess(namespacedName, params, result)
-            const preservedPayload = await preserveMcpResult(result, invokeContext.runtime.workspacePath)
+            const preservedPayload = await preserveMcpResult(result, invokeContext.runtime.workspacePath, {
+              offload: !INLINE_RESULT_MCP_SERVERS.has(serverKey)
+            })
             return {
               content: toPiContentArray(preservedPayload.content),
               details: preservedPayload.details,
@@ -1451,6 +1456,9 @@ export async function buildPiRuntimeBridge(input: {
       preserveWithinInvocation: isPromptCacheOptimizationEnabled() && invokeContext.runtime.model?.supportsImageInput === true
     })
     const projectModelImages = createModelImageContextProjector(input.signal)
+    const projectImageBudget = createImageBudgetProjector(invokeContext.runtime.workspacePath, {
+      supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
+    })
     const compactionListeners = new Set<(event: ContextCompactionProgress) => void>()
     const compactor = createContextCompactor({
       core: packageBridge.agentCore, models, model, session, systemPrompt,
@@ -1484,10 +1492,10 @@ export async function buildPiRuntimeBridge(input: {
       tools: harness.getActiveTools().map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
     })
     harness.on('context', async (context: any, signal?: AbortSignal) => {
-      let messages = await compactor.project(await projectModelImages(await projectReadImageContext(context.messages)), signal)
+      let messages = await compactor.project(await projectImageBudget(await projectModelImages(await projectReadImageContext(context.messages))), signal)
       const resetHistory = compactionCompleted
       if (resetHistory) {
-        messages = await projectModelImages(await projectReadImageContext(messages))
+        messages = await projectImageBudget(await projectModelImages(await projectReadImageContext(messages)))
         tokenTelemetry.observeContext(contextPayload(messages), 'post-compaction')
         compactionCompleted = false
       }

@@ -207,6 +207,11 @@
 .chat-project-preview__rate,
 .chat-project-preview__ratio {
   flex: none;
+  padding: 1px 4px;
+  border: 1px solid #888;
+  border-radius: 4px;
   color: rgba(255, 255, 255, 0.6);
+  font-size: 10px;
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }

@@ -212,9 +212,9 @@ async function renderLocally(props: RenderProps, outputPath: string, context: Re
     }
     let posterPath: string | undefined
     if (withPoster) {
-      const temporaryPoster = path.join(temporaryDirectory, 'poster.png')
-      await renderStill({ ...common, composition, output: temporaryPoster, imageFormat: 'png', frame: Math.floor(props.durationInFrames / 2), cancelSignal })
-      posterPath = path.join(path.dirname(outputPath), `${path.basename(outputPath, '.mp4')}-${randomUUID()}.png`)
+      const temporaryPoster = path.join(temporaryDirectory, 'poster.jpg')
+      await renderStill({ ...common, composition, output: temporaryPoster, imageFormat: 'jpeg', jpegQuality: 80, frame: Math.floor(props.durationInFrames / 2), cancelSignal })
+      posterPath = path.join(path.dirname(outputPath), `${path.basename(outputPath, '.mp4')}-${randomUUID()}.jpg`)
       context.signal.throwIfAborted()
       await fsp.link(temporaryPoster, posterPath)
     }

@@ -511,6 +511,13 @@ it('does not borrow an unrelated request for an empty cancelled card', async () 
   expect(container.textContent).not.toContain('agent.askUserQuestion.submit')
 })
 
+it('reports a finished call with unparsable arguments instead of rendering a blank card', async () => {
+  mocks.state.userQuestions.requests = {}
+  await render({ ...toolResponse, status: 'error', arguments: { questions: [{ header: 42 }] } })
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('agent.askUserQuestion.invalidInput')
+  expect(container.querySelector('.ask-user-question-card')).toBeNull()
+})
+
 it('retains read-only navigation for multiple cancelled questions without a submit button', async () => {
   await render({
     ...toolResponse,
@@ -1035,6 +1042,30 @@ it('normalizes compact questions for streaming and historical parsing without ch
   expect(normalizeAskUserQuestionInput(legacy)).toBe(legacy)
   expect(parseAskUserQuestionToolInput(legacy)?.questions).toEqual(legacy.questions)
   expect(normalizeAskUserQuestionInput({ ...input, questions: [] }).questions).toEqual([])
+})
+
+
+it('normalizes title/accept aliases and a missing header instead of leaving a blank card', () => {
+  const input = {
+    question: '请上传你本人说话的音频或视频',
+    questions: [{
+      id: 'voice_sample',
+      type: 'upload',
+      title: '上传你的声音样本',
+      required: true,
+      accept: '.wav,.mp3,.m4a,.aac,.mp4,.mov'
+    }]
+  }
+  const expected = {
+    id: 'voice_sample',
+    type: 'upload',
+    question: input.question,
+    header: '上传你的声音样本',
+    required: true,
+    extensions: ['.wav', '.mp3', '.m4a', '.aac', '.mp4', '.mov']
+  }
+  expect(normalizeAskUserQuestionInput(input)).toEqual({ question: input.question, questions: [expected] })
+  expect(parseAskUserQuestionToolInput(input)?.questions).toEqual([expected])
 })
 
 

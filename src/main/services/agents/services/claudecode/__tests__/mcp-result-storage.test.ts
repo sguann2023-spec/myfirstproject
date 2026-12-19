@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -105,6 +105,21 @@ describe('MCP result preservation', () => {
       expect(saved).not.toContain(base64)
       expect(saved).toContain('image base64 omitted from artifact')
       expect(JSON.parse(saved).content[1].data).toContain('omitted')
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the whole result inline when offloading is disabled', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'mcp-results-'))
+    try {
+      const text = JSON.stringify({ rows: Array.from({ length: 400 }, (_, id) => ({ id, desc: 'x'.repeat(120) })) })
+      const original = { content: [{ type: 'text', text }] }
+      const preserved = await preserveMcpResult(original, directory, { offload: false })
+      expect(preserved.content).toBe(original.content)
+      expect(preserved.details).toBeUndefined()
+      expect(projectMcpArtifactForContext(preserved, directory)).toBeUndefined()
+      expect(await readdir(directory)).toEqual([])
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

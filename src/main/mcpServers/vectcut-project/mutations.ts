@@ -648,7 +648,7 @@ export async function applyMutation(project: Project, toolName: string, body: Re
     case 'add_code_layer':
       return addCodeLayer(project, body, context)
     case 'modify_code_layer':
-      return modifyCodeLayer(project, body)
+      return modifyCodeLayer(project, body, context)
     case 'remove_code_layer':
       return removeSegment(project, body)
     case 'add_caption_layer':
@@ -715,14 +715,32 @@ async function addCodeLayer(project: Project, body: Record<string, unknown>, con
   return { material_id: id, track_name: trackName }
 }
 
-/** 改代码图层的 props、名字或时间：编译产物按代码缓存，改 props 不需要重新编译，预览立刻生效。 */
-function modifyCodeLayer(project: Project, body: Record<string, unknown>): MutationResult {
+/** 改代码图层的源码、props、名字或时间：编译产物按代码缓存，改 props 不需要重新编译，预览立刻生效。 */
+async function modifyCodeLayer(project: Project, body: Record<string, unknown>, context: MutationContext): Promise<MutationResult> {
   const materialId = str(body, 'material_id')
   if (!materialId) throw new Error("'material_id' is required")
   const found = findSegment(project, materialId)
   if (!found) throw new Error(`找不到 material_id 对应的片段：${materialId}`)
   const material = project.materials.codes.find((item) => item.id === materialId)
   if (!material) throw new Error(`找不到代码图层素材：${materialId}`)
+  const codeFile = str(body, 'code_file')
+  const inlineCode = str(body, 'code')
+  if (codeFile && inlineCode) throw new Error("'code' 和 'code_file' 只能给一个：代码已经在文件里就别再内联一遍")
+  if (codeFile || inlineCode) {
+    let code = inlineCode
+    let sourceDir: string | undefined
+    if (codeFile) {
+      const file = await validatePath(codeFile, context.workspaceRoot)
+      code = await fs.readFile(file, 'utf-8')
+      sourceDir = path.dirname(file)
+    }
+    if (!code?.trim()) throw new Error("'code' 或 'code_file' 不能为空：默认导出一个 Remotion 组件")
+    // 先编译再落盘：语法错误直接报给调用方，工程里留着旧代码。
+    await compileCodeLayer(code, materialId, context.workspaceRoot, { sourceDir, assets: material.assets })
+    material.code = code
+    // 源码换掉后不再是那个 remocn 组件，留着组件名会误导后面的读取方。
+    delete material.component
+  }
   const props = body.props
   if (props !== undefined) {
     if (typeof props !== 'object' || props === null || Array.isArray(props)) throw new Error('props 必须是对象')
@@ -764,11 +782,97 @@ async function readSrtFile(requested: string, context: MutationContext): Promise
   return fs.readFile(file, 'utf-8')
 }
 
-/** 字幕动画图层的三种时间来源：逐句 captions、内联或文件 SRT、单句 text。 */
+/** 识别结果里的逐词时间：transcript.words[]（毫秒），标点与前置空格由识别侧对齐好。 */
+type TranscriptWord = { text: string; start_ms: number; end_ms: number; rendered: string }
+const TRANSCRIPT_MAX_WORDS_PER_CUE = 12
+const TRANSCRIPT_MAX_WORDS_PER_CUE_HARD = 400
+
+function findTranscript(payload: unknown): Record<string, unknown> | undefined {
+  // sre_*.json 工件把 transcript 放在顶层，模型也可能直接传 transcript 本体或包在 result 里。
+  const candidates = [payload, (payload as { transcript?: unknown })?.transcript, (payload as { result?: { transcript?: unknown } })?.result?.transcript]
+  return candidates.find((candidate): candidate is Record<string, unknown> =>
+    !!candidate && typeof candidate === 'object'
+    && (Array.isArray((candidate as { words?: unknown }).words) || Array.isArray((candidate as { utterances?: unknown }).utterances) || typeof (candidate as { srt?: unknown }).srt === 'string'))
+}
+
+function transcriptWords(raw: unknown[]): TranscriptWord[] {
+  const words: TranscriptWord[] = []
+  let lastEnd = 0
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const word = entry as { text?: unknown; start?: unknown; end?: unknown; punct_after?: unknown; space_before?: unknown }
+    const text = typeof word.text === 'string' ? word.text.trim() : ''
+    const start = Number(word.start)
+    const end = Number(word.end)
+    // 识别结果偶有零时长或回退的词；直接丢掉，保证句子区间有序且不重叠。
+    if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || start < lastEnd) continue
+    lastEnd = end
+    words.push({
+      text,
+      start_ms: Math.round(start),
+      end_ms: Math.round(end),
+      rendered: `${word.space_before ? ' ' : ''}${text}${typeof word.punct_after === 'string' ? word.punct_after : ''}`
+    })
+  }
+  return words
+}
+
+/** 逐词时间 → 逐句 cue：有 utterances 就按句取词，否则按句末标点或每 12 词切。 */
+function transcriptCues(payload: unknown): Cue[] {
+  const transcript = findTranscript(payload)
+  if (!transcript) throw new Error('transcript 里没有 words/utterances/srt：传字幕识别返回的 transcript 对象，或工作区里 sre_*.json 的路径')
+  const words = transcriptWords(Array.isArray(transcript.words) ? transcript.words : [])
+  if (!words.length) {
+    const srt = typeof transcript.srt === 'string' ? transcript.srt : ''
+    if (!srt) throw new Error('transcript 里没有可用的逐词时间，也没有 srt 文本')
+    return parseSrt(srt).map((cue) => cueSchema.parse({ text: cue.text, start_ms: Math.round(cue.start * 1000), end_ms: Math.round(cue.end * 1000) }))
+  }
+  const groups: TranscriptWord[][] = []
+  const utterances = Array.isArray(transcript.utterances) ? transcript.utterances : []
+  // word_from/word_to 是识别侧逐词序列的下标，直接切已排好序的词表。
+  for (const utterance of utterances) {
+    const range = utterance as { word_from?: unknown; word_to?: unknown }
+    if (!Number.isInteger(range.word_from) || !Number.isInteger(range.word_to)) continue
+    const group = words.slice(range.word_from as number, (range.word_to as number) + 1)
+    if (group.length) groups.push(group)
+  }
+  if (!groups.length) {
+    let current: TranscriptWord[] = []
+    for (const word of words) {
+      current.push(word)
+      if (/[.!?。！？]$/.test(word.rendered) || current.length >= TRANSCRIPT_MAX_WORDS_PER_CUE) {
+        groups.push(current)
+        current = []
+      }
+    }
+    if (current.length) groups.push(current)
+  }
+  const cues: Cue[] = []
+  for (const group of groups) {
+    for (let index = 0; index < group.length; index += TRANSCRIPT_MAX_WORDS_PER_CUE_HARD) {
+      const chunk = group.slice(index, index + TRANSCRIPT_MAX_WORDS_PER_CUE_HARD)
+      cues.push(cueSchema.parse({
+        text: chunk.map((word) => word.rendered).join(''),
+        start_ms: chunk[0].start_ms,
+        end_ms: chunk[chunk.length - 1].end_ms,
+        words: chunk.map((word) => ({ text: word.rendered, start_ms: word.start_ms, end_ms: word.end_ms }))
+      }))
+    }
+  }
+  return cues
+}
+
+/** 字幕动画图层的四种时间来源：逐句 captions、识别 transcript、内联或文件 SRT、单句 text。 */
 async function readCaptionCues(body: Record<string, unknown>, context: MutationContext): Promise<Cue[]> {
   const raw = arr(body, 'captions')
   if (raw?.length) {
     return raw.map((entry) => cueSchema.parse(typeof entry === 'string' ? JSON.parse(entry) : entry))
+  }
+  if (body.transcript !== undefined && body.transcript !== null) {
+    const payload = typeof body.transcript === 'string'
+      ? JSON.parse(await fs.readFile(await validatePath(body.transcript, context.workspaceRoot), 'utf-8'))
+      : body.transcript
+    return transcriptCues(payload)
   }
   const srt = str(body, 'srt')
   if (srt) {
@@ -863,7 +967,7 @@ async function modifyCaptionLayer(project: Project, body: Record<string, unknown
   const { segment, track } = found
   const { width, height } = project.canvas_config
   applyClip(segment.clip, body, width, height)
-  const hasCues = body.captions !== undefined || body.srt !== undefined || body.text !== undefined
+  const hasCues = body.captions !== undefined || body.transcript !== undefined || body.srt !== undefined || body.text !== undefined
   const layerStartMs = body.start !== undefined || body.target_start !== undefined
     ? Math.round((num(body, 'start') ?? num(body, 'target_start') ?? 0) * 1000)
     : segment.target_timerange.start
