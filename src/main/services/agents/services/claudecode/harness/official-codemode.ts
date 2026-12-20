@@ -72,6 +72,17 @@ function withScriptTimeoutFloor<T>(args: T): T {
   return withCode([nextLine, ...rest].join('\n'))
 }
 
+/**
+ * The namespace line in the `codemode` prompt section is the only budget-free place a namespace gets: declarations are
+ * handed out in name order until the inline budget runs out, so late namespaces can end up as a bare name. Taking the
+ * first sentence of the server instructions keeps that line filled without a second source of truth.
+ */
+function namespaceDescription(instructions?: string): string | undefined {
+  const text = instructions?.replace(/\s+/g, ' ').trim()
+  if (!text) return undefined
+  return (/^(?:[^.\n]|\.(?=\S))*\.?/.exec(text)?.[0] ?? text).trim() || undefined
+}
+
 /** An execution-only official session. The host remains the owner of conversation history. */
 export async function createOfficialCodemodeBridge(input: {
   sdk: typeof CodingAgent
@@ -146,18 +157,23 @@ export async function createOfficialCodemodeBridge(input: {
     // No model request is made by this execution-only session; models.* is disabled.
     modelRuntime: input.models as CodingAgent.ModelRuntime,
     baseToolsOverride: {}, initialActiveToolNames: ['codemode'],
-    customTools: input.tools.map(tool => ({ ...tool, exposure: 'codemode' as const,
-      ...(tool.name.startsWith('mcp__') ? { namespace: {
-        name: tool.name.slice(0, tool.name.lastIndexOf('__')),
-        ...((tool as { namespaceInstructions?: string }).namespaceInstructions ? { instructions: (tool as { namespaceInstructions?: string }).namespaceInstructions } : {})
-      } } : {}),
-      execute: async (id, args, signal, onUpdate) => {
-        signal?.throwIfAborted()
-        await input.beforeToolCall(tool.name, args, id)
-        signal?.throwIfAborted()
-        return tool.execute(id, args, signal, onUpdate)
+    customTools: input.tools.map(tool => {
+      const instructions = (tool as { namespaceInstructions?: string }).namespaceInstructions
+      const description = namespaceDescription(instructions)
+      return { ...tool, exposure: 'codemode' as const,
+        ...(tool.name.startsWith('mcp__') ? { namespace: {
+          name: tool.name.slice(0, tool.name.lastIndexOf('__')),
+          ...(description ? { description } : {}),
+          ...(instructions ? { instructions } : {})
+        } } : {}),
+        execute: async (id, args, signal, onUpdate) => {
+          signal?.throwIfAborted()
+          await input.beforeToolCall(tool.name, args, id)
+          signal?.throwIfAborted()
+          return tool.execute(id, args, signal, onUpdate)
+        }
       }
-    }))
+    })
   })
   let events = Promise.resolve()
   const unsubscribe = executionSession.subscribe(event => {

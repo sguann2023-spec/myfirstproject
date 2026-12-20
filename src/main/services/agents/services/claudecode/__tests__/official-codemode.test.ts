@@ -179,6 +179,12 @@ describe('official 1.9 codemode extension with real AgentSession and QuickJS wor
     expect(answer.match(/Only edit project\.json/g)).toHaveLength(1)
   })
 
+  it('describes the namespace in the prompt section, which costs no inline declaration budget', async () => {
+    const fixture = await setup({ namespaceInstructions: 'Echo namespace = echo a message. Then read the details.' })
+    expect(fixture.bridge.promptSection).toContain('mcp__vectcut__test: Echo namespace = echo a message.')
+    expect(fixture.bridge.promptSection).not.toContain('Then read the details.')
+  })
+
   it('does not expose models, host process, filesystem or network to scripts', async () => {
     const fixture = await setup()
     const result = await fixture.run('return [typeof models, typeof process, typeof require, typeof fetch]')

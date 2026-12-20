@@ -16,6 +16,10 @@ const captionCoreBoundary = 'ROLE: caption-template is exclusively for adding ti
 const captionRoutingGuidance = captionCoreBoundary + ' remocn handles independent keyword emphasis and full-screen motion graphics; text-animation handles static captions plus intro/outro/loop titles with no word timing; Jianying decorative text presets belong to draft-elements. CLOSED PRESET CATALOG: only returned preset ids exist; for a reference clip match the closest family and state it is an approximation, never a replica.'
 const captionCraftGuidance = 'Preview 2-3 meaningfully different font/animation pairings before choosing; check CJK glyphs and readability, then reuse the selected style. Use only returned IDs and supported style fields; one template/font per render, do not invent per-cue styling parameters. Default to finished direct-output video; editable Jianying draft only on explicit user request.'
 
+// codemode 只把 ≤400 字符的 namespace instructions 内联进每个 api() 答案头部，首句还会被截进提示词的 namespace 行，
+// 所以首句先说这是什么、什么时候用，边界留在后面。
+const namespaceInstructions = 'Caption-template = speech-synced animated captions for a person speaking. List with list_caption_templates, compare with preview_caption_template, render with render_caption_template. For titles or 花字 without word timing use text-animation; for keyword emphasis, stickers and motion graphics use remocn.'
+
 const tools: Tool[] = [
   {
     name: 'list_caption_templates', title: 'List Caption Templates and Fonts',
@@ -61,7 +65,7 @@ export default class CaptionTemplateServer {
 
   constructor(private workspaceRoot: string = process.cwd(), private readRoots: string[] = []) {
     this.workspaceRoot = path.resolve(workspaceRoot)
-    this.mcpServer = new McpServer({ name: 'caption-template', version: TEMPLATE_VERSION }, { capabilities: { tools: {} } })
+    this.mcpServer = new McpServer({ name: 'caption-template', version: TEMPLATE_VERSION }, { capabilities: { tools: {} }, instructions: namespaceInstructions })
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
     this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
       let timeout: ReturnType<typeof setTimeout> | undefined

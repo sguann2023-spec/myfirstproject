@@ -12,6 +12,10 @@ import type { TextAnimationRenderResult } from './text-animations/runtime'
 
 const choiceGuidance = 'Choose a listed animation_id or an animations object with in, loop and out IDs in their matching slots. Use the same text, dimensions, fps, style and duration for matching preview and export. position_x and position_y are anchor fractions (0 to 1).'
 
+// codemode 只把 ≤400 字符的 namespace instructions 内联进每个 api() 答案头部，首句还会被截进提示词的 namespace 行，
+// 所以首句先说这是什么、什么时候用，边界留在后面。
+const namespaceInstructions = 'Text-animation = animated titles, 花字 and text stickers without word timing. List with list_text_animations, compare with preview_text_animation, render with render_text_animation; Chinese names and ids both work. Not for speech-synced captions (caption-template), not for full-screen motion graphics (remocn).'
+
 const tools: Tool[] = [
   {
     name: 'list_text_animations', title: 'List Text Animations',
@@ -55,7 +59,7 @@ export default class TextAnimationServer {
 
   constructor(private workspaceRoot: string = process.cwd(), private readRoots: string[] = []) {
     this.workspaceRoot = path.resolve(workspaceRoot)
-    this.mcpServer = new McpServer({ name: 'text-animation', version: TEXT_ANIMATION_VERSION }, { capabilities: { tools: {} } })
+    this.mcpServer = new McpServer({ name: 'text-animation', version: TEXT_ANIMATION_VERSION }, { capabilities: { tools: {} }, instructions: namespaceInstructions })
     this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
     this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
       let timeout: ReturnType<typeof setTimeout> | undefined
