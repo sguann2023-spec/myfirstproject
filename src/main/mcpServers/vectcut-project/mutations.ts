@@ -9,6 +9,10 @@ import { resolveCaptionFont } from '../caption-templates/fonts'
 import { cueSchema, prepareCaptionPages, resolveCaptionStyle, styleSchema, TEMPLATE_IDS } from '../caption-templates/model'
 import type { Cue, TemplateId } from '../caption-templates/model'
 import { validatePath } from '../filesystem/types'
+import { getTextAnimation, resolveSelection } from '../text-animations/catalog'
+import type { AnimationId, Selection } from '../text-animations/catalog'
+import { cueSchema as textCueSchema, phases, resolveTextStyle, textStyleSchema } from '../text-animations/model'
+import type { TextSegment } from '../text-animations/types'
 
 import {
   type Clip,
@@ -17,6 +21,7 @@ import {
   type CodeMaterial,
   type MediaMaterial,
   type Segment,
+  type TextAnimationMaterial,
   type TextMaterial,
   type Track,
   type TrackType,
@@ -30,6 +35,7 @@ import {
   pixelsToCanvasSize,
   pruneMaterials,
   resolveTrack,
+  seconds,
   us
 } from './store'
 import { compileCodeLayer } from './codeLayer'
@@ -657,6 +663,12 @@ export async function applyMutation(project: Project, toolName: string, body: Re
       return modifyCaptionLayer(project, body, context)
     case 'remove_caption_layer':
       return removeSegment(project, body)
+    case 'add_text_animation_layer':
+      return addTextAnimationLayer(project, body)
+    case 'modify_text_animation_layer':
+      return modifyTextAnimationLayer(project, body)
+    case 'remove_text_animation_layer':
+      return removeSegment(project, body)
     default:
       throw new Error(`未知工具：${toolName}`)
   }
@@ -968,10 +980,11 @@ async function modifyCaptionLayer(project: Project, body: Record<string, unknown
   const { width, height } = project.canvas_config
   applyClip(segment.clip, body, width, height)
   const hasCues = body.captions !== undefined || body.transcript !== undefined || body.srt !== undefined || body.text !== undefined
-  const layerStartMs = body.start !== undefined || body.target_start !== undefined
-    ? Math.round((num(body, 'start') ?? num(body, 'target_start') ?? 0) * 1000)
-    : segment.target_timerange.start
-  if (layerStartMs < 0) throw new Error('start 不能为负')
+  const startSeconds = body.start !== undefined || body.target_start !== undefined
+    ? num(body, 'start') ?? num(body, 'target_start') ?? 0
+    : seconds(segment.target_timerange.start)
+  if (startSeconds < 0) throw new Error('start 不能为负')
+  const layerStartMs = Math.round(startSeconds * 1000)
   const offsetMs = Math.round((num(body, 'time_offset') ?? 0) * 1000)
   const cues = hasCues
     ? shiftCues(await readCaptionCues(body, context), offsetMs, layerStartMs)
@@ -980,14 +993,14 @@ async function modifyCaptionLayer(project: Project, body: Record<string, unknown
 
   const end = num(body, 'end')
   const durationMs = end !== undefined
-    ? Math.round(end * 1000) - layerStartMs
+    ? Math.round((end - startSeconds) * 1000)
     : hasCues ? Math.max(...cues.map((cue) => cue.end_ms)) : Math.round(segment.target_timerange.duration / 1000)
   if (!(durationMs > 0)) throw new Error('end 必须大于 start')
   // 分页按当前样式现场算：时间或样式不合法就在这次调用里报错，不留到渲染时。
   const { timing } = prepareCaptionPages(cues, durationMs, style.max_tokens_per_page)
 
-  segment.target_timerange = { start: layerStartMs, duration: Math.round(durationMs * 1000) }
-  segment.source_timerange = { start: 0, duration: Math.round(durationMs * 1000) }
+  segment.target_timerange = { start: us(startSeconds), duration: us(durationMs / 1000) }
+  segment.source_timerange = { start: 0, duration: us(durationMs / 1000) }
   material.template_id = templateId
   material.style = style
   material.cues = cues
@@ -1006,4 +1019,136 @@ async function modifyCaptionLayer(project: Project, body: Record<string, unknown
     dropEmptyTracks(project)
   }
   return { material_id: materialId, track_name: name, warnings: timingWarnings(timing) }
+}
+
+/** animation_id 只填它所属的相位；animations 一次给全 in / loop / out，null 表示清掉某个相位。 */
+function readAnimations(body: Record<string, unknown>, base: Selection): { animations: Selection; provided: boolean } {
+  const animationId = str(body, 'animation_id')
+  const raw = body.animations
+  if (animationId && raw !== undefined && raw !== null) throw new Error('animation_id 与 animations 只能给一个')
+  if (animationId) {
+    return { animations: { ...base, [getTextAnimation(animationId).category]: animationId as AnimationId }, provided: true }
+  }
+  if (raw === undefined || raw === null) return { animations: base, provided: false }
+  return { animations: resolveSelection(base, phases.parse(raw)), provided: true }
+}
+
+function textAnimationName(animations: Selection): string {
+  const names = (['in', 'loop', 'out'] as const)
+    .map((phase) => animations[phase])
+    .filter((id): id is AnimationId => !!id)
+    .map((id) => getTextAnimation(id).name_zh)
+  return names.length ? `文字动画 · ${names.join(' + ')}` : '文字动画'
+}
+
+/** 逐句时间相对图层起点（毫秒），与 render_text_animation 的 cues 语义一致；time_offset 整体平移。 */
+function readTextAnimationCues(body: Record<string, unknown>, animations: Selection): TextSegment[] {
+  const offsetMs = Math.round((num(body, 'time_offset') ?? 0) * 1000)
+  const raw = arr(body, 'cues')
+  const parsed = raw?.length
+    ? raw.map((entry) => textCueSchema.parse(typeof entry === 'string' ? JSON.parse(entry) : entry))
+    : (() => {
+      const text = str(body, 'text')
+      if (!text) throw new Error('需要 cues 或 text 之一作为文字动画来源')
+      const start = num(body, 'start_ms') ?? 0
+      const end = num(body, 'end_ms')
+      if (end === undefined || end <= start) throw new Error("'text' 需要 end_ms（毫秒）且大于 start_ms")
+      return [textCueSchema.parse({ text, start_ms: start, end_ms: end })]
+    })()
+  const cues = parsed.map((cue) => {
+    const start = cue.start_ms + offsetMs
+    const end = cue.end_ms + offsetMs
+    if (start < 0) throw new Error('cue 时间早于图层起点：把 start 提前，或用 time_offset 整体后移')
+    if (end <= start) throw new Error('cue 的 end_ms 必须大于 start_ms')
+    return { text: cue.text, start_ms: start, end_ms: end, animations: cue.animations ? resolveSelection(animations, cue.animations) : animations }
+  })
+  const sorted = [...cues].sort((a, b) => a.start_ms - b.start_ms)
+  for (let index = 1; index < sorted.length; index++) {
+    if (sorted[index].start_ms < sorted[index - 1].end_ms) throw new Error('cues 不能重叠：同一时刻只能有一句文字动画')
+  }
+  return sorted
+}
+
+/** 文字动画图层：动画 id + 样式 + 逐句时间存进工程，预览与成片现场绘制，不烧中间视频。 */
+async function addTextAnimationLayer(project: Project, body: Record<string, unknown>): Promise<MutationResult> {
+  const { animations } = readAnimations(body, {})
+  if (!animations.in && !animations.loop && !animations.out) throw new Error('需要 animation_id 或 animations（in / loop / out 至少一个）')
+  const style = resolveTextStyle(textStyleSchema.parse(body.style ?? {}))
+  await resolveCaptionFont(style.font_id, path.join(getResourcePath(), 'fonts'))
+  const startSeconds = num(body, 'start') ?? num(body, 'target_start') ?? 0
+  if (startSeconds < 0) throw new Error('start 不能为负')
+  const cues = readTextAnimationCues(body, animations)
+  const durationMs = Math.max(...cues.map((cue) => cue.end_ms))
+  if (!(durationMs > 0)) throw new Error('文字动画区间为空')
+
+  const id = newId('text-animation')
+  const material: TextAnimationMaterial = {
+    id,
+    type: 'text-animation',
+    name: str(body, 'name') ?? textAnimationName(animations),
+    animations,
+    style,
+    cues
+  }
+  const bucket = project.materials.textAnimations ?? []
+  bucket.push(material)
+  project.materials.textAnimations = bucket
+  const segment = makeSegment(id, { start: 0, duration: durationMs / 1000 }, { start: startSeconds, duration: durationMs / 1000 })
+  applyClip(segment.clip, body, project.canvas_config.width, project.canvas_config.height)
+  const trackName = pushSegment(project, 'text-animation', body, segment, 'text_animation_main')
+  return { material_id: id, track_name: trackName }
+}
+
+/** 快速改文字动画：换动画、改样式、改文案或时间都只重写工程里的这一条素材。 */
+async function modifyTextAnimationLayer(project: Project, body: Record<string, unknown>): Promise<MutationResult> {
+  const materialId = str(body, 'material_id')
+  if (!materialId) throw new Error("'material_id' is required")
+  const found = findSegment(project, materialId)
+  if (!found) throw new Error(`找不到 material_id 对应的片段：${materialId}`)
+  const material = (project.materials.textAnimations ?? []).find((item) => item.id === materialId)
+  if (!material) throw new Error(`找不到文字动画素材：${materialId}`)
+
+  const { animations, provided } = readAnimations(body, material.animations)
+  if (!animations.in && !animations.loop && !animations.out) throw new Error('文字动画至少要留一个相位：in / loop / out')
+  const style = resolveTextStyle({ ...material.style, ...textStyleSchema.parse(body.style ?? {}) })
+  await resolveCaptionFont(style.font_id, path.join(getResourcePath(), 'fonts'))
+
+  const { segment, track } = found
+  applyClip(segment.clip, body, project.canvas_config.width, project.canvas_config.height)
+  const hasCues = body.cues !== undefined || body.text !== undefined
+  // 换了全局动画但没换文案时，整层跟着换；逐句覆盖要连 cues 一起传。
+  const cues = hasCues
+    ? readTextAnimationCues(body, animations)
+    : provided ? material.cues.map((cue) => ({ ...cue, animations })) : material.cues
+
+  const startSeconds = body.start !== undefined || body.target_start !== undefined
+    ? num(body, 'start') ?? num(body, 'target_start') ?? 0
+    : seconds(segment.target_timerange.start)
+  if (startSeconds < 0) throw new Error('start 不能为负')
+  const end = num(body, 'end')
+  const durationMs = end !== undefined
+    ? Math.round((end - startSeconds) * 1000)
+    : hasCues ? Math.max(...cues.map((cue) => cue.end_ms)) : Math.round(segment.target_timerange.duration / 1000)
+  if (!(durationMs > 0)) throw new Error('end 必须大于 start')
+
+  segment.target_timerange = { start: us(startSeconds), duration: us(durationMs / 1000) }
+  segment.source_timerange = { start: 0, duration: us(durationMs / 1000) }
+  material.animations = animations
+  material.style = style
+  material.cues = cues
+  if (body.name !== undefined) material.name = str(body, 'name') ?? material.name
+
+  const trackName = str(body, 'track_name')
+  let name = track.name
+  const timingChanged = body.start !== undefined || body.target_start !== undefined || end !== undefined || hasCues
+  if (trackName && trackName !== track.name) {
+    track.segments.splice(found.index, 1)
+    name = pushSegment(project, 'text-animation', { ...body, track_name: trackName }, segment, trackName)
+    dropEmptyTracks(project)
+  } else if (timingChanged && overlapsTrack(track, segment, segment.id)) {
+    track.segments.splice(found.index, 1)
+    name = pushSegment(project, 'text-animation', {}, segment, track.name)
+    dropEmptyTracks(project)
+  }
+  return { material_id: materialId, track_name: name }
 }

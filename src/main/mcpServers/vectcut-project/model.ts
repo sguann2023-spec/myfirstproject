@@ -1,5 +1,6 @@
 import type { TemplateId } from '../caption-templates/catalog'
 import type { CaptionPage, CaptionStyle, Cue } from '../caption-templates/model'
+import type { TextSegment, TextStyle } from '../text-animations/types'
 
 export const MICROSECONDS = 1_000_000
 export const DEFAULT_PROJECT_ID = 'default'
@@ -30,7 +31,7 @@ export type Segment = {
   common_keyframes: KeyframeGroup[]
   extra_material_refs: string[]
 }
-export type TrackType = 'video' | 'audio' | 'text' | 'code' | 'caption'
+export type TrackType = 'video' | 'audio' | 'text' | 'code' | 'caption' | 'text-animation'
 export type Track = { id: string; type: TrackType; name: string; attribute: 0; flag: 0; render_index: number; segments: Segment[] }
 export type MediaMaterial = {
   id: string
@@ -85,7 +86,7 @@ export type Project = {
   canvas_config: { width: number; height: number; ratio: 'original' }
   fps: number
   duration: number
-  materials: { videos: MediaMaterial[]; audios: MediaMaterial[]; texts: TextMaterial[]; codes: CodeMaterial[]; captions: CaptionMaterial[] }
+  materials: { videos: MediaMaterial[]; audios: MediaMaterial[]; texts: TextMaterial[]; codes: CodeMaterial[]; captions: CaptionMaterial[]; textAnimations: TextAnimationMaterial[] }
   tracks: Track[]
 }
 
@@ -105,6 +106,24 @@ export type CaptionLayerInput = {
   templateId: TemplateId
   pages: CaptionPage[]
   style: CaptionStyle
+  fontId: string
+}
+
+/** 文字动画图层：动画 id、样式和逐句时间都留在工程里，预览与成片每次现场绘制，不烧中间视频。 */
+export type TextAnimationMaterial = {
+  id: string
+  type: 'text-animation'
+  name: string
+  /** 全局相位：in / loop / out 各一个动画 id 或缺省。 */
+  animations: TextSegment['animations']
+  style: TextStyle
+  /** 相对图层起点的毫秒时间；改文案或时间只改这里，不用重建成片。 */
+  cues: TextSegment[]
+}
+
+export type TextAnimationLayerInput = {
+  segments: TextSegment[]
+  style: TextStyle
   fontId: string
 }
 
@@ -134,6 +153,10 @@ export type ProjectRenderProps = {
   captions: Record<string, CaptionLayerInput>
   /** 字幕字体：font_id → 可直接加载的 URL（由本地服务提供）。 */
   captionFonts: Record<string, string>
+  /** 文字动画图层：material_id → 逐句文案与样式。 */
+  textAnimations: Record<string, TextAnimationLayerInput>
+  /** 文字动画字体：font_id → 可直接加载的 URL（由本地服务提供）。 */
+  textAnimationFonts: Record<string, string>
   fallbackFont: string
   width: number
   height: number
@@ -161,7 +184,7 @@ export const codeGlobalName = (id: string): string => `__vectcutCode_${id.replac
 export const normalizeLayerAssetPath = (value: string): string => value.trim().replace(/\\/g, '/').replace(/^\.\//, '')
 
 // 剪映的图层基准：render_index 越大越接近前景，文字永远压在画面之上。
-export const TRACK_BASE_RENDER_INDEX: Record<TrackType, number> = { video: 0, audio: 0, text: 15000, caption: 15500, code: 16000 }
+export const TRACK_BASE_RENDER_INDEX: Record<TrackType, number> = { video: 0, audio: 0, text: 15000, caption: 15500, 'text-animation': 15600, code: 16000 }
 
 export const identityClip = (): Clip => ({
   alpha: 1,
@@ -179,7 +202,7 @@ export function emptyProject(id: string, width: number, height: number, fps: num
     canvas_config: { width, height, ratio: 'original' },
     fps,
     duration: 0,
-    materials: { videos: [], audios: [], texts: [], codes: [], captions: [] },
+    materials: { videos: [], audios: [], texts: [], codes: [], captions: [], textAnimations: [] },
     tracks: []
   }
 }
@@ -202,8 +225,13 @@ export function findSegment(project: Project, materialId: string): { track: Trac
   return undefined
 }
 
-export function materialBucket(kind: TrackType): 'videos' | 'audios' | 'texts' | 'codes' | 'captions' {
-  return kind === 'video' ? 'videos' : kind === 'audio' ? 'audios' : kind === 'code' ? 'codes' : kind === 'caption' ? 'captions' : 'texts'
+export function materialBucket(kind: TrackType): 'videos' | 'audios' | 'texts' | 'codes' | 'captions' | 'textAnimations' {
+  return kind === 'video' ? 'videos'
+    : kind === 'audio' ? 'audios'
+    : kind === 'code' ? 'codes'
+    : kind === 'caption' ? 'captions'
+    : kind === 'text-animation' ? 'textAnimations'
+    : 'texts'
 }
 
 export function findMaterial(project: Project, materialId: string): MediaMaterial | TextMaterial | undefined {

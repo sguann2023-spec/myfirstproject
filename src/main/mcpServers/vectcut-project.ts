@@ -75,6 +75,7 @@ const ARG_ALIASES: Record<string, string> = {
   codeFile: 'code_file',
   componentExport: 'component_export',
   templateId: 'template_id',
+  animationId: 'animation_id',
   startMs: 'start_ms',
   endMs: 'end_ms'
 }
@@ -106,7 +107,11 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   // captions / transcript / srt / text 四选一，交给 applyMutation 校验。
   add_caption_layer: [],
   modify_caption_layer: ['material_id'],
-  remove_caption_layer: ['material_id']
+  remove_caption_layer: ['material_id'],
+  // animation_id 与 animations 二选一、cues 与 text 二选一，都交给 applyMutation 校验。
+  add_text_animation_layer: [],
+  modify_text_animation_layer: ['material_id'],
+  remove_text_animation_layer: ['material_id']
 }
 
 const EXTRA_TOOLS: Tool[] = [
@@ -376,6 +381,95 @@ const EXTRA_TOOLS: Tool[] = [
       required: ['material_id'],
       additionalProperties: true
     }
+  },
+  {
+    name: 'add_text_animation_layer',
+    description: `Add a text animation layer: the words are drawn live in the preview tab and in the final export with a Jianying-style animation preset, so changing the animation, the wording or the timing later is a single edit instead of a re-render. Pick the animation with list_text_animations (its embedded 3×3 contact sheets) and preview_text_animation; pass animation_id (it fills the phase it belongs to: in / loop / out) or animations ({in, loop, out} with null to leave a phase empty). Give exactly one source: cues (array of {text, start_ms, end_ms, animations?} in milliseconds relative to the layer start; each cue may override the phases) or text with end_ms. start places the layer on the timeline in seconds and time_offset shifts every cue. style accepts font_id, font_size (12-400, 120 is the default title size), color, highlight_color, background_color, stroke_width, stroke_color, shadow_color, shadow_blur, position_x and position_y (anchor fractions 0-1). Use this for animated titles, keyword emphasis and sticker-like text; speech-synchronized subtitles belong to add_caption_layer. Verify the motion with record_project_preview: a still screenshot cannot show it.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Optional project id.' },
+        projectId: { type: 'string', description: 'Alias of project_id.' },
+        animation_id: { type: 'string', description: 'Animation id from list_text_animations; it fills its own phase (in / loop / out).' },
+        animationId: { type: 'string', description: 'Alias of animation_id.' },
+        animations: {
+          type: 'object',
+          properties: {
+            in: { type: ['string', 'null'], description: 'Entrance animation id, or null for none.' },
+            loop: { type: ['string', 'null'], description: 'Hold animation id, or null for none.' },
+            out: { type: ['string', 'null'], description: 'Exit animation id, or null for none.' }
+          },
+          description: 'Phase selection; mutually exclusive with animation_id.'
+        },
+        cues: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'Cue text; use \\n for a line break.' },
+              start_ms: { type: 'number', description: 'Start in milliseconds relative to the layer start.' },
+              end_ms: { type: 'number', description: 'End in milliseconds relative to the layer start.' },
+              animations: { type: 'object', description: 'Optional per-cue phases overriding the layer animations.' }
+            },
+            required: ['text', 'start_ms', 'end_ms']
+          },
+          description: 'Ordered non-overlapping cues; mutually exclusive with text.'
+        },
+        text: { type: 'string', description: 'Single text; requires end_ms.' },
+        start_ms: { type: 'number', description: 'Start in milliseconds for the single text source. Defaults to 0.' },
+        end_ms: { type: 'number', description: 'End in milliseconds for the single text source.' },
+        start: { type: 'number', description: 'Timeline start of the layer in seconds. Defaults to 0.' },
+        target_start: { type: 'number', description: 'Alias of start.' },
+        time_offset: { type: 'number', description: 'Seconds added to every cue.' },
+        style: { type: 'object', description: 'Style overrides: font_id, font_size, color, highlight_color, background_color, stroke_width, stroke_color, shadow_color, shadow_blur, position_x, position_y.' },
+        name: { type: 'string', description: 'Layer name shown on the track panel.' },
+        track_name: { type: 'string', description: 'Optional track name; overlapping layers auto-move to a free lane.' }
+      },
+      additionalProperties: true
+    }
+  },
+  {
+    name: 'modify_text_animation_layer',
+    description: `Change an existing text animation layer in place, keeping its material_id: animation_id or animations swaps the animation, style overrides single fields, cues or text replace the words, start/end move the layer. Only the fields you pass change. Passing animation_id or animations without cues applies the new phases to every existing cue; send cues again to keep per-cue overrides.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Optional project id.' },
+        projectId: { type: 'string', description: 'Alias of project_id.' },
+        material_id: { type: 'string', description: 'The text animation layer material_id returned by add_text_animation_layer.' },
+        materialId: { type: 'string', description: 'Alias of material_id.' },
+        animation_id: { type: 'string', description: 'New animation id; it fills its own phase.' },
+        animationId: { type: 'string', description: 'Alias of animation_id.' },
+        animations: { type: 'object', description: 'New phase selection {in, loop, out}; null clears a phase.' },
+        cues: { type: 'array', items: { type: 'object' }, description: 'Replacement cues with millisecond timing relative to the layer start.' },
+        text: { type: 'string', description: 'Replacement single text; requires end_ms.' },
+        start_ms: { type: 'number', description: 'Start in milliseconds for the single text source.' },
+        end_ms: { type: 'number', description: 'End in milliseconds for the single text source.' },
+        start: { type: 'number', description: 'New timeline start of the layer in seconds.' },
+        end: { type: 'number', description: 'New timeline end of the layer in seconds.' },
+        time_offset: { type: 'number', description: 'Seconds added to every replacement cue.' },
+        style: { type: 'object', description: 'Style fields to override; omitted fields keep their current value.' },
+        name: { type: 'string', description: 'New layer name shown on the track panel.' },
+        track_name: { type: 'string', description: 'Move the layer to this track.' }
+      },
+      required: ['material_id'],
+      additionalProperties: true
+    }
+  },
+  {
+    name: 'remove_text_animation_layer',
+    description: `Remove a text animation layer and reclaim its material.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Optional project id.' },
+        projectId: { type: 'string', description: 'Alias of project_id.' },
+        material_id: { type: 'string', description: 'The text animation layer material_id returned by add_text_animation_layer.' },
+        materialId: { type: 'string', description: 'Alias of material_id.' }
+      },
+      required: ['material_id'],
+      additionalProperties: true
+    }
   }
 ]
 
@@ -421,13 +515,14 @@ function summarize(project: Project) {
       type: track.type,
       render_index: track.render_index,
       segments: track.segments.map((segment) => {
-        const material = [...project.materials.videos, ...project.materials.audios, ...project.materials.texts, ...project.materials.codes, ...(project.materials.captions ?? [])].find((item) => item.id === segment.material_id)
+        const material = [...project.materials.videos, ...project.materials.audios, ...project.materials.texts, ...project.materials.codes, ...(project.materials.captions ?? []), ...(project.materials.textAnimations ?? [])].find((item) => item.id === segment.material_id)
         const text = material && 'content' in material ? (JSON.parse(material.content) as { text?: string }).text : undefined
         return {
           material_id: segment.material_id,
           kind: material?.type,
           name: material && 'name' in material ? material.name : undefined,
           template_id: material && 'template_id' in material ? material.template_id : undefined,
+          animations: material && 'animations' in material ? material.animations : undefined,
           component: material && 'component' in material ? material.component : undefined,
           props: material && 'props' in material ? material.props : undefined,
           source: material && 'path' in material ? path.basename(material.path) : undefined,

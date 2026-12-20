@@ -16,7 +16,7 @@ import { resolveCaptionFont } from '../caption-templates/fonts'
 import { prepareCaptionPages } from '../caption-templates/model'
 import { validatePath } from '../filesystem/types'
 import { compileCodeLayer } from './codeLayer'
-import type { CaptionLayerInput, Project, ProjectRenderProps, RegistryFontFace } from './model'
+import type { CaptionLayerInput, Project, ProjectRenderProps, RegistryFontFace, TextAnimationLayerInput } from './model'
 import { findSegment, normalizeLayerAssetPath, seconds } from './model'
 import { registryAssets, registryFontFaces } from './remocnRegistry'
 
@@ -110,6 +110,20 @@ export async function buildProps(project: Project, options: { allowEmpty?: boole
     }
     captions[material.id] = { templateId: material.template_id, pages, style: material.style, fontId }
   }
+  // 文字动画按工程里的动画 id 与逐句时间现场绘制，同样不落任何中间视频。
+  const textAnimations: Record<string, TextAnimationLayerInput> = {}
+  const textAnimationFonts: Record<string, string> = {}
+  for (const material of project.materials.textAnimations ?? []) {
+    const found = findSegment(project, material.id)
+    if (!found) continue
+    const fontId = material.style.font_id
+    if (!textAnimationFonts[fontId]) {
+      const font = await resolveCaptionFont(fontId, fontsDirectory)
+      files[`text-animation-font-${fontId}`] = font.filePath
+      textAnimationFonts[fontId] = `text-animation-font-${fontId}`
+    }
+    textAnimations[material.id] = { segments: material.cues, style: material.style, fontId }
+  }
   const props: ProjectRenderProps = {
     project,
     assets,
@@ -119,6 +133,8 @@ export async function buildProps(project: Project, options: { allowEmpty?: boole
     registryFonts,
     captions,
     captionFonts,
+    textAnimations,
+    textAnimationFonts,
     fallbackFont: 'font-fallback',
     width,
     height,
@@ -138,6 +154,7 @@ export function resolveServedProps(props: ProjectRenderProps, urls: Record<strin
     layerAssets: Object.fromEntries(Object.entries(props.layerAssets).map(([asset, key]) => [asset, urls[key]])),
     registryFonts: (props.registryFonts ?? []).map((face) => ({ ...face, src: urls[face.src] ?? face.src })),
     captionFonts: Object.fromEntries(Object.entries(props.captionFonts).map(([id, key]) => [id, urls[key]])),
+    textAnimationFonts: Object.fromEntries(Object.entries(props.textAnimationFonts ?? {}).map(([id, key]) => [id, urls[key]])),
     fallbackFont: urls[props.fallbackFont]
   }
 }

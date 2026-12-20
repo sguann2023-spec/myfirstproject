@@ -5,7 +5,7 @@ import type { ProjectRenderProps } from '../model'
 import { ProjectVideo } from './index'
 
 const defaults: ProjectRenderProps = {
-  project: { version: 1, id: 'default', name: 'default', canvas_config: { width: 1080, height: 1920, ratio: 'original' }, fps: 30, duration: 0, materials: { videos: [], audios: [], texts: [], codes: [], captions: [] }, tracks: [] },
+  project: { version: 1, id: 'default', name: 'default', canvas_config: { width: 1080, height: 1920, ratio: 'original' }, fps: 30, duration: 0, materials: { videos: [], audios: [], texts: [], codes: [], captions: [], textAnimations: [] }, tracks: [] },
   assets: {},
   fonts: {},
   codes: {},
@@ -13,6 +13,8 @@ const defaults: ProjectRenderProps = {
   registryFonts: [],
   captions: {},
   captionFonts: {},
+  textAnimations: {},
+  textAnimationFonts: {},
   fallbackFont: '',
   width: 1080,
   height: 1920,

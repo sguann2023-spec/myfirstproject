@@ -117,7 +117,8 @@ describe('vectcut-project 本地剪辑工程', () => {
     for (const name of ['create_project', 'query_project', 'capture_project_preview', 'list_project_fonts',
       'add_video', 'add_image', 'add_text', 'add_audio', 'add_subtitle', 'add_video_keyframe',
       'modify_text', 'remove_video', 'add_batch_text', 'add_code_layer', 'modify_code_layer', 'remove_code_layer',
-      'add_caption_layer', 'modify_caption_layer', 'remove_caption_layer']) {
+      'add_caption_layer', 'modify_caption_layer', 'remove_caption_layer',
+      'add_text_animation_layer', 'modify_text_animation_layer', 'remove_text_animation_layer']) {
       expect(names).toContain(name)
     }
     expect(names).not.toContain('add_sticker')
@@ -530,6 +531,41 @@ export default function Sticker() { return <AbsoluteFill /> }`
     expect(project.tracks).toHaveLength(0)
   })
 
+  it('字幕动画图层：非零起点改时间、换文案、挪起点都按秒换算，不把毫秒当微秒', async () => {
+    await ok('create_project', { project_id: 'caption-shift', width: 320, height: 240 })
+    const layer = await ok('add_caption_layer', {
+      project_id: 'caption-shift',
+      template_id: 'word-highlight',
+      start: 2,
+      captions: [{ text: '第一句', start_ms: 2000, end_ms: 4000 }]
+    })
+    let project = await store.load('caption-shift')
+    const segment = () => project.tracks[0].segments[0].target_timerange
+    expect(segment()).toEqual({ start: 2_000_000, duration: 2_000_000 })
+
+    // 只改 end：起点保持 2 秒，时长按秒算。
+    await ok('modify_caption_layer', { project_id: 'caption-shift', material_id: layer.material_id, end: 5 })
+    project = await store.load('caption-shift')
+    expect(segment()).toEqual({ start: 2_000_000, duration: 3_000_000 })
+    expect(project.duration).toBe(5_000_000)
+
+    // 只换文案：时间线上的绝对时间换算成相对图层起点，不该报「早于图层起点」。
+    await ok('modify_caption_layer', {
+      project_id: 'caption-shift',
+      material_id: layer.material_id,
+      captions: [{ text: '换一句', start_ms: 2500, end_ms: 4500 }]
+    })
+    project = await store.load('caption-shift')
+    expect(project.materials.captions[0].cues).toEqual([{ text: '换一句', start_ms: 500, end_ms: 2500 }])
+    expect(segment()).toEqual({ start: 2_000_000, duration: 2_500_000 })
+
+    // 挪起点：整层平移，字幕相对时间不动。
+    await ok('modify_caption_layer', { project_id: 'caption-shift', material_id: layer.material_id, start: 1 })
+    project = await store.load('caption-shift')
+    expect(segment()).toEqual({ start: 1_000_000, duration: 2_500_000 })
+    expect(project.materials.captions[0].cues).toEqual([{ text: '换一句', start_ms: 500, end_ms: 2500 }])
+  })
+
   it('字幕动画图层：非法模板、越界样式和缺来源直接报错', async () => {
     const badTemplate = data(await call('add_caption_layer', { template_id: 'nope', text: '你好', end_ms: 1000 }))
     expect(badTemplate.success).toBe(false)
@@ -589,6 +625,102 @@ export default function Sticker() { return <AbsoluteFill /> }`
     // 改样式后同一 material_id 重新出图，颜色跟着变，证明是现场绘制。
     await ok('modify_caption_layer', { project_id: 'caption-live', material_id: layer.material_id, style: { color: '#FF0000', highlight_color: '#FF0000' } })
     const [changed] = await captureProjectFrames(await store.load('caption-live'), [1], root, new AbortController().signal)
+    const next = await sharp(changed.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let red = 0
+    for (let index = 0; index < next.data.length; index += next.info.channels) {
+      if (next.data[index] > 200 && next.data[index + 1] < 80 && next.data[index + 2] < 80) red++
+    }
+    expect(red).toBeGreaterThan(100)
+  }, 180_000)
+
+  it('文字动画图层：动画、样式和逐句时间都留在工程里，改起来只动这一条素材', async () => {
+    await ok('create_project', { project_id: 'text-animation', width: 320, height: 240 })
+    const layer = await ok('add_text_animation_layer', {
+      project_id: 'text-animation',
+      animations: { in: 'in-ref14', loop: 'loop-wave' },
+      cues: [
+        { text: '第一句', start_ms: 0, end_ms: 1000 },
+        { text: '第二句', start_ms: 1000, end_ms: 2000, animations: { out: 'out-ref122' } }
+      ],
+      style: { color: '#FFFF00', font_size: 48 }
+    })
+    expect(layer.track_name).toBe('text_animation_main')
+    let project = await store.load('text-animation')
+    const material = project.materials.textAnimations[0]
+    expect(material.id).toBe(layer.material_id)
+    expect(material.animations).toEqual({ in: 'in-ref14', loop: 'loop-wave' })
+    expect(material.style.color).toBe('#FFFF00')
+    expect(material.cues.map((cue) => cue.text)).toEqual(['第一句', '第二句'])
+    expect(material.cues[1].animations).toEqual({ in: 'in-ref14', loop: 'loop-wave', out: 'out-ref122' })
+    expect(project.tracks.find((track) => track.type === 'text-animation')!.render_index).toBeGreaterThan(15500)
+    expect(project.duration).toBe(2_000_000)
+
+    const { props, files } = await buildProps(project, { workspaceRoot: root })
+    expect(props.textAnimations[layer.material_id].segments).toHaveLength(2)
+    expect(files[props.textAnimationFonts['noto-sans-cjk-sc']]).toContain('NotoSansCJKsc-Regular.otf')
+
+    // 快速修改：换动画、改样式、改时间都只重写这条素材，material_id 不变。
+    const modified = await ok('modify_text_animation_layer', {
+      project_id: 'text-animation',
+      material_id: layer.material_id,
+      animation_id: 'in-ref3',
+      style: { color: '#00FF00' },
+      end: 3
+    })
+    expect(modified.material_id).toBe(layer.material_id)
+    project = await store.load('text-animation')
+    expect(project.materials.textAnimations[0].animations).toEqual({ in: 'in-ref3', loop: 'loop-wave' })
+    expect(project.materials.textAnimations[0].style.color).toBe('#00FF00')
+    // 没传的样式保持原值；换动画时整层跟着换，逐句覆盖要连 cues 一起传。
+    expect(project.materials.textAnimations[0].style.font_size).toBe(48)
+    expect(project.materials.textAnimations[0].cues[1].animations).toEqual({ in: 'in-ref3', loop: 'loop-wave' })
+    expect(project.duration).toBe(3_000_000)
+
+    await ok('remove_text_animation_layer', { project_id: 'text-animation', material_id: layer.material_id })
+    project = await store.load('text-animation')
+    expect(project.materials.textAnimations).toHaveLength(0)
+    expect(project.tracks).toHaveLength(0)
+  })
+
+  it('文字动画图层：非法动画、错相位、越界样式、重叠时间与缺来源直接报错', async () => {
+    const badAnimation = data(await call('add_text_animation_layer', { animation_id: 'nope', text: '你好', end_ms: 1000 }))
+    expect(badAnimation.success).toBe(false)
+    const badSlot = data(await call('add_text_animation_layer', { animations: { loop: 'in-ref3' }, text: '你好', end_ms: 1000 }))
+    expect(badSlot.success).toBe(false)
+    const badStyle = data(await call('add_text_animation_layer', { animation_id: 'in-ref14', text: '你好', end_ms: 1000, style: { color: 'red' } }))
+    expect(badStyle.success).toBe(false)
+    const noAnimation = data(await call('add_text_animation_layer', { text: '你好', end_ms: 1000 }))
+    expect(noAnimation.success).toBe(false)
+    const noSource = data(await call('add_text_animation_layer', { animation_id: 'in-ref14' }))
+    expect(noSource.success).toBe(false)
+    const overlap = data(await call('add_text_animation_layer', {
+      animation_id: 'in-ref14',
+      cues: [{ text: '甲', start_ms: 0, end_ms: 1000 }, { text: '乙', start_ms: 500, end_ms: 1500 }]
+    }))
+    expect(overlap.success).toBe(false)
+    expect((await store.load('default')).materials.textAnimations ?? []).toHaveLength(0)
+  })
+
+  it('文字动画图层live渲染：预览帧里是动画直接画的字，不是先烧好的视频', async () => {
+    await ok('create_project', { project_id: 'text-animation-live', width: 320, height: 240 })
+    const layer = await ok('add_text_animation_layer', {
+      project_id: 'text-animation-live',
+      animations: { in: 'in-ref14' },
+      cues: [{ text: 'HELLO', start_ms: 0, end_ms: 2000 }],
+      style: { color: '#FFFF00', font_size: 64, position_y: 0.5 }
+    })
+    const project = await store.load('text-animation-live')
+    expect(project.materials.videos).toHaveLength(0)
+    const [frame] = await captureProjectFrames(project, [1], root, new AbortController().signal)
+    const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    let yellow = 0
+    for (let index = 0; index < pixels.length; index += info.channels) {
+      if (pixels[index] > 200 && pixels[index + 1] > 200 && pixels[index + 2] < 120) yellow++
+    }
+    expect(yellow).toBeGreaterThan(100)
+    // 改样式后同一 material_id 重新出图，颜色跟着变，证明是现场绘制。
+    await ok('modify_text_animation_layer', { project_id: 'text-animation-live', material_id: layer.material_id, style: { color: '#FF0000' } })
+    const [changed] = await captureProjectFrames(await store.load('text-animation-live'), [1], root, new AbortController().signal)
     const next = await sharp(changed.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
     let red = 0
     for (let index = 0; index < next.data.length; index += next.info.channels) {

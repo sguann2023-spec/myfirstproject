@@ -4,7 +4,8 @@ import * as Remotion from 'remotion'
 import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, cancelRender, continueRender, delayRender, useCurrentFrame } from 'remotion'
 
 import { CaptionLayer } from '../../caption-templates/remotion/layer'
-import { type Project, type ProjectRenderProps, type CaptionLayerInput, type CodeMaterial, type RegistryFontFace, type Segment, type TextMaterial, codeGlobalName, fontSizeToPixels, normalizeLayerAssetPath } from '../model'
+import { TextAnimationLayer } from '../../text-animations/remotion/layer'
+import { type Project, type ProjectRenderProps, type CaptionLayerInput, type CodeMaterial, type RegistryFontFace, type Segment, type TextAnimationLayerInput, type TextMaterial, codeGlobalName, fontSizeToPixels, normalizeLayerAssetPath } from '../model'
 
 // 代码图层登记的素材：工作区相对路径 → 本地服务 URL，由 ProjectVideo 按当前 props 刷新。
 const layerAssets: Record<string, string> = {}
@@ -306,6 +307,34 @@ const CaptionSegmentLayer: React.FC<{ segment: Segment; layer: CaptionLayerInput
   </AbsoluteFill>
 }
 
+/** 文字动画图层：与 text-animation 合成共用同一套绘制，预览和成片都现场画字，不烧中间视频。 */
+const TextAnimationSegmentLayer: React.FC<{ segment: Segment; layer: TextAnimationLayerInput; fontSrc: string | undefined; fallbackFont: string; props: ProjectRenderProps; timeUs: number }> = ({ segment, layer, fontSrc, fallbackFont, props, timeUs }) => {
+  const { width, height, fps } = props
+  const localUs = timeUs - segment.target_timerange.start
+  const keyframes = sampleKeyframes(segment, localUs)
+  const clip = segment.clip
+  const dx = number(keyframes.position_x, clip.transform.x) * width / 2
+  const dy = -number(keyframes.position_y, clip.transform.y) * height / 2
+  const scaleX = number(keyframes.scale_x, clip.scale.x) * (clip.flip.horizontal ? -1 : 1)
+  const scaleY = number(keyframes.scale_y, clip.scale.y) * (clip.flip.vertical ? -1 : 1)
+  if (!fontSrc || !fallbackFont) return null
+  return <AbsoluteFill style={{
+    transform: `translate(${dx}px, ${dy}px) rotate(${number(keyframes.rotation, clip.rotation)}deg) scale(${scaleX}, ${scaleY})`,
+    transformOrigin: 'center center',
+    opacity: number(keyframes.alpha, clip.alpha)
+  }}>
+    <TextAnimationLayer
+      segments={layer.segments}
+      style={layer.style}
+      font={{ id: layer.fontId, src: fontSrc }}
+      fallbackFontSrc={fallbackFont}
+      width={width}
+      height={height}
+      fps={fps}
+    />
+  </AbsoluteFill>
+}
+
 /** 代码动效图层：加载主进程编译好的 IIFE，live 渲染默认导出的组件；加载失败画醒目占位，不静默丢图层。 */
 const CodeLayer: React.FC<{ segment: Segment; material: CodeMaterial; url: string; fps: number }> = ({ segment, material, url, fps }) => {
   const frame = useCurrentFrame()
@@ -442,6 +471,20 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
             segment={segment}
             layer={layer}
             fontSrc={props.captionFonts?.[layer.fontId]}
+            fallbackFont={props.fallbackFont}
+            props={props}
+            timeUs={timeUs}
+          />
+        </Sequence>
+      }
+      if (track.type === 'text-animation') {
+        const layer = props.textAnimations?.[segment.material_id]
+        if (!layer) return null
+        return <Sequence key={segment.id} from={from} durationInFrames={durationInFrames} layout="none">
+          <TextAnimationSegmentLayer
+            segment={segment}
+            layer={layer}
+            fontSrc={props.textAnimationFonts?.[layer.fontId]}
             fallbackFont={props.fallbackFont}
             props={props}
             timeUs={timeUs}

@@ -21,10 +21,14 @@ const toTrackScript = (project, media) => {
   const codes = Array.isArray(project.materials?.codes) ? project.materials.codes : [];
   // 字幕动画图层同样按「特效」行展示，一条轨道一段，名字带上模板，轨道面板才看得到它。
   const captions = Array.isArray(project.materials?.captions) ? project.materials.captions : [];
+  // 文字动画图层也是现场绘制的代码图层，轨道面板必须留一行，否则画面有字却只有一条轨道。
+  const textAnimations = Array.isArray(project.materials?.textAnimations) ? project.materials.textAnimations : [];
   return {
     ...project,
     tracks: (Array.isArray(project.tracks) ? project.tracks : []).map((track) =>
-      track.type === 'code' || track.type === 'caption' ? { ...track, type: 'effect' } : track
+      track.type === 'code' || track.type === 'caption' || track.type === 'text-animation'
+        ? { ...track, type: 'effect' }
+        : track
     ),
     materials: {
       ...project.materials,
@@ -32,7 +36,8 @@ const toTrackScript = (project, media) => {
       audios: withMedia(project.materials?.audios, 'audio'),
       video_effects: [
         ...codes.map((item) => ({ id: item.id, name: item.name || '代码动效' })),
-        ...captions.map((item) => ({ id: item.id, name: item.name || '字幕动画' }))
+        ...captions.map((item) => ({ id: item.id, name: item.name || '字幕动画' })),
+        ...textAnimations.map((item) => ({ id: item.id, name: item.name || '文字动画' }))
       ]
     }
   };

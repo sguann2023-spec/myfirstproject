@@ -68,6 +68,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: ZhipuSearchServer },
       { default: ColorGradeServer },
       { default: CaptionTemplateServer },
+      { default: TextAnimationServer },
       { default: RemocnServer },
       { default: VectCutProjectServer },
       { default: WxChannelsDownloadServer }
@@ -118,6 +119,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/zhipu-search'),
       import('@main/mcpServers/color-grade'),
       import('@main/mcpServers/caption-template'),
+      import('@main/mcpServers/text-animation'),
       import('@main/mcpServers/remocn'),
       import('@main/mcpServers/vectcut-project'),
       import('@main/mcpServers/wx-channels-download')
@@ -273,6 +275,12 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverName: 'caption-template',
         timeoutMs: 31 * 60 * 1000,
         createInstance: () => new CaptionTemplateServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'text-animation',
+        serverName: 'text-animation',
+        timeoutMs: 31 * 60 * 1000,
+        createInstance: () => new TextAnimationServer(workspacePath).mcpServer
       },
       {
         serverId: 'remocn',

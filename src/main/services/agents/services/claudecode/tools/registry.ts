@@ -10,6 +10,7 @@ import ArtifactServer from '@main/mcpServers/artifact-server'
 import AudioUnderstandServer from '@main/mcpServers/audio-understand'
 import BlenderLocalServer from '@main/mcpServers/blender-local'
 import CaptionTemplateServer from '@main/mcpServers/caption-template'
+import TextAnimationServer from '@main/mcpServers/text-animation'
 import ChannelMediaServer, { CHANNEL_MEDIA_SERVER } from '@main/mcpServers/channel-media'
 import RemocnServer from '@main/mcpServers/remocn'
 import type BrowserServer from '@main/mcpServers/browser/server'
@@ -347,6 +348,13 @@ export async function mountRuntimeMcpServers(input: {
       longRunning: true,
       timeout: 31 * 60
     })
+    mountMcpServer('text-animation', {
+      type: 'sdk',
+      name: 'text-animation',
+      instance: new TextAnimationServer(cwd, session.accessible_paths || []).mcpServer,
+      longRunning: true,
+      timeout: 31 * 60
+    })
     mountMcpServer('remocn', {
       type: 'sdk', name: 'remocn', instance: new RemocnServer().mcpServer, timeout: 70
     })
@@ -547,7 +555,7 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   for (const serverKey of customMcpServerKeys) {
-    if (serverKey === 'photo-search' || serverKey === 'figure-search' || serverKey === 'caption-template' || serverKey === 'remocn') continue
+    if (serverKey === 'photo-search' || serverKey === 'figure-search' || serverKey === 'caption-template' || serverKey === 'text-animation' || serverKey === 'remocn') continue
   }
 
   return {
