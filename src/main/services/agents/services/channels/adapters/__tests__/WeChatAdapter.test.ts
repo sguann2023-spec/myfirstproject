@@ -235,6 +235,28 @@ describe('WeChatAdapter', () => {
     })
   })
 
+  it('message handler keeps command arguments', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+
+    const commandSpy = vi.fn()
+    adapter.on('command', commandSpy)
+
+    await messageHandler!({
+      userId: 'user-123',
+      text: '/model 2',
+      _contextToken: 'ctx-1'
+    })
+
+    expect(commandSpy).toHaveBeenCalledWith({
+      chatId: 'user-123',
+      userId: 'user-123',
+      userName: 'user-123',
+      command: 'model',
+      args: '2'
+    })
+  })
+
   it('message handler filters unauthorized users when allowed_chat_ids is set', async () => {
     const adapter = createAdapter({ allowed_chat_ids: ['allowed-user'] })
     await adapter.connect()

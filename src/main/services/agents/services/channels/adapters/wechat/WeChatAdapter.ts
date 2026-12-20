@@ -14,7 +14,7 @@ import {
 } from '../../ChannelAdapter'
 import { registerAdapterFactory } from '../../ChannelManager'
 import { setWeChatLoginState } from '../../wechatLoginState'
-import { isSlashCommand } from '../../constants'
+import { isSlashCommand, parseSlashCommand } from '../../constants'
 import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
 import { type IncomingMessage, WeixinBot } from './WeChatProtocol'
 
@@ -206,13 +206,15 @@ class WeChatAdapter extends ChannelAdapter {
         }
 
         // 'whoami' is handled above and returns early, so it won't reach here
-        const cmd = text.split(/\s+/)[0].slice(1) as 'new' | 'compact' | 'help'
-        this.emit('command', {
-          chatId: msg.userId,
-          userId: msg.userId,
-          userName: msg.userId,
-          command: cmd
-        })
+        const parsed = parseSlashCommand(text)
+        if (parsed) {
+          this.emit('command', {
+            chatId: msg.userId,
+            userId: msg.userId,
+            userName: msg.userId,
+            ...parsed
+          })
+        }
       } else {
         this.emit('message', {
           chatId: msg.userId,
