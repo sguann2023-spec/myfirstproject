@@ -41,6 +41,26 @@ export class ProjectStore {
     }
   }
 
+  /** 工作区里已有的剪辑工程；读不出来的目录直接跳过，一个坏工程不该挡住整张列表。 */
+  async list(): Promise<Project[]> {
+    let entries: string[]
+    try {
+      entries = await fs.readdir(path.join(this.workspacePath, 'projects'))
+    } catch {
+      return []
+    }
+    const projects: Project[] = []
+    for (const id of entries.sort()) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) continue
+      try {
+        projects.push(await this.load(id))
+      } catch {
+        continue
+      }
+    }
+    return projects
+  }
+
   async load(projectId: string): Promise<Project> {
     const raw = await fs.readFile(this.projectPath(projectId), 'utf-8')
     const project = JSON.parse(raw) as Project

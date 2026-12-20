@@ -319,7 +319,8 @@ export async function mountRuntimeMcpServers(input: {
     mountMcpServer('vectcut-project', {
       type: 'sdk', name: 'vectcut-project',
       instance: new VectCutProjectServer(cwd, session.id).mcpServer,
-      longRunning: true, timeout: 6 * 60
+      // 录屏按区间和倍速实时录，整条时间线录一遍可能十分钟以上；服务端按调用自己设上限，这里只管别提前掐断。
+      longRunning: true, timeout: 26 * 60
     })
   }
 

@@ -2688,6 +2688,7 @@
             "export_project_video": "导出剪辑工程成片",
             "create_project": "创建剪辑工程",
             "query_project": "查询剪辑工程",
+            "list_project": "查看剪辑工程列表",
             "list_project_fonts": "查看字体列表",
             "capture_project_preview": "预览剪辑工程画面",
             "control_project_preview": "控制剪辑工程预览",
@@ -2709,6 +2710,7 @@
             "modify_audio": "修改音频",
             "remove_audio": "删除音频",
             "add_video_keyframe": "添加视频关键帧",
+            "remove_video_keyframe": "删除视频关键帧",
             "add_code_layer": "添加代码动效图层",
             "remove_code_layer": "删除代码动效图层"
           },

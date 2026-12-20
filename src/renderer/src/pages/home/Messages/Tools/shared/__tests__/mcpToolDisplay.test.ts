@@ -464,7 +464,7 @@ describe('mcpToolDisplay', () => {
       missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
     // The server-level tools are declared in vectcut-project.ts, not in the shared tool table.
     const names = [...VECTCUT_PROJECT_TOOLS.map((tool) => tool.name),
-      'create_project', 'query_project', 'list_project_fonts', 'open_project_preview', 'capture_project_preview', 'control_project_preview', 'record_project_preview', 'export_project_video', 'add_code_layer', 'remove_code_layer']
+      'create_project', 'query_project', 'list_project', 'list_project_fonts', 'open_project_preview', 'capture_project_preview', 'control_project_preview', 'record_project_preview', 'export_project_video', 'add_code_layer', 'remove_code_layer']
     expect(Object.keys(locale.message.tools.mcp.tools.vectcut_project).sort()).toEqual([...names].sort())
     for (const tool of names) {
       for (const name of [`mcp__vectcut__vectcut-project__${tool}`, `mcp__vectcut-project__${tool}`, `vectcut-project:${tool}`]) {

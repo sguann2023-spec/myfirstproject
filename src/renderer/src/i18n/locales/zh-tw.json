@@ -2686,6 +2686,7 @@
             "export_project_video": "匯出剪輯工程成片",
             "create_project": "建立剪輯工程",
             "query_project": "查詢剪輯工程",
+            "list_project": "查看剪輯工程列表",
             "list_project_fonts": "查看字體列表",
             "capture_project_preview": "預覽剪輯工程畫面",
             "control_project_preview": "控制剪輯工程預覽",
@@ -2707,6 +2708,7 @@
             "modify_audio": "修改音訊",
             "remove_audio": "刪除音訊",
             "add_video_keyframe": "添加影片關鍵影格",
+            "remove_video_keyframe": "刪除影片關鍵影格",
             "add_code_layer": "新增程式碼動效圖層",
             "remove_code_layer": "刪除程式碼動效圖層"
           },

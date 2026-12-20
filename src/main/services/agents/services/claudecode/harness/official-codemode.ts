@@ -9,10 +9,19 @@ export function projectOfficialCodemodeRecord(message: ToolResultMessage) {
   if (details?.nestedCalls) message.nestedCalls = details.nestedCalls
 }
 
-const SPEECH_TOOL_NAME = 'mcp__vectcut__speech__generate_speech'
-// The speech MCP call itself allows 5 minutes; the script deadline has to outlive it, otherwise codemode
-// cancels the in-flight call before the tool can answer.
-const SPEECH_SCRIPT_TIMEOUT_FLOOR_MS = 5 * 60 * 1000 + 30_000
+// A script that calls one of these must outlive the MCP call itself, otherwise codemode cancels the in-flight call
+// before the tool can answer. Matched by the bare tool name: models spell the namespace in several ways
+// (mcp__vectcut__vectcut-project__record_project_preview, vectcut_project.record_project_preview, ...).
+const SCRIPT_TIMEOUT_FLOORS: [string, number][] = [
+  // 录屏按区间和倍速实时录，服务端最多给 25 分钟，长录屏不能被脚本超时从中间掐断。
+  ['record_project_preview', 25 * 60 * 1000 + 30_000],
+  ['capture_project_preview', 5 * 60 * 1000 + 30_000],
+  ['open_project_preview', 5 * 60 * 1000 + 30_000],
+  ['control_project_preview', 5 * 60 * 1000 + 30_000],
+  ['export_project_video', 5 * 60 * 1000 + 30_000],
+  // The speech MCP call itself allows 5 minutes.
+  ['mcp__vectcut__speech__generate_speech', 5 * 60 * 1000 + 30_000]
+]
 const CODEMODE_OPTIONS_LINE = /^[ \t]*\/\/ @options:(.*)$/
 // The sandbox resolves a nested call to its text content only, so images a tool returned never reach the model.
 // The host re-attaches them to the parent result; the cap keeps one script from flooding the context.
@@ -37,17 +46,19 @@ function collectNestedImages(parentToolCallId: string, result: unknown) {
   else nestedImages.set(parentToolCallId, images)
 }
 
-/** Raise a script's own `timeout_ms` to the floor when it calls speech synthesis; never lowers it. */
-function withSpeechScriptTimeoutFloor<T>(args: T): T {
+/** Raise a script's own `timeout_ms` to the floor its tools need; never lowers it. */
+function withScriptTimeoutFloor<T>(args: T): T {
   if (!args || typeof args !== 'object') return args
   const code = (args as { code?: unknown }).code
-  if (typeof code !== 'string' || !code.includes(SPEECH_TOOL_NAME)) return args
+  if (typeof code !== 'string') return args
+  const floor = SCRIPT_TIMEOUT_FLOORS.reduce((max, [name, ms]) => (code.includes(name) && ms > max ? ms : max), 0)
+  if (!floor) return args
   const withCode = (nextCode: string) => ({ ...(args as object), code: nextCode }) as T
   const [firstLine = '', ...rest] = code.split('\n')
   const optionsLine = CODEMODE_OPTIONS_LINE.exec(firstLine)
   if (!optionsLine) {
     if (code.includes('// @options:')) return args
-    return withCode(`// @options: {"timeout_ms":${SPEECH_SCRIPT_TIMEOUT_FLOOR_MS}}\n${code}`)
+    return withCode(`// @options: {"timeout_ms":${floor}}\n${code}`)
   }
   let fields: Record<string, unknown>
   try {
@@ -56,8 +67,8 @@ function withSpeechScriptTimeoutFloor<T>(args: T): T {
     return args
   }
   if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return args
-  if (typeof fields.timeout_ms === 'number' && fields.timeout_ms >= SPEECH_SCRIPT_TIMEOUT_FLOOR_MS) return args
-  const nextLine = `// @options: ${JSON.stringify({ ...fields, timeout_ms: SPEECH_SCRIPT_TIMEOUT_FLOOR_MS })}`
+  if (typeof fields.timeout_ms === 'number' && fields.timeout_ms >= floor) return args
+  const nextLine = `// @options: ${JSON.stringify({ ...fields, timeout_ms: floor })}`
   return withCode([nextLine, ...rest].join('\n'))
 }
 
@@ -192,7 +203,7 @@ export async function createOfficialCodemodeBridge(input: {
           await restoreStore()
           signal?.throwIfAborted()
           agent.state.messages = []
-          replay = { ...issuer, content: [{ type: 'toolCall', id, name: 'codemode', arguments: withSpeechScriptTimeoutFloor(args) }] }
+          replay = { ...issuer, content: [{ type: 'toolCall', id, name: 'codemode', arguments: withScriptTimeoutFloor(args) }] }
           let result: ToolResultMessage | undefined
           const unsubscribeResult = agent.subscribe(event => {
             if (event.type === 'message_end' && event.message.role === 'toolResult' && event.message.toolCallId === id) result = event.message

@@ -863,4 +863,30 @@ export default function Sticker() { return <AbsoluteFill /> }`
     }
     expect(lit).toBeGreaterThan(1000)
   }, 180_000)
+
+  it('关键帧可按属性和时间删除，删不中时报错并列出现有关键帧', async () => {
+    const video = await ok('add_video', { video_url: 'clip.mp4', start: 0, end: 2 })
+    await ok('add_video_keyframe', {
+      material_id: video.material_id,
+      property_types: ['position_x_px', 'alpha', 'alpha'],
+      times: [0, 1, 2],
+      values: [108, 1, 0]
+    })
+    let project = await store.load('default')
+    expect(project.tracks[0].segments[0].common_keyframes.map((group: any) => group.property_type).sort()).toEqual(['alpha', 'position_x'])
+
+    const removed = await ok('remove_video_keyframe', { material_id: video.material_id, property_types: ['alpha'], times: [2] })
+    expect(removed.removed).toBe(1)
+    project = await store.load('default')
+    const alpha = project.tracks[0].segments[0].common_keyframes.find((group: any) => group.property_type === 'alpha')!
+    expect(alpha.keyframe_list.map((frame: any) => frame.time_offset)).toEqual([1_000_000])
+
+    const miss = data(await call('remove_video_keyframe', { material_id: video.material_id, times: [9] }))
+    expect(miss.success).toBe(false)
+    expect(miss.error).toContain('position_x')
+
+    await ok('remove_video_keyframe', { material_id: video.material_id })
+    project = await store.load('default')
+    expect(project.tracks[0].segments[0].common_keyframes).toHaveLength(0)
+  })
 })

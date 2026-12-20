@@ -7,14 +7,14 @@ const tool = (name: string, description: string, properties: Record<string, obje
 })
 
 export const VECTCUT_PROJECT_TOOLS: Tool[] = [
-  tool("add_video", "Add one video clip to the local project. Trims non-destructively: start/end are source seconds, target_start is the timeline position. Edits project.json in milliseconds; nothing is encoded.", {
+  tool("add_video", "Add one video clip to the local project. Trims non-destructively: start/end are source seconds, target_start is the timeline position. Edits project.json in milliseconds; nothing is encoded. video_url must be an absolute path to a local file, for example /Users/me/clip.mp4: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "videoUrl": {
       "type": "string",
-      "description": "Alias of video_url."
+      "description": "Alias of video_url; must also be an absolute local file path."
     },
     "video_url": {
       "type": "string",
-      "description": "Required local video file path (absolute, or relative to the workspace). Remote URLs are not supported."
+      "description": "Required absolute path to a local video file, for example /Users/me/clip.mp4. Never pass a bare file name, a workspace-relative path or a remote URL: a relative path is resolved against the workspace root and usually fails, and remote URLs are not supported."
     },
     "start": {
       "type": "number",
@@ -101,20 +101,20 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional horizontal flip flag."
     }
   }, ["video_url"]),
-  tool("add_batch_video", "Add several video clips in one call. starts/ends are source seconds; target_starts/target_ends are timeline ranges. All six arrays are required and must have equal length.", {
+  tool("add_batch_video", "Add several video clips in one call. starts/ends are source seconds; target_starts/target_ends are timeline ranges. All six arrays are required and must have equal length. Every entry of video_urls must be an absolute path to a local file: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "videoUrls": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required video URLs or absolute local file paths alias of video_urls."
+      "description": "Alias of video_urls; every entry must be an absolute local file path."
     },
     "video_urls": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required local video file paths."
+      "description": "Required absolute paths to local video files, one per clip. Never pass bare file names, workspace-relative paths or remote URLs: relative paths are resolved against the workspace root and usually fail, and remote URLs are not supported."
     },
     "starts": {
       "type": "array",
@@ -230,7 +230,7 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional horizontal flip flag."
     }
   }, ["video_urls","starts","ends","durations","target_starts","target_ends"]),
-  tool("modify_video", "Change an existing video segment by material_id. Omitted fields keep their current value.", {
+  tool("modify_video", "Change an existing video segment by material_id. Omitted fields keep their current value. When you replace the source, video_url must be an absolute path to a local file: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "projectId": {
       "type": "string",
       "description": "Alias of project_id."
@@ -249,11 +249,11 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
     },
     "videoUrl": {
       "type": "string",
-      "description": "Alias of video_url."
+      "description": "Alias of video_url; must also be an absolute local file path."
     },
     "video_url": {
       "type": "string",
-      "description": "Required local video file path (absolute, or relative to the workspace). Remote URLs are not supported."
+      "description": "New source: absolute path to a local video file, for example /Users/me/clip.mp4. Never pass a bare file name, a workspace-relative path or a remote URL: a relative path is resolved against the workspace root and usually fails, and remote URLs are not supported."
     },
     "start": {
       "type": "number",
@@ -342,14 +342,14 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Required material ID."
     }
   }, ["material_id"]),
-  tool("add_image", "Add one still image to the local project. end is required; start defaults to 0.", {
+  tool("add_image", "Add one still image to the local project. end is required; start defaults to 0. image_url must be an absolute path to a local file, for example /Users/me/photo.png: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "imageUrl": {
       "type": "string",
-      "description": "Alias of image_url."
+      "description": "Alias of image_url; must also be an absolute local file path."
     },
     "image_url": {
       "type": "string",
-      "description": "Required local image file path (absolute, or relative to the workspace). Remote URLs are not supported."
+      "description": "Required absolute path to a local image file, for example /Users/me/photo.png. Never pass a bare file name, a workspace-relative path or a remote URL: a relative path is resolved against the workspace root and usually fails, and remote URLs are not supported."
     },
     "start": {
       "type": "number",
@@ -420,20 +420,20 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional Y transform in pixels."
     }
   }, ["image_url","end"]),
-  tool("add_batch_image", "Add several still images in one call. image_urls and ends are required.", {
+  tool("add_batch_image", "Add several still images in one call. image_urls and ends are required. Every entry of image_urls must be an absolute path to a local file: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "imageUrls": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required image URLs or absolute local file paths alias of image_urls."
+      "description": "Alias of image_urls; every entry must be an absolute local file path."
     },
     "image_urls": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required local image file paths."
+      "description": "Required absolute paths to local image files, one per image. Never pass bare file names, workspace-relative paths or remote URLs: relative paths are resolved against the workspace root and usually fail, and remote URLs are not supported."
     },
     "starts": {
       "type": "array",
@@ -510,7 +510,7 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional rotation in degrees."
     }
   }, ["image_urls","ends"]),
-  tool("modify_image", "Change an existing image segment by material_id.", {
+  tool("modify_image", "Change an existing image segment by material_id. When you replace the source, image_url must be an absolute path to a local file: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "projectId": {
       "type": "string",
       "description": "Alias of project_id."
@@ -529,11 +529,11 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
     },
     "imageUrl": {
       "type": "string",
-      "description": "Alias of image_url."
+      "description": "Alias of image_url; must also be an absolute local file path."
     },
     "image_url": {
       "type": "string",
-      "description": "Required local image file path (absolute, or relative to the workspace). Remote URLs are not supported."
+      "description": "New source: absolute path to a local image file, for example /Users/me/photo.png. Never pass a bare file name, a workspace-relative path or a remote URL: a relative path is resolved against the workspace root and usually fails, and remote URLs are not supported."
     },
     "start": {
       "type": "number",
@@ -1373,14 +1373,14 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional X transform in pixels."
     }
   }, ["srt"]),
-  tool("add_audio", "Add one audio track. Requires audio_url (local file). volume defaults to 1.", {
+  tool("add_audio", "Add one audio track. Requires audio_url (local file). volume defaults to 1. audio_url must be an absolute path to a local file, for example /Users/me/music.mp3: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "audioUrl": {
       "type": "string",
-      "description": "Alias of audio_url."
+      "description": "Alias of audio_url; must also be an absolute local file path."
     },
     "audio_url": {
       "type": "string",
-      "description": "Local audio file path (absolute, or relative to the workspace). Required unless music_id is given; remote URLs are not supported."
+      "description": "Absolute path to a local audio file, for example /Users/me/music.mp3; required unless music_id is given. Never pass a bare file name, a workspace-relative path or a remote URL: a relative path is resolved against the workspace root and usually fails, and remote URLs are not supported."
     },
     "start": {
       "type": "number",
@@ -1443,20 +1443,20 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional fade-out duration."
     }
   }, []),
-  tool("add_batch_audio", "Add several audio clips in one call. All six timing arrays are required.", {
+  tool("add_batch_audio", "Add several audio clips in one call. All six timing arrays are required. Every entry of audio_urls must be an absolute path to a local file: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "audioUrls": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required audio URLs or absolute local file paths alias of audio_urls."
+      "description": "Alias of audio_urls; every entry must be an absolute local file path."
     },
     "audio_urls": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Required local audio file paths."
+      "description": "Required absolute paths to local audio files, one per clip. Never pass bare file names, workspace-relative paths or remote URLs: relative paths are resolved against the workspace root and usually fail, and remote URLs are not supported."
     },
     "starts": {
       "type": "array",
@@ -1544,7 +1544,7 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
       "description": "Optional fade-out duration."
     }
   }, ["audio_urls","starts","ends","durations","target_starts","target_ends"]),
-  tool("modify_audio", "Change an existing audio segment by material_id.", {
+  tool("modify_audio", "Change an existing audio segment by material_id. When you replace the source, audio_url must be an absolute path to a local file: a bare file name or a workspace-relative path is resolved against the workspace root and usually fails.", {
     "projectId": {
       "type": "string",
       "description": "Alias of project_id."
@@ -1563,11 +1563,11 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
     },
     "audioUrl": {
       "type": "string",
-      "description": "Alias of audio_url."
+      "description": "Alias of audio_url; must also be an absolute local file path."
     },
     "audio_url": {
       "type": "string",
-      "description": "Local audio file path (absolute, or relative to the workspace). Required unless music_id is given; remote URLs are not supported."
+      "description": "New source: absolute path to a local audio file, for example /Users/me/music.mp3. Never pass a bare file name, a workspace-relative path or a remote URL: a relative path is resolved against the workspace root and usually fails, and remote URLs are not supported."
     },
     "start": {
       "type": "number",
@@ -1690,6 +1690,75 @@ export const VECTCUT_PROJECT_TOOLS: Tool[] = [
         "type": "number"
       },
       "description": "Keyframe values, parallel to times."
+    },
+    "material_id": {
+      "type": "string",
+      "description": "Target segment material_id. Preferred over track_name."
+    },
+    "materialId": {
+      "type": "string",
+      "description": "Alias of material_id."
+    }
+  }, []),
+  tool("remove_video_keyframe", "Delete keyframes from a segment, located by material_id (preferred) or track_name. property_types limits the deletion to those properties — position_x_px and position_y_px delete position_x and position_y, uniform_scale deletes scale_x and scale_y; omit it to touch every keyframed property. times limits it to the keyframes at those seconds relative to the segment start; omit it to delete every keyframe of the selected properties. Omit both to clear the segment's animation completely. It errors and lists the keyframes the segment really has when nothing matches, so read the current state with query_project first instead of guessing.", {
+    "projectId": {
+      "type": "string",
+      "description": "Alias of project_id."
+    },
+    "project_id": {
+      "type": "string",
+      "description": "Optional project id. Omit to use the workspace default project."
+    },
+    "trackName": {
+      "type": "string",
+      "description": "Optional track name alias of track_name."
+    },
+    "track_name": {
+      "type": "string",
+      "description": "Optional track name."
+    },
+    "propertyTypes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "position_x",
+          "position_y",
+          "position_x_px",
+          "position_y_px",
+          "rotation",
+          "scale_x",
+          "scale_y",
+          "uniform_scale",
+          "alpha"
+        ]
+      },
+      "description": "Alias of property_types."
+    },
+    "property_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "position_x",
+          "position_y",
+          "position_x_px",
+          "position_y_px",
+          "rotation",
+          "scale_x",
+          "scale_y",
+          "uniform_scale",
+          "alpha"
+        ]
+      },
+      "description": "Optional properties to delete keyframes from; omit to cover every keyframed property."
+    },
+    "times": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "description": "Optional keyframe times in seconds relative to the segment start; omit to delete all keyframes of the selected properties."
     },
     "material_id": {
       "type": "string",

@@ -6,7 +6,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type ProgressToken, type Tool } from '@modelcontextprotocol/sdk/types.js'
 
 import { loadCaptionFonts } from './caption-templates/fonts'
-import { VECTCUT_PROJECT_INSTRUCTIONS } from './vectcut-project/guidance'
+import { VECTCUT_PROJECT_GUIDANCE, VECTCUT_PROJECT_INSTRUCTIONS } from './vectcut-project/guidance'
 import { MediaResolver } from './vectcut-project/media'
 import { applyMutation } from './vectcut-project/mutations'
 import { PROJECT_PREVIEW_LIMITS } from './vectcut-project/render'
@@ -14,6 +14,21 @@ import { type Project, type ProjectStore, projectStoreFor, seconds } from './vec
 import { VECTCUT_PROJECT_TOOLS } from './vectcut-project/tools'
 
 const logger = loggerService.withContext('MCPServer:VectCutProject')
+
+// 录屏是唯一会跑很久的工具：录多久取决于区间和倍速，固定 5 分钟上限会把长录屏从中间掐断。
+// 开页最多等 2 分钟，转码最多 5 分钟，所以录屏的上限 = 实际播放时长 + 这段余量。
+const RECORD_DEADLINE_SLACK_MS = 10 * 60 * 1000
+const RECORD_DEADLINE_MAX_MS = 25 * 60 * 1000
+
+function callDeadlineMs(name: string, body: Record<string, unknown>): number {
+  if (name !== 'record_project_preview') return PROJECT_PREVIEW_LIMITS.timeoutMs
+  const from = Number(body.from ?? 0)
+  const to = Number(body.to)
+  const rate = Number(body.rate ?? 1)
+  // to 省略时录整条时间线，区间未知，按上限给。
+  const playbackMs = Number.isFinite(to) && to > from && rate > 0 ? ((to - from) * 1000) / rate : RECORD_DEADLINE_MAX_MS
+  return Math.min(RECORD_DEADLINE_MAX_MS, playbackMs + RECORD_DEADLINE_SLACK_MS)
+}
 
 type ToolExecutionExtra = {
   _meta?: { progressToken?: ProgressToken }
@@ -100,6 +115,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   remove_audio: ['material_id'],
   // 定位符是 material_id 或 track_name，二选一，交给 applyMutation 校验。
   add_video_keyframe: [],
+  remove_video_keyframe: [],
   // code 与 code_file 二选一，交给 applyMutation 校验。
   add_code_layer: [],
   modify_code_layer: ['material_id'],
@@ -117,7 +133,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
 const EXTRA_TOOLS: Tool[] = [
   {
     name: 'create_project',
-    description: `Create an empty editing project. Omitting project_id uses the default project.`,
+    description: `Create an empty editing project. Call it in exactly two cases: the user explicitly asks for a new project, or list_project shows this workspace has no project yet. In every other case edit the existing project in place — list_project to find it, query_project to read it, modify_* to change it. Never create a new project to try a variation, to keep a backup or to compare versions: a new project_id only multiplies the work and leaves the real one untouched. Omitting project_id uses the default project.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -133,7 +149,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'query_project',
-    description: `Read the project structure: canvas, duration, and every segment's material_id and time range. Call it first to get material_id before modifying anything.`,
+    description: `Read the project structure: canvas, duration, and every segment's material_id and time range. Call it first to get material_id before modifying anything. ${VECTCUT_PROJECT_GUIDANCE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -142,6 +158,11 @@ const EXTRA_TOOLS: Tool[] = [
       },
       additionalProperties: true
     }
+  },
+  {
+    name: 'list_project',
+    description: `List the editing projects that already exist in this workspace: project_id, name, path, canvas, duration and segment count. Call it first when the user refers to an existing project, instead of guessing a project_id; pass the project_id it returns to every other tool.`,
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
   },
   {
     name: 'list_project_fonts',
@@ -190,7 +211,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'record_project_preview',
-    description: `Record the preview tab: picture and sound together (including the video's own audio and the audio tracks), with the playback bar and track panel visible (chat area cropped out), written as an MP4 into the workspace. Because the playback bar and tracks must be captured, the preview tab has to stay in front while recording: it is brought to front before recording and again when another panel covers it mid-recording. This is the first choice for verifying results: caption animation, code layers, pacing and audio sync are only visible in a recording, while static screenshots miss most problems — after adding captions or animation, record a clip and look at the real result before deciding to export. It records at real playback speed by default (a 3 s range takes about 3 s); rate 0.25-4 records at that speed, useful for a quick pass over a long project, and the recorded picture and sound are at that speed. It only confirms animation, pacing and audio sync and is not a final export — use export_project_video when the user wants the finished video. Refuses to overwrite an existing file.`,
+    description: `Record the preview tab: picture and sound together (including the video's own audio and the audio tracks), with the playback bar and track panel visible (chat area cropped out), written as an MP4 into the workspace. Because the playback bar and tracks must be captured, the preview tab has to stay in front while recording: it is brought to front before recording and again when another panel covers it mid-recording. This is the first choice for verifying results: caption animation, code layers, pacing and audio sync are only visible in a recording, while static screenshots miss most problems — after adding captions or animation, record a clip and look at the real result before deciding to export. It records at real playback speed by default (a 3 s range takes about 3 s); rate 0.25-4 records at that speed, and the recorded picture and sound are at that speed. A range costs its own length divided by rate: a whole 10 min timeline at rate 1 takes ten minutes of waiting, so for anything longer than about a minute pass rate 2-4 — a fast pass shows pacing and sync just as well and the clip stays short. Prefer a short range around the change; record the full timeline only when the user asks for a full pass. It only confirms animation, pacing and audio sync and is not a final export — use export_project_video when the user wants the finished video. Refuses to overwrite an existing file.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -199,7 +220,7 @@ const EXTRA_TOOLS: Tool[] = [
         from: { type: 'number', description: 'Start time in seconds on the project timeline. Defaults to 0.' },
         to: { type: 'number', description: 'End time in seconds. Defaults to the project duration.' },
         fps: { type: 'integer', description: 'Capture frame rate, 1-60. Defaults to the project fps.' },
-        rate: { type: 'number', description: 'Playback rate while recording, 0.25-4. Defaults to 1 (real time).' },
+        rate: { type: 'number', description: 'Playback rate while recording, 0.25-4. Defaults to 1 (real time). Use 2-4 for ranges longer than about a minute.' },
         output_path: { type: 'string', description: 'Output .mp4 path inside the workspace. Defaults to previews/record-<timestamp>.mp4.' },
         outputPath: { type: 'string', description: 'Alias of output_path.' }
       },
@@ -556,7 +577,7 @@ export class VectCutProjectServer {
       const name = request.params.name
       const body = normalizeArgs(name, (request.params.arguments ?? {}) as Record<string, unknown>)
       const deadline = new AbortController()
-      const timer = setTimeout(() => deadline.abort(new Error('剪辑工程预览超时')), PROJECT_PREVIEW_LIMITS.timeoutMs)
+      const timer = setTimeout(() => deadline.abort(new Error('剪辑工程预览超时')), callDeadlineMs(name, body))
       const signal = extra.signal ? AbortSignal.any([extra.signal, deadline.signal]) : deadline.signal
       try {
         const result = await this.dispatch(name, body, signal, extra as ToolExecutionExtra)
@@ -618,6 +639,20 @@ export class VectCutProjectServer {
       const fonts = await loadCaptionFonts(path.join(getResourcePath(), 'fonts'))
       const output = fonts.map((font) => ({ id: font.id, family: font.family, group: font.group, supports_cjk: font.supports_cjk, variable: font.variable }))
       return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { fonts: output })) }] }
+    }
+
+    if (name === 'list_project') {
+      const projects = await this.store.list()
+      const output = projects.map((project) => ({
+        project_id: project.id,
+        name: project.name,
+        path: this.store.projectPath(project.id),
+        canvas: project.canvas_config,
+        fps: project.fps,
+        duration: seconds(project.duration),
+        segment_count: project.tracks.reduce((total, track) => total + track.segments.length, 0)
+      }))
+      return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { projects: output })) }] }
     }
 
     if (name === 'create_project') {

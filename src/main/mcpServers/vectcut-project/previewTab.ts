@@ -35,9 +35,14 @@ const tickets = new Map<string, PreviewTicket>()
 // 开页消息带 activate；标签 key 稳定，重复收到只激活已有标签，不会重挂载冷启动中的 guest。
 // 但渲染进程回执（preview-tab-opened）之前不能认定开页成功：消息可能早于会话解析被丢，需要补发。
 // 渲染进程还会主动拉 preview-pending 兜底，推送丢失也能在下一轮拉取时开页。
-const requested = new Map<string, { at: number; sessionId: string }>()
+const requested = new Map<string, { at: number; firstAt: number; sessionId: string; claimedBy?: string; claimedAt?: number }>()
 const openedTabs = new Set<string>()
 let lastPullMissLogAt = 0
+// 开页推送只发给发起调用的会话；渲染端停在别的会话上时没人接，凭证就一直发不出去。
+// 超过这个时间还没人认领，就交给第一个来拉的会话，认领后后续推送和抢前台都跟着认领方走。
+const CLAIM_FALLBACK_MS = 3000
+// 认领方在这个时间内仍开不出标签页，就认为它的面板已经切走，允许当前会话接手。
+const RECLAIM_AFTER_MS = 10_000
 // 录屏期间改抓宿主窗口（含播放条/轨道），录完按 pane 矩形裁；为空时录 guest 自己这一帧。
 let recordRegion: { hostId: number; guestId: number; rect: { x: number; y: number; width: number; height: number } } | null = null
 const RESEND_THROTTLE_MS = 2000
@@ -157,22 +162,33 @@ export function registerPreviewIpc() {
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
     if (!sessionId) return []
     const pending: { token: string; title: string }[] = []
+    const waiting: { project: string; sessionId: string; claimedBy?: string; acked: boolean }[] = []
     for (const [projectFile, entry] of requested) {
       // 回执不等于开页成功：guest 没 attach 前继续返回凭证，让渲染端补开（标签被产物面板顶掉等）。
-      if (entry.sessionId !== sessionId || (openedTabs.has(projectFile) && liveTarget(projectFile))) continue
+      if (openedTabs.has(projectFile) && liveTarget(projectFile)) continue
       const ticket = [...tickets.values()].find((item) => item.projectFile === projectFile)
-      if (ticket) pending.push({ token: ticket.token, title: ticket.title })
+      if (!ticket) continue
+      waiting.push({ project: path.basename(projectFile), sessionId: entry.sessionId, claimedBy: entry.claimedBy, acked: openedTabs.has(projectFile) })
+      if (entry.claimedBy === sessionId) {
+        pending.push({ token: ticket.token, title: ticket.title })
+        continue
+      }
+      // 发起调用的会话不在线就永远没人接：过了宽限由第一个来拉的会话认领。
+      // 认领方迟迟开不出标签页（面板已切走）就由当前来拉的会话接手，否则预览永远开不出来。
+      const takeOver = entry.claimedBy === undefined
+        ? entry.sessionId === sessionId || Date.now() - entry.firstAt >= CLAIM_FALLBACK_MS
+        : !openedTabs.has(projectFile) && Date.now() - (entry.claimedAt ?? entry.firstAt) >= RECLAIM_AFTER_MS
+      if (!takeOver) continue
+      const previous = entry.claimedBy ?? (entry.sessionId !== sessionId ? entry.sessionId : undefined)
+      entry.claimedBy = sessionId
+      entry.claimedAt = Date.now()
+      if (previous) logger.info('预览开页改由当前会话接手', { project: path.basename(projectFile), asked: sessionId, previous })
+      pending.push({ token: ticket.token, title: ticket.title })
     }
-    // 拉取空转是最难查的开页失效：双方 sessionId 对不上时这里永远返回空，留下现场供日志定位。
-    if (requested.size && !pending.length && Date.now() - lastPullMissLogAt > 5000) {
+    // 拉取空转是最难查的开页失效：返回空说明没有会话接这批开页请求，留下现场供日志定位。
+    if (waiting.length && !pending.length && Date.now() - lastPullMissLogAt > 5000) {
       lastPullMissLogAt = Date.now()
-      logger.warn('预览开页拉取未命中', {
-        asked: sessionId,
-        requested: [...requested.entries()].map(([file, entry]) => ({
-          project: path.basename(file), sessionId: entry.sessionId,
-          acked: openedTabs.has(file), attached: Boolean(liveTarget(file))
-        }))
-      })
+      logger.warn('预览开页无人认领', { asked: sessionId, requested: waiting })
     }
     return pending
   })
@@ -276,7 +292,8 @@ async function pushActivate(projectFile: string, sessionId: string): Promise<voi
   const { windowService } = await import('@main/services/WindowService')
   const main = windowService.getMainWindow()
   if (!ticket || !main) return
-  main.webContents.send('app:project-preview-tab', { sessionId, token: ticket.token, title: ticket.title })
+  // 标签页开在认领它的那个会话里，抢前台的消息也要发给它，否则被遮挡时永远切不回来。
+  main.webContents.send('app:project-preview-tab', { sessionId: requested.get(projectFile)?.claimedBy ?? sessionId, token: ticket.token, title: ticket.title })
 }
 
 /** 抓图/录屏前确认预览标签页真的在前台：被别的面板顶掉就推消息把它切回来，等它回到前台再继续。 */
@@ -341,14 +358,17 @@ export async function showPreviewTab(projectFile: string, workspaceRoot: string,
   // 渲染进程已回执且 guest 真的 attach 了才算开页成功：只收到回执就停推，
   // 标签被产物面板顶掉/guest 没挂载时截图会干等满超时。
   if (openedTabs.has(projectFile) && liveTarget(projectFile)) return size
-  const sentAt = requested.get(projectFile)?.at
-  if (sentAt && Date.now() - sentAt < RESEND_THROTTLE_MS) return size
+  const existing = requested.get(projectFile)
+  if (existing && Date.now() - existing.at < RESEND_THROTTLE_MS) return size
   const { windowService } = await import('@main/services/WindowService')
   const main = windowService.getMainWindow()
   if (!main) throw new Error('主窗口不可用，无法打开剪辑工程预览')
-  requested.set(projectFile, { at: Date.now(), sessionId })
-  logger.info('推送剪辑工程开页', { project: path.basename(projectFile), sessionId, acked: openedTabs.has(projectFile), attached: Boolean(liveTarget(projectFile)) })
-  main.webContents.send('app:project-preview-tab', { sessionId, token: ticket.token, title: ticket.title })
+  const now = Date.now()
+  // firstAt 只记第一次：补推会刷新 at，用它算认领宽限会被自己的补推一直续上。
+  requested.set(projectFile, { at: now, firstAt: existing?.firstAt ?? now, sessionId, claimedBy: existing?.claimedBy, claimedAt: existing?.claimedAt })
+  const target = existing?.claimedBy ?? sessionId
+  logger.info('推送剪辑工程开页', { project: path.basename(projectFile), sessionId: target, acked: openedTabs.has(projectFile), attached: Boolean(liveTarget(projectFile)) })
+  main.webContents.send('app:project-preview-tab', { sessionId: target, token: ticket.token, title: ticket.title })
   return size
 }
 
@@ -514,12 +534,13 @@ export async function recordPreview(
       const y = Math.max(0, Math.min(Math.round(rect.y * scaleY), videoHeight - height))
       filters.push(`crop=${width}:${height}:${x}:${y}`)
     }
+    // 长录屏的转码也要跟着放宽：录了十分钟却在最后一步被 5 分钟上限掐掉，是最亏的失败。
     await execute(resolveFfmpegPath(), [
       '-v', 'error', '-i', webm,
       ...(filters.length ? ['-vf', filters.join(',')] : []),
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-y', output
-    ], { windowsHide: true, timeout: 5 * 60_000, maxBuffer: 4 * 1024 * 1024 })
+    ], { windowsHide: true, timeout: Math.max(5 * 60_000, ((to - from) * 1000) / rate), maxBuffer: 4 * 1024 * 1024 })
     const stat = await fs.stat(output)
     if (!stat.size) throw new Error('录屏输出为空')
     return { file: output, bytes: stat.size, from, to, rate }

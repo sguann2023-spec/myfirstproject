@@ -43,7 +43,7 @@ import { resolveRemocnComponent } from './remocnRegistry'
 import type { MediaResolver } from './media'
 
 export type MutationContext = { resolver: MediaResolver; signal?: AbortSignal; workspaceRoot: string }
-export type MutationResult = { material_id?: string; material_ids?: string[]; track_name?: string; warnings?: string[] }
+export type MutationResult = { material_id?: string; material_ids?: string[]; track_name?: string; warnings?: string[]; removed?: number }
 
 const num = (body: Record<string, unknown>, key: string): number | undefined => {
   const value = body[key]
@@ -479,6 +479,43 @@ function addKeyframes(project: Project, body: Record<string, unknown>): Mutation
   return { material_id: target.material_id }
 }
 
+/** 删关键帧：property_types 限定属性，times 限定时间；都不传就清空这个片段的全部关键帧。没匹配上就报错并列出现有的，不做静默空删。 */
+function removeKeyframes(project: Project, body: Record<string, unknown>): MutationResult {
+  const materialId = str(body, 'material_id')
+  const trackName = str(body, 'track_name')
+  let target: Segment | undefined
+  if (materialId) target = findSegment(project, materialId)?.segment
+  else if (trackName) target = project.tracks.find((track) => track.name === trackName)?.segments[0]
+  if (!target) throw new Error('需要 material_id（或 track_name）来定位片段')
+
+  const requested = (arr(body, 'property_types') ?? (str(body, 'property_type') ? [str(body, 'property_type')] : [])) as string[]
+  const types = new Set<string>()
+  for (const property of requested) {
+    if (!KEYFRAME_PROPERTIES.has(property)) throw new Error(`不支持的关键帧属性：${property}`)
+    const canonical = property.replace(/_px$/, '')
+    for (const type of canonical === 'uniform_scale' ? ['scale_x', 'scale_y'] : [canonical]) types.add(type)
+  }
+  const times = (arr(body, 'times') ?? (num(body, 'time') !== undefined ? [num(body, 'time')] : [])) as number[]
+  const offsets = new Set<number>()
+  for (const time of times) {
+    if (!Number.isFinite(time) || time < 0) throw new Error('关键帧 time 必须是非负秒数')
+    offsets.add(us(time))
+  }
+
+  const existing = target.common_keyframes.map((group) =>
+    `${group.property_type}@${group.keyframe_list.map((frame) => seconds(frame.time_offset)).join(',')}`).join(' | ')
+  let removed = 0
+  for (const group of target.common_keyframes) {
+    if (types.size && !types.has(group.property_type)) continue
+    const kept = offsets.size ? group.keyframe_list.filter((frame) => !offsets.has(frame.time_offset)) : []
+    removed += group.keyframe_list.length - kept.length
+    group.keyframe_list = kept
+  }
+  if (!removed) throw new Error(`没有匹配的关键帧可删；该片段现有关键帧：${existing || '无'}`)
+  target.common_keyframes = target.common_keyframes.filter((group) => group.keyframe_list.length)
+  return { material_id: target.material_id, removed }
+}
+
 function batchArray(body: Record<string, unknown>, key: string, length: number): unknown[] {
   const value = arr(body, key)
   if (!value) throw new Error(`'${key}' is required`)
@@ -651,6 +688,8 @@ export async function applyMutation(project: Project, toolName: string, body: Re
       return removeSegment(project, body)
     case 'add_video_keyframe':
       return addKeyframes(project, body)
+    case 'remove_video_keyframe':
+      return removeKeyframes(project, body)
     case 'add_code_layer':
       return addCodeLayer(project, body, context)
     case 'modify_code_layer':
