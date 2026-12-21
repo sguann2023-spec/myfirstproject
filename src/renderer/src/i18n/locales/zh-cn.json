@@ -2562,6 +2562,7 @@
           "system": "系统",
           "subtitle_template": "字幕模板",
           "caption_template": "字幕动画",
+          "text_animation": "文字动画",
           "remocn": "文字动效",
           "video": "视频",
           "video_understand": "视频理解",
@@ -2865,6 +2866,11 @@
             "list_caption_templates": "查看模板和字体",
             "preview_caption_template": "预览字幕动画",
             "render_caption_template": "合成字幕视频"
+          },
+          "text_animation": {
+            "list_text_animations": "查看文字动画和字体",
+            "preview_text_animation": "预览文字动画",
+            "render_text_animation": "合成文字动画视频"
           },
           "remocn": {
             "search_components": "搜索文字动效组件",

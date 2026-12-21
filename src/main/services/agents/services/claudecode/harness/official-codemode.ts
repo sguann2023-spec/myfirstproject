@@ -20,7 +20,9 @@ const SCRIPT_TIMEOUT_FLOORS: [string, number][] = [
   ['control_project_preview', 5 * 60 * 1000 + 30_000],
   ['export_project_video', 5 * 60 * 1000 + 30_000],
   // The speech MCP call itself allows 5 minutes.
-  ['mcp__vectcut__speech__generate_speech', 5 * 60 * 1000 + 30_000]
+  ['mcp__vectcut__speech__generate_speech', 5 * 60 * 1000 + 30_000],
+  // 抠人像服务端轮询 35 分钟，成功后还要本地转 MOV 并上传；桥接层给 40 分钟。脚本提前掐断会让已扣费的任务拿不回计费数据。
+  ['submit_video_portrait_matte_task', 40 * 60 * 1000 + 30_000]
 ]
 const CODEMODE_OPTIONS_LINE = /^[ \t]*\/\/ @options:(.*)$/
 // The sandbox resolves a nested call to its text content only, so images a tool returned never reach the model.

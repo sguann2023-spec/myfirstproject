@@ -11,26 +11,29 @@ import { loadCaptionFonts, publicCaptionFont } from './caption-templates/fonts'
 import type { TextAnimationRenderResult } from './text-animations/runtime'
 
 const choiceGuidance = 'Choose a listed animation_id or an animations object with in, loop and out IDs in their matching slots. Use the same text, dimensions, fps, style and duration for matching preview and export. position_x and position_y are anchor fractions (0 to 1).'
+// 三个文字类 namespace 必须互相点名，模型才会并列比较：caption-template 管跟语音同步的字幕，remocn 管独立的动效组件。
+const roleBoundary = 'ROLE: text-animation animates the text itself with Jianying-style entrance/exit/loop presets (入场/出场/循环); for speech-synced captions use caption-template, for keyword emphasis, stickers and motion graphics use remocn.'
 
-// codemode 只把 ≤400 字符的 namespace instructions 内联进每个 api() 答案头部，首句还会被截进提示词的 namespace 行，
-// 所以首句先说这是什么、什么时候用，边界留在后面。
-const namespaceInstructions = 'Text-animation = animated titles, 花字 and text stickers without word timing. List with list_text_animations, compare with preview_text_animation, render with render_text_animation; Chinese names and ids both work. Not for speech-synced captions (caption-template), not for full-screen motion graphics (remocn).'
+// codemode 只把 ≤400 字符的 namespace instructions 内联进每个 api() 答案头部；首句还会被截进提示词的 namespace 行，
+// 而那条行按 namespace 总数平分 4096 字符，几十个 namespace 时只剩三十来个字符，所以首句不许重复服务名，
+// 直接把"入场/出场/循环"这个唯一身份塞在最前面。
+const namespaceInstructions = 'In/out/loop text animation presets (入场/出场/循环) for titles and 花字, without word timing. List with list_text_animations, compare with preview_text_animation, render with render_text_animation; Chinese names and ids both work. Compare with caption-template for speech-synced captions and remocn for keyword emphasis, stickers and motion graphics.'
 
 const tools: Tool[] = [
   {
     name: 'list_text_animations', title: 'List Text Animations',
-    description: 'List locally implemented Jianying-style subtitle effects. Filter by category (in/out/loop), q (Chinese/English name or ID), or unit. Lists motion duration (loop period for loops) and local fonts, with the 3×3 JPG contact sheets of the first 10 effects embedded below as images; call preview_text_animation(animation_ids, up to 10) to see any other effect\'s sheet before choosing.',
+    description: 'List local Jianying-style text entrance/exit/loop animation presets (入场/出场/循环) and bundled fonts. Filter by category (in/out/loop/decor), q (Chinese/English name or ID), or unit. Lists motion duration (loop period for loops), with the 3×3 JPG contact sheets of the first 10 effects embedded below as images; call preview_text_animation(animation_ids, up to 10) to see any other effect\'s sheet before choosing. ' + roleBoundary,
     inputSchema: z.toJSONSchema(listSchema, { target: 'draft-7' }) as Tool['inputSchema'],
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
     name: 'preview_text_animation', title: 'Preview Text Animation',
-    description: 'Instant prebuilt 3×3 JPG contact sheets (9 sampled frames with time labels, offline, no Chrome) returned inline as images — pass animation_ids (up to 10) to compare several effects in one call, or animation_id for one; live_render:true renders a motion MP4 plus a chronological keyframe contact sheet with your actual copy. ' + choiceGuidance,
+    description: 'Instant prebuilt 3×3 JPG contact sheets (9 sampled frames with time labels, offline, no Chrome) returned inline as images — pass animation_ids (up to 10) to compare several effects in one call, or animation_id for one; live_render:true renders a motion MP4 plus a chronological keyframe contact sheet with your actual copy. ' + roleBoundary + ' ' + choiceGuidance,
     inputSchema: z.toJSONSchema(previewSchema, { target: 'draft-7' }) as Tool['inputSchema']
   },
   {
-    name: 'render_text_animation', title: 'Render Animated Subtitles',
-    description: 'Render timed subtitles or a single animated title. Provide text or ordered non-overlapping cues (text/start_ms/end_ms). Global animations are inherited. Each cue can override slots with animations, or use null to clear a slot. With video_path, preserve the source picture size and audio. Without a source, export a standalone black-canvas MP4. Use actual cue timestamps for speech. ' + choiceGuidance,
+    name: 'render_text_animation', title: 'Render Animated Text',
+    description: 'Render one animated title, or ordered non-overlapping cues (text/start_ms/end_ms) when each line needs its own timing. Global animations are inherited; each cue can override slots with animations, or use null to clear a slot. With video_path, preserve the source picture size and audio. Without a source, export a standalone black-canvas MP4. ' + roleBoundary + ' ' + choiceGuidance,
     inputSchema: { ...z.toJSONSchema(renderSchema, { target: 'draft-7' }), oneOf: [{ required: ['text'] }, { required: ['cues'] }] } as Tool['inputSchema']
   }
 ]

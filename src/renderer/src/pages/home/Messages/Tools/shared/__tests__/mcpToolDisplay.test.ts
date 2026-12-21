@@ -165,6 +165,24 @@ describe('mcpToolDisplay', () => {
     })
   })
   it.each([
+    ['zh-cn', zhCn, '文字动画', ['查看文字动画和字体', '预览文字动画', '合成文字动画视频'], '：'],
+    ['zh-tw', zhTw, '文字動畫', ['檢視文字動畫與字型', '預覽文字動畫', '合成文字動畫影片'], '：'],
+    ['en-us', enUs, 'Text Animation', ['List Text Animations and Fonts', 'Preview Text Animation', 'Render Text Animation Video'], ': ']
+  ] as const)('localizes text-animation tools in %s without English fallback', async (lng, locale, server, titles, colon) => {
+    const i18n = createInstance()
+    const language = lng.replace(/-([a-z]+)/, (_, region: string) => `-${region.toUpperCase()}`)
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    const tools = ['list_text_animations', 'preview_text_animation', 'render_text_animation']
+    expect(Object.keys(locale.message.tools.mcp.tools.text_animation).sort()).toEqual([...tools].sort())
+    expect(i18n.t('message.tools.mcp.servers.text_animation')).toBe(server)
+    tools.forEach((tool, index) => {
+      for (const name of [`mcp__vectcut__text-animation__${tool}`, `mcp__text-animation__${tool}`, `text-animation:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(`${server}${colon}${titles[index]}`)
+      }
+      expect(getMcpToolDisplayName({ serverName: 'text-animation', toolName: tool, t: i18n.t })).toBe(`${server}${colon}${titles[index]}`)
+    })
+  })
+  it.each([
     ['scrapt', 'douyin_search_fetch_music_search'],
     ['search', 'web_search'],
     ['media-search', 'search_images'],

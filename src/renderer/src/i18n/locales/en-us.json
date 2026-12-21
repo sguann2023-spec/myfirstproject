@@ -2562,6 +2562,7 @@
           "system": "System",
           "subtitle_template": "Subtitle Template",
           "caption_template": "Caption Animation",
+          "text_animation": "Text Animation",
           "remocn": "Text Motion",
           "video": "Video",
           "video_understand": "Video Understanding",
@@ -2865,6 +2866,11 @@
             "list_caption_templates": "List Templates and Fonts",
             "preview_caption_template": "Preview Caption Animation",
             "render_caption_template": "Render Caption Video"
+          },
+          "text_animation": {
+            "list_text_animations": "List Text Animations and Fonts",
+            "preview_text_animation": "Preview Text Animation",
+            "render_text_animation": "Render Text Animation Video"
           },
           "remocn": {
             "search_components": "Search Motion Components",

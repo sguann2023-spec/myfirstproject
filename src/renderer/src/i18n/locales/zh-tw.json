@@ -2561,6 +2561,7 @@
           "system": "系統",
           "subtitle_template": "字幕模板",
           "caption_template": "字幕動畫",
+          "text_animation": "文字動畫",
           "remocn": "文字動效",
           "video_understand": "影片理解",
           "voice_conversion": "聲音轉換",
@@ -2860,6 +2861,11 @@
             "list_caption_templates": "檢視範本與字型",
             "preview_caption_template": "預覽字幕動畫",
             "render_caption_template": "合成字幕影片"
+          },
+          "text_animation": {
+            "list_text_animations": "檢視文字動畫與字型",
+            "preview_text_animation": "預覽文字動畫",
+            "render_text_animation": "合成文字動畫影片"
           },
           "remocn": {
             "search_components": "搜尋文字動效元件",

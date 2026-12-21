@@ -161,8 +161,8 @@ function resolveRuntimeMcpNamespace(serverKey: string): string {
   return serverKey
 }
 
-// 这两个服务的回包必须整包给模型：命中列表和九宫格就是它选组件的依据，卸载成文件指针只会逼它再 Bash 读一遍。
-const INLINE_RESULT_MCP_SERVERS = new Set(['remocn', 'caption-template'])
+// 这三个服务的回包必须整包给模型：命中列表和九宫格就是它选组件的依据，卸载成文件指针只会逼它再 Bash 读一遍。
+const INLINE_RESULT_MCP_SERVERS = new Set(['remocn', 'caption-template', 'text-animation'])
 
 type PiRuntimeBridge = {
   storage: PiSessionStorage
