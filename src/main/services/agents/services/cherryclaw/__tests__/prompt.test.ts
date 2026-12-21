@@ -134,7 +134,8 @@ describe('PromptBuilder', () => {
 
     expect(result).toContain('# Editing')
     expect(result).toContain('Default deliverable: direct-output video')
-    expect(result).toContain('Default timeline: vectcut-project')
+    expect(result).toContain('vectcut-project (剪辑工程) ONLY on explicit request')
+    expect(result).not.toContain('Default timeline: vectcut-project')
     expect(result).toContain('Jianying draft ONLY on explicit request')
     expect(result).toContain('MUST use VectCut MCP')
     expect(result).not.toContain('Prefer available MCP tools')
