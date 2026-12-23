@@ -49,17 +49,6 @@ import MessageItem from '../MessageItem/MessageItem';
 import { buildErrorSignature } from '../../../../shared/chatError';
 import './MessageGroup.css';
 
-const buildImageAttachmentSignature = (attachments = []) => JSON.stringify(
-  (Array.isArray(attachments) ? attachments : []).map((item) => ({
-    uid: String(item?.uid || ''),
-    name: String(item?.name || ''),
-    url: String(item?.url || ''),
-    previewUrl: String(item?.previewUrl || ''),
-    thumbnailUrl: String(item?.thumbnailUrl || ''),
-    fileType: String(item?.fileType || '')
-  }))
-);
-
 const LiveMessageGroup = ({
   role,
   messages,
@@ -75,8 +64,8 @@ const LiveMessageGroup = ({
   userName,
   userAvatar,
 }) => {
-  const liveMessages = useSelector(state => state?.messages?.entities);
-  const liveBlocks = useSelector(state => state?.messageBlocks?.entities);
+  const liveMessages = useSelector(state => role === 'assistant' ? state?.messages?.entities : null);
+  const liveBlocks = useSelector(state => role === 'assistant' ? state?.messageBlocks?.entities : null);
   const displayedMessages = React.useMemo(() => role === 'assistant'
     ? aggregateToolFragments(messages, { messages: { entities: liveMessages }, messageBlocks: { entities: liveBlocks } }, loadingMessageId)
     : messages, [role, messages, liveMessages, liveBlocks, loadingMessageId]);
@@ -126,7 +115,7 @@ const areMessagesEqual = (prevMessages = [], nextMessages = []) => {
       || prev.createdAt !== next.createdAt
       || prev.updatedAt !== next.updatedAt
       || prev.retryStatusText !== next.retryStatusText
-      || buildImageAttachmentSignature(prev.imageAttachments) !== buildImageAttachmentSignature(next.imageAttachments)
+      || prev.imageAttachments !== next.imageAttachments
       || buildErrorSignature(prev.error) !== buildErrorSignature(next.error)
     ) {
       return false;

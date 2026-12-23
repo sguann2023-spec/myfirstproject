@@ -59,7 +59,7 @@ vi.mock('./MessageGroup/MessageGroup', () => ({
   default: ({ messages }) => (
     <div>
       {messages.map((message) => (
-        `${message.content}${message.draftRequest ? '[draft]' : ''}${message.imageGenerateRequest ? '[image]' : ''}${message.aborted ? '[aborted]' : ''}${message.blocks?.map((block) => block.content).join('') || ''}`
+        `${message.content}${message.draftRequest ? '[draft]' : ''}${message.imageGenerateRequest ? '[image]' : ''}${message.imageAttachments?.length ? '[attachments]' : ''}${message.aborted ? '[aborted]' : ''}${message.blocks?.map((block) => block.content).join('') || ''}`
       )).join('')}
     </div>
   ),
@@ -138,6 +138,14 @@ afterEach(async () => {
   container.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('updates the list when only user image attachments change', async () => {
+  await render();
+  expect(container.textContent).not.toContain('[attachments]');
+  messages = [{ ...messages[0], imageAttachments: [{ name: 'one.png' }] }];
+  await render();
+  expect(container.textContent).toContain('[attachments]');
 });
 
 it.each([['draftRequest', '[draft]'], ['imageGenerateRequest', '[image]']])('restores %s without other message changes', async (key, marker) => {

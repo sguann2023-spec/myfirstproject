@@ -101,7 +101,7 @@ const renderFileThumb = (file = {}) => {
 
   if (previewUrl && kind === 'image') {
     if (isRemoteHttpUrl(previewUrl)) return <RemoteImageThumb key={previewUrl} src={previewUrl} name={getFileDisplayName(file)} />;
-    return <img className="chat-panel__local-file-preview-thumb-image" src={previewUrl} alt={getFileDisplayName(file)} />;
+    return <img className="chat-panel__local-file-preview-thumb-image" src={previewUrl} alt={getFileDisplayName(file)} loading="lazy" decoding="async" />;
   }
 
   if (previewUrl && kind === 'video') {

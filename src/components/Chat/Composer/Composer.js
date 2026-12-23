@@ -4792,17 +4792,16 @@ const Composer = ({
         return mimeType.toLowerCase().startsWith('image/');
       });
     if (imageFiles.length === 0) return [];
-    const payloads = await Promise.all(imageFiles.map(async ({ uid, file, fileType }) => {
-      const dataUrl = await readFileAsDataUrl(file);
-      const [, base64 = ''] = dataUrl.split(',', 2);
-      if (!base64) return null;
-      return {
-        uid,
-        data: base64,
-        media_type: fileType || String(file?.type || 'image/png').trim() || 'image/png',
-      };
-    }));
-    return payloads.filter(Boolean);
+    const payloads = [];
+    for (let index = 0; index < imageFiles.length; index += 2) {
+      const batch = await Promise.all(imageFiles.slice(index, index + 2).map(async ({ uid, file, fileType }) => {
+        const dataUrl = await readFileAsDataUrl(file);
+        const data = dataUrl.slice(dataUrl.indexOf(',') + 1);
+        return data ? { uid, data, media_type: uploadedImageTypesByUid.get(uid) || fileType || 'image/png' } : null;
+      }));
+      payloads.push(...batch.filter(Boolean));
+    }
+    return payloads;
   }, [selectedModelSupportsReadImage, uploadFileList, uploadedFileMeta]);
 
   React.useLayoutEffect(() => {
@@ -4886,7 +4885,7 @@ const Composer = ({
           const payload = imagePayloadByUid.get(String(item?.uid || '').trim());
           const dataUrl = payload ? `data:${payload.media_type};base64,${payload.data}` : item.previewUrl;
           return createFileReferenceAttrs(item, {
-            thumbnailUrl: dataUrl || item.thumbnailUrl,
+            thumbnailUrl: dataUrl ? '' : item.thumbnailUrl,
             previewUrl: dataUrl || item.previewUrl,
             localThumbUrl: '',
             localPreviewUrl: ''

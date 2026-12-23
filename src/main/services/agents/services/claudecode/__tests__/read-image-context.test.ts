@@ -55,8 +55,8 @@ it('keeps more than three tool image results when they fit the default byte budg
   expect(await readdir(directory)).toEqual([])
 })
 
-it('keeps the newest tool images within the default 6 MiB budget and references those that exceed it', async () => {
-  const data = Buffer.alloc(9 * 512 * 1024).toString('base64')
+it('keeps the newest tool images within the default 10 MiB budget and references those that exceed it', async () => {
+  const data = Buffer.alloc(10 * 1024 * 1024 * 3 / 4).toString('base64')
   const recent = { ...imageResult('recent', 'codemode'), content: [{ type: 'image', data, mimeType: 'image/png' }] }
   const old = imageResult('old', 'OtherTool')
   const user = { role: 'user' as const, content: [{ type: 'image' as const, data: base64, mimeType: 'image/png' }], timestamp: 2 }

@@ -1,6 +1,9 @@
 import React from 'react';
 import { Image } from 'antd';
+import { Semaphore } from 'async-mutex';
+import { Eye, ImageIcon } from 'lucide-react';
 import { Provider, useSelector } from 'react-redux';
+import { useTranslation } from 'react-i18next';
 import '@renderer/assets/styles/index.css';
 import MessageBlockRenderer from '@renderer/pages/home/Messages/Blocks';
 import { MessageBlockStatus, MessageBlockType } from '@renderer/types/newMessage';
@@ -16,14 +19,101 @@ const isCancelledTurn = (message) => Boolean(message?.aborted)
 const visibleTurnError = (message) => shouldSuppressCancelledTurnError(message?.error, isCancelledTurn(message))
   ? null : message?.error;
 
-const getUserImageAttachmentPreviewUrl = (attachment = {}) => toMediaSrc(
-  String(
-    attachment?.previewUrl
-    || attachment?.thumbnailUrl
-    || attachment?.url
-    || ''
-  ).trim()
-);
+const IMAGE_TILE_SIZE = 120;
+const IMAGE_THUMBNAIL_SIZE = IMAGE_TILE_SIZE * 2;
+const thumbnailSlots = new Semaphore(2);
+const thumbnailCache = new WeakMap();
+
+const createImageThumbnail = async (src) => {
+  const image = new window.Image();
+  image.src = src;
+  await image.decode();
+  const size = Math.min(image.naturalWidth, image.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = Math.min(size, IMAGE_THUMBNAIL_SIZE);
+  canvas.getContext('2d').drawImage(image,
+    (image.naturalWidth - size) / 2, (image.naturalHeight - size) / 2, size, size,
+    0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/webp', 0.82);
+};
+
+const UserImageAttachmentTile = ({ attachment, src, thumbnailSrc, name, label, onClick }) => {
+  const tileRef = React.useRef(null);
+  const [generated, setGenerated] = React.useState(null);
+  const [failedSrc, setFailedSrc] = React.useState('');
+  const needsThumbnail = !thumbnailSrc && /^(data:|blob:|file:)/i.test(src);
+
+  React.useEffect(() => {
+    if (!needsThumbnail || thumbnailCache.has(attachment)) return;
+    const tile = tileRef.current;
+    let active = true;
+    let observer;
+    const load = () => {
+      thumbnailSlots.runExclusive(async () => {
+        if (!active) return;
+        const thumbnail = thumbnailCache.get(attachment) || await createImageThumbnail(src);
+        thumbnailCache.set(attachment, thumbnail);
+        if (active) setGenerated({ src, thumbnail });
+      }).catch(() => {
+        if (active) setGenerated({ src, thumbnail: src });
+      });
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      load();
+    } else {
+      observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) return;
+        observer.disconnect();
+        load();
+      }, { rootMargin: '160px' });
+      observer.observe(tile);
+    }
+    return () => {
+      active = false;
+      observer?.disconnect();
+    };
+  }, [attachment, needsThumbnail, src]);
+
+  const displaySrc = needsThumbnail
+    ? (thumbnailCache.get(attachment) || (generated?.src === src ? generated.thumbnail : ''))
+    : (thumbnailSrc || src);
+  return (
+    <button type="button" ref={tileRef} className="chat-message-user-attachment" aria-label={`${label}: ${name}`} onClick={onClick}>
+      {displaySrc && failedSrc !== displaySrc ? (
+        <img className="chat-message-user-attachment__image" src={displaySrc} alt="" width={IMAGE_TILE_SIZE} height={IMAGE_TILE_SIZE}
+          loading="lazy" decoding="async" onError={() => setFailedSrc(displaySrc)} />
+      ) : <ImageIcon aria-hidden="true" size={22} />}
+      <span className="chat-message-user-attachment__mask" aria-hidden="true"><Eye size={16} />{label}</span>
+    </button>
+  );
+};
+
+const UserImageAttachments = React.memo(({ attachments }) => {
+  const { t } = useTranslation();
+  const [current, setCurrent] = React.useState(0);
+  const [visible, setVisible] = React.useState(false);
+  const images = React.useMemo(() => (Array.isArray(attachments) ? attachments : []).flatMap((attachment, index) => {
+    if (!String(attachment?.fileType || '').toLowerCase().startsWith('image/')) return [];
+    const src = toMediaSrc(attachment.previewUrl || attachment.url || attachment.thumbnailUrl);
+    if (!src) return [];
+    const thumbnailSrc = attachment.thumbnailUrl === attachment.previewUrl || attachment.thumbnailUrl === attachment.url
+      ? '' : toMediaSrc(attachment.thumbnailUrl);
+    return [{ attachment, src, thumbnailSrc: thumbnailSrc === src ? '' : thumbnailSrc, name: attachment.name || `图片 ${index + 1}` }];
+  }), [attachments]);
+  const previewItems = React.useMemo(() => images.map(({ src, name }) => ({ src, alt: name })), [images]);
+  if (images.length === 0) return null;
+  const label = t('common.preview', { defaultValue: '预览' });
+  return (
+    <Image.PreviewGroup items={previewItems} preview={{ visible, current: Math.min(current, images.length - 1), onVisibleChange: setVisible, onChange: setCurrent }}>
+      <div className="chat-message-user-attachments" aria-label="图片附件">
+        {images.map(({ attachment, src, thumbnailSrc, name }, index) => (
+          <UserImageAttachmentTile key={attachment.uid || `${name}-${index}`} attachment={attachment} src={src} thumbnailSrc={thumbnailSrc}
+            name={name} label={label} onClick={() => { setCurrent(index); setVisible(true); }} />
+        ))}
+      </div>
+    </Image.PreviewGroup>
+  );
+});
 
 const normalizeBlockType = (value) => {
   const type = String(value || '').toLowerCase();
@@ -366,42 +456,12 @@ const MessageContent = ({ message, isLoading = false }) => {
   }
 
   if (!isAssistant) {
-    const imageAttachments = Array.isArray(message?.imageAttachments)
-      ? message.imageAttachments.filter((item) => (
-        item
-        && typeof item === 'object'
-        && String(item?.fileType || '').toLowerCase().startsWith('image/')
-        && getUserImageAttachmentPreviewUrl(item)
-      ))
-      : [];
     return (
       <div className="chat-message-content">
         <div className="chat-message-user-text">
           {String(message?.content || '')}
         </div>
-        {imageAttachments.length > 0 && (
-          <Image.PreviewGroup>
-            <div className="chat-message-user-attachments" aria-label="图片附件">
-              {imageAttachments.map((attachment, index) => {
-                const previewUrl = getUserImageAttachmentPreviewUrl(attachment);
-                const name = String(attachment?.name || `图片 ${index + 1}`);
-                return (
-                  <div
-                    key={String(attachment?.uid || attachment?.url || `${name}-${index}`)}
-                    className="chat-message-user-attachment">
-                    <Image
-                      className="chat-message-user-attachment__image"
-                      src={previewUrl}
-                      alt={name}
-                      width={120}
-                      height={120}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </Image.PreviewGroup>
-        )}
+        {message?.imageAttachments?.length > 0 && <UserImageAttachments attachments={message.imageAttachments} />}
       </div>
     );
   }

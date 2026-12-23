@@ -32,16 +32,39 @@
 }
 
 .chat-message-user-attachment {
+  position: relative;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 120px;
+  padding: 0;
+  border: 0;
   border-radius: 10px;
   overflow: hidden;
+  cursor: pointer;
   background: rgba(255, 255, 255, 0.55);
+  color: #6b7280;
   box-shadow: 0 0 0 1px rgba(17, 24, 39, 0.06);
 }
 
-.chat-message-user-attachment .ant-image {
-  display: block;
-  line-height: 0;
+.chat-message-user-attachment__mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #fff;
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.chat-message-user-attachment:hover .chat-message-user-attachment__mask,
+.chat-message-user-attachment:focus-visible .chat-message-user-attachment__mask {
+  opacity: 1;
 }
 
 .chat-message-user-attachment__image {

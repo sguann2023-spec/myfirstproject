@@ -96,7 +96,7 @@ export function buildImageInputGuidance(supportsImageInput: boolean): string {
 }
 
 // 单次请求的图片预算按 Base64 字节数计算，因为 provider 限制的是请求体积。
-export const IMAGE_BUDGET_DEFAULTS = Object.freeze({ maxBytes: 6 * 1024 * 1024 })
+export const IMAGE_BUDGET_DEFAULTS = Object.freeze({ maxBytes: 10 * 1024 * 1024 })
 
 export function createImageBudgetProjector(
   workspacePath: string,

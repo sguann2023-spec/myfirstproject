@@ -479,6 +479,7 @@ const areMessagesEqual = (prevMessages = [], nextMessages = []) => {
       || ['askId', 'turnId', 'topicId', 'assistantId', 'model', 'modelId', 'groupId', 'attachments', 'files'].some(key => prev[key] !== next[key])
       || prev.content !== next.content
       || prev.blocks !== next.blocks
+      || prev.imageAttachments !== next.imageAttachments
       || prev.error !== next.error
       || prev.aborted !== next.aborted
       || DIRECT_REQUEST_METADATA_FIELDS.some(key => prev[key] !== next[key])

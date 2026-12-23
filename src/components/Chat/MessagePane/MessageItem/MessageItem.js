@@ -15,17 +15,6 @@ import { normalizeTextEffectParams } from '../../../../shared/textEffects';
 import { buildSeedAudioHistoryApiPayload, normalizeSeedAudioHistoryRequestPayload } from '../../../../shared/seedAudioRequest';
 import { buildAiVideoRequestCozeClipboardData, buildAudioAddRequestCozeClipboardData, buildDigitalHumanRequestCozeClipboardData, buildDraftModifyRequestCozeClipboardData, buildDraftRequestCozeClipboardData, buildImageAddRequestCozeClipboardData, buildImageGenerateRequestCozeClipboardData, buildPresetAddRequestCozeClipboardData, buildSpeechRequestCozeClipboardData, buildTextAddRequestCozeClipboardData, isDigitalHumanRequestCozeSupported } from './cozeTransforms';
 
-const buildImageAttachmentSignature = (attachments = []) => JSON.stringify(
-  (Array.isArray(attachments) ? attachments : []).map((item) => ({
-    uid: String(item?.uid || ''),
-    name: String(item?.name || ''),
-    url: String(item?.url || ''),
-    previewUrl: String(item?.previewUrl || ''),
-    thumbnailUrl: String(item?.thumbnailUrl || ''),
-    fileType: String(item?.fileType || '')
-  }))
-);
-
 const buildUsageSignature = (usage = null) => JSON.stringify({
   total_tokens: Number(usage?.total_tokens || 0),
   prompt_tokens: Number(usage?.prompt_tokens || 0),
@@ -1048,7 +1037,7 @@ export default React.memo(MessageItem, (prevProps, nextProps) => {
     && prevUsage === nextUsage
     && prevUsageSteps === nextUsageSteps
     && prevMetrics === nextMetrics
-    && buildImageAttachmentSignature(prevMessage.imageAttachments) === buildImageAttachmentSignature(nextMessage.imageAttachments)
+    && prevMessage.imageAttachments === nextMessage.imageAttachments
     && buildDraftRequestSignature(prevMessage.draftRequest) === buildDraftRequestSignature(nextMessage.draftRequest)
     && buildDraftExportRequestSignature(prevMessage.draftExportRequest) === buildDraftExportRequestSignature(nextMessage.draftExportRequest)
     && buildDraftDownloadRequestSignature(prevMessage.draftDownloadRequest) === buildDraftDownloadRequestSignature(nextMessage.draftDownloadRequest)

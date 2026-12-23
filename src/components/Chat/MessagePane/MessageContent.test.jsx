@@ -40,7 +40,15 @@ vi.mock('@renderer/store/messageBlock', () => ({
   messageBlocksSelectors: { selectEntities: (state) => state.messageBlocks.entities },
 }));
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), info: vi.fn() }) } }));
-vi.mock('antd', () => ({ Image: () => null }));
+vi.mock('antd', () => ({
+  Image: {
+    PreviewGroup: ({ children, items, preview }) => <>
+      {children}
+      {preview.visible && <img data-preview alt={items[preview.current].alt} src={items[preview.current].src} />}
+    </>,
+  },
+}));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (_key, options) => options.defaultValue }) }));
 vi.mock('./Markdown/Markdown', () => ({ default: () => null }));
 vi.mock('@renderer/components/ErrorBoundary', () => ({ ErrorBoundary: ({ children }) => children }));
 vi.mock('@renderer/utils/messageUtils/is', () => ({
@@ -107,6 +115,54 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('uses separate thumbnail sources and opens the clicked original', async () => {
+  const attachments = [
+    { uid: '1', name: 'one.png', fileType: 'image/png', url: 'https://example.test/one.png', thumbnailUrl: 'https://example.test/one-thumb.png' },
+    { uid: '2', name: 'two.png', fileType: 'image/png', url: 'https://example.test/two.png' },
+    { uid: '3', name: 'notes.txt', fileType: 'text/plain', url: 'https://example.test/notes.txt' },
+  ];
+  await act(async () => root.render(<MessageContent message={{ role: 'user', imageAttachments: attachments }} />));
+  const tiles = [...container.querySelectorAll('button')];
+  expect(tiles).toHaveLength(2);
+  expect(tiles[0].querySelector('img').getAttribute('src')).toBe(attachments[0].thumbnailUrl);
+  expect(tiles[1].querySelector('img').getAttribute('loading')).toBe('lazy');
+  expect(container.querySelector('[data-preview]')).toBeNull();
+  await act(async () => tiles[1].click());
+  expect(container.querySelector('[data-preview]').getAttribute('src')).toBe(attachments[1].url);
+});
+
+it('only decodes nearby local images and caps concurrent thumbnail work', async () => {
+  const observers = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback) { this.callback = callback; observers.push(this); }
+    observe() {}
+    disconnect() {}
+  });
+  const pending = [];
+  vi.stubGlobal('Image', class {
+    naturalWidth = 4000;
+    naturalHeight = 3000;
+    decode() { return new Promise(resolve => pending.push(resolve)); }
+  });
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage });
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/webp;base64,dGh1bWI=');
+  const imageAttachments = Array.from({ length: 4 }, (_, i) => ({ uid: `${i}`, fileType: 'image/png', previewUrl: `file:///image-${i}.png` }));
+  await act(async () => root.render(<MessageContent message={{ role: 'user', imageAttachments }} />));
+  expect(pending).toHaveLength(0);
+  await act(async () => observers.forEach((observer, i) => observer.callback([{ isIntersecting: i < 3 }])));
+  expect(pending).toHaveLength(2);
+  await act(async () => pending.splice(0).forEach(resolve => resolve()));
+  expect(pending).toHaveLength(1);
+  await act(async () => pending.shift()());
+  expect(drawImage).toHaveBeenCalledTimes(3);
+  expect(drawImage.mock.calls[0].slice(1)).toEqual([500, 0, 3000, 3000, 0, 0, 240, 240]);
+  expect(container.querySelectorAll('.chat-message-user-attachment__image')).toHaveLength(3);
+  expect([...container.querySelectorAll('.chat-message-user-attachment__image')].every(img => img.src.startsWith('data:image/webp;'))).toBe(true);
 });
 
 it('renders history snapshots before the passive Redux hydration effect', async () => {
