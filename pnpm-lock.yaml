@@ -21,7 +21,7 @@ patchedDependencies:
     hash: cda48391e7256aaf3c59d35a594ea96a6df47b6703d06aa6a4a1f40abb067145
     path: patches/@libsql__client@0.17.3.patch
   app-builder-lib@26.8.1:
-    hash: 35170077dc72980cd9e346ce33964dddde9a6cde8a1f948813547b7600ae6060
+    hash: fbcb7abec83f41a9929fc90ad7d9db8ef8dc6e6ad77eb2f94c43a0b8c2316f91
     path: patches/app-builder-lib@26.8.1.patch
   remotion-captioneer@1.1.0:
     hash: 75daf8f9b1b8cf115e7d968d2bdb98f032eedc2043f2a34d5f2ac29f12df0fd7
@@ -18052,7 +18052,7 @@ snapshots:
 
   app-builder-bin@5.0.0-alpha.12: {}
 
-  app-builder-lib@26.8.1(patch_hash=35170077dc72980cd9e346ce33964dddde9a6cde8a1f948813547b7600ae6060)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1):
+  app-builder-lib@26.8.1(patch_hash=fbcb7abec83f41a9929fc90ad7d9db8ef8dc6e6ad77eb2f94c43a0b8c2316f91)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1):
     dependencies:
       '@develar/schema-utils': 2.6.5
       '@electron/asar': 3.4.1
@@ -19355,7 +19355,7 @@ snapshots:
 
   dmg-builder@26.8.1(electron-builder-squirrel-windows@26.8.1):
     dependencies:
-      app-builder-lib: 26.8.1(patch_hash=35170077dc72980cd9e346ce33964dddde9a6cde8a1f948813547b7600ae6060)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1)
+      app-builder-lib: 26.8.1(patch_hash=fbcb7abec83f41a9929fc90ad7d9db8ef8dc6e6ad77eb2f94c43a0b8c2316f91)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1)
       builder-util: 26.8.1
       fs-extra: 10.1.0
       iconv-lite: 0.6.3
@@ -19495,7 +19495,7 @@ snapshots:
 
   electron-builder-squirrel-windows@26.8.1(dmg-builder@26.8.1):
     dependencies:
-      app-builder-lib: 26.8.1(patch_hash=35170077dc72980cd9e346ce33964dddde9a6cde8a1f948813547b7600ae6060)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1)
+      app-builder-lib: 26.8.1(patch_hash=fbcb7abec83f41a9929fc90ad7d9db8ef8dc6e6ad77eb2f94c43a0b8c2316f91)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1)
       builder-util: 26.8.1
       electron-winstaller: 5.4.0
     transitivePeerDependencies:
@@ -19504,7 +19504,7 @@ snapshots:
 
   electron-builder@26.8.1(electron-builder-squirrel-windows@26.8.1):
     dependencies:
-      app-builder-lib: 26.8.1(patch_hash=35170077dc72980cd9e346ce33964dddde9a6cde8a1f948813547b7600ae6060)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1)
+      app-builder-lib: 26.8.1(patch_hash=fbcb7abec83f41a9929fc90ad7d9db8ef8dc6e6ad77eb2f94c43a0b8c2316f91)(dmg-builder@26.8.1)(electron-builder-squirrel-windows@26.8.1)
       builder-util: 26.8.1
       builder-util-runtime: 9.5.1
       chalk: 4.1.2

@@ -1,6 +1,8 @@
 param(
   [string]$InstallDirectory,
-  [string]$UninstallString,
+  [string]$RegisteredUninstallerPath,
+  [Parameter(Mandatory = $true)][string]$ExecutableName,
+  [Parameter(Mandatory = $true)][string]$UninstallerName,
   [Parameter(Mandatory = $true)][string]$LogPath,
   [Parameter(Mandatory = $true)][int]$InstallerProcessId,
   [int]$TotalTimeoutSeconds = 300
@@ -21,10 +23,8 @@ function Assert-WithinBudget([string]$Stage) {
 
 function Resolve-InstallDirectory {
   if ($InstallDirectory) { return $InstallDirectory }
-  if (!$UninstallString) { return $null }
-  $match = [regex]::Match($UninstallString, '"([^"]+)"')
-  if (!$match.Success) { return $null }
-  return [IO.Path]::GetDirectoryName($match.Groups[1].Value)
+  if (!$RegisteredUninstallerPath) { return $null }
+  return [IO.Path]::GetDirectoryName($RegisteredUninstallerPath)
 }
 
 function Stop-RootProcesses([string]$Root) {
@@ -58,8 +58,23 @@ try {
     Write-PurgeLog 'SUCCESS'
     exit 0
   }
-  if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-    throw "Cannot safely purge reparse root: $root"
+  # Cleanup is destructive: require a direct match to the registered VectCut
+  # uninstaller and reject junctions anywhere in the root's ancestry.
+  foreach ($name in @($ExecutableName, $UninstallerName)) {
+    if ([IO.Path]::GetFileName($name) -ne $name -or $name -notlike '*.exe') { throw 'Invalid installation file name.' }
+  }
+  $expectedUninstaller = Join-Path $fullRoot $UninstallerName
+  if (!$RegisteredUninstallerPath -or ![IO.Path]::IsPathRooted($RegisteredUninstallerPath) -or
+      ![string]::Equals([IO.Path]::GetFullPath($RegisteredUninstallerPath), $expectedUninstaller, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Registered uninstaller does not match the old installation directory.'
+  }
+  for ($parent = Get-Item -LiteralPath $fullRoot -Force; $parent; $parent = $parent.Parent) {
+    if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot safely purge reparse ancestor: $($parent.FullName)" }
+  }
+  if (!(Test-Path -LiteralPath $expectedUninstaller -PathType Leaf) -and
+      !(Test-Path -LiteralPath (Join-Path $fullRoot $ExecutableName) -PathType Leaf)) {
+    if (!(Get-ChildItem -LiteralPath $fullRoot -Force | Select-Object -First 1)) { exit 0 }
+    throw 'No recognizable VectCut installation remains; manual repair is required.'
   }
 
   # The running installer may live inside the installation directory.
@@ -67,15 +82,15 @@ try {
   try { $installerPath = (Get-Process -Id $InstallerProcessId -ErrorAction Stop).Path } catch { }
   if ($installerPath -and !$installerPath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { $installerPath = $null }
 
+  # Reject reparse entries before terminating processes or deleting files.
+  $reparse = Get-ChildItem -LiteralPath $root -Force -Recurse -ErrorAction Stop |
+    Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
+  if ($reparse) { throw "Cannot safely purge reparse point: $($reparse.FullName)" }
+  Assert-WithinBudget 'the reparse scan'
+
   $stopped = Stop-RootProcesses $root
   Write-PurgeLog "Root processes terminated=$stopped"
   Assert-WithinBudget 'the process scan'
-
-  # Mirroring follows reparse points, so refuse to purge a tree that has any.
-  $reparse = @(Get-ChildItem -LiteralPath $root -Force -Recurse -ErrorAction Stop |
-    Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
-  if ($reparse.Count) { throw "Cannot safely purge reparse point: $($reparse[0].FullName)" }
-  Assert-WithinBudget 'the reparse scan'
 
   $emptyDirectory = Join-Path ([IO.Path]::GetTempPath()) ("vectcut-purge-" + [Guid]::NewGuid().ToString('N'))
   $null = New-Item -ItemType Directory -Path $emptyDirectory -Force
