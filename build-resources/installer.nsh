@@ -90,7 +90,8 @@
       Pop $2
       Pop $2
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "[VECTCUT_UPDATE_PREFLIGHT_FAILED] 版本 ${VERSION} 更新前检查失败，尚未开始卸载。请关闭流光剪辑及相关后台任务，必要时以管理员身份运行安装包。$\r$\n$1" /SD IDCANCEL IDRETRY +2
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "[VECTCUT_UPDATE_PREFLIGHT_FAILED] 版本 ${VERSION} 更新前检查失败，尚未开始卸载。请关闭流光剪辑及相关后台任务，必要时以管理员身份运行安装包。$\r$\n$1" /SD IDCANCEL IDRETRY +3
+    SetErrorLevel 2
     Quit
   ${Loop}
 !macroend
@@ -107,6 +108,43 @@
   Pop $1
   Pop $0
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "[VECTCUT_UPDATE_COPY_FAILED] 版本 ${VERSION} 文件复制失败（错误: $R0）。$\r$\n请关闭流光剪辑及相关后台任务后重试。若仍失败，请下载版本 ${VERSION} 的完整安装包，以管理员身份运行并安装到原目录进行修复。取消后请先修复安装，再启动应用。" /SD IDCANCEL IDCANCEL AbortExtract7za IDRETRY RetryExtract7za
+!macroend
+
+; Verify the installed critical files against this installer, not only their
+; presence or version: a same-version repair can otherwise accept stale files.
+!macro customVerifyInstalledPayload STAGING
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\windows-update-diagnostic.ps1" "${WINDOWS_UPDATE_DIAGNOSTIC_SCRIPT}"
+  ${StdUtils.HashFile} $0 "SHA2-512" "${STAGING}\${APP_EXECUTABLE_FILENAME}"
+  ${StdUtils.HashFile} $1 "SHA2-512" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${StdUtils.HashFile} $2 "SHA2-512" "${STAGING}\resources\app.asar"
+  ${StdUtils.HashFile} $3 "SHA2-512" "$INSTDIR\resources\app.asar"
+  StrLen $R0 $0
+  StrLen $R2 $2
+  ${If} $R0 == 128
+  ${AndIf} $R2 == 128
+  ${AndIf} $0 == $1
+  ${AndIf} $2 == $3
+    StrCpy $R0 0
+  ${Else}
+    System::Call 'kernel32::GetCurrentProcessId() i.r0'
+    nsExec::ExecToStack /TIMEOUT=10000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-update-diagnostic.ps1" -Code "VECTCUT_UPDATE_VERIFY_FAILED" -Stage "copy" -LogPath "$TEMP\vectcut-update-preflight-$0.log" -Message "Update ${VERSION} installed executable or app.asar failed payload verification; installation was not registered."`
+    Pop $0
+    Pop $1
+    StrCpy $R0 2
+  ${EndIf}
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+  ${If} $R0 != 0
+    MessageBox MB_RETRYCANCEL|MB_ICONSTOP "[VECTCUT_UPDATE_VERIFY_FAILED] 版本 ${VERSION} 文件校验失败，未登记为安装成功。请检查磁盘空间，关闭相关程序后重试。" /SD IDCANCEL IDRETRY RetryExtract7za
+    Goto AbortExtract7za
+  ${EndIf}
 !macroend
 
 ; The old uninstaller runs silent and can fail with nothing holding the
@@ -148,12 +186,23 @@
         ${EndIf}
       !endif
     ${EndIf}
-    nsExec::ExecToStack /TIMEOUT=330000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-update-purge.ps1" -InstallDirectory "$4" -UninstallString "$5" -LogPath "$TEMP\vectcut-update-purge-$0.log" -InstallerProcessId $0 -TotalTimeoutSeconds 300`
-    Pop $2
-    Pop $3
-    ${If} $2 != 0
+    ; Extract only the executable path; the uninstall command contains nested
+    ; quotes and flags that cannot be passed as one quoted Windows argument.
+    Push $5
+    Call GetInQuotes
+    Pop $5
+    ${Do}
+      nsExec::ExecToStack /TIMEOUT=330000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\windows-update-purge.ps1" -InstallDirectory "$4" -RegisteredUninstallerPath "$5" -ExecutableName "${APP_EXECUTABLE_FILENAME}" -UninstallerName "${UNINSTALL_FILENAME}" -LogPath "$TEMP\vectcut-update-purge-$0.log" -InstallerProcessId $0 -TotalTimeoutSeconds 300`
+      Pop $2
+      Pop $3
+      ${If} $2 == 0
+        ${ExitDo}
+      ${EndIf}
       DetailPrint "Old installation purge failed ($2): $3"
-    ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONSTOP "[VECTCUT_UPDATE_PURGE_FAILED] 版本 ${VERSION} 无法清理旧版安装目录，未继续安装。请关闭相关程序，检查目录权限和磁盘空间后重试。$\r$\n$3$\r$\n日志: $TEMP\vectcut-update-purge-$0.log" /SD IDCANCEL IDRETRY +3
+      SetErrorLevel 2
+      Quit
+    ${Loop}
     Pop $5
     Pop $4
     Pop $3
@@ -172,7 +221,43 @@
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+; x64 is the only Windows target. Reserve space for the compressed archive and
+; unpacked staging on TEMP, plus the new files on the destination volume.
+; Check before invoking the old uninstaller so a low-space error is not destructive.
+!macro CheckWindowsInstallSpace
+  !ifdef APP_64_UNPACKED_SIZE
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    ${Do}
+      ${GetRoot} "$TEMP" $0
+      ${GetRoot} "$INSTDIR" $1
+      IntOp $2 ${APP_64_UNPACKED_SIZE} / 1024
+      IntOp $2 $2 + 256
+      IntOp $3 $2 * 2
+      ${If} $0 == $1
+        IntOp $3 $3 + $2
+      ${EndIf}
+      ${DriveSpace} "$0" "/D=F /S=M" $0
+      ${DriveSpace} "$1" "/D=F /S=M" $1
+      ${If} $0 >= $3
+      ${AndIf} $1 >= $2
+        ${ExitDo}
+      ${EndIf}
+      MessageBox MB_RETRYCANCEL|MB_ICONSTOP "[VECTCUT_UPDATE_SPACE_LOW] 安装空间不足或无法读取。尚未卸载旧版。临时目录所在盘需要至少 $3 MB，安装盘需要至少 $2 MB（同盘以较大值为准）。请释放空间后重试。" /SD IDCANCEL IDRETRY +3
+      SetErrorLevel 2
+      Quit
+    ${Loop}
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+  !endif
+!macroend
+
 !macro customCheckAppRunning
+  !insertmacro CheckWindowsInstallSpace
   Push $0
   Push $1
   Push $2

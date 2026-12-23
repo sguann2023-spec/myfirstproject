@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createRequire } = require('node:module')
-const nsis = fs.readFileSync(path.join(__dirname, 'installer.nsh'), 'utf8')
+const nsis = fs.readFileSync(path.join(__dirname, 'installer.nsh'), 'utf8').replace(/\r\n/g, '\n')
 const ps = fs.readFileSync(path.join(__dirname, 'windows-update-preflight.ps1'), 'utf8')
 const diagnostic = fs.readFileSync(path.join(__dirname, 'windows-update-diagnostic.ps1'), 'utf8')
 const purge = fs.readFileSync(path.join(__dirname, 'windows-update-purge.ps1'), 'utf8')
@@ -13,7 +13,11 @@ const patch = fs.readFileSync(path.join(__dirname, '../patches/app-builder-lib@2
 // so the contract below fails loudly when the patch stops being applied.
 const builderRequire = createRequire(require.resolve('electron-builder/package.json'))
 const builder = fs.realpathSync(path.dirname(builderRequire.resolve('app-builder-lib/package.json')))
-if (!builder.includes('_patch_hash=')) throw new Error('app-builder-lib patch is not applied (no _patch_hash directory)')
+// pnpm shortens long store paths on Windows, so check the installed macro,
+// not the store directory name.
+if (!fs.readFileSync(path.join(builder, 'templates/nsis/include/extractAppPackage.nsh'), 'utf8').includes('!insertmacro customVerifyInstalledPayload')) {
+  throw new Error('VectCut app-builder-lib installer patch is not applied')
+}
 const readTemplate = name => fs.readFileSync(path.join(builder, 'templates/nsis', name), 'utf8')
 
 test('preflight matches installed builder registry resolution and uninstall scopes', () => {
@@ -95,20 +99,23 @@ test('original Windows app handoff is independently checked with PID, path and c
   assert.doesNotMatch(nsis, /SetEnv|SetEnvironmentVariable|SetOutPath.*TEMP/i)
 })
 
-test('a failing old uninstaller records diagnostics and purges the old installation', () => {
+test('a failing old uninstaller delegates recovery, and a failed recovery blocks install', () => {
   assert.match(nsis, /!macro customUnInstallCheck\s+!insertmacro ReportOldUninstallFailure\s+!macroend/)
   assert.match(nsis, /!macro customUnInstallCheckCurrentUser\s+!insertmacro ReportOldUninstallFailure\s+!macroend/)
   const hook = nsis.slice(nsis.indexOf('!macro ReportOldUninstallFailure'), nsis.indexOf('!macro customUnInstallCheck\n'))
   assert.match(hook, /\$\{If\} \$R0 != 0/)
   assert.match(hook, /-Code "VECTCUT_UPDATE_UNINSTALL_FAILED" -Stage "uninstall"/)
-  // Continuing is the point: the hook must never dead-end the update.
-  assert.doesNotMatch(hook, /\bQuit\b|\bAbort\b/)
+  const util = readTemplate('include/installUtil.nsh')
+  assert.match(util, /\$R5 > 5[\s\S]*customUnInstallCheck[\s\S]*Return[\s\S]*customUnInstallCheckCurrentUser[\s\S]*Return[\s\S]*MessageBox/)
+  assert.match(util, /DoesNotExist:\s+StrCpy \$R0 2/)
+  assert.match(hook, /\$2 == 0\s+\$\{ExitDo\}[\s\S]*\[VECTCUT_UPDATE_PURGE_FAILED\][\s\S]*\/SD IDCANCEL IDRETRY \+3\s+SetErrorLevel 2\s+Quit/)
   // The purge must resolve the same registry roots the uninstaller used and run
   // before the file copy writes the new version.
   assert.match(hook, /ReadRegStr \$4 SHELL_CONTEXT "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/)
   assert.match(hook, /ReadRegStr \$4 HKEY_CURRENT_USER "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation/)
   assert.match(hook, /File "\/oname=\$PLUGINSDIR\\windows-update-purge.ps1" "\$\{WINDOWS_UPDATE_PURGE_SCRIPT\}"/)
-  assert.match(hook, /windows-update-purge.ps1" -InstallDirectory "\$4" -UninstallString "\$5"/)
+  assert.match(hook, /Push \$5\s+Call GetInQuotes\s+Pop \$5/)
+  assert.match(hook, /windows-update-purge.ps1" -InstallDirectory "\$4" -RegisteredUninstallerPath "\$5"/)
   assert.match(nsis, /!define WINDOWS_UPDATE_PURGE_SCRIPT/)
   // The silent uninstaller must leave the reason where the installer can report it.
   assert.match(patch, /FileWrite \$R8 "busy: \$R9/)
@@ -121,6 +128,9 @@ test('the purge empties the installation directory without removing its root', (
   assert.match(purge, /Assert-WithinBudget 'the per-entry removal'/)
   assert.match(purge, /Refusing a volume root as installation directory/)
   assert.match(purge, /Cannot safely purge reparse point/)
+  assert.match(purge, /Registered uninstaller does not match the old installation directory/)
+  assert.match(purge, /Cannot safely purge reparse ancestor/)
+  assert.match(purge, /No recognizable VectCut installation remains/)
   assert.match(purge, /'\/MIR', '\/R:2', '\/W:1'/)
   assert.match(purge, /Remove-Item -LiteralPath \$item\.FullName -Recurse -Force -ErrorAction Stop/)
   // Removing the root itself leaves it delete-pending while Explorer holds it.
@@ -131,13 +141,15 @@ test('the purge empties the installation directory without removing its root', (
 })
 
 test('standalone uninstaller keeps standard builder check', () => {
-  assert.match(nsis, /!ifndef BUILD_UNINSTALLER\s+!macro customCheckAppRunning[\s\S]*!endif ; BUILD_UNINSTALLER/)
+  const installerOnly = nsis.slice(nsis.indexOf('!ifndef BUILD_UNINSTALLER'), nsis.indexOf('!endif ; BUILD_UNINSTALLER'))
+  assert.equal((nsis.match(/!macro customCheckAppRunning/g) || []).length, 1)
+  assert.match(installerOnly, /!macro customCheckAppRunning/)
 })
 
 test('file copy uses per-file robocopy and update uninstall keeps install root', () => {
   const extract = readTemplate('include/extractAppPackage.nsh')
   // Shell CopyFiles must no longer be the primary copy path.
-  assert.match(extract, /nsExec::ExecToLog `"\$SYSDIR\\Robocopy.exe" "\$PLUGINSDIR\\7z-out" "\$OUTDIR" \/E \/COPY:DAT \/DCOPY:DAT \/R:1 \/W:1 \/NFL \/NDL \/NP \/NJH`/)
+  assert.match(extract, /nsExec::ExecToLog `"\$SYSDIR\\Robocopy.exe" "\$PLUGINSDIR\\7z-out" "\$OUTDIR" \/E \/IS \/IT \/COPY:DAT \/DCOPY:DAT \/R:1 \/W:1 \/NFL \/NDL \/NP \/NJH`/)
   // Exit codes 0-7 are success (1 = files copied); >= 8 falls into the retry loop.
   assert.match(extract, /\$\{elseif\} \$R0 < 8\s+Goto DoneExtract7za/)
   // Degrade to stock behavior when robocopy itself cannot be launched.
@@ -158,6 +170,13 @@ test('file copy uses per-file robocopy and update uninstall keeps install root',
   assert.doesNotMatch(uninstaller, /SetOutPath \$TEMP\s+RMDir \/r \$INSTDIR/)
 })
 
+test('space check uses the install and staging volumes before uninstall', () => {
+  const check = nsis.slice(nsis.indexOf('!macro CheckWindowsInstallSpace'), nsis.indexOf('!macro customCheckAppRunning'))
+  assert.match(check, /APP_64_UNPACKED_SIZE[\s\S]*\$\{GetRoot\} "\$TEMP" \$0[\s\S]*\$\{GetRoot\} "\$INSTDIR" \$1/)
+  assert.match(check, /\$0 == \$1\s+IntOp \$3 \$3 \+ \$2[\s\S]*VECTCUT_UPDATE_SPACE_LOW[\s\S]*SetErrorLevel 2\s+Quit/)
+  assert.match(nsis, /!macro customCheckAppRunning\s+!insertmacro CheckWindowsInstallSpace[\s\S]*PreflightOldInstallation SHELL_CONTEXT/)
+})
+
 test('copy failure shows a numbered version-specific repair guide and retries safely', () => {
   const copy = nsis.slice(nsis.indexOf('!macro customFileCopyFailed'), nsis.indexOf('!ifndef BUILD_UNINSTALLER'))
   assert.match(copy, /\[VECTCUT_UPDATE_COPY_FAILED\].*\$\{VERSION\}/)
@@ -166,6 +185,18 @@ test('copy failure shows a numbered version-specific repair guide and retries sa
   assert.match(copy, /\/SD IDCANCEL IDCANCEL AbortExtract7za IDRETRY RetryExtract7za/)
   // Preserve the caller's registers and leave both ExecToStack values balanced.
   assert.match(copy, /Push \$0\s+Push \$1[\s\S]*Pop \$0\s+Pop \$1\s+Pop \$1\s+Pop \$0/)
+})
+
+test('copy retries never bypass verification and cancel returns failure before registration', () => {
+  const extract = readTemplate('include/extractAppPackage.nsh')
+  assert.match(extract, /!ifmacrodef customFileCopyFailed\s+# An unverified[^\n]*\n\s+Goto AbortExtract7za\s+!else[\s\S]*AbortExtract7za:\s+SetErrorLevel 2\s+Quit/)
+  assert.match(extract, /DoneExtract7za:\s+!ifmacrodef customVerifyInstalledPayload\s+!insertmacro customVerifyInstalledPayload "\$PLUGINSDIR\\7z-out"/)
+  const verify = nsis.slice(nsis.indexOf('!macro customVerifyInstalledPayload'), nsis.indexOf('; The old uninstaller'))
+  assert.match(verify, /\$\{STAGING\}\\\$\{APP_EXECUTABLE_FILENAME\}[\s\S]*\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}/)
+  assert.match(verify, /\$\{STAGING\}\\resources\\app\.asar[\s\S]*\$INSTDIR\\resources\\app\.asar/)
+  assert.match(verify, /\$R0 == 128[\s\S]*\$R2 == 128[\s\S]*\$0 == \$1[\s\S]*\$2 == \$3/)
+  assert.match(verify, /\/SD IDCANCEL IDRETRY RetryExtract7za\s+Goto AbortExtract7za/)
+  assert.match(readTemplate('installSection.nsh'), /!insertmacro installApplicationFiles\s+!insertmacro registryAddInstallInfo/)
 })
 
 test('Visual C++ Redistributable failures record diagnostics before aborting', () => {
@@ -203,7 +234,7 @@ test('preflight exceptions and execution failures both record diagnostics before
   assert.match(ps, /\. \(Join-Path \$PSScriptRoot 'windows-update-diagnostic.ps1'\)/)
   assert.match(ps, /catch \{\s+\$message = \$_\.Exception.Message\s+try \{ Write-PreflightLog "FAILURE \$message" \} catch \{ \}\s+Write-UpdateDiagnostic 'VECTCUT_UPDATE_PREFLIGHT_FAILED' \$message 'preflight' \$LogPath[\s\S]*exit 1/)
   assert.match(nsis, /\$\{If\} \$2 == "error"\s+\$\{OrIf\} \$2 == "timeout"[\s\S]*-Code "VECTCUT_UPDATE_PREFLIGHT_FAILED" -Stage "preflight"/)
-  assert.match(nsis, /\[VECTCUT_UPDATE_PREFLIGHT_FAILED\].*\$\{VERSION\}/)
+  assert.match(nsis, /\[VECTCUT_UPDATE_PREFLIGHT_FAILED\].*\$\{VERSION\}.*IDRETRY \+3\s+SetErrorLevel 2\s+Quit/)
   assert.match(integration, /ConvertFrom-Json/)
   assert.match(integration, /Missing locked-file diagnostic detail/)
   assert.match(integration, /Diagnostic write failure was not best-effort/)
