@@ -2563,6 +2563,11 @@
           "system": "系统",
           "subtitle_template": "字幕模板",
           "caption_template": "字幕动画",
+          "media_animation": "素材动画",
+          "flower_text": "花字",
+          "text_template": "文字模板",
+          "video_effect": "视频特效",
+          "video_transition": "转场",
           "text_animation": "文字动画",
           "remocn": "文字动效",
           "video": "视频",
@@ -2685,6 +2690,7 @@
             "query_script": "查询草稿"
           },
           "vectcut_project": {
+            "set_media_animation": "设置素材动画",
             "open_project_preview": "打开剪辑工程预览窗口",
             "record_project_preview": "录制剪辑工程预览",
             "export_project_video": "导出剪辑工程成片",
@@ -2869,6 +2875,31 @@
             "list_caption_templates": "查看模板和字体",
             "preview_caption_template": "预览字幕动画",
             "render_caption_template": "合成字幕视频"
+          },
+          "media_animation": {
+            "list_media_animations": "浏览素材动画",
+            "preview_media_animation": "预览素材动画",
+            "render_media_animation": "渲染素材动画"
+          },
+          "flower_text": {
+            "search_flower_text_presets": "搜索花字预设",
+            "preview_flower_text_preset": "预览花字",
+            "add_flower_text_preset": "添加花字"
+          },
+          "text_template": {
+            "search_text_templates": "搜索文字模板",
+            "preview_text_template": "预览文字模板",
+            "add_text_template_preset": "添加文字模板"
+          },
+          "video_effect": {
+            "search_video_effects": "搜索视频特效",
+            "preview_video_effect": "预览视频特效",
+            "set_video_effects": "设置视频特效"
+          },
+          "video_transition": {
+            "search_video_transitions": "搜索转场",
+            "preview_video_transition": "预览转场",
+            "set_video_transition": "设置转场"
           },
           "text_animation": {
             "list_text_animations": "查看文字动画和字体",
@@ -7440,6 +7471,10 @@
     "editingMemory": {
       "title": "记忆与进化",
       "updatedAt": "更新于 {{time}}",
+      "unbound": "绑定工作空间后，剪辑设置和经验会显示在这里。",
+      "loading": "正在加载记忆…",
+      "empty": "暂无记忆，剪辑设置和经验会记录在这里。",
+      "error": "暂时无法读取记忆。",
       "expand": "展开",
       "collapse": "收起",
       "more": "另有 {{count}} 条记忆",
@@ -7450,7 +7485,13 @@
         "captions": "字幕",
         "visuals": "画面",
         "audio": "声音",
-        "workflow": "工作流程"
+        "workflow": "工作流程",
+        "style": "样式",
+        "config": "参数",
+        "script": "脚本",
+        "copy": "话术",
+        "keywords": "关键词",
+        "blocked_words": "屏蔽词"
       }
     },
     "open": "打开",

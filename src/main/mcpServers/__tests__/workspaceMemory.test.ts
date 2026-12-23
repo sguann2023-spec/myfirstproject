@@ -129,6 +129,22 @@ describe('workspace editing memory', () => {
     expect(notices).toHaveBeenCalledTimes(14)
   })
 
+  it('stores project parameters and preserves exact script, copy, and vocabulary text', async () => {
+    const a = await connect(() => bind(first))
+    const entries = [
+      { category: 'style', text: 'Use pale green subtitles' },
+      { category: 'workflow', text: 'Trim the dialogue, then add captions' },
+      { category: 'config', text: 'This video: 30 fps, 1080×1920, BGM -18 dB' },
+      { category: 'script', text: '// title cue\nif (pause) {\n  showTitle();\n}' },
+      { category: 'copy', text: '开场：现在出发。\n收尾：下次见。' },
+      { category: 'keywords', text: 'Vlog, Travel' },
+      { category: 'keywords', text: 'vlog, Travel' },
+      { category: 'blocked_words', text: '绝对保证、史上第一' }
+    ]
+    for (const entry of entries) expect(await a.call({ action: 'save', ...entry })).toMatchObject({ changed: true })
+    expect((await a.call({ action: 'list' })).entries).toMatchObject([...entries].reverse())
+  })
+
   it('rejects old or invalid actions and bounds model reads', async () => {
     const a = await connect(() => bind(first))
     for (const args of [

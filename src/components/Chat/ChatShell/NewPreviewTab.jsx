@@ -73,7 +73,7 @@ const NewPreviewTab = ({ onOpenWorkspace, onCreateWorkspace, hasWorkspace = fals
           })}
         </div>
         {error ? <p className="chat-preview-start__error" role="alert">{error}</p> : null}
-        {editingMemoryActive && editingMemoryScope ? (
+        {editingMemoryActive ? (
           <EditingMemoryCard key={JSON.stringify(editingMemoryScope)} scope={editingMemoryScope} />
         ) : null}
         {renderSkillMembers ? (

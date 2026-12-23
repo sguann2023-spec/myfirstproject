@@ -6,11 +6,11 @@ import { useTranslation } from 'react-i18next';
 import '@renderer/i18n';
 import './App.css';
 import LoginPage from './page/LoginPage/LoginPage.jsx';
-import GuiderPage from './page/GuiderPage/GuiderPage.jsx';
 import { getArtistEffectDownloadUrl, searchDraft } from './api/capcut'; // 新增：导入解析 API和按ID搜索草稿
 import { loggerService } from '@logger';
 import { DownloadController } from './shared/DownloadController.js';
 import { ensureLoginServicesReady } from './shared/loginServicesReady';
+import { ensureJianyingSettings } from './shared/jianyingSettings.js';
 const logger = loggerService.withContext('App');
 
 const toLegacyLanguage = (language) => (String(language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en');
@@ -53,20 +53,18 @@ function App() {
     try {
       const { ipcRenderer } = window.require('electron');
       await prepareHomeRuntime();
+      await ensureJianyingSettings();
 
-      // 仅已完成引导/已配置草稿目录时直接进首页
-      const settings = await ipcRenderer.invoke('get-draft-folder');
-      if (settings?.draftFolder) {
-        setCurrentPage('home');
-        ipcRenderer.send('resize-main-window', { width: 960, height: 640 });
-      } else {
-        setCurrentPage('guider');
-        ipcRenderer.send('resize-main-window', { width: 960, height: 640 });
-      }
+      setCurrentPage('home');
+      ipcRenderer.send('resize-main-window', { width: 960, height: 640 });
     } catch (e) {
       logger.warn('ipcRenderer not available:', e);
     }
   }, [prepareHomeRuntime]);
+
+  useEffect(() => {
+    void ensureJianyingSettings();
+  }, []);
 
   useEffect(() => {
     window.modal = modal;
@@ -117,6 +115,7 @@ function App() {
 
         if (draftIds.length > 0) {
           await prepareHomeRuntime();
+          await ensureJianyingSettings();
 
           for (const draftId of draftIds) {
             try {
@@ -158,7 +157,7 @@ function App() {
 
   const isWindows = typeof process !== 'undefined' && process.platform === 'win32';
   // 登录页不展示最小化/最大化按钮，只保留关闭
-  const showFullCaption = currentPage === 'home' || currentPage === 'guider';
+  const showFullCaption = currentPage === 'home';
 
   const handleWinCtrl = (action) => {
     try {
@@ -182,7 +181,7 @@ function App() {
       {modalContextHolder}
       <div
         className="app-container"
-        style={currentPage === 'home' || currentPage === 'guider'
+        style={currentPage === 'home'
             ? { width: '100%', height: '100%', margin: 0 }
             : { width: 320, height: 450, margin: '0 auto' }}
       >
@@ -192,8 +191,6 @@ function App() {
               <HomePageShell />
             ) : null}
           </Suspense>
-        ) : currentPage === 'guider' ? (
-          <GuiderPage />
         ) : (
           <LoginPage
             initialApiKey={apiKey}

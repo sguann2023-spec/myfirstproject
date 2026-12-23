@@ -2563,6 +2563,11 @@
           "system": "System",
           "subtitle_template": "Subtitle Template",
           "caption_template": "Caption Animation",
+          "media_animation": "Media Animation",
+          "flower_text": "Stylized Text",
+          "text_template": "Text Templates",
+          "video_effect": "Video Effects",
+          "video_transition": "Transitions",
           "text_animation": "Text Animation",
           "remocn": "Text Motion",
           "video": "Video",
@@ -2685,6 +2690,7 @@
             "query_script": "Query Draft"
           },
           "vectcut_project": {
+            "set_media_animation": "Apply Media Animation",
             "open_project_preview": "Open Project Preview Window",
             "record_project_preview": "Record Project Preview",
             "export_project_video": "Export Project Video",
@@ -2869,6 +2875,31 @@
             "list_caption_templates": "List Templates and Fonts",
             "preview_caption_template": "Preview Caption Animation",
             "render_caption_template": "Render Caption Video"
+          },
+          "media_animation": {
+            "list_media_animations": "Browse Animations",
+            "preview_media_animation": "Preview Animation",
+            "render_media_animation": "Render Animation"
+          },
+          "flower_text": {
+            "search_flower_text_presets": "Search Presets",
+            "preview_flower_text_preset": "Preview Preset",
+            "add_flower_text_preset": "Add to Project"
+          },
+          "text_template": {
+            "search_text_templates": "Search Templates",
+            "preview_text_template": "Preview Template",
+            "add_text_template_preset": "Add to Project"
+          },
+          "video_effect": {
+            "search_video_effects": "Search Effects",
+            "preview_video_effect": "Preview Effect",
+            "set_video_effects": "Apply Effects"
+          },
+          "video_transition": {
+            "search_video_transitions": "Search Transitions",
+            "preview_video_transition": "Preview Transition",
+            "set_video_transition": "Apply Transition"
           },
           "text_animation": {
             "list_text_animations": "List Text Animations and Fonts",
@@ -7440,6 +7471,10 @@
     "editingMemory": {
       "title": "Memory and Evolution",
       "updatedAt": "Updated {{time}}",
+      "unbound": "Link a workspace to see its editing memory here.",
+      "loading": "Loading memory…",
+      "empty": "No memories yet. Editing details will appear here.",
+      "error": "Unable to load memory.",
       "expand": "Expand",
       "collapse": "Collapse",
       "more_one": "{{count}} more entry",
@@ -7451,7 +7486,13 @@
         "captions": "Captions",
         "visuals": "Visuals",
         "audio": "Audio",
-        "workflow": "Workflow"
+        "workflow": "Workflow",
+        "style": "Style",
+        "config": "Parameters",
+        "script": "Script",
+        "copy": "Copy",
+        "keywords": "Keywords",
+        "blocked_words": "Blocked words"
       }
     },
     "open": "Open",

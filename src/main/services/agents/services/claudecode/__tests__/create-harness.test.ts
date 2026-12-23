@@ -443,7 +443,7 @@ describe('production Pi bridge pre-request context compaction', () => {
       const result = await local.bridge.harness.prompt('以后剪口播时都保留转折前的停顿。')
       expect(result.stopReason).toBe('stop')
       expect(local.requests[0].body.messages).toContainEqual(expect.objectContaining({ role: 'system',
-        content: expect.stringContaining('The workspaceMemory MCP is available in this turn') }))
+        content: expect.stringContaining('## workspaceMemory MCP') }))
       expect(snapshot).toHaveBeenCalledExactlyOnceWith(workspace)
       expect(await store.getSnapshot(workspace)).toMatchObject({ entries: [{ category: 'pacing', text: '剪口播时保留转折前的停顿。' }] })
       const messages = await local.storage.findEntries('message')

@@ -2562,6 +2562,11 @@
           "system": "系統",
           "subtitle_template": "字幕模板",
           "caption_template": "字幕動畫",
+          "media_animation": "素材動畫",
+          "flower_text": "花字",
+          "text_template": "文字範本",
+          "video_effect": "影片特效",
+          "video_transition": "轉場",
           "text_animation": "文字動畫",
           "remocn": "文字動效",
           "video_understand": "影片理解",
@@ -2683,6 +2688,7 @@
             "query_script": "查詢草稿"
           },
           "vectcut_project": {
+            "set_media_animation": "設定素材動畫",
             "open_project_preview": "開啟剪輯工程預覽視窗",
             "record_project_preview": "錄製剪輯工程預覽",
             "export_project_video": "匯出剪輯工程成片",
@@ -2864,6 +2870,31 @@
             "list_caption_templates": "檢視範本與字型",
             "preview_caption_template": "預覽字幕動畫",
             "render_caption_template": "合成字幕影片"
+          },
+          "media_animation": {
+            "list_media_animations": "瀏覽素材動畫",
+            "preview_media_animation": "預覽素材動畫",
+            "render_media_animation": "算繪素材動畫"
+          },
+          "flower_text": {
+            "search_flower_text_presets": "搜尋花字預設",
+            "preview_flower_text_preset": "預覽花字",
+            "add_flower_text_preset": "新增花字"
+          },
+          "text_template": {
+            "search_text_templates": "搜尋文字範本",
+            "preview_text_template": "預覽文字範本",
+            "add_text_template_preset": "新增文字範本"
+          },
+          "video_effect": {
+            "search_video_effects": "搜尋影片特效",
+            "preview_video_effect": "預覽影片特效",
+            "set_video_effects": "設定影片特效"
+          },
+          "video_transition": {
+            "search_video_transitions": "搜尋轉場",
+            "preview_video_transition": "預覽轉場",
+            "set_video_transition": "設定轉場"
           },
           "text_animation": {
             "list_text_animations": "檢視文字動畫與字型",
@@ -7431,6 +7462,10 @@
     "editingMemory": {
       "title": "記憶與進化",
       "updatedAt": "更新於 {{time}}",
+      "unbound": "綁定工作空間後，剪輯設定和經驗會顯示在這裡。",
+      "loading": "正在載入記憶…",
+      "empty": "目前沒有記憶，剪輯設定和經驗會記錄在這裡。",
+      "error": "暫時無法讀取記憶。",
       "expand": "展開",
       "collapse": "收合",
       "more": "另有 {{count}} 則記憶",
@@ -7441,7 +7476,13 @@
         "captions": "字幕",
         "visuals": "畫面",
         "audio": "聲音",
-        "workflow": "工作流程"
+        "workflow": "工作流程",
+        "style": "樣式",
+        "config": "參數",
+        "script": "腳本",
+        "copy": "話術",
+        "keywords": "關鍵字",
+        "blocked_words": "封鎖字詞"
       }
     },
     "open": "開啟",

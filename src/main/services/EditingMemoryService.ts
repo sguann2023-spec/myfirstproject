@@ -9,7 +9,11 @@ import { OrderedTaskQueue } from './agents/database/orderedTaskQueue'
 import { hasWechatWorkspaceBinding, overlapsWechatWorkspace } from './agents/services/wechatWorkspaceProtection'
 import { resolveWorkspaceCwd } from './agents/services/workspaceCwd'
 
-export const EDITING_MEMORY_CATEGORIES = ['hook', 'structure', 'pacing', 'captions', 'visuals', 'audio', 'workflow'] as const
+export const EDITING_MEMORY_CATEGORIES = [
+  'hook', 'structure', 'pacing', 'captions', 'visuals', 'audio', 'workflow',
+  'style', 'config', 'script', 'copy', 'keywords', 'blocked_words'
+] as const
+const EXACT_TEXT_CATEGORIES = new Set<string>(['config', 'script', 'copy', 'keywords', 'blocked_words'])
 const MAX_ENTRIES = 32
 const MAX_TEXT_LENGTH = 450
 const MAX_TEXT_BYTES = 1000
@@ -18,9 +22,9 @@ const MEMORIES_DIRECTORY = 'EditingMemory'
 const categorySchema = z.enum(EDITING_MEMORY_CATEGORIES)
 const entryIdSchema = z.uuid()
 const textSchema = z.string().trim().min(1).max(MAX_TEXT_LENGTH)
-  .refine((value) => Buffer.byteLength(value, 'utf8') <= MAX_TEXT_BYTES && !/[\u0000-\u001f\u007f]/u.test(value),
-    { message: 'Use one short line describing a reusable editing idea.' })
-  .refine((value) => !/(?:https?:\/\/|file:\/\/|(?:^|[\s`"(])(?:[a-z]:[\\/]|\\\\|~?\/)[^\s])/iu.test(value),
+  .refine((value) => Buffer.byteLength(value, 'utf8') <= MAX_TEXT_BYTES && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value),
+    { message: 'Use concise editing content without unsupported control characters.' })
+  .refine((value) => !/(?:https?:\/\/|file:\/\/|(?:^|[\s`"(])(?:[a-z]:[\\/]|\\\\|~?\/(?!\/))[^\s])/iu.test(value),
     { message: 'Do not include links or file paths in an editing memory.' })
 const entrySchema = z.strictObject({
   id: entryIdSchema,
@@ -135,7 +139,8 @@ export class EditingMemoryStore {
       const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/gu, ' ').toLowerCase()
       const existing = id ? entries.find((entry) => entry.id === id) : undefined
       if (id && !existing) throw new EditingMemoryError('Editing idea not found in this workspace.')
-      const duplicate = entries.find((entry) => entry.category === category && normalized(entry.text) === normalized(text))
+      const sameText = (value: string) => EXACT_TEXT_CATEGORIES.has(category) ? value === text : normalized(value) === normalized(text)
+      const duplicate = entries.find((entry) => entry.category === category && sameText(entry.text))
       if (duplicate && !id) return { id: duplicate.id, changed: false }
       if (duplicate && duplicate.id !== id) throw new EditingMemoryError('This editing idea is already saved in another entry.')
       if (existing?.category === category && existing.text === text) return { id: existing.id, changed: false }

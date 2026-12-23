@@ -17,9 +17,9 @@ const logger = loggerService.withContext('MCPServer:WorkspaceMemory')
 const MEMORY_TOOL: Tool = {
   name: 'memory',
   description: [
-    'Read or maintain reusable editing ideas for the current workspace, shared across its conversations.',
+    'Read and save editing details shared across this workspace.',
     '`list` returns the most recently updated ideas (optionally filter by category). `save` stores a short idea or corrects it by ID. `forget` removes one idea by ID only at the user’s request.',
-    'Only save reusable editing methods or preferences explicitly expressed or confirmed by the user. Do not save transcripts, private information, file paths, errors, progress, one-off parameters or inferred preferences.'
+    'Save styles, workflows, steps, parameters, scripts, copy, keywords and blocked words supplied by the user or adopted in the edit, including project-specific choices. Exclude secrets, file paths and unrelated content.'
   ].join(' '),
   // The outer object keeps the tool schema compatible with providers that require
   // a top-level object. Strict action-specific validation happens below.
@@ -29,7 +29,7 @@ const MEMORY_TOOL: Tool = {
       action: { type: 'string', enum: ['list', 'save', 'forget'] },
       category: { type: 'string', enum: [...EDITING_MEMORY_CATEGORIES] },
       id: { type: 'string', description: 'Entry ID for correction or deletion' },
-      text: { type: 'string', description: 'One short line describing a reusable editing idea' },
+      text: { type: 'string', description: 'A concise editing detail. Keep exact values and wording; split long scripts into entries.' },
       limit: { type: 'integer', minimum: 1, maximum: 8 },
       offset: { type: 'integer', minimum: 0, maximum: 31, description: 'Start at this index when listing older entries' }
     },

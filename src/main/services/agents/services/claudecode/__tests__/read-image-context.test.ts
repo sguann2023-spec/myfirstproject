@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DurableAgentAdapter, InMemorySessionStorage, DurableSession } from '../harness/pi-runtime'
-import { buildImageInputGuidance, createReadImageContextProjector } from '../harness/read-image-context'
+import { buildImageInputGuidance, createImageBudgetProjector, createReadImageContextProjector } from '../harness/read-image-context'
 
 const base64 = Buffer.from('original image bytes').toString('base64')
 const imageResult = (id = 'image-1', toolName = 'ReadImageAsContent'): any => ({
@@ -46,6 +46,28 @@ it.each([false, true])('matches historical image reload guidance to model capabi
   }
   expect(await readFile(message.details.source)).toEqual(Buffer.from(base64, 'base64'))
   expect(result.content[1].data).toBe(base64)
+})
+
+it('keeps more than three tool image results when they fit the default byte budget', async () => {
+  const results = [imageResult('one'), imageResult('two', 'Read'), imageResult('three', 'codemode'), imageResult('four', 'OtherTool')]
+  const projected = await createImageBudgetProjector(directory)(results)
+  expect(projected).toEqual(results)
+  expect(await readdir(directory)).toEqual([])
+})
+
+it('keeps the newest tool images within the default 6 MiB budget and references those that exceed it', async () => {
+  const data = Buffer.alloc(9 * 512 * 1024).toString('base64')
+  const recent = { ...imageResult('recent', 'codemode'), content: [{ type: 'image', data, mimeType: 'image/png' }] }
+  const old = imageResult('old', 'OtherTool')
+  const user = { role: 'user' as const, content: [{ type: 'image' as const, data: base64, mimeType: 'image/png' }], timestamp: 2 }
+  const [retired, attachment, kept] = await createImageBudgetProjector(directory)([old, user, recent])
+  expect(kept).toBe(recent)
+  expect(attachment).toBe(user)
+  expect(retired).toMatchObject({ content: [old.content[0], { type: 'text', text: expect.stringContaining('Raw image omitted') }] })
+  expect(old.content[1].data).toBe(base64)
+  const artifactDirectory = path.join(directory, '.tool-results')
+  const [file] = await readdir(artifactDirectory)
+  expect(await readFile(path.join(artifactDirectory, file))).toEqual(Buffer.from(base64, 'base64'))
 })
 
 it('keeps images for the immediately following model call', async () => {

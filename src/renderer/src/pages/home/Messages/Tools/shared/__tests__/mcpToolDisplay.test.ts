@@ -199,6 +199,31 @@ describe('mcpToolDisplay', () => {
     })
   })
   it.each([
+    ['zh-CN', zhCn, '：'], ['zh-TW', zhTw, '：'], ['en-US', enUs, ': ']
+  ] as const)('localizes all preset MCP tools in %s', async (language, locale, colon) => {
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    const groups = {
+      media_animation: ['list_media_animations', 'preview_media_animation', 'render_media_animation'],
+      flower_text: ['search_flower_text_presets', 'preview_flower_text_preset', 'add_flower_text_preset'],
+      text_template: ['search_text_templates', 'preview_text_template', 'add_text_template_preset'],
+      video_effect: ['search_video_effects', 'preview_video_effect', 'set_video_effects'],
+      video_transition: ['search_video_transitions', 'preview_video_transition', 'set_video_transition']
+    } as const
+    const { servers, tools } = locale.message.tools.mcp
+    for (const key of Object.keys(groups) as (keyof typeof groups)[]) {
+      const server = key.replaceAll('_', '-')
+      const titles: Record<string, string> = tools[key]
+      expect(Object.keys(titles).sort()).toEqual([...groups[key]].sort())
+      for (const tool of groups[key]) {
+        const expected = `${servers[key]}${colon}${titles[tool]}`
+        for (const name of [`mcp__vectcut__${server}__${tool}`, `mcp__${server}__${tool}`, `${server}:${tool}`]) {
+          expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(expected)
+        }
+      }
+    }
+  })
+  it.each([
     ['scrapt', 'douyin_search_fetch_music_search'],
     ['search', 'web_search'],
     ['media-search', 'search_images'],
@@ -498,7 +523,7 @@ describe('mcpToolDisplay', () => {
       missingKeyHandler: missing, resources: { [language]: { translation: locale } } })
     // The server-level tools are declared in vectcut-project.ts, not in the shared tool table.
     const names = [...VECTCUT_PROJECT_TOOLS.map((tool) => tool.name),
-      'create_project', 'query_project', 'list_project', 'list_project_fonts', 'open_project_preview', 'capture_project_preview', 'control_project_preview', 'record_project_preview', 'export_project_video', 'add_code_layer', 'remove_code_layer']
+      'create_project', 'query_project', 'list_project', 'list_project_fonts', 'open_project_preview', 'capture_project_preview', 'control_project_preview', 'record_project_preview', 'export_project_video', 'add_code_layer', 'remove_code_layer', 'set_media_animation']
     expect(Object.keys(locale.message.tools.mcp.tools.vectcut_project).sort()).toEqual([...names].sort())
     for (const tool of names) {
       for (const name of [`mcp__vectcut__vectcut-project__${tool}`, `mcp__vectcut-project__${tool}`, `vectcut-project:${tool}`]) {
