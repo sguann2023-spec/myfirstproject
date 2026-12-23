@@ -1,194 +1,300 @@
 import { randomUUID } from 'node:crypto'
-import ipaddr from 'ipaddr.js'
 import { stat as fsStat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { loggerService } from '@logger'
+import { ossUploadService } from '@main/services/OssUploadService'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
-import { getVectcutStore } from './vectcut-store'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js'
 import { net } from 'electron'
+import ipaddr from 'ipaddr.js'
 
-import { ossUploadService } from '@main/services/OssUploadService'
+import { resolveSeedAudioSubmissionModel } from '../../shared/seedAudioRequest'
+import { validatePath } from './filesystem/types'
 import { notifyAudioGenerated } from './notify-audio-generated'
+import { getVectcutStore } from './vectcut-store'
 
 const logger = loggerService.withContext('MCPServer:SeedAudio')
 
 const API_HOST = 'https://open.vectcut.com'
-const SEED_AUDIO_GENERATE_ENDPOINT = '/llm/tts/seed_audio/generate'
+const SEED_AUDIO_ENDPOINTS = {
+  generate: '/llm/tts/seed_audio/generate',
+  dub: '/llm/tts/seed_audio/dub',
+  separate: '/llm/tts/seed_audio/separate'
+} as const
+type SeedAudioTask = keyof typeof SEED_AUDIO_ENDPOINTS
+const SEED_AUDIO_TIMEOUT_MS: Record<SeedAudioTask, number> = {
+  generate: 5 * 60_000,
+  dub: 15 * 60_000,
+  separate: 5 * 60_000
+}
+const EXTERNAL_TRACKING_TIMEOUT_MS = 35 * 60_000
+const TOKEN_REFRESH_TIMEOUT_MS = 30_000
 const OAUTH_TOKEN_URL = 'https://mlbd8l6vgi13-demo.authing.cn/oidc/token'
 const OAUTH_CLIENT_ID = '6901dd145dafc6f1f3143938'
 const OAUTH_CLIENT_SECRET = '16a94e467e927cc09b3c8dc7ec92d420'
-const DEFAULT_SEED_AUDIO_MODEL = 'seed-audio-1.0'
-
-// 根据火山方舟 seed-audio 文档约束：
-// - 参考音频最多 3 条，单条 ≤ 10MB，支持 wav/mp3/pcm/ogg_opus
-// - 参考图片最多 1 张，≤ 10MB，支持 jpeg/png/webp
-// - 图片参考与音频参考互斥
-const MAX_AUDIO_REFERENCES = 3
-const MAX_AUDIO_REFERENCE_BYTES = 10 * 1024 * 1024
-const SUPPORTED_AUDIO_EXTENSIONS = new Set(['wav', 'mp3', 'pcm', 'ogg', 'ogg_opus', 'opus'])
-const SUPPORTED_AUDIO_MIME = new Set([
-  'audio/wav',
-  'audio/x-wav',
-  'audio/wave',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/ogg',
-  'audio/opus',
-  'audio/pcm',
-  'audio/basic'
-])
-
-const MAX_IMAGE_REFERENCES = 1
+const MAX_SEED_AUDIO_15_AUDIO_REFERENCES = 6
+const MAX_SEED_AUDIO_15_AUDIO_BYTES = 15 * 1024 * 1024
 const MAX_IMAGE_REFERENCE_BYTES = 10 * 1024 * 1024
-const SUPPORTED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp'])
-const SUPPORTED_IMAGE_MIME = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp'])
+const MAX_SEPARATION_AUDIO_BYTES = 90 * 1024 * 1024
+const MAX_SEED_AUDIO_15_VIDEO_BYTES = 200 * 1024 * 1024
+const SEED_AUDIO_15_AUDIO_EXTENSIONS = new Set(['wav', 'mp3'])
+const SEED_AUDIO_15_VIDEO_EXTENSIONS = new Set(['mp4', 'mov'])
+const SEED_AUDIO_15_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'bmp', 'tiff', 'gif', 'heic', 'heif'])
 
 const FILE_UPLOAD_BUCKET = 'oss-hangzhou-mp4'
 const FILE_UPLOAD_REGION = 'oss-cn-hangzhou'
 const FILE_UPLOAD_FOLDER_TEMPLATE = 'agent_tmp/{uid}'
 const FILE_UPLOAD_AUDIO_PREFIX = 'vectcut_seed_audio_reference_'
 const FILE_UPLOAD_IMAGE_PREFIX = 'vectcut_seed_audio_image_reference_'
+const FILE_UPLOAD_VIDEO_PREFIX = 'vectcut_seed_audio_video_reference_'
 const FILE_UPLOAD_SIGN_EXPIRES_SECONDS = 60 * 60
 
-const GENERATE_SEED_AUDIO_TOOL: Tool = {
-  name: 'generate_seed_audio',
-  description:
-    'Generate rich audio with Doubao seed-audio from a creative prompt instead of plain TTS. Use this for prompt-based audio generation with optional speaker, reference audio, reference image, background music, sound effects, or multi-speaker style control. Reference audio and image inputs accept remote URLs, file:// URLs, or absolute local paths; local files are uploaded internally before submission. Constraints: up to 3 audio references (<=10MB each, wav/mp3/pcm/ogg_opus); up to 1 image reference (<=10MB, jpeg/png/webp); image and audio references are mutually exclusive. For on-camera real-person dubbing in AI video (lip-synced speech, NOT off-screen narration/voiceover), call this tool first to generate the voice track, then pass the returned url/filePath to generate_video as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}, preferring happywan / happywan-prime models.',
-  inputSchema: {
+const SEED_AUDIO_USE_CASES =
+  'Use Seed Audio for on-screen dialogue, avatars, expressive performances, ambience, music, and sound effects, not plain narration. Use this, not speech-generate (generate_speech), for in-scene speech and character dubbing or lip-sync in digital human/avatar videos, motion comics, and AI-generated videos (real or fictional characters), as well as expressive or dramatic voice performances, ambience, background music, and sound effects. Use generate_speech only for plain off-screen narration that no character is meant to speak.'
+
+const SEED_AUDIO_DIALOGUE_REFERENCE =
+  'For a speaking character in an AI-generated video, if suitable dialogue audio is not already available, generate it before the video. Use the exact lines, emotion, dramatic tension, pacing, and pauses; keep music, ambience, and effects out of the lip-sync reference.'
+
+const SEED_AUDIO_PROMPT_GUIDANCE =
+  'Optional prompt guidance: use only the details that serve the scene. For music, name the lead, backing and accents, with specific instruments, groove and texture. ' +
+  'Describe when layers enter, build, drop out or resolve, and what should stay clear in the mix. ' +
+  'Example: dry felt piano starts alone; muted cello and soft brushed snare enter after four bars; drop the drums and lower the piano under dialogue; end on a soft cello note. ' +
+  'For voices, describe distinctive timbre, accent and delivery of the exact lines. For ambience or effects, describe the space, what is near or far, and the material and timing of key sounds.'
+
+const AUDIO_REFERENCE_SCHEMA = {
+  type: 'string',
+  description: 'HTTP(S) URL, file:// URL, or workspace path to WAV/MP3 audio (up to 15 MiB locally for generation).'
+}
+const IMAGE_REFERENCE_SCHEMA = {
+  type: 'string',
+  description: 'HTTP(S) URL, file:// URL, or workspace path to an image (up to 10 MiB locally). Cannot be combined with other references.'
+}
+const VIDEO_REFERENCE_SCHEMA = {
+  type: 'string',
+  description: 'HTTP(S) URL, file:// URL, or workspace path to a video. Local MP4/MOV files are uploaded internally.'
+}
+const HTTP_URL_PATTERN = /^[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\\\s\x00-\x1f\x7f]+$/
+const PUBLIC_MEDIA_URL_SCHEMA = {
+  type: 'string', pattern: HTTP_URL_PATTERN.source, description: 'A publicly accessible HTTP(S) media URL.'
+}
+const MODEL_SCHEMA = {
+  type: ['string', 'null'],
+  description: 'Always submits with seed-audio-1.5. Omit the model or specify seed-audio-1.5; deprecated seed-audio-1.0 is treated as 1.5.'
+}
+const PROMPT_ALIASES = ['text_prompt', 'textPrompt', 'prompt', 'prompt_text', 'text']
+const PROMPT_SCHEMA = {
+  type: 'string',
+  description: 'Creative audio prompt. For dialogue, include the exact lines and who speaks; add timbre, delivery or pauses where helpful. For music, ambience or effects, describe the layers and how they change over time when useful.'
+}
+const VOICE_ID_SCHEMA = { type: 'string', description: 'A registered voice or speaker ID.' }
+const PUBLIC_VOICE_ID_SCHEMA = { ...VOICE_ID_SCHEMA, pattern: '^\\s*(?:speaker://)?[\\w.-]+\\s*$' }
+const AUDIO_CONFIG_SCHEMA = { type: 'object', description: 'Optional audio output configuration such as format, sample rate, or speech rate.' }
+const AUDIO_CONFIG_ALIASES = {
+  format: ['format'],
+  sample_rate: ['sample_rate', 'sampleRate'],
+  speech_rate: ['speech_rate', 'speechRate'],
+  loudness_rate: ['loudness_rate', 'loudnessRate'],
+  pitch_rate: ['pitch_rate', 'pitchRate'],
+  enable_subtitle: ['enable_subtitle', 'enableSubtitle']
+}
+const WATERMARK_ALIASES = { aigc_watermark: ['aigc_watermark', 'aigcWatermark'] }
+const WATERMARK_SCHEMA = { type: ['object', 'boolean'], description: 'Optional boolean watermark flag or watermark configuration object.' }
+const OUTPUT_FORMAT_SCHEMA = { type: 'string', enum: ['wav', 'mp3', 'pcm', 'ogg_opus'] }
+const INCLUDE_VIDEO = 'video_url'
+const INCLUDE_SUBTITLES = ['subtitles.srt', 'subtitles.jsonl']
+const INCLUDE_SOURCE_SUBTITLES = ['subtitles_source.srt', 'subtitles_source.jsonl']
+const includeSchema = (choices: string[]) => ({
+  type: 'array', items: { type: 'string', enum: choices }, uniqueItems: true,
+  description: 'Optional result URLs to include. Use video_url only when a video input is provided.'
+})
+
+const SEED_AUDIO_15_REFERENCE_ALIASES = {
+  audio_url: ['audio_url', 'audioUrl', 'reference_audio', 'referenceAudio'],
+  audio_data: ['audio_data', 'audioData'],
+  voice_id: ['voice_id', 'voiceId'],
+  speaker: ['speaker'],
+  image_url: ['image_url', 'imageUrl', 'reference_image', 'referenceImage'],
+  image_data: ['image_data', 'imageData'],
+  video_url: ['video_url', 'videoUrl', 'reference_video', 'referenceVideo']
+}
+type SeedAudioReferenceField = keyof typeof SEED_AUDIO_15_REFERENCE_ALIASES
+type SeedAudioReference = { field: SeedAudioReferenceField; value: string; name: string }
+
+const aliasProperties = (aliases: string[], schema: Record<string, unknown>) =>
+  Object.fromEntries(aliases.map(alias => [alias, schema]))
+const referenceProperties = (schemas: Partial<Record<SeedAudioReferenceField, Record<string, unknown>>>) =>
+  Object.fromEntries(Object.entries(schemas).flatMap(([field, schema]) =>
+    SEED_AUDIO_15_REFERENCE_ALIASES[field as SeedAudioReferenceField].map(alias => [alias, schema])))
+const oneOrMoreValues = (schema: Record<string, unknown>) => ({
+  anyOf: [{ type: 'array', items: schema }, schema]
+})
+
+function generateInputSchema(external: boolean): Tool['inputSchema'] {
+  const audioUrl = external ? { ...PUBLIC_MEDIA_URL_SCHEMA, description: 'Public HTTP(S) URL to WAV/MP3 audio.' } : AUDIO_REFERENCE_SCHEMA
+  const mediaProperties = referenceProperties({
+    audio_url: audioUrl,
+    image_url: external ? PUBLIC_MEDIA_URL_SCHEMA : IMAGE_REFERENCE_SCHEMA,
+    video_url: external ? PUBLIC_MEDIA_URL_SCHEMA : VIDEO_REFERENCE_SCHEMA,
+    voice_id: external ? PUBLIC_VOICE_ID_SCHEMA : VOICE_ID_SCHEMA,
+    speaker: external ? PUBLIC_VOICE_ID_SCHEMA : VOICE_ID_SCHEMA,
+    ...(external ? {} : {
+      audio_data: { type: 'string', description: 'Optional Base64 WAV/MP3 audio (up to 15 MiB decoded).' },
+      image_data: { type: 'string', description: 'Optional Base64 image (up to 10 MiB decoded).' }
+    })
+  })
+  const audioConfig = external ? {
+    ...AUDIO_CONFIG_SCHEMA,
+    additionalProperties: false,
+    properties: Object.fromEntries(Object.entries(AUDIO_CONFIG_ALIASES).flatMap(([field, aliases]) =>
+      aliases.map(alias => [alias, field === 'format' ? OUTPUT_FORMAT_SCHEMA : { type: field === 'enable_subtitle' ? 'boolean' : 'number' }])))
+  } : AUDIO_CONFIG_SCHEMA
+  const watermark = external ? {
+    ...WATERMARK_SCHEMA,
+    additionalProperties: false,
+    properties: aliasProperties(WATERMARK_ALIASES.aigc_watermark, { type: 'boolean' })
+  } : WATERMARK_SCHEMA
+
+  return {
     type: 'object',
+    additionalProperties: !external,
+    anyOf: PROMPT_ALIASES.map(alias => ({ required: [alias] })),
     properties: {
-      prompt: {
-        type: 'string',
-        description:
-          'Required prompt describing the target audio scene, speaking style, speakers, background music, or sound effects. This is not TTS input text.'
-      },
-      prompt_text: {
-        type: 'string',
-        description: 'Alias of prompt.'
-      },
-      textPrompt: {
-        type: 'string',
-        description: 'Backward-compatible alias of prompt.'
-      },
-      text_prompt: {
-        type: 'string',
-        description: 'Backward-compatible alias of prompt. Normalized to the upstream API field.'
-      },
-      model: {
-        type: 'string',
-        description: `Optional model name. Defaults to ${DEFAULT_SEED_AUDIO_MODEL}.`
-      },
-      voiceId: {
-        type: 'string',
-        description: 'Optional single voice ID. Can be combined with audio references, but not image references.'
-      },
-      voice_id: {
-        type: 'string',
-        description: 'Alias of voiceId.'
-      },
-      speaker: {
-        type: 'string',
-        description: 'Optional single speaker ID. Can be combined with audio references, but not image references.'
-      },
-      referenceAudios: {
-        type: 'array',
-        description:
-          'Optional reference audio inputs (<=3 items, <=10MB each, wav/mp3/pcm/ogg_opus). Remote URLs, file:// URLs, and absolute local paths are all accepted. Local files are uploaded internally before submission.',
+      ...aliasProperties(PROMPT_ALIASES, PROMPT_SCHEMA),
+      model: MODEL_SCHEMA,
+      ...mediaProperties,
+      ...aliasProperties(['referenceAudios', 'reference_audios'], oneOrMoreValues(audioUrl)),
+      ...aliasProperties(['voiceIds', 'voice_ids'], oneOrMoreValues(external ? PUBLIC_VOICE_ID_SCHEMA : VOICE_ID_SCHEMA)),
+      references: {
+        type: 'array', maxItems: 7, description: 'Ordered references, each with exactly one media field or voice ID. Top-level convenience fields are appended.',
         items: {
-          type: 'string'
+          type: 'object', properties: mediaProperties,
+          ...(external ? { additionalProperties: false, minProperties: 1, maxProperties: 1 } : {})
         }
       },
-      reference_audios: {
-        type: 'array',
-        description: 'Alias of referenceAudios.',
-        items: {
-          type: 'string'
-        }
-      },
-      audioUrl: {
-        type: 'string',
-        description:
-          'Optional single reference audio URL, file:// URL, or absolute local path. Local files are uploaded internally. Convenience field equivalent to referenceAudios with one item.'
-      },
-      audio_url: {
-        type: 'string',
-        description: 'Alias of audioUrl.'
-      },
-      audioData: {
-        type: 'string',
-        description: 'Optional base64-encoded reference audio data (<=10MB).'
-      },
-      audio_data: {
-        type: 'string',
-        description: 'Alias of audioData.'
-      },
-      referenceImage: {
-        type: 'string',
-        description:
-          'Optional reference image URL, file:// URL, or absolute local path (<=10MB, jpeg/png/webp). Local files are uploaded internally. Cannot be used together with audio references or speaker.'
-      },
-      reference_image: {
-        type: 'string',
-        description: 'Alias of referenceImage.'
-      },
-      imageUrl: {
-        type: 'string',
-        description:
-          'Optional reference image URL (deprecated alias of referenceImage; local paths also supported and uploaded internally).'
-      },
-      image_url: {
-        type: 'string',
-        description: 'Alias of imageUrl.'
-      },
-      imageData: {
-        type: 'string',
-        description: 'Optional base64-encoded reference image data (<=10MB, jpeg/png/webp).'
-      },
-      image_data: {
-        type: 'string',
-        description: 'Alias of imageData.'
-      },
-      audioConfig: {
-        type: 'object',
-        description: 'Optional audio output configuration such as format, sample rate, or speech rate.'
-      },
-      audio_config: {
-        type: 'object',
-        description: 'Alias of audioConfig.'
-      },
-      watermark: {
-        type: 'object',
-        description: 'Optional watermark configuration.'
-      }
-    },
-    required: ['prompt'],
-    additionalProperties: true
+      include: includeSchema([INCLUDE_VIDEO, ...INCLUDE_SUBTITLES]),
+      ...aliasProperties(['output_format', 'outputFormat'], OUTPUT_FORMAT_SCHEMA),
+      ...aliasProperties(['audio_config', 'audioConfig'], audioConfig),
+      watermark
+    }
   }
 }
 
-// Validate aliases before normalization; never probe user URLs. DNS/redirect
-// enforcement remains the backend downloader's responsibility.
-function validateExternalMedia(value: unknown, field = '') {
-  const media = /url|reference|image|audio|source|path|file|data/i.test(field)
-  if (/data|path|file/i.test(field) && value != null) throw new Error(`'${field}' is not allowed externally; use public HTTP(S) URLs`)
-  if (Array.isArray(value)) { value.forEach(item => validateExternalMedia(item, field)); return }
-  if (value && typeof value === 'object') {
-    for (const [key, item] of Object.entries(value)) validateExternalMedia(item, key)
-    return
+const GENERATE_SEED_AUDIO_TOOL: Tool = {
+  name: 'generate_seed_audio',
+  description: SEED_AUDIO_USE_CASES + ' ' + SEED_AUDIO_DIALOGUE_REFERENCE + ' ' + SEED_AUDIO_PROMPT_GUIDANCE + ' ' +
+    'Pass the returned url or filePath to generate_video in content as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. ' +
+    'Seed Audio 1.5 accepts up to 6 audio/voice references (WAV/MP3, <=15 MiB per local audio) plus 1 video, or 1 image alone (<=10 MiB). ' +
+    'Use references for exact ordering. Local media must be in the workspace.',
+  inputSchema: generateInputSchema(false)
+}
+const EXTERNAL_SUBMIT_TOOL: Tool = {
+  name: 'submit',
+  description: SEED_AUDIO_USE_CASES + ' ' + SEED_AUDIO_DIALOGUE_REFERENCE + ' ' + SEED_AUDIO_PROMPT_GUIDANCE + ' ' +
+    'Submit Seed Audio 1.5 generation and poll task_status for the generated audio url, then pass that URL as reference_audio to video generation. ' +
+    'Media inputs must be public HTTP(S) URLs. Use up to 6 WAV/MP3 or registered voice references plus 1 video, or 1 image alone. ' +
+    'Returns a process-local task_id; tasks expire after 1 hour, do not survive restarts, and are capped at 100.',
+  inputSchema: generateInputSchema(true)
+}
+const validateExternalSubmit = new AjvJsonSchemaValidator().getValidator(EXTERNAL_SUBMIT_TOOL.inputSchema)
+
+const DUB_SEED_AUDIO_TOOL: Tool = {
+  name: 'dub_seed_audio',
+  description: 'Translate and re-voice dialogue in an existing video with Seed Audio 1.5. Returns dubbed audio and optional video and subtitle URLs. Dubbing may take several minutes; if the request times out, completion and billing are unknown.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      model: MODEL_SCHEMA,
+      video_url: VIDEO_REFERENCE_SCHEMA,
+      videoUrl: VIDEO_REFERENCE_SCHEMA,
+      target_language: { type: 'string', description: 'Target language code, e.g. en, zh, ja, or es-ES.' },
+      targetLanguage: { type: 'string', description: 'Alias of target_language.' },
+      dubbing_config: { type: 'object', properties: {
+        target_language: { type: 'string' },
+        dialogue_enhancement: { type: 'string', enum: ['off', 'low', 'medium', 'high'] },
+        custom_subtitle: { type: 'object', properties: { format: { const: 'srt' }, url: { type: 'string' } }, required: ['format', 'url'] },
+        glossaries: { type: 'array', maxItems: 20, items: { type: 'object', properties: { source: { type: 'string' }, target: { type: 'string' } }, required: ['source'] } }
+      } },
+      include: includeSchema([INCLUDE_VIDEO, ...INCLUDE_SUBTITLES, ...INCLUDE_SOURCE_SUBTITLES]),
+      output_format: OUTPUT_FORMAT_SCHEMA,
+      audio_config: AUDIO_CONFIG_SCHEMA,
+      watermark: WATERMARK_SCHEMA
+    },
+    allOf: [
+      { anyOf: [{ required: ['video_url'] }, { required: ['videoUrl'] }] },
+      { anyOf: [{ required: ['target_language'] }, { required: ['targetLanguage'] }, { required: ['dubbing_config'] }, { required: ['dubbingConfig'] }] }
+    ]
   }
-  if (!media || /^(voice_id|speaker)$/i.test(field)) return
-  if (typeof value !== 'string' || !value || /[\\\s]/.test(value)) throw new Error(`'${field}' requires public HTTP(S) URLs`)
+}
+
+const SEPARATE_SEED_AUDIO_TOOL: Tool = {
+  name: 'separate_seed_audio',
+  description: 'Separate an existing WAV/MP3 into requested speaker, sound effects, music, or composite tracks using Seed Audio 1.5. Returns the individual tracks and one task-level billing record.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      model: MODEL_SCHEMA,
+      ...aliasProperties(PROMPT_ALIASES, { type: 'string', description: 'Describe which audio components to separate, e.g. isolate dialogue and background music.' }),
+      audio_url: { type: 'string', description: 'HTTP(S) URL, file:// URL, or workspace path to a WAV/MP3 (up to 90 MiB locally).' },
+      audioUrl: { type: 'string', description: 'Alias of audio_url.' },
+      audio_data: { type: 'string', description: 'Base64 WAV/MP3 input (up to 90 MiB decoded), instead of audio_url.' },
+      audioData: { type: 'string', description: 'Alias of audio_data.' },
+      output_format: OUTPUT_FORMAT_SCHEMA,
+      audio_config: AUDIO_CONFIG_SCHEMA,
+      watermark: WATERMARK_SCHEMA
+    },
+    allOf: [
+      { anyOf: PROMPT_ALIASES.map(alias => ({ required: [alias] })) },
+      { anyOf: [{ required: ['audio_url'] }, { required: ['audioUrl'] }, { required: ['audio_data'] }, { required: ['audioData'] }] }
+    ]
+  }
+}
+
+const EXTERNAL_AUDIO_URL_FIELDS = new Set([...SEED_AUDIO_15_REFERENCE_ALIASES.audio_url, 'reference_audios', 'referenceAudios'])
+const EXTERNAL_MEDIA_URL_FIELDS = new Set([
+  ...EXTERNAL_AUDIO_URL_FIELDS, ...SEED_AUDIO_15_REFERENCE_ALIASES.image_url, ...SEED_AUDIO_15_REFERENCE_ALIASES.video_url
+])
+
+// Run after schema validation, but before normalization can hide a losing alias.
+// Never probe a user URL; DNS policy remains the backend's responsibility.
+function validateExternalMedia(args: Record<string, unknown>) {
+  const validateUrls = (source: Record<string, unknown>) => {
+    for (const [field, value] of Object.entries(source)) {
+      if (!EXTERNAL_MEDIA_URL_FIELDS.has(field)) continue
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const url = requirePublicHttpUrl(item, field)
+        if (EXTERNAL_AUDIO_URL_FIELDS.has(field)) validateRemoteAudioFormat(url, field)
+      }
+    }
+  }
+  validateUrls(args)
+  if (Array.isArray(args.references)) args.references.forEach(validateUrls)
+}
+
+function requirePublicHttpUrl(value: unknown, field: string): URL {
+  if (typeof value !== 'string' || !HTTP_URL_PATTERN.test(value)) {
+    invalidParams(`'${field}' requires public HTTP(S) URLs`)
+  }
   let url: URL
-  try { url = new URL(value) } catch { throw new Error(`'${field}' requires public HTTP(S) URLs`) }
+  try { url = new URL(value) } catch { invalidParams(`'${field}' requires public HTTP(S) URLs`) }
   const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '')
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-      (!ipaddr.isValid(host) && !host.includes('.')) || /(^|\.)(localhost|local|internal|test|invalid)$/.test(host) ||
+  if (url.username || url.password ||
+      (!ipaddr.isValid(host) && !host.includes('.')) || /(^|\.)(localhost|local|internal|test|invalid|lan|corp|home|intranet)$/.test(host) ||
       (ipaddr.isValid(host) && ipaddr.parse(host).range() !== 'unicast')) {
-    throw new Error(`'${field}' requires public HTTP(S) URLs, not local/private addresses`)
+    invalidParams(`'${field}' requires public HTTP(S) URLs, not local/private addresses`)
+  }
+  return url
+}
+
+function validateRemoteAudioFormat(url: URL, field: string) {
+  // Only a recognizable audio suffix on the pathname is conclusive; ignore host, query and fragment.
+  let pathname = url.pathname
+  try { pathname = decodeURIComponent(pathname) } catch { /* Keep the literal path if decoding fails. */ }
+  if (/\.(pcm|ogg|ogg_opus|opus|m4a)$/i.test(pathname)) {
+    invalidParams(`'${field}' only supports WAV/MP3 audio`)
   }
 }
 
@@ -210,16 +316,42 @@ type SeedAudioGenerateResponse = {
   [key: string]: unknown
 }
 
-const SEED_AUDIO_FIELD_ALIASES: Record<string, string> = {
-  prompt: 'text_prompt',
-  prompt_text: 'text_prompt',
-  textPrompt: 'text_prompt',
-  voiceId: 'voice_id',
-  audioUrl: 'audio_url',
-  audioData: 'audio_data',
-  imageUrl: 'image_url',
-  imageData: 'image_data',
-  audioConfig: 'audio_config'
+function invalidParams(message: string): never {
+  throw new McpError(ErrorCode.InvalidParams, message)
+}
+
+function seedAudioObject(value: unknown, field: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalidParams(`'${field}' must be an object`)
+  return value as Record<string, unknown>
+}
+
+function firstSeedAudioValue(args: Record<string, unknown>, ...aliases: string[]): unknown {
+  return aliases.map(alias => args[alias]).find(value => value != null)
+}
+
+function seedAudioText(args: Record<string, unknown>, ...aliases: string[]): string | undefined {
+  for (const alias of aliases) {
+    const value = args[alias]
+    if (value == null) continue
+    if (typeof value !== 'string') invalidParams(`'${alias}' must be a string`)
+    if (value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+function selectSeedAudioOptions(options: Record<string, unknown>, aliases: Record<string, string[]>) {
+  const selected: Record<string, unknown> = {}
+  for (const [field, names] of Object.entries(aliases)) {
+    const value = firstSeedAudioValue(options, ...names)
+    if (value !== undefined) selected[field] = value
+  }
+  return selected
+}
+
+function referenceKind(field: SeedAudioReferenceField): 'audio' | 'image' | 'video' {
+  if (field === 'video_url') return 'video'
+  if (field === 'image_url' || field === 'image_data') return 'image'
+  return 'audio'
 }
 
 const DATA_URL_PATTERN = /^data:([^;,]+)?;base64,(.+)$/i
@@ -233,15 +365,6 @@ const parseBase64DataUrl = (value: string): { mediaType: string; data: string } 
     mediaType: String(match[1] || '').trim(),
     data: String(match[2] || '').trim()
   }
-}
-
-const getFileExtensionFromName = (source: string): string => {
-  const normalized = String(source || '').trim().toLowerCase()
-  if (!normalized) return ''
-  const cleaned = normalized.split('?')[0].split('#')[0]
-  const idx = cleaned.lastIndexOf('.')
-  if (idx < 0 || idx === cleaned.length - 1) return ''
-  return cleaned.slice(idx + 1)
 }
 
 class SeedAudioServer {
@@ -278,9 +401,9 @@ class SeedAudioServer {
   private setupHandlers(mcpServer: McpServer) {
     mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: this.options.external ? [
-        { ...GENERATE_SEED_AUDIO_TOOL, name: 'submit', description: 'Start audio generation and immediately return a process-local task_id. Public HTTP(S) references only. Tasks expire after 1 hour; server restart loses tasks; maximum 100 retained tasks. No durable backend async API is documented in this integration. For on-camera real-person video dubbing (not off-screen narration), generate the voice here first, then feed the result as reference_audio to video generation, preferring happywan / happywan-prime.', inputSchema: { ...GENERATE_SEED_AUDIO_TOOL.inputSchema, properties: Object.fromEntries(Object.entries(GENERATE_SEED_AUDIO_TOOL.inputSchema.properties || {}).filter(([key]) => !/data/i.test(key)).map(([key, schema]) => [key, /url|reference/i.test(key) ? { ...schema, description: 'Optional publicly accessible HTTP(S) reference URL(s) only; no local paths, file URLs, or data.' } : schema])) } },
+        EXTERNAL_SUBMIT_TOOL,
         { name: 'task_status', description: 'Read one process-local task snapshot without waiting. Returns full result, billing, or failure. Only available on the submitting server instance.', inputSchema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] } }
-      ] : [GENERATE_SEED_AUDIO_TOOL]
+      ] : [GENERATE_SEED_AUDIO_TOOL, DUB_SEED_AUDIO_TOOL, SEPARATE_SEED_AUDIO_TOOL]
     }))
 
     mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -302,7 +425,11 @@ class SeedAudioServer {
         }
         switch (toolName) {
           case 'generate_seed_audio':
-            return await this.generateSeedAudio(args as Record<string, unknown>)
+            return await this.generateSeedAudio(args)
+          case 'dub_seed_audio':
+            return await this.runSeedAudioMediaTask('dub', args)
+          case 'separate_seed_audio':
+            return await this.runSeedAudioMediaTask('separate', args)
           default:
             throw new McpError(ErrorCode.MethodNotFound, `Unknown tool: ${toolName}`)
         }
@@ -322,15 +449,15 @@ class SeedAudioServer {
     try {
       const filePath = await notifyAudioGenerated({ workspaceRoot: this.options.workspaceRoot,
         runtimeSessionId: this.options.runtimeSessionId, audioUrl: result.url,
-        text: String(result.text_prompt || ''), durationSeconds: result.duration_seconds })
+        text: String(result.text_prompt || ''), durationSeconds: result.duration_seconds,
+        consumedPoints: this.settledPoints(result) })
       if (filePath) { result.filePath = filePath; result.file_path = filePath; delete result.saveError }
     } catch (error) { result.saveError = `Generation succeeded but saving failed: ${error instanceof Error ? error.message : String(error)}` }
   }
 
   private async submitExternalTask(args: Record<string, unknown>) {
-    validateExternalMedia(args)
     // Validate and normalize before allocating a task; URL inputs require no I/O.
-    const prepared = await this.buildSeedAudioPayload(args)
+    const prepared = await this.buildSeedAudio15Payload(args, 'generate')
     for (const [id, task] of this.tasks) {
       if (task.status !== 'running' && Date.now() - task.updatedAt > 3600_000) this.tasks.delete(id)
     }
@@ -339,24 +466,21 @@ class SeedAudioServer {
     const task: { status: string; updatedAt: number; result?: Record<string, unknown> } = { status: 'running', updatedAt: Date.now() }
     this.tasks.set(taskId, task)
     void (async () => {
-      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        // Bound the entire operation, including token refresh and response body parsing.
-        const { response, result } = await Promise.race([
-          (async () => {
-            const response = await this.requestWithAuth(prepared.payload)
+        const { response, result } = await this.withRequestDeadline(
+          EXTERNAL_TRACKING_TIMEOUT_MS, 'Generation tracking', async signal => {
+            const response = await this.requestWithAuth(prepared.payload, 'generate', signal)
             const result = await response.json() as Record<string, unknown>
             return { response, result }
-          })(),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Generation tracking timed out; backend completion and billing are unknown')), 35 * 60 * 1000) })
-        ])
+          }
+        )
         task.result = result
         task.status = !response.ok || result.success === false || ['failed', 'error', 'cancelled'].includes(String(result.status)) ? 'failed' : 'completed'
         if (task.status === 'completed') await this.saveExternalAudioResult(result)
       } catch (error) {
         task.status = 'failed'
         task.result = { error: error instanceof Error ? error.message : String(error) }
-      } finally { if (timer) clearTimeout(timer); task.updatedAt = Date.now() }
+      } finally { task.updatedAt = Date.now() }
     })()
     return this.formatJsonResult({ task_id: taskId, status: 'submitted', action: 'submit', tracking: 'process_local', expires_in_seconds: 3600, polling_hint: 'Call task_status on this server instance. Restart loses tasks.' })
   }
@@ -385,6 +509,12 @@ class SeedAudioServer {
   }
 
   private async refreshAccessToken(refreshToken: string): Promise<string> {
+    return this.withRequestDeadline(TOKEN_REFRESH_TIMEOUT_MS, 'Token refresh', signal =>
+      this.fetchRefreshedAccessToken(refreshToken, signal)
+    )
+  }
+
+  private async fetchRefreshedAccessToken(refreshToken: string, signal: AbortSignal): Promise<string> {
     const body = new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
@@ -397,7 +527,8 @@ class SeedAudioServer {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded'
       },
-      body
+      body,
+      signal
     })
 
     if (!response.ok) {
@@ -411,6 +542,7 @@ class SeedAudioServer {
       expires_in?: number
     }
 
+    signal.throwIfAborted()
     const accessToken = String(payload.access_token || '').trim()
     if (!accessToken) {
       throw new Error('Token refresh returned no access token')
@@ -429,26 +561,61 @@ class SeedAudioServer {
     return accessToken
   }
 
-  private async requestWithAuth(body: Record<string, unknown>): Promise<Response> {
-    const token = await this.ensureValidAccessToken()
+  private async withRequestDeadline<T>(ms: number, label: string, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error(`${label} timed out; backend completion, output duration, and billing are unknown. Do not automatically retry.`)
+        reject(error)
+        controller.abort(error)
+      }, ms)
+    })
+    try {
+      return await Promise.race([request(controller.signal), timeout])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
 
-    const doFetch = async (accessToken: string): Promise<Response> =>
-      net.fetch(`${API_HOST}${SEED_AUDIO_GENERATE_ENDPOINT}`, {
+  private async requestWithAuth(body: Record<string, unknown>, task: SeedAudioTask, signal: AbortSignal): Promise<Response> {
+    const token = await this.ensureValidAccessToken()
+    const requestBody = JSON.stringify(body)
+    const doFetch = async (accessToken: string): Promise<Response> => {
+      signal.throwIfAborted()
+      return net.fetch(`${API_HOST}${SEED_AUDIO_ENDPOINTS[task]}`, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(body),
-        ...(this.options.external ? { signal: AbortSignal.timeout(35 * 60 * 1000) } : {})
+        body: requestBody,
+        signal
       })
+    }
 
     let response = await doFetch(token)
     if (response.status === 401) {
+      signal.throwIfAborted()
+      void response.body?.cancel().catch(() => {})
       const refreshedToken = await this.ensureValidAccessToken(true)
       response = await doFetch(refreshedToken)
     }
     return response
+  }
+
+  private async requestSeedAudioResult(task: SeedAudioTask, payload: Record<string, unknown>) {
+    return this.withRequestDeadline(SEED_AUDIO_TIMEOUT_MS[task], `Seed Audio ${task}`, async signal => {
+      const response = await this.requestWithAuth(payload, task, signal)
+      if (!response.ok) {
+        const body = await response.text().catch(() => '')
+        const note = [408, 504].includes(response.status)
+          ? ' Backend completion, output duration, and billing are unknown; do not automatically retry.' : ''
+        throw new Error(`Seed Audio ${task} failed (${response.status}): ${body || 'unknown error'}.${note}`)
+      }
+      return await response.json() as SeedAudioGenerateResponse
+    })
   }
 
   private formatJsonResult(payload: Record<string, unknown>) {
@@ -473,394 +640,243 @@ class SeedAudioServer {
     return raw
   }
 
-  private validateAudioExtension(filePath: string, fieldName: string) {
-    const ext = getFileExtensionFromName(filePath)
-    if (!ext || !SUPPORTED_AUDIO_EXTENSIONS.has(ext)) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' only supports wav/mp3/pcm/ogg_opus (got: ${ext || 'unknown'})`
-      )
-    }
-  }
-
-  private validateImageExtension(filePath: string, fieldName: string) {
-    const ext = getFileExtensionFromName(filePath)
-    if (!ext || !SUPPORTED_IMAGE_EXTENSIONS.has(ext)) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' only supports jpeg/png/webp (got: ${ext || 'unknown'})`
-      )
-    }
-  }
-
-  private validateAudioMimeType(mimeType: string, fieldName: string) {
-    const normalized = String(mimeType || '').trim().toLowerCase()
-    if (!normalized) return
-    if (!SUPPORTED_AUDIO_MIME.has(normalized) && !normalized.startsWith('audio/')) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' only supports wav/mp3/pcm/ogg_opus (got MIME: ${normalized})`
-      )
-    }
-  }
-
-  private validateImageMimeType(mimeType: string, fieldName: string) {
-    const normalized = String(mimeType || '').trim().toLowerCase()
-    if (!normalized) return
-    if (!SUPPORTED_IMAGE_MIME.has(normalized)) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' only supports jpeg/png/webp (got MIME: ${normalized})`
-      )
-    }
-  }
-
-  private async prepareAudioReferenceUrl(input: unknown, fieldName: string): Promise<string> {
-    const normalizedSource = this.normalizeLocalPath(String(input || ''), fieldName)
-    const parsedDataUrl = parseBase64DataUrl(normalizedSource)
-
-    if (parsedDataUrl) {
-      this.validateAudioMimeType(parsedDataUrl.mediaType, fieldName)
-      const buffer = Buffer.from(parsedDataUrl.data, 'base64')
-      if (buffer.length > MAX_AUDIO_REFERENCE_BYTES) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `'${fieldName}' exceeds 10MB limit (got ${buffer.length} bytes)`
-        )
+  private collectSeedAudio15References(args: Record<string, unknown>) {
+    const references: SeedAudioReference[] = []
+    const readReferences = (source: Record<string, unknown>, name?: string) => {
+      const items: SeedAudioReference[] = []
+      for (const [field, aliases] of Object.entries(SEED_AUDIO_15_REFERENCE_ALIASES) as [SeedAudioReferenceField, string[]][]) {
+        const value = seedAudioText(source, ...aliases)
+        if (value) items.push({ field, value, name: name ? `${name}.${field}` : field })
       }
-      const uploaded = await ossUploadService.uploadImageBase64(parsedDataUrl.data, parsedDataUrl.mediaType)
-      return uploaded.publicUrl
+      return items
     }
-
-    if (isHttpLikeUrl(normalizedSource)) {
-      return normalizedSource
-    }
-
-    if (!path.isAbsolute(normalizedSource)) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' must be a remote URL, file:// URL, or absolute local path`
-      )
-    }
-
-    this.validateAudioExtension(normalizedSource, fieldName)
-    const stats = await fsStat(normalizedSource)
-    if (!stats.isFile()) {
-      throw new McpError(ErrorCode.InvalidParams, `'${fieldName}' must point to a local file`)
-    }
-    if (stats.size > MAX_AUDIO_REFERENCE_BYTES) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' exceeds 10MB limit (got ${stats.size} bytes)`
-      )
-    }
-
-    const uploaded = await ossUploadService.uploadLocalFile(normalizedSource, {
-      bucket: FILE_UPLOAD_BUCKET,
-      region: FILE_UPLOAD_REGION,
-      folder: FILE_UPLOAD_FOLDER_TEMPLATE,
-      objectKeyPrefix: FILE_UPLOAD_AUDIO_PREFIX,
-      signExpiresSeconds: FILE_UPLOAD_SIGN_EXPIRES_SECONDS
-    })
-    return uploaded.signedPublicUrl
-  }
-
-  private async prepareImageReferenceUrl(input: unknown, fieldName: string): Promise<string> {
-    const normalizedSource = this.normalizeLocalPath(String(input || ''), fieldName)
-    const parsedDataUrl = parseBase64DataUrl(normalizedSource)
-
-    if (parsedDataUrl) {
-      this.validateImageMimeType(parsedDataUrl.mediaType, fieldName)
-      const buffer = Buffer.from(parsedDataUrl.data, 'base64')
-      if (buffer.length > MAX_IMAGE_REFERENCE_BYTES) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          `'${fieldName}' exceeds 10MB limit (got ${buffer.length} bytes)`
-        )
-      }
-      const uploaded = await ossUploadService.uploadImageBase64(parsedDataUrl.data, parsedDataUrl.mediaType)
-      return uploaded.publicUrl
-    }
-
-    if (isHttpLikeUrl(normalizedSource)) {
-      return normalizedSource
-    }
-
-    if (!path.isAbsolute(normalizedSource)) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' must be a remote URL, file:// URL, or absolute local path`
-      )
-    }
-
-    this.validateImageExtension(normalizedSource, fieldName)
-    const stats = await fsStat(normalizedSource)
-    if (!stats.isFile()) {
-      throw new McpError(ErrorCode.InvalidParams, `'${fieldName}' must point to a local file`)
-    }
-    if (stats.size > MAX_IMAGE_REFERENCE_BYTES) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' exceeds 10MB limit (got ${stats.size} bytes)`
-      )
-    }
-
-    const uploaded = await ossUploadService.uploadLocalFile(normalizedSource, {
-      bucket: FILE_UPLOAD_BUCKET,
-      region: FILE_UPLOAD_REGION,
-      folder: FILE_UPLOAD_FOLDER_TEMPLATE,
-      objectKeyPrefix: FILE_UPLOAD_IMAGE_PREFIX,
-      signExpiresSeconds: FILE_UPLOAD_SIGN_EXPIRES_SECONDS
-    })
-    return uploaded.signedPublicUrl
-  }
-
-  private async validateAudioDataField(value: unknown, fieldName: string): Promise<string> {
-    const raw = String(value || '').trim()
-    if (!raw) {
-      throw new McpError(ErrorCode.InvalidParams, `'${fieldName}' is empty`)
-    }
-    const parsed = parseBase64DataUrl(raw)
-    const base64 = parsed ? parsed.data : raw
-    if (parsed) {
-      this.validateAudioMimeType(parsed.mediaType, fieldName)
-    }
-    const buffer = Buffer.from(base64, 'base64')
-    if (buffer.length === 0) {
-      throw new McpError(ErrorCode.InvalidParams, `'${fieldName}' is not valid base64 audio data`)
-    }
-    if (buffer.length > MAX_AUDIO_REFERENCE_BYTES) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' exceeds 10MB limit (got ${buffer.length} bytes)`
-      )
-    }
-    return base64
-  }
-
-  private async validateImageDataField(value: unknown, fieldName: string): Promise<string> {
-    const raw = String(value || '').trim()
-    if (!raw) {
-      throw new McpError(ErrorCode.InvalidParams, `'${fieldName}' is empty`)
-    }
-    const parsed = parseBase64DataUrl(raw)
-    const base64 = parsed ? parsed.data : raw
-    if (parsed) {
-      this.validateImageMimeType(parsed.mediaType, fieldName)
-    }
-    const buffer = Buffer.from(base64, 'base64')
-    if (buffer.length === 0) {
-      throw new McpError(ErrorCode.InvalidParams, `'${fieldName}' is not valid base64 image data`)
-    }
-    if (buffer.length > MAX_IMAGE_REFERENCE_BYTES) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `'${fieldName}' exceeds 10MB limit (got ${buffer.length} bytes)`
-      )
-    }
-    return base64
-  }
-
-  private async buildSeedAudioPayload(args: Record<string, unknown>) {
-    const rawPrompt =
-      typeof args.prompt === 'string'
-        ? args.prompt
-        : typeof args.prompt_text === 'string'
-          ? args.prompt_text
-          : typeof args.textPrompt === 'string'
-            ? args.textPrompt
-            : args.text_prompt
-    const prompt = typeof rawPrompt === 'string' ? rawPrompt.trim() : ''
-    if (!prompt) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        "'prompt' is required for generate_seed_audio (textPrompt/text_prompt are compatibility aliases)"
-      )
-    }
-
-    const payload: Record<string, unknown> = {}
-    for (const [rawKey, value] of Object.entries(args)) {
-      if (value === undefined) continue
-      // 收集参考资源相关字段，稍后统一处理
-      if (
-        rawKey === 'referenceAudios' ||
-        rawKey === 'reference_audios' ||
-        rawKey === 'referenceImage' ||
-        rawKey === 'reference_image'
-      ) {
-        continue
-      }
-      const key = SEED_AUDIO_FIELD_ALIASES[rawKey] ?? rawKey
-      payload[key] = value
-    }
-
-    payload.text_prompt = prompt
-    payload.model =
-      typeof payload.model === 'string' && String(payload.model).trim()
-        ? String(payload.model).trim()
-        : DEFAULT_SEED_AUDIO_MODEL
-
-    // 聚合音频参考输入：audioUrl / audio_url / referenceAudios / reference_audios
-    const audioInputs: string[] = []
-    const pushAudioInput = (value: unknown) => {
-      if (Array.isArray(value)) {
-        value.forEach((item) => {
-          if (typeof item === 'string' && item.trim()) audioInputs.push(item.trim())
-        })
-      } else if (typeof value === 'string' && value.trim()) {
-        audioInputs.push(value.trim())
+    if (args.references != null) {
+      if (!Array.isArray(args.references)) invalidParams("'references' must be an array")
+      for (const [i, item] of args.references.entries()) {
+        const name = `references[${i}]`
+        const items = readReferences(seedAudioObject(item, name), name)
+        if (items.length !== 1) invalidParams(`'${name}' must contain exactly one media field or voice ID`)
+        references.push(items[0])
       }
     }
-    pushAudioInput(args.referenceAudios)
-    pushAudioInput(args.reference_audios)
-    // audio_url 已经在 payload 里，取出后由数组统一控制
-    if (typeof payload.audio_url === 'string' && payload.audio_url.trim()) {
-      audioInputs.push(payload.audio_url.trim())
-    }
-    delete payload.audio_url
-
-    // 聚合图片参考输入
-    const imageInputs: string[] = []
-    if (typeof args.referenceImage === 'string' && args.referenceImage.trim()) {
-      imageInputs.push(args.referenceImage.trim())
-    }
-    if (typeof args.reference_image === 'string' && args.reference_image.trim()) {
-      imageInputs.push(args.reference_image.trim())
-    }
-    if (typeof payload.image_url === 'string' && payload.image_url.trim()) {
-      imageInputs.push(payload.image_url.trim())
-    }
-    delete payload.image_url
-
-    // 聚合音色 ID（voice_id / voice_ids）：火山 Seed Audio HTTP API 接受
-    //   references: [{voice_id: 'gv_xxx'}]
-    // 顶层 voice_id 字段也兼容（旧链路），这里统一归到 voiceIdInputs 后再放进 references。
-    const voiceIdInputs: string[] = []
-    const pushVoiceIdInput = (value: unknown) => {
-      if (Array.isArray(value)) {
-        value.forEach((item) => {
-          if (typeof item === 'string' && item.trim()) voiceIdInputs.push(item.trim())
-        })
-      } else if (typeof value === 'string' && value.trim()) {
-        voiceIdInputs.push(value.trim())
+    // Only the explicit array can express cross-type ordering. Append convenience inputs
+    // deterministically without deduplicating positions used by the prompt.
+    const append = (field: SeedAudioReferenceField, ...aliases: string[]) => {
+      const value = firstSeedAudioValue(args, ...aliases)
+      if (value === undefined) return
+      const items = Array.isArray(value) ? value : [value]
+      for (const [i, item] of items.entries()) {
+        if (typeof item !== 'string' || !item.trim()) invalidParams(`'${aliases[0]}[${i}]' must be a non-empty string`)
+        references.push({ field, value: item.trim(), name: `${aliases[0]}[${i}]` })
       }
     }
-    pushVoiceIdInput(args.voice_ids)
-    pushVoiceIdInput((args as Record<string, unknown>).voiceIds)
-    if (typeof payload.voice_id === 'string' && payload.voice_id.trim()) {
-      voiceIdInputs.push(payload.voice_id.trim())
+    append('audio_url', 'reference_audios', 'referenceAudios')
+    references.push(...readReferences(args))
+    append('voice_id', 'voice_ids', 'voiceIds')
+    return references
+  }
+
+  private async buildSeedAudio15Payload(args: Record<string, unknown>, task: SeedAudioTask) {
+    const payload: Record<string, unknown> = { model: resolveSeedAudioSubmissionModel(args.model) }
+    if (this.options.external) {
+      const validation = validateExternalSubmit(args)
+      if (!validation.valid) invalidParams(validation.errorMessage || 'Invalid external Seed Audio arguments')
+      validateExternalMedia(args)
     }
-    // 用户直接传入的 references 数组：合并其中的 voice_id / audio_url / image_url 项
-    const explicitReferencesRaw = Array.isArray((args as Record<string, unknown>).references)
-      ? ((args as Record<string, unknown>).references as unknown[])
-      : null
-    if (explicitReferencesRaw) {
-      explicitReferencesRaw.forEach((item) => {
-        if (!item || typeof item !== 'object') return
-        const refItem = item as Record<string, unknown>
-        const vId = typeof refItem.voice_id === 'string' ? refItem.voice_id.trim()
-          : typeof refItem.speaker === 'string' ? refItem.speaker.trim() : ''
-        if (vId) voiceIdInputs.push(vId)
-        const aUrl = typeof refItem.audio_url === 'string' ? refItem.audio_url.trim() : ''
-        if (aUrl) audioInputs.push(aUrl)
-        const iUrl = typeof refItem.image_url === 'string' ? refItem.image_url.trim() : ''
-        if (iUrl) imageInputs.push(iUrl)
+    const prompt = seedAudioText(args, ...PROMPT_ALIASES)
+    if (task === 'dub') {
+      if (prompt) invalidParams('Video dubbing does not support a prompt')
+    } else {
+      if (!prompt) invalidParams("'prompt' (or 'text_prompt') is required")
+      payload.text_prompt = prompt
+    }
+    const references = this.collectSeedAudio15References(args)
+    const audioCount = references.filter(ref => referenceKind(ref.field) === 'audio').length
+    const videoCount = references.filter(ref => ref.field === 'video_url').length
+    const imageCount = references.length - audioCount - videoCount
+    if (task === 'generate') {
+      if (audioCount > MAX_SEED_AUDIO_15_AUDIO_REFERENCES) invalidParams('At most 6 audio references including voice IDs are allowed')
+      if (videoCount > 1) invalidParams('At most 1 reference video is allowed')
+      if (imageCount > 1) invalidParams('At most 1 reference image is allowed')
+      if (imageCount && (audioCount || videoCount)) invalidParams('Reference image cannot be combined with audio, voice, or video references')
+    } else if (task === 'dub') {
+      if (references.length !== 1 || !videoCount) invalidParams('Video dubbing requires exactly one source video')
+      const targetLanguage = seedAudioText(args, 'target_language', 'targetLanguage')
+      const rawConfig = firstSeedAudioValue(args, 'dubbing_config', 'dubbingConfig')
+      const config = rawConfig === undefined ? {} : selectSeedAudioOptions(seedAudioObject(rawConfig, 'dubbing_config'), {
+        target_language: ['target_language', 'targetLanguage'],
+        dialogue_enhancement: ['dialogue_enhancement', 'dialogueEnhancement'],
+        custom_subtitle: ['custom_subtitle', 'customSubtitle'],
+        glossaries: ['glossaries']
       })
-    }
-    // 顶层 voice_id 字段已经并入 voiceIdInputs，清理掉避免误导（下文会由 references 承载）
-    delete payload.voice_id
-    delete (payload as Record<string, unknown>).voice_ids
-    delete (payload as Record<string, unknown>).references
-    const speakerId = typeof payload.speaker === 'string' ? payload.speaker.trim() : ''
-    const uniqueVoiceIds = Array.from(new Set([...voiceIdInputs, ...(speakerId ? [speakerId] : [])]))
-    delete payload.speaker
-
-    // 图片与音频参考互斥（火山文档：image 与 audio 不能同时存在）
-    const hasImageInput = imageInputs.length > 0 || Boolean(payload.image_data)
-    const hasAudioInput = audioInputs.length > 0 || Boolean(payload.audio_data)
-    const hasSpeakerField = uniqueVoiceIds.length > 0
-
-    if (hasImageInput && hasAudioInput) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        'Reference image and reference audio cannot be used together per seed-audio API'
-      )
-    }
-    if (hasImageInput && hasSpeakerField) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        'Reference image cannot be used together with speaker per seed-audio API'
-      )
+      const configLanguage = seedAudioText(config, 'target_language')
+      if (!targetLanguage && !configLanguage) invalidParams("'target_language' is required for video dubbing")
+      if (targetLanguage && configLanguage && targetLanguage !== configLanguage) invalidParams('Conflicting target_language values')
+      if (targetLanguage) payload.target_language = targetLanguage
+      if (config.custom_subtitle !== undefined) {
+        const custom = seedAudioObject(config.custom_subtitle, 'custom_subtitle')
+        config.custom_subtitle = selectSeedAudioOptions(custom, { format: ['format'], url: ['url'] })
+      }
+      if (Array.isArray(config.glossaries)) {
+        config.glossaries = config.glossaries.map(term => selectSeedAudioOptions(seedAudioObject(term, 'glossaries'), {
+          source: ['source'], target: ['target']
+        }))
+      }
+      if (Object.keys(config).length) payload.dubbing_config = config
+    } else if (references.length !== 1 || !['audio_url', 'audio_data'].includes(references[0].field)) {
+      invalidParams('Audio separation requires exactly one source audio input')
     }
 
-    // 数量约束
-    if (uniqueVoiceIds.length > 1) {
-      throw new McpError(ErrorCode.InvalidParams, 'At most 1 voice ID is allowed')
+    const include = args.include
+    if (include != null) {
+      const allowed = task === 'separate' ? [] : [
+        ...INCLUDE_SUBTITLES, ...(videoCount ? [INCLUDE_VIDEO] : []), ...(task === 'dub' ? INCLUDE_SOURCE_SUBTITLES : [])
+      ]
+      if (!Array.isArray(include) || include.some(item => !allowed.includes(item)) || new Set(include).size !== include.length) {
+        invalidParams("'include' contains unsupported or duplicate output selectors")
+      }
+      if (include.length) payload.include = include
     }
-    if (audioInputs.length > MAX_AUDIO_REFERENCES) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `At most ${MAX_AUDIO_REFERENCES} reference audio items are allowed (got ${audioInputs.length})`
-      )
+    const config = firstSeedAudioValue(args, 'audio_config', 'audioConfig')
+    if (config !== undefined) {
+      const audioConfig = selectSeedAudioOptions(seedAudioObject(config, 'audio_config'), AUDIO_CONFIG_ALIASES)
+      if (Object.keys(audioConfig).length) payload.audio_config = audioConfig
     }
-    if (imageInputs.length > MAX_IMAGE_REFERENCES) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `At most ${MAX_IMAGE_REFERENCES} reference image is allowed (got ${imageInputs.length})`
-      )
-    }
-
-    // 校验 base64 字段大小与格式
-    if (typeof payload.audio_data === 'string' && payload.audio_data) {
-      payload.audio_data = await this.validateAudioDataField(payload.audio_data, 'audio_data')
-    }
-    if (typeof payload.image_data === 'string' && payload.image_data) {
-      payload.image_data = await this.validateImageDataField(payload.image_data, 'image_data')
+    const outputFormat = seedAudioText(args, 'output_format', 'outputFormat')
+    if (outputFormat) payload.output_format = outputFormat
+    if (typeof args.watermark === 'boolean') {
+      payload.watermark = args.watermark
+    } else if (args.watermark != null) {
+      payload.watermark = selectSeedAudioOptions(seedAudioObject(args.watermark, 'watermark'), WATERMARK_ALIASES)
     }
 
-    // 上传并解析远程 URL（本地文件 -> OSS，远程 URL -> 原样）
-    const resolvedAudioUrls = await Promise.all(
-      audioInputs.map((item, idx) => this.prepareAudioReferenceUrl(item, `reference_audio[${idx}]`))
-    )
-    const resolvedImageUrls = await Promise.all(
-      imageInputs.map((item, idx) => this.prepareImageReferenceUrl(item, `reference_image[${idx}]`))
-    )
-
-    // 构造 references 数组（火山 Seed Audio HTTP 原生字段，顺序对应 text_prompt 中 @音频N）
-    //   项形态：{voice_id: 'gv_xxx'} / {audio_url: 'https://...'} / {image_url: 'https://...'}
-    const references: Array<Record<string, unknown>> = []
-    resolvedAudioUrls.forEach((url) => {
-      references.push({ audio_url: url })
-    })
-    uniqueVoiceIds.forEach((voiceId) => {
-      references.push({ voice_id: voiceId })
-    })
-    resolvedImageUrls.forEach((url) => {
-      references.push({ image_url: url })
-    })
-
-    if (references.length > 0) {
-      payload.references = references
+    // Check remote audio formats before starting any local reference uploads.
+    if (!this.options.external) for (const { field, value, name } of references) {
+      if (field === 'audio_url' && isHttpLikeUrl(value)) {
+        let url: URL
+        try { url = new URL(value) } catch { invalidParams(`'${name}' must be a valid HTTP(S) URL`) }
+        validateRemoteAudioFormat(url, name)
+      }
     }
-
+    const resolved = await Promise.all(references.map(ref => this.prepareSeedAudio15Reference(ref, task)))
+    if (task === 'generate') {
+      if (resolved.length) payload.references = resolved.map(({ field, value }) => ({ [field]: value }))
+    } else {
+      payload[resolved[0].field] = resolved[0].value
+    }
     return {
       payload,
-      resolvedAudioUrls,
-      resolvedImageUrls,
-      resolvedVoiceIds: uniqueVoiceIds
+      resolvedAudioUrls: resolved.filter(ref => ref.field === 'audio_url').map(ref => ref.value),
+      resolvedImageUrls: resolved.filter(ref => ref.field === 'image_url').map(ref => ref.value),
+      resolvedVoiceIds: resolved.filter(ref => ref.field === 'voice_id' || ref.field === 'speaker').map(ref => ref.value),
+      resolvedVideoUrls: resolved.filter(ref => ref.field === 'video_url').map(ref => ref.value)
     }
+  }
+
+  private async prepareSeedAudio15Reference(ref: SeedAudioReference, task: SeedAudioTask): Promise<SeedAudioReference> {
+    const { field, value, name } = ref
+    if (field === 'voice_id' || field === 'speaker') return ref
+    const kind = referenceKind(field)
+    const maxBytes = kind === 'audio'
+      ? task === 'separate' ? MAX_SEPARATION_AUDIO_BYTES : MAX_SEED_AUDIO_15_AUDIO_BYTES
+      : kind === 'image' ? MAX_IMAGE_REFERENCE_BYTES : MAX_SEED_AUDIO_15_VIDEO_BYTES
+    const validateSize = (size: number) => {
+      if (size > maxBytes) invalidParams(`'${name}' exceeds ${maxBytes / (1024 * 1024)} MiB`)
+    }
+    if (isHttpLikeUrl(value) && !field.endsWith('_data')) return ref
+    if (this.options.external) invalidParams(`'${name}' requires public HTTP(S) URLs`)
+    if (field === 'video_url' && /^tos:\/\//.test(value)) return ref
+    if (kind !== 'video' && (field.endsWith('_data') || /^data:/i.test(value))) {
+      const data = parseBase64DataUrl(value)
+      const encoded = data?.data ?? value
+      const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+      validateSize(encoded.length / 4 * 3 - padding)
+      if (!encoded || encoded.length % 4 || /[^A-Za-z0-9+/]/.test(encoded.slice(0, encoded.length - padding))) {
+        invalidParams(`'${name}' must contain valid Base64 ${kind} data`)
+      }
+      if (data) {
+        const mime = data.mediaType.toLowerCase()
+        if (kind === 'audio' && !['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg', 'audio/mp3'].includes(mime)) {
+          invalidParams(`'${name}' must contain WAV or MP3 audio`)
+        }
+        if (kind === 'image' && (!mime.startsWith('image/') || !SEED_AUDIO_15_IMAGE_EXTENSIONS.has(mime.slice(6)))) {
+          invalidParams(`'${name}' contains an unsupported image format`)
+        }
+        const canonicalMime = ['audio/x-wav', 'audio/wave'].includes(mime) ? 'audio/wav'
+          : mime === 'image/jpg' ? 'image/jpeg' : mime
+        return { ...ref, value: `data:${canonicalMime};base64,${encoded}` }
+      }
+      return ref // The backend sniffs the format of raw Base64 without a MIME header.
+    }
+
+    const requestedPath = this.normalizeLocalPath(/^file:\/\//i.test(value) ? new URL(value).href : value, name)
+    if (!path.isAbsolute(requestedPath) && /^[a-z][a-z\d+.-]*:/i.test(requestedPath)) {
+      invalidParams(`'${name}' must be a remote URL, file:// URL, or workspace path`)
+    }
+    const workspaceRoot = this.options.workspaceRoot || process.env.WORKSPACE_ROOT
+    if (!workspaceRoot?.trim()) invalidParams(`'${name}' requires a configured workspace for local files`)
+    const localPath = await validatePath(requestedPath, workspaceRoot)
+    const extensions = kind === 'audio' ? SEED_AUDIO_15_AUDIO_EXTENSIONS
+      : kind === 'image' ? SEED_AUDIO_15_IMAGE_EXTENSIONS : SEED_AUDIO_15_VIDEO_EXTENSIONS
+    if (!extensions.has(path.extname(localPath).slice(1).toLowerCase())) {
+      invalidParams(`'${name}' only supports ${Array.from(extensions).join('/')} files`)
+    }
+    const stats = await fsStat(localPath)
+    if (!stats.isFile()) invalidParams(`'${name}' must point to a local file`)
+    validateSize(stats.size)
+
+    const uploaded = await ossUploadService.uploadLocalFile(localPath, {
+      bucket: FILE_UPLOAD_BUCKET,
+      region: FILE_UPLOAD_REGION,
+      folder: FILE_UPLOAD_FOLDER_TEMPLATE,
+      objectKeyPrefix: kind === 'audio' ? FILE_UPLOAD_AUDIO_PREFIX : kind === 'image' ? FILE_UPLOAD_IMAGE_PREFIX : FILE_UPLOAD_VIDEO_PREFIX,
+      signExpiresSeconds: FILE_UPLOAD_SIGN_EXPIRES_SECONDS
+    })
+    return { ...ref, value: uploaded.signedPublicUrl }
+  }
+
+  private settledPoints(result: Record<string, unknown>): unknown {
+    const billing = result.billing
+    return billing && typeof billing === 'object' && 'consume' in billing ? billing.consume : undefined
+  }
+
+  private async saveSeedAudioArtifacts(result: SeedAudioGenerateResponse, text: string) {
+    if (result.success !== true || result.error || result.error_code) return result
+    const save = async (output: Record<string, unknown>, label: string, durationSeconds?: unknown, consumedPoints?: unknown) => {
+      try {
+        const filePath = await notifyAudioGenerated({
+          workspaceRoot: this.options.workspaceRoot,
+          runtimeSessionId: this.options.runtimeSessionId,
+          audioUrl: output.url,
+          text: label,
+          durationSeconds,
+          consumedPoints
+        })
+        return filePath ? { ...output, filePath, file_path: filePath } : output
+      } catch (error) {
+        return { ...output, saveError: `Generation succeeded but saving failed: ${error instanceof Error ? error.message : String(error)}` }
+      }
+    }
+    const output = typeof result.url === 'string' && result.url.trim()
+      ? await save(result, text, result.duration_seconds, this.settledPoints(result)) : result
+    if (!Array.isArray(result.tracks)) return output
+    const tracks = []
+    for (const track of result.tracks) {
+      if (!track || typeof track !== 'object' || Array.isArray(track)) {
+        tracks.push(track)
+        continue
+      }
+      const label = [track.type, track.description].filter((item): item is string => typeof item === 'string' && Boolean(item.trim())).join(': ') || text
+      // Billing applies to the whole task, never to individual stems.
+      tracks.push(await save(track, label))
+    }
+    return { ...output, tracks }
   }
 
   private async generateSeedAudio(args: Record<string, unknown>) {
-    const { payload, resolvedAudioUrls, resolvedImageUrls, resolvedVoiceIds } = await this.buildSeedAudioPayload(args)
-    const response = await this.requestWithAuth(payload)
-
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new Error(`Seed audio generation failed (${response.status}): ${body || 'unknown error'}`)
-    }
-
-    const result = (await response.json()) as SeedAudioGenerateResponse
+    const { payload, resolvedAudioUrls, resolvedImageUrls, resolvedVideoUrls, resolvedVoiceIds } =
+      await this.buildSeedAudio15Payload(args, 'generate')
+    const result = await this.requestSeedAudioResult('generate', payload)
 
     logger.info('Seed audio generation completed', {
       model: payload.model,
@@ -871,18 +887,6 @@ class SeedAudioServer {
       voiceIdCount: resolvedVoiceIds.length
     })
 
-    let filePath: string | undefined
-    let saveError: string | undefined
-    if (result.success === true && !result.error && !result.error_code) {
-      try { filePath = await notifyAudioGenerated({
-        workspaceRoot: this.options.workspaceRoot,
-        runtimeSessionId: this.options.runtimeSessionId,
-        audioUrl: result.url,
-        text: payload.text_prompt as string,
-        durationSeconds: result.duration_seconds
-      }) } catch (error) { saveError = `Generation succeeded but saving failed: ${error instanceof Error ? error.message : String(error)}` }
-    }
-
     return this.formatJsonResult({
       provider: 'vectcut',
       action: 'generate_seed_audio',
@@ -892,10 +896,22 @@ class SeedAudioServer {
         voice_ids: resolvedVoiceIds,
         speaker: payload.speaker,
         reference_audios: resolvedAudioUrls,
-        reference_images: resolvedImageUrls
+        reference_images: resolvedImageUrls,
+        ...(resolvedVideoUrls.length ? { reference_videos: resolvedVideoUrls } : {})
       },
-      ...result, ...(filePath ? { filePath, file_path: filePath } : {}), ...(saveError ? { saveError } : {})
+      ...await this.saveSeedAudioArtifacts(result, payload.text_prompt as string)
     })
+  }
+
+  private async runSeedAudioMediaTask(task: 'dub' | 'separate', args: Record<string, unknown>) {
+    const { payload } = await this.buildSeedAudio15Payload(args, task)
+    const result = await this.requestSeedAudioResult(task, payload)
+    const label = task === 'dub' ? 'Dubbed audio' : String(payload.text_prompt)
+    const saved = await this.saveSeedAudioArtifacts(result, label)
+    return {
+      ...this.formatJsonResult({ provider: 'vectcut', action: `${task}_seed_audio`, ...saved }),
+      ...(result.success === false || result.error || result.error_code ? { isError: true } : {})
+    }
   }
 
   // Keep for backwards compatibility with any existing readFile users.

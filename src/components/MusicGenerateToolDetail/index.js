@@ -4,29 +4,40 @@ import { Dropdown, Tooltip } from 'antd';
 import { AudioLines, Play, Pause, Loader2 } from 'lucide-react';
 import Point2Icon from '../../../public/point2.svg';
 import { getMusicReferencesError } from '../../shared/musicGenerateReferences';
+import { DEFAULT_SEED_AUDIO_MODEL, normalizeSeedAudioSubmissionRequestPayload } from '../../shared/seedAudioRequest';
 import './index.css';
 
 const AUDIO_TEMPLATE_MANIFEST_URL = 'https://player.install-ai-guider.top/example/client_audio_template/manifest.json';
 
 export const DEFAULT_MUSIC_GENERATE_SETTINGS = {
-  model: 'seed-audio-1.0',
+  model: DEFAULT_SEED_AUDIO_MODEL,
 };
+export const MUSIC_GENERATE_PRICE_QUERY = { provider: 'volc', model: DEFAULT_SEED_AUDIO_MODEL, task: 'generate' };
 
-export const buildMusicGenerateRequestParams = (input = '', settings = DEFAULT_MUSIC_GENERATE_SETTINGS) => {
-  const prompt = String(input || '').trim();
-  if (!prompt) return null;
+export const buildMusicGeneratePriceState = (quote) => {
+  const { provider, model, task } = MUSIC_GENERATE_PRICE_QUERY;
+  const unitPrice = Number(quote?.resource_points_per_unit);
+  if (quote?.success !== true || quote.provider !== provider || quote.model !== model || quote.task !== task
+      || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+    return { text: '', title: '' };
+  }
+  const text = `${unitPrice}积分/${quote.price_unit || '秒'}`;
   return {
-    text_prompt: prompt,
-    model: String(settings?.model || DEFAULT_MUSIC_GENERATE_SETTINGS.model).trim() || DEFAULT_MUSIC_GENERATE_SETTINGS.model,
+    text,
+    title: `${quote.project_name || 'AI生成音频'} 单价：${text}，实际消耗以上游计费用量为准`,
   };
 };
 
-export const getMusicGenerateToolSendState = ({ input = '', uploadedFiles = [] } = {}) => {
+export const buildMusicGenerateRequestParams = (input = '', settings = DEFAULT_MUSIC_GENERATE_SETTINGS) => (
+  normalizeSeedAudioSubmissionRequestPayload({ text_prompt: input, model: settings?.model })
+);
+
+export const getMusicGenerateToolSendState = ({ input = '', uploadedFiles = [], model = DEFAULT_SEED_AUDIO_MODEL } = {}) => {
   const hasPrompt = Boolean(String(input || '').trim());
-  const referenceError = getMusicReferencesError(uploadedFiles);
+  const referenceError = getMusicReferencesError(uploadedFiles, model);
   return {
     canSend: hasPrompt && !referenceError,
-    disabledReason: !hasPrompt ? '请输入要生成的音频描述' : referenceError,
+    disabledReason: referenceError || (!hasPrompt ? '请输入要生成的音频描述' : ''),
   };
 };
 

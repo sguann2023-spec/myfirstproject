@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebPagePreview from './WebPagePreview';
 import NewPreviewTab from './NewPreviewTab';
 import InlinePreviewPane from './InlinePreviewPane';
+import writePenIcon from './write-pen.svg';
 import { IpcChannel } from '@shared/IpcChannel';
 import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
@@ -87,6 +88,166 @@ describe('launcher item interactions', () => {
       await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     }
     expect(onOpen).not.toHaveBeenCalled();
+  });
+});
+
+describe('workspace editing memory on the launcher', () => {
+  const memoryCard = () => container.querySelector('.chat-editing-memory');
+  const scope = { agentId: 'agent-a', sessionId: 'runtime-a', workspacePath: '/workspace-a' };
+  const render = (editingMemoryScope = null, props = {}) => act(async () => root.render(
+    <WebPagePreview preview={{ previewType: 'new-tab' }} sessionId="chat-a" editingMemoryScope={editingMemoryScope}
+      renderSkillMembers={() => <h1>我的技能</h1>} {...props} />
+  ));
+  const timestamp = '2026-12-22T08:00:00.000Z';
+  const snapshot = (...texts) => ({ ok: true, snapshot: {
+    updatedAt: texts.length ? timestamp : null,
+    entries: texts.map((text, index) => ({ id: String(index), category: 'pacing', text, updatedAt: timestamp }))
+  } });
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise((done) => { resolve = done; });
+    return { promise, resolve };
+  };
+  let getEditingMemory;
+  let onEditingMemoryChanged;
+  let listeners;
+  const invalidate = () => act(async () => { for (const listener of listeners) listener(); });
+
+  beforeEach(() => {
+    listeners = new Set();
+    getEditingMemory = vi.fn().mockResolvedValue(snapshot());
+    onEditingMemoryChanged = vi.fn((listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+    vi.stubGlobal('electronAPI', { cherryChatStream: { getEditingMemory, onEditingMemoryChanged } });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('places the feather-pen card after statistics and before skills, without fetching an unbound or hidden scope', async () => {
+    await render();
+    expect(memoryCard()).toBeNull();
+    await render(scope, { visible: false });
+    expect(memoryCard()).toBeNull();
+    expect(getEditingMemory).not.toHaveBeenCalled();
+    expect(onEditingMemoryChanged).not.toHaveBeenCalled();
+
+    getEditingMemory.mockResolvedValueOnce(snapshot('保留转折前的停顿'));
+    await render(scope);
+    const stats = container.querySelector('[data-preview-entry="stats"]');
+    const skills = container.querySelector('.chat-preview-start__skills');
+    expect(stats.compareDocumentPosition(memoryCard()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(memoryCard().compareDocumentPosition(skills) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(memoryCard().querySelector('h2').textContent).toBe('记忆与进化');
+    expect(memoryCard().querySelector('img').getAttribute('src')).toBe(writePenIcon);
+  });
+
+  it('hides the card without confirmed entries and reveals it as soon as the first memory is saved', async () => {
+    const initial = deferred();
+    getEditingMemory.mockReturnValueOnce(initial.promise);
+    await render(scope);
+    expect(memoryCard()).toBeNull();
+    await act(async () => { initial.resolve(snapshot()); });
+    expect(memoryCard()).toBeNull();
+    getEditingMemory.mockResolvedValueOnce({ ok: true, snapshot: null });
+    await invalidate();
+    expect(memoryCard()).toBeNull();
+    getEditingMemory.mockRejectedValueOnce(new Error('/private/store'));
+    await invalidate();
+    expect(memoryCard()).toBeNull();
+    getEditingMemory.mockResolvedValueOnce(snapshot('第一条记忆'));
+    await invalidate();
+    expect(memoryCard().textContent).toContain('第一条记忆');
+    await act(async () => memoryCard().querySelector('button').click());
+    const empty = snapshot();
+    empty.snapshot.updatedAt = timestamp;
+    getEditingMemory.mockResolvedValueOnce(empty);
+    await invalidate();
+    expect(memoryCard()).toBeNull();
+    getEditingMemory.mockResolvedValueOnce(snapshot('另一条记忆'));
+    await invalidate();
+    expect(memoryCard().querySelector('button').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('shows a timestamp and compact summary; expands full entries and refreshes on a write', async () => {
+    const text = `${'保持节奏。'.repeat(26)}最后一句`;
+    getEditingMemory.mockResolvedValueOnce(snapshot(text, '第二条剪辑记忆'));
+    await render(scope);
+    expect(getEditingMemory).toHaveBeenCalledExactlyOnceWith('agent-a', 'runtime-a');
+    expect(memoryCard().querySelector('time').dateTime).toBe(timestamp);
+    expect(memoryCard().querySelector('time').textContent).toContain('更新于');
+    expect(memoryCard().textContent).toContain('另有 1 条记忆');
+    expect(memoryCard().textContent).not.toContain('最后一句');
+    const expand = memoryCard().querySelector('button');
+    expect(expand.textContent).toBe('展开');
+    await act(async () => expand.click());
+    expect(expand.getAttribute('aria-expanded')).toBe('true');
+    expect(expand.textContent).toBe('收起');
+    expect([...memoryCard().querySelectorAll('li p')].map((item) => item.textContent)).toEqual([text, '第二条剪辑记忆']);
+    expect(memoryCard().querySelector('li strong').textContent).toBe('节奏');
+    getEditingMemory.mockResolvedValueOnce(snapshot('更新后的剪辑记忆'));
+    await invalidate();
+    expect(getEditingMemory).toHaveBeenCalledTimes(2);
+    expect(memoryCard().querySelector('li p').textContent).toBe('更新后的剪辑记忆');
+    await act(async () => expand.click());
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    expect(memoryCard().querySelector('li')).toBeNull();
+  });
+
+  it('drops late results and subscriptions when the workspace or session changes', async () => {
+    const oldWorkspace = deferred();
+    const oldSession = deferred();
+    getEditingMemory.mockReturnValueOnce(oldWorkspace.promise).mockReturnValueOnce(oldSession.promise)
+      .mockResolvedValueOnce(snapshot('Current memory'));
+    await render(scope);
+    const firstListener = [...listeners][0];
+    const renamed = { ...scope, workspacePath: '/workspace-renamed' };
+    await render(renamed);
+    expect(listeners.has(firstListener)).toBe(false);
+    await render({ ...renamed, sessionId: 'runtime-b' }, { sessionId: 'chat-b' });
+    expect(memoryCard().textContent).toContain('Current memory');
+    await act(async () => {
+      oldWorkspace.resolve(snapshot('Old workspace'));
+      oldSession.resolve(snapshot('Old session'));
+    });
+    expect(memoryCard().textContent).toContain('Current memory');
+    expect(memoryCard().textContent).not.toMatch(/Old workspace|Old session/);
+    await render();
+    await invalidate();
+    expect(listeners.size).toBe(0);
+    expect(getEditingMemory.mock.calls).toEqual([['agent-a', 'runtime-a'], ['agent-a', 'runtime-a'], ['agent-a', 'runtime-b']]);
+    expect(memoryCard()).toBeNull();
+  });
+
+  it('discards a pending read when the pane hides and reloads on reopen even without a notification bridge', async () => {
+    const hidden = deferred();
+    window.electronAPI.cherryChatStream.onEditingMemoryChanged = undefined;
+    getEditingMemory.mockReturnValueOnce(hidden.promise).mockResolvedValueOnce(snapshot('Memory after reopen'));
+    await render(scope);
+    expect(memoryCard()).toBeNull();
+    await render(scope, { visible: false });
+    expect(memoryCard()).toBeNull();
+    await render(scope);
+    expect(memoryCard().textContent).toContain('Memory after reopen');
+    await act(async () => { hidden.resolve(snapshot('Late hidden memory')); });
+    expect(memoryCard().textContent).toContain('Memory after reopen');
+    expect(memoryCard().textContent).not.toContain('Late hidden memory');
+    expect(getEditingMemory.mock.calls).toEqual([['agent-a', 'runtime-a'], ['agent-a', 'runtime-a']]);
+  });
+
+  it('queues one fresh read and ignores an in-flight snapshot invalidated by a write', async () => {
+    const stale = deferred();
+    const fresh = deferred();
+    getEditingMemory.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+    await render(scope);
+    await invalidate();
+    await invalidate();
+    expect(getEditingMemory).toHaveBeenCalledTimes(1);
+    await act(async () => { stale.resolve(snapshot('Stale text')); });
+    expect(getEditingMemory).toHaveBeenCalledTimes(2);
+    expect(memoryCard()).toBeNull();
+    await act(async () => { fresh.resolve(snapshot('Fresh text')); });
+    expect(memoryCard().textContent).toContain('Fresh text');
   });
 });
 

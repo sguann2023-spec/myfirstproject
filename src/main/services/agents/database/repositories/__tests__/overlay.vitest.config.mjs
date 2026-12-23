@@ -5,7 +5,8 @@ export default defineConfig({
   resolve: {
     alias: {
       '@logger': fileURLToPath(new URL('../../../../../services/LoggerService.ts', import.meta.url)),
-      '@main': fileURLToPath(new URL('../../../../../', import.meta.url))
+      '@main': fileURLToPath(new URL('../../../../../', import.meta.url)),
+      '@shared': fileURLToPath(new URL('../../../../../../packages/shared/', import.meta.url))
     }
   },
   test: {

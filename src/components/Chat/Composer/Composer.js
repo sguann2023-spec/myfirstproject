@@ -27,6 +27,7 @@ import './Composer.css';
 import { ProviderLogo } from '../../ProviderLogo.jsx';
 import { getVideoGenerationCapabilities } from '../../../api/chat';
 import { getProjectPricing } from '../../../api/pricing';
+import { getTtsSpeechPrice } from '../../../api/tts';
 import { trackEvent } from '../../../shared/analytics';
 import SkillTemplateIcon from '../../../../public/skill-template.svg';
 import Point2Icon from '../../../../public/point2.svg';
@@ -106,6 +107,8 @@ import AudioAddToolDetail, {
   getAudioAddToolSendState
 } from '../../AudioAddToolDetail/index';
 import MusicGenerateToolDetail, {
+  MUSIC_GENERATE_PRICE_QUERY,
+  buildMusicGeneratePriceState,
   buildMusicGenerateRequestParams,
   getMusicGenerateToolSendState
 } from '../../MusicGenerateToolDetail/index';
@@ -117,9 +120,12 @@ import VoiceConversationTool, {
 } from '../../VoiceConversationTool/index';
 import { normalizeMemberProvider } from '../../../constants/member';
 import {
-  MUSIC_AUDIO_ACCEPT, MUSIC_IMAGE_ACCEPT, buildMusicReferences,
+  MUSIC_IMAGE_ACCEPT, buildMusicReferences, getMusicReferenceRules,
   getMusicReferenceKind, getMusicReferenceCounts, getMusicReferenceError,
 } from '../../../shared/musicGenerateReferences';
+import { normalizeSeedAudioSubmissionRequestPayload } from '../../../shared/seedAudioRequest';
+
+const MUSIC_REFERENCE_RULES = getMusicReferenceRules();
 
 const { shell } = window.require('electron');
 
@@ -147,7 +153,6 @@ const TOOL_BAR_MIN_RIGHT_GAP = 32;
 const TOOL_BAR_NAV_VISIBILITY_THRESHOLD = 24;
 const AI_WRITE_TOOL_PREFIX = 'ai-write:';
 const TREE_LIST_MAX_ENTRIES = 20000;
-const MUSIC_GENERATE_PROJECT_ID = '363';
 const VOICE_CONVERSION_AUDIO_PROJECT_ID = '99';
 const VOICE_CONVERSION_VIDEO_PROJECT_ID = '100';
 const IMAGE_FILE_EXTENSIONS = new Set(['avif', 'bmp', 'gif', 'ico', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
@@ -337,7 +342,6 @@ const DRAFT_PLACEHOLDER_CONFIG = [
 const DRAFT_MODIFY_PLACEHOLDER_CONFIG = [
   { key: 'draft_cover', label: '新封面', kind: 'image' },
 ];
-const MUSIC_GENERATE_UPLOAD_MAX_COUNT = 4;
 const MUSIC_GENERATE_PLACEHOLDER_CONFIG = [
   { key: 'music_reference_image', label: '参考图片', kind: 'image' },
   { key: 'music_reference_audio', label: '参考音频', kind: 'audio' },
@@ -1045,16 +1049,6 @@ const buildVoiceConversionPriceState = ({ pricingPayload = null, sourceFile = nu
     return { text: '按时长计费', title: parts.join('，') };
   }
   return { text: '', title: '' };
-};
-const buildMusicGeneratePriceState = (pricingPayload = null) => {
-  const price = findProjectPricingEntry(pricingPayload, MUSIC_GENERATE_PROJECT_ID);
-  if (!price) return { text: '', title: '' };
-  const unitPriceText = Number(price.unitPrice.toFixed(2)).toString();
-  const priceUnit = price.priceUnit || '秒';
-  return {
-    text: `${unitPriceText}积分/${priceUnit}`,
-    title: `${price.projectName || 'AI生成音频'} 单价：${unitPriceText}积分/${priceUnit}，实际消耗按生成结果时长结算`,
-  };
 };
 const createLocalObjectUrl = (file) => {
   if (!isFileLike(file) || typeof URL?.createObjectURL !== 'function') return '';
@@ -2338,6 +2332,7 @@ const Composer = ({
     getInitialSelectedVoiceLibraryItem()
   );
   const [voiceConversionPricing, setVoiceConversionPricing] = React.useState(null);
+  const [musicGenerateQuote, setMusicGenerateQuote] = React.useState(null);
   const [voiceLibraryAnchorElement, setVoiceLibraryAnchorElement] = React.useState(null);
   const musicVoicePickHandlerRef = React.useRef(null);
   const musicVoiceLib = useVoiceLib({
@@ -2443,6 +2438,19 @@ const Composer = ({
       });
     return () => { active = false; };
   }, []);
+  React.useEffect(() => {
+    if (activeTool !== 'music-generate') return;
+    let active = true;
+    setMusicGenerateQuote(null);
+    getTtsSpeechPrice(MUSIC_GENERATE_PRICE_QUERY)
+      .then((quote) => {
+        if (active) setMusicGenerateQuote(quote);
+      })
+      .catch(() => {
+        if (active) setMusicGenerateQuote(null);
+      });
+    return () => { active = false; };
+  }, [activeTool]);
   const workspaceConfig = React.useMemo(() => getWorkspaceConfig(session), [session]);
   const primarySkillWorkdir = React.useMemo(
     () => workspaceConfig.lockedPath,
@@ -2536,7 +2544,7 @@ const Composer = ({
         return;
       }
       const slotAccept = activeTool === 'music-generate'
-        ? slotKind === 'audio' ? MUSIC_AUDIO_ACCEPT : MUSIC_IMAGE_ACCEPT
+        ? slotKind === 'audio' ? MUSIC_REFERENCE_RULES.audioAccept : MUSIC_IMAGE_ACCEPT
         : slotKind === 'audio'
         ? 'audio/*'
         : slotKind === 'image'
@@ -3971,11 +3979,11 @@ const Composer = ({
     typeErrorMessage: '新草稿仅支持上传封面图',
   }), []);
   const musicGenerateUploadLimit = React.useMemo(() => ({
-    maxCount: MUSIC_GENERATE_UPLOAD_MAX_COUNT,
+    maxCount: MUSIC_REFERENCE_RULES.maxAudio,
     imageOnly: false,
-    accept: `${MUSIC_IMAGE_ACCEPT},${MUSIC_AUDIO_ACCEPT}`,
-    validateFile: (file) => Boolean(getMusicReferenceKind(file)),
-    typeErrorMessage: '参考音频支持 wav/mp3/pcm/ogg_opus，参考图片支持 jpeg/png/webp',
+    accept: `${MUSIC_IMAGE_ACCEPT},${MUSIC_REFERENCE_RULES.audioAccept}`,
+    validateFile: null,
+    typeErrorMessage: '',
   }), []);
   const voiceConversionUploadLimit = React.useMemo(() => ({
     maxCount: VOICE_CONVERSION_UPLOAD_MAX_COUNT,
@@ -4074,15 +4082,16 @@ const Composer = ({
   const musicGenerateUploadPlaceholders = React.useMemo(() => {
     if (activeTool !== 'music-generate') return [];
     const counts = getMusicReferenceCounts(uploadedFileMeta);
+    const hasAudioRoom = counts.audio + counts.voice < MUSIC_REFERENCE_RULES.maxAudio;
     return MUSIC_GENERATE_PLACEHOLDER_CONFIG.filter((item) => {
-      if (item.kind === 'audio') return !counts.image && counts.audio < 3;
+      if (item.kind === 'audio') return !counts.image && hasAudioRoom;
       if (item.kind === 'image') return !counts.audio && !counts.voice && counts.image < 1;
-      return !counts.image && counts.voice < 1;
+      return !counts.image && counts.voice < 1 && hasAudioRoom;
     });
   }, [activeTool, uploadedFileMeta]);
   const musicGeneratePriceState = React.useMemo(() => (
-    buildMusicGeneratePriceState(voiceConversionPricing)
-  ), [voiceConversionPricing]);
+    buildMusicGeneratePriceState(musicGenerateQuote)
+  ), [musicGenerateQuote]);
   const voiceConversionUploadPlaceholders = React.useMemo(() => {
     if (activeTool !== 'voice-conversion') return [];
     const occupiedSlotIds = new Set(
@@ -4546,7 +4555,15 @@ const Composer = ({
     if (slotFilteredFiles.length !== normalizedFiles.length) {
       message.error(activeSlotKind === 'audio' ? '参考音频只能上传音频文件' : activeSlotKind === 'video' ? '人物视频只能上传视频文件' : activeSlotKind === 'media' ? '变声源文件只能上传音频或视频' : '参考图片只能上传图片文件');
     }
-    const typeFilteredFiles = imageOnly
+    const musicValidatedFiles = [];
+    if (activeTool === 'music-generate') {
+      slotFilteredFiles.forEach((file) => {
+        const error = getMusicReferenceError(file, [...uploadedFileMeta, ...musicValidatedFiles]);
+        if (error) message.error(error);
+        else musicValidatedFiles.push(file);
+      });
+    }
+    const typeFilteredFiles = activeTool === 'music-generate' ? musicValidatedFiles : imageOnly
       ? slotFilteredFiles.filter((item) => isImageFileType(getResolvedUploadFileType(item)))
       : typeof validateFile === 'function'
         ? slotFilteredFiles.filter((item) => validateFile(item))
@@ -4573,9 +4590,7 @@ const Composer = ({
     });
 
     if (hasOverflow) {
-      message.error(activeTool === 'music-generate'
-        ? '最多上传 3 条参考音频，并可同时选择 1 个音色ID；或上传 1 张参考图片'
-        : activeTool === 'ai-video' || activeTool === 'image-pan' || activeTool === 'draft' || activeTool === 'draft-modify' || activeTool === 'voice-conversion' || activeTool === 'digital-human'
+      message.error(activeTool === 'music-generate' || activeTool === 'ai-video' || activeTool === 'image-pan' || activeTool === 'draft' || activeTool === 'draft-modify' || activeTool === 'voice-conversion' || activeTool === 'digital-human'
         ? `当前模式最多上传 ${maxCount} 个文件`
         : `最多选择 ${MAX_UPLOAD_COUNT} 个文件`);
     }
@@ -4596,16 +4611,8 @@ const Composer = ({
     }
     if (uploadableFiles.length === 0) return;
 
-    const musicValidatedFiles = [];
-    if (activeTool === 'music-generate') {
-      uploadableFiles.forEach((file) => {
-        const error = getMusicReferenceError(file, [...uploadedFileMeta, ...musicValidatedFiles]);
-        if (error) message.error(error);
-        else musicValidatedFiles.push(file);
-      });
-    }
     const createdEntries = (await Promise.all(
-      (activeTool === 'music-generate' ? musicValidatedFiles : uploadableFiles).map((file) => createLocalAttachmentEntry(
+      uploadableFiles.map((file) => createLocalAttachmentEntry(
         file, {
           validateMusicAudio: activeTool === 'music-generate', purpose: attachmentPurpose,
           allowDirectories: !activeTool && !skillExample && skillExampleGroups.length === 0,
@@ -4892,7 +4899,10 @@ const Composer = ({
         .map((item) => [String(item?.uid || '').trim(), item?.originFileObj || item])
     );
     const pendingLocalAttachments = uploadedFileMeta
-      .filter((item) => !String(item?.sourcePath || '').trim() && !String(item?.url || '').trim())
+      .filter((item) => !String(item?.url || '').trim() && (
+        !String(item?.sourcePath || '').trim()
+        || (activeTool === 'music-generate' && ['audio', 'image'].includes(getMusicReferenceKind(item)))
+      ))
       .map((item) => ({
         uid: String(item?.uid || '').trim(),
         name: String(item?.name || '').trim(),
@@ -4926,11 +4936,11 @@ const Composer = ({
     const audioAddRequestParams = buildAudioAddRequestParams(audioAddSettings);
     const selectedImageAddDraftId = String(selectedImageAddDraftIds?.[0] || '').trim();
     const imageAddRequestParams = buildImageAddRequestParams(imageAddSettings);
-    const musicGenerateRequestParams = buildMusicGenerateRequestParams(text);
+    const musicGenerateRequestParams = activeTool === 'music-generate' ? buildMusicGenerateRequestParams(text) : null;
     const voiceConversionRequestParams = buildVoiceConversionRequestParams(uploadedFileMeta);
     const musicGenerateVoiceIds = [];
-    if (musicGenerateRequestParams && activeTool === 'music-generate') {
-      const referencesPayload = buildMusicReferences(uploadedFileMeta);
+    if (musicGenerateRequestParams) {
+      const referencesPayload = buildMusicReferences(uploadedFileMeta, new Set(pendingLocalAttachments.map((item) => item.uid)));
       referencesPayload.forEach((item) => {
         if (item.voice_id) musicGenerateVoiceIds.push(item.voice_id);
       });
@@ -5111,7 +5121,17 @@ const Composer = ({
         : combined;
     closeMentionPanel();
     if (skillExample?.fromHomepage) trackEvent('quick_skill_send_click', { title: skillExample.title || skillExample.skillName });
-    const restoredOptions = restoredQueueOptionsRef.current;
+    let restoredOptions = restoredQueueOptionsRef.current;
+    if (restoredOptions?.seedAudioRequest != null) {
+      try {
+        const seedAudioRequest = normalizeSeedAudioSubmissionRequestPayload(restoredOptions.seedAudioRequest, nextMessage);
+        if (!seedAudioRequest) throw new Error('Invalid parameter: a Seed Audio request with text_prompt is required');
+        restoredOptions = { ...restoredOptions, seedAudioRequest };
+      } catch (error) {
+        message.error(error.message);
+        return;
+      }
+    }
     const composerDraft = { document: editor.getJSON(), files: uploadedFileMeta, uploads: uploadFileList };
     const accepted = handleSend && handleSend(nextMessage, restoredOptions ? mergeRestoredQueueOptions(restoredOptions, {
       composerDraft,
@@ -5222,9 +5242,7 @@ const Composer = ({
           only_tts: true,
         }
         : null,
-      seedAudioRequest: activeTool === 'music-generate'
-        ? musicGenerateRequestParams
-        : null,
+      seedAudioRequest: musicGenerateRequestParams,
       voiceConversionRequest: activeTool === 'voice-conversion'
         ? voiceConversionRequestParams
         : null,

@@ -1,4 +1,6 @@
 import React from 'react';
+import { useAppSelector } from '@renderer/store';
+import VideoAudioReviewCard, { selectVideoAudioReview } from './VideoAudioReviewCard';
 import { DIRECT_REQUEST_METADATA_FIELDS } from '../../../shared/directRequestMetadata';
 import { DynamicVirtualList } from '@renderer/components/VirtualList';
 import './MessagePane.css';
@@ -145,8 +147,11 @@ const MessagePane = ({
     count: 0,
     signature: ''
   });
+  const reviewFooterRef = React.useRef(null);
+  const reviewRequestId = useAppSelector(state => selectVideoAudioReview(state.userQuestions, runtimeSessionId)?.requestId);
   const visibleMessages = messages;
   const hasMessages = visibleMessages.length > 0;
+  const hasScrollContent = hasMessages || !!reviewRequestId;
   const scrollSessionId = chatSessionId ?? runtimeSessionId;
 
   const getScrollElement = React.useCallback(() => virtualListRef.current?.scrollElement?.() || null, []);
@@ -239,7 +244,7 @@ const MessagePane = ({
 
   React.useLayoutEffect(() => {
     autoScrollEnabledRef.current = true;
-    sessionBottomSyncRef.current = hasMessages;
+    sessionBottomSyncRef.current = hasScrollContent;
     layoutSyncFrameRef.current = false;
 
     // Measurements are indexed, so carrying them across conversations can
@@ -247,8 +252,19 @@ const MessagePane = ({
     groupSizeMapRef.current.clear();
     virtualListRef.current?.measure?.();
 
-    if (hasMessages) scrollToBottom(true, true);
-  }, [hasMessages, scrollSessionId, scrollToBottom]);
+    if (hasScrollContent) scrollToBottom(true, true);
+  }, [hasScrollContent, scrollSessionId, scrollToBottom]);
+
+  React.useLayoutEffect(() => {
+    const footer = reviewFooterRef.current;
+    if (autoScrollEnabledRef.current) scrollToBottom();
+    if (!footer || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => {
+      if (autoScrollEnabledRef.current) scrollToBottom();
+    });
+    observer.observe(footer);
+    return () => observer.disconnect();
+  }, [reviewRequestId, scrollToBottom]);
 
   React.useEffect(() => {
     const element = getScrollElement();
@@ -305,7 +321,7 @@ const MessagePane = ({
       element.removeEventListener('wheel', handleWheelCapture, true);
       observer?.disconnect();
     };
-  }, [getScrollElement, hasMessages, isNearBottom, scrollToBottom]);
+  }, [getScrollElement, hasScrollContent, isNearBottom, scrollToBottom]);
 
   React.useEffect(() => {
     const nextCount = Array.isArray(visibleMessages) ? visibleMessages.length : 0;
@@ -376,7 +392,7 @@ const MessagePane = ({
 
   return (
     <div className="chat-panel__message-pane">
-      {(historyLoading || sending) && visibleMessages.length === 0 ? (
+      {!hasScrollContent && (historyLoading || sending) ? (
         <div className="chat-panel__messages">
           <div className="chat-panel__history-loading" role="status" aria-live="polite">
             <div className="chat-panel__history-loading-spinner" />
@@ -388,7 +404,7 @@ const MessagePane = ({
             </div>
           </div>
         </div>
-      ) : visibleMessages.length === 0 ? (
+      ) : !hasScrollContent ? (
         <div className={`chat-panel__messages${messages.length === 0 ? ' chat-panel__messages--welcome' : ''}`}>
           {messages.length === 0 ? (
             <WelcomePage
@@ -415,6 +431,11 @@ const MessagePane = ({
           estimateSize={estimateGroupSize}
           overscan={4}
           shouldAdjustScrollPositionOnItemSizeChange={shouldAdjustScrollPositionOnItemSizeChange}
+          footer={reviewRequestId ? (
+            <div ref={reviewFooterRef}>
+              <VideoAudioReviewCard sessionId={runtimeSessionId} />
+            </div>
+          ) : null}
           scrollerStyle={{
             padding: '42px 14px 12px'
           }}>

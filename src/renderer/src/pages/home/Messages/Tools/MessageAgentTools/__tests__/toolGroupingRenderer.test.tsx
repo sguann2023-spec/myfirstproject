@@ -1,7 +1,12 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { NormalToolResponse } from '@renderer/types'
 import { AssistantMessageStatus, MessageBlockType, type Message, type MessageBlock } from '@renderer/types/newMessage'
+
+import { MessageMemorySearchToolTitle } from '../../MessageMemorySearch'
+import { NavigateToolInline } from '../NavigateTool'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string, options?: { defaultValue?: string }) => options?.defaultValue ?? key }) }))
 
@@ -49,6 +54,34 @@ const tool = (id: string) => ({
     }
   }
 } as MessageBlock)
+
+describe('retired semantic memory history', () => {
+  beforeEach(() => vi.stubGlobal('React', React))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('renders a count from the stored search results without a live tool', () => {
+    const toolResponse = {
+      id: 'legacy-memory-search',
+      tool: { name: 'builtin_memory_search' },
+      status: 'done',
+      response: [
+        { id: '1', memory: 'First result' },
+        { id: '2', memory: 'Second result' }
+      ]
+    } as NormalToolResponse
+    const host = document.createElement('div')
+    host.innerHTML = renderToStaticMarkup(<MessageMemorySearchToolTitle toolResponse={toolResponse} />)
+    expect(host.querySelector('span span')?.textContent).toBe('2')
+    expect(host.textContent).toContain('memory.memory')
+  })
+
+  it('keeps the retired settings destination visible but disables navigation', () => {
+    const host = document.createElement('div')
+    host.innerHTML = renderToStaticMarkup(<NavigateToolInline input={{ path: '/settings/memory', query: { user: 'old' } }} />)
+    expect(host.querySelector('button')?.textContent).toContain('Memory')
+    expect(host.querySelector('button')?.disabled).toBe(true)
+  })
+})
 
 describe('active renderer tool aggregation and history', () => {
   it('merges adjacent 3 + 2 + 2 scrapt operations with the same rendered title', async () => {

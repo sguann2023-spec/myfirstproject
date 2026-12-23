@@ -75,6 +75,8 @@ vi.mock('@shared/sessionPayloadLimits', () => {
 
 import { SqlitePiSessionStorage } from '../../../database/repositories/piSessionStorage'
 
+import WorkspaceMemoryServer from '@main/mcpServers/workspaceMemory'
+import { editingMemoryStore, EditingMemoryStore, type EditingMemoryWorkspace, resolveEditingMemoryWorkspace } from '@main/services/EditingMemoryService'
 import { findGitBash, validateGitBashPath } from '@main/utils/process'
 
 import { buildPiRuntimeBridge, createClaudeCodeHarness, buildBuiltinTools, resolvePiRuntimeApiKey, normalizeOpenAiMessages, wrapPiApiModuleWithPayloadNormalization, buildMcpTools, buildLimitedPiToolPayload, buildPiBashTool, resolveShellExecutable, resolveReadImageAsContentInput } from '../harness/create-harness'
@@ -271,6 +273,8 @@ describe('production Pi bridge pre-request context compaction', () => {
     summaryText?: string
     summaryUsage?: { input: number; output: number }
     summaryDrops?: number
+    invocationSystemPromptTail?: string
+    editingMemoryWorkspace?: EditingMemoryWorkspace
   } = {}) {
     const api = input.api ?? 'openai-completions'
     const directory = await mkdtemp(path.join(os.tmpdir(), 'pi-bridge-compaction-'))
@@ -380,11 +384,12 @@ describe('production Pi bridge pre-request context compaction', () => {
       bridge = await buildPiRuntimeBridge({
         packageBridge: { agentCore, agentNode, piAi, codingAgent: await import('@earendil-works/pi-coding-agent'), openAiCompletionsApi: localAdapter, anthropicMessagesApi: localAdapter } as any,
         invokeContext: {
+          editingMemoryWorkspace: input.editingMemoryWorkspace,
           runtime: { workspacePath: directory, traceId: 'compaction-trace', sessionId: 'compaction-session', model: { id: 'deepseek-local', supportsImageInput: false }, provider },
           projection: { topicId: 'compaction-topic', userMessageId: 'compaction-user', piSessionId: 'old-segment-sdk-id' },
           tools: { activeToolNames: input.mode === 'tool-round' ? ['Read'] : [] },
           thinkingLevel: 'max', skills: {},
-          prompt: { systemPrompt: 'Follow the current user request.', resources: {
+          prompt: { systemPrompt: 'Follow the current user request.', invocationSystemPromptTail: input.invocationSystemPromptTail, resources: {
             skills: [{ name: 'local-skill', description: 'A local test skill', content: 'LOCAL_SKILL_BODY: preserve this skill instruction.', filePath: path.join(directory, 'SKILL.md') }],
             promptTemplates: []
           } }
@@ -422,6 +427,52 @@ describe('production Pi bridge pre-request context compaction', () => {
       }))
       expect(local.bridge.codemodeStatus).toMatchObject({ execution: 'AgentSession', models: false })
     } finally { await local.cleanup() }
+  })
+
+  it('writes the first workspace memory through the advertised CodeMode call', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'pi-bridge-memory-'))
+    const workspace = (await resolveEditingMemoryWorkspace({ accessible_paths: [directory] }))!
+    const store = new EditingMemoryStore(() => path.join(directory, 'memory-test-data'))
+    const server = new WorkspaceMemoryServer(async () => workspace, store).mcpServer
+    const snapshot = vi.spyOn(editingMemoryStore, 'getSnapshot').mockImplementation(scope => store.getSnapshot(scope))
+    const code = 'return await tools["mcp__vectcut__agent-memory__memory"]({ action: "save", category: "pacing", text: "剪口播时保留转折前的停顿。" })'
+    let local: Awaited<ReturnType<typeof fixture>> | undefined
+    try {
+      local = await fixture({ mode: 'codemode', code, editingMemoryWorkspace: workspace,
+        mcpServers: { 'agent-memory': { type: 'sdk', name: 'agent-memory', instance: server } } })
+      const result = await local.bridge.harness.prompt('以后剪口播时都保留转折前的停顿。')
+      expect(result.stopReason).toBe('stop')
+      expect(local.requests[0].body.messages).toContainEqual(expect.objectContaining({ role: 'system',
+        content: expect.stringContaining('The workspaceMemory MCP is available in this turn') }))
+      expect(snapshot).toHaveBeenCalledExactlyOnceWith(workspace)
+      expect(await store.getSnapshot(workspace)).toMatchObject({ entries: [{ category: 'pacing', text: '剪口播时保留转折前的停顿。' }] })
+      const messages = await local.storage.findEntries('message')
+      expect(messages.find(entry => entry.message.role === 'toolResult')?.message).toMatchObject({ isError: false,
+        nestedCalls: { complete: true, calls: [{ name: 'mcp__vectcut__agent-memory__memory', status: 'ok' }] } })
+    } finally {
+      snapshot.mockRestore()
+      await local?.cleanup()
+      await server.close()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('does not advertise or read workspaceMemory when tool discovery fails', async () => {
+    const server = new McpServer({ name: 'agent-memory', version: '1' }, { capabilities: { tools: {} } })
+    server.server.setRequestHandler(ListToolsRequestSchema, async () => { throw new Error('Tool list unavailable') })
+    const snapshot = vi.spyOn(editingMemoryStore, 'getSnapshot')
+    let local: Awaited<ReturnType<typeof fixture>> | undefined
+    try {
+      local = await fixture({ mode: 'codemode', editingMemoryWorkspace: { key: '1_2_3' },
+        mcpServers: { 'agent-memory': { type: 'sdk', name: 'agent-memory', instance: server } } })
+      await local.bridge.harness.prompt('Run the local script.')
+      expect(JSON.stringify(local.requests[0].body.messages)).not.toContain('workspaceMemory')
+      expect(snapshot).not.toHaveBeenCalled()
+    } finally {
+      snapshot.mockRestore()
+      await local?.cleanup()
+      await server.close()
+    }
   })
 
   it('persists script failures as errors through the host result projection', async () => {
@@ -464,7 +515,8 @@ describe('production Pi bridge pre-request context compaction', () => {
   })
 
   it.each(['prompt', 'skill'] as const)('compacts persisted history before the first %s task request through the real Pi adapter', async method => {
-    const local = await fixture()
+    const memory = 'INVOCATION_ONLY: remember the preferred cut pacing.'
+    const local = await fixture({ invocationSystemPromptTail: memory })
     try {
       let telemetry: TokenTelemetry | undefined
       const unsubscribeTelemetry = local.bridge.tokenTelemetry!.subscribe(next => { telemetry = mergeTokenTelemetry(telemetry, next) })
@@ -484,6 +536,9 @@ describe('production Pi bridge pre-request context compaction', () => {
       const summaryBodies = JSON.stringify(summaries.map(request => request.body.messages))
       expect(summaryBodies).toContain('OLD_USER_TRANSCRIPT')
       expect(summaryBodies).toContain('OLD_ASSISTANT_TRANSCRIPT')
+      expect(JSON.stringify(summaries.map(request => request.body))).not.toContain(memory)
+      expect(tasks[0].body.messages[0]).toMatchObject({ role: 'system', content: expect.stringContaining(memory) })
+      expect(JSON.stringify(tasks[0].body.messages.slice(1))).not.toContain(memory)
       const taskBody = JSON.stringify(tasks[0].body.messages)
       expect(taskBody).toContain(checkpointText)
       expect(taskBody).toContain(currentRequest)
@@ -497,6 +552,7 @@ describe('production Pi bridge pre-request context compaction', () => {
       expect(local.order.indexOf('progress:complete')).toBeLessThan(local.order.indexOf('request:task'))
       expect(local.bridge.contextCompaction!.getFailure()).toBeUndefined()
       expect(await local.storage.findEntries('compaction')).toMatchObject([{ fromHook: true, details: { policy: 'pre-request-70-percent' } }])
+      expect(JSON.stringify(await local.storage.getEntries())).not.toContain(memory)
       await local.bridge.flushTokenTelemetryQueue!()
       expect(telemetry!.requests.length).toBeGreaterThan(0)
       expect(telemetry!.requests.every(request => request.runtimeSessionId === 'compaction-session')).toBe(true)
@@ -1187,6 +1243,86 @@ describe('OpenAI tool message normalization', () => {
     expect(bodies[0].messages[0].content.at(-1).cache_control).toBeDefined()
     expect(bodies[1].messages.at(-1)).toEqual({ role: 'user', content: expect.stringContaining('Current date: 2026-12-12') })
     expect(JSON.stringify(history)).toBe(original)
+  })
+
+  it.each([
+    ['anthropic-messages', '1'], ['anthropic-messages', '0'],
+    ['openai-completions', '1'], ['openai-completions', '0']
+  ] as const)('%s keeps fresh invocation memory on the system wire with cache=%s', async (providerApiType, cache) => {
+    vi.stubEnv('CAPCUT_PROMPT_CACHE_ENABLED', cache)
+    const isAnthropic = providerApiType === 'anthropic-messages'
+    const apiModule = isAnthropic ? await import('@earendil-works/pi-ai/api/anthropic-messages')
+      : await import('@earendil-works/pi-ai/api/openai-completions')
+    const model = { id: 'local-test', name: 'Local test', api: providerApiType, provider: isAnthropic ? 'anthropic' : 'openai',
+      baseUrl: 'https://example.test', reasoning: false, compat: { supportsDeveloperRole: false }, input: ['text'],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200_000, maxTokens: 32 }
+    const tools = ['z', 'a'].map(name => ({ name, description: name, parameters: { type: 'object', properties: {} }, label: name, execute: vi.fn() }))
+    const session = new agentCore.DurableSession(new agentCore.InMemorySessionStorage())
+    await session.appendMessage({ role: 'system', content: 'STALE_BASELINE', timestamp: 1,
+      toolsAdded: tools.map(({ name, description, parameters }) => ({ name, description, parameters })) })
+    const bodies: any[] = []
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      const events = [{ type: 'message_start', message: { id: 'local', type: 'message', role: 'assistant', model: model.id, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: 'OK' } },
+        { type: 'content_block_stop', index: 0 }, { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }, { type: 'message_stop' }]
+      const body = isAnthropic ? events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('')
+        : `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', created: 1, model: model.id, choices: [{ index: 0, delta: { content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`
+      return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+    })
+    for (const invocationSystemPromptTail of ['WORKSPACE_MEMORY_OLD', 'WORKSPACE_MEMORY_NEW', undefined]) {
+      const wrapper = wrapPiApiModuleWithPayloadNormalization({
+        apiModule,
+        invokeContext: { runtime: { model: { id: model.id } }, prompt: { invocationSystemPromptTail, dynamicSystemPrompt: 'Runtime facts' } } as any,
+        providerApiType
+      })
+      const stream = (model: any, context: any, options: any) => (wrapper.streamSimple as any)(model, context, { ...options, apiKey: 'local-test', fetch, maxRetries: 0 })
+      const harness = new agentCore.DurableAgentAdapter({ session, model, systemPrompt: 'Current system rules', tools, models: { streamSimple: stream } } as any)
+      expect((await harness.prompt('Normal task')).stopReason).toBe('stop')
+      if (invocationSystemPromptTail === 'WORKSPACE_MEMORY_NEW') {
+        const result = await stream(model, { messages: [
+          { role: 'system', content: 'Summary only', timestamp: 0 }, { role: 'user', content: 'Summarize history', timestamp: 1 }
+        ] }, { metadata: { context_compaction: 'true' } }).result()
+        expect(result.stopReason).toBe('stop')
+      }
+    }
+    expect(bodies).toHaveLength(4)
+    const system = (payload: any) => isAnthropic ? payload.system : payload.messages.filter((message: any) => message.role === 'system')
+    for (const [i, tail] of ['WORKSPACE_MEMORY_OLD', 'WORKSPACE_MEMORY_NEW', undefined, undefined].entries()) {
+      expect(JSON.stringify(system(bodies[i]))).toContain(i === 2 ? 'Summary only' : 'Current system rules')
+      if (tail) expect(JSON.stringify(system(bodies[i])).match(/WORKSPACE_MEMORY_\w+/g)).toEqual([tail])
+      else expect(JSON.stringify(system(bodies[i]))).not.toContain('WORKSPACE_MEMORY')
+      expect(JSON.stringify(bodies[i].messages.filter((message: any) => message.role !== 'system'))).not.toContain('WORKSPACE_MEMORY')
+      expect(JSON.stringify(bodies[i])).not.toContain('STALE_BASELINE')
+      expect(bodies[i].messages.some((message: any) => message.role === 'user' && JSON.stringify(message.content).includes('Runtime facts'))).toBe(cache === '1')
+    }
+    expect(bodies[0].tools.map((tool: any) => isAnthropic ? tool.name : tool.function.name)).toEqual(cache === '1' ? ['a', 'z'] : ['z', 'a'])
+    expect(bodies[0].tools).toEqual(bodies[1].tools)
+    if (isAnthropic) {
+      expect(bodies[0].system[0]).toEqual(bodies[1].system[0])
+      expect(bodies[0].system[0].cache_control).toBeDefined()
+      expect(bodies[0].system[1]).toEqual({ type: 'text', text: 'WORKSPACE_MEMORY_OLD' })
+    }
+    expect(JSON.stringify(await session.getEntries())).not.toContain('WORKSPACE_MEMORY')
+  })
+
+  it('does not attach invocation text to OpenAI tool-only system anchors', async () => {
+    const underlying = vi.fn((_model, _context, options) => options)
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule: { stream: underlying, streamSimple: underlying } as any,
+      invokeContext: { runtime: { model: { id: 'any-model' } }, prompt: { invocationSystemPromptTail: 'Workspace memory' } } as any,
+      providerApiType: 'openai-completions' })
+    const anchor = { role: 'system', tools: [{ name: 'native' }], content: '' }
+    const user = { role: 'user', content: 'Original request' }
+    const base = { role: 'system', content: 'System rules' }
+    const options = (wrapper.streamSimple as any)({}, {}, {})
+    const payloadWithBase = { messages: [anchor, base, user] }
+    await options.onPayload(payloadWithBase, {})
+    expect(payloadWithBase.messages).toEqual([anchor, { ...base, content: 'System rules\n\nWorkspace memory' }, user])
+    expect(payloadWithBase.messages[0]).toBe(anchor)
+    const payloadWithoutBase = { messages: [anchor, user] }
+    await options.onPayload(payloadWithoutBase, {})
+    expect(payloadWithoutBase.messages).toEqual([anchor, { role: 'system', content: 'Workspace memory' }, user])
+    expect(payloadWithoutBase.messages[0]).toBe(anchor)
   })
 
   it.each(['anthropic-messages', 'openai-completions'] as const)('%s bypasses prefix changes when the generic switch is off', async providerApiType => {

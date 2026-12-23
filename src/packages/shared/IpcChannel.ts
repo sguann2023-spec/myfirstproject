@@ -156,6 +156,8 @@ export enum IpcChannel {
   CherryChatStream_SessionCreate = 'cherry-chat-stream:session:create',
   CherryChatStream_SessionGet = 'cherry-chat-stream:session:get',
   CherryChatStream_TokenStats = 'cherry-chat-stream:token-stats',
+  CherryChatStream_EditingMemoryGet = 'cherry-chat-stream:editing-memory:get',
+  CherryChatStream_EditingMemoryChanged = 'cherry-chat-stream:editing-memory:changed',
   CherryChatStream_SessionUpdate = 'cherry-chat-stream:session:update',
   CherryChatStream_SessionDelete = 'cherry-chat-stream:session:delete',
   CherryChatStream_SessionList = 'cherry-chat-stream:session:list',
@@ -415,19 +417,6 @@ export enum IpcChannel {
   Selection_ProcessAction = 'selection:process-action',
   Selection_UpdateActionData = 'selection:update-action-data',
   Selection_GetLinuxEnvInfo = 'selection:get-linux-env-info',
-
-  // Memory
-  Memory_Add = 'memory:add',
-  Memory_Search = 'memory:search',
-  Memory_List = 'memory:list',
-  Memory_Delete = 'memory:delete',
-  Memory_Update = 'memory:update',
-  Memory_Get = 'memory:get',
-  Memory_SetConfig = 'memory:set-config',
-  Memory_DeleteUser = 'memory:delete-user',
-  Memory_DeleteAllMemoriesForUser = 'memory:delete-all-memories-for-user',
-  Memory_GetUsersList = 'memory:get-users-list',
-  Memory_MigrateMemoryDb = 'memory:migrate-memory-db',
 
   // TRACE
   TRACE_SAVE_DATA = 'trace:saveData',

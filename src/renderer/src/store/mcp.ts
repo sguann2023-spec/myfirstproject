@@ -15,11 +15,24 @@
  * --------------------------------------------------------------------------
  */
 import { loggerService } from '@logger'
-import { createSlice, nanoid, type PayloadAction } from '@reduxjs/toolkit'
+import { createSelector, createSlice, nanoid, type PayloadAction } from '@reduxjs/toolkit'
+import { filterRetiredMcpServers, isRetiredMcpServer } from '@shared/mcp'
 import { type BuiltinMCPServer, BuiltinMCPServerNames, type MCPConfig, type MCPServer } from '../types'
 
+export { filterRetiredMcpServers }
+
 const logger = loggerService.withContext('Store:MCP')
-const isDeprecatedFilesystemServer = (server: Pick<MCPServer, 'name'>) => server.name === BuiltinMCPServerNames.filesystem
+const isDeprecatedFilesystemServer = (server: Pick<MCPServer, 'name'>) =>
+  server?.name === BuiltinMCPServerNames.filesystem
+const isUnavailableMcpServer = (server: Pick<MCPServer, 'name'>) =>
+  isDeprecatedFilesystemServer(server) || isRetiredMcpServer(server)
+
+/** Runtime guard for older rehydrated/imported configurations; preserves unrelated MCP settings. */
+export const sanitizeMcpConfig = <T extends { servers?: unknown }>(config: T): T => {
+  if (!Array.isArray(config.servers)) return config
+  const servers = filterRetiredMcpServers(config.servers)
+  return servers === config.servers ? config : { ...config, servers }
+}
 
 export const initialState: MCPConfig = {
   servers: [],
@@ -32,15 +45,19 @@ const mcpSlice = createSlice({
   initialState,
   reducers: {
     setMCPServers: (state, action: PayloadAction<MCPServer[]>) => {
-      state.servers = action.payload.filter((server) => !isDeprecatedFilesystemServer(server))
+      state.servers = action.payload.filter((server) => !isUnavailableMcpServer(server))
     },
     addMCPServer: (state, action: PayloadAction<MCPServer>) => {
-      if (isDeprecatedFilesystemServer(action.payload)) {
+      if (isUnavailableMcpServer(action.payload)) {
         return
       }
       state.servers.unshift(action.payload)
     },
     updateMCPServer: (state, action: PayloadAction<MCPServer>) => {
+      if (isRetiredMcpServer(action.payload)) {
+        state.servers = state.servers.filter((server) => server.id !== action.payload.id || !isRetiredMcpServer(server))
+        return
+      }
       if (isDeprecatedFilesystemServer(action.payload)) {
         state.servers = state.servers.filter((server) => server.id !== action.payload.id)
         return
@@ -55,7 +72,7 @@ const mcpSlice = createSlice({
     },
     setMCPServerActive: (state, action: PayloadAction<{ id: string; isActive: boolean }>) => {
       const index = state.servers.findIndex((server) => server.id === action.payload.id)
-      if (index !== -1) {
+      if (index !== -1 && !isRetiredMcpServer(state.servers[index])) {
         state.servers[index].isActive = action.payload.isActive
       }
     },
@@ -67,10 +84,10 @@ const mcpSlice = createSlice({
     }
   },
   selectors: {
-    getActiveServers: (state) => {
-      return state.servers.filter((server) => server.isActive)
-    },
-    getAllServers: (state) => state.servers
+    getActiveServers: createSelector([(state: MCPConfig) => state.servers], (servers) =>
+      servers.filter((server) => server.isActive && !isRetiredMcpServer(server))
+    ),
+    getAllServers: createSelector([(state: MCPConfig) => state.servers], filterRetiredMcpServers<MCPServer>)
   }
 })
 
@@ -88,7 +105,7 @@ export const {
 export const { getActiveServers, getAllServers } = mcpSlice.selectors
 
 // Type-safe selector for accessing this slice from the root state
-export const selectMCP = (state: { mcp: MCPConfig }) => state.mcp
+export const selectMCP = createSelector([(state: { mcp: MCPConfig }) => state.mcp], sanitizeMcpConfig<MCPConfig>)
 
 export { mcpSlice }
 // Export the reducer as default export
@@ -133,19 +150,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     command: 'npx',
     args: ['-y', '@mcpmarket/mcp-auto-install', 'connect', '--json'],
     isActive: false,
-    provider: 'CherryAI',
-    installSource: 'builtin',
-  },
-  {
-    id: nanoid(),
-    name: BuiltinMCPServerNames.memory,
-    reference: 'https://github.com/modelcontextprotocol/servers/tree/main/src/memory',
-    type: 'inMemory',
-    isActive: true,
-    env: {
-      MEMORY_FILE_PATH: 'YOUR_MEMORY_FILE_PATH'
-    },
-    shouldConfig: true,
     provider: 'CherryAI',
     installSource: 'builtin',
   },
@@ -217,15 +221,6 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
     isActive: false,
     provider: 'CherryAI',
     installSource: 'builtin',
-  },
-  {
-    id: nanoid(),
-    name: BuiltinMCPServerNames.nowledgeMem,
-    reference: 'https://mem.nowledge.co/',
-    type: 'inMemory',
-    isActive: false,
-    provider: 'Nowledge',
-    installSource: 'builtin',
   }
 ] as const
 
@@ -237,7 +232,7 @@ export const builtinMCPServers: BuiltinMCPServer[] = [
 export const initializeMCPServers = (existingServers: MCPServer[], dispatch: (action: any) => void): void => {
   // Check if the existing servers already contain the built-in servers
   const serverIds = new Set(
-    existingServers.filter((server) => !isDeprecatedFilesystemServer(server)).map((server) => server.name)
+    existingServers.filter((server) => !isUnavailableMcpServer(server)).map((server) => server.name)
   )
 
   // Filter out any built-in servers that are already present

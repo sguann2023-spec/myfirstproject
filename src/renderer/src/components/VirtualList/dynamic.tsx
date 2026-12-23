@@ -93,6 +93,9 @@ export interface DynamicVirtualListProps<T> extends InheritedVirtualizerOptions 
    */
   header?: React.ReactNode
 
+  /** Content after the virtual rows, in the same scroll container. */
+  footer?: React.ReactNode
+
   /**
    * Additional CSS class name for the container
    */
@@ -113,6 +116,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
     scrollerStyle,
     autoHideScrollbar = false,
     header,
+    footer,
     className,
     ...restOptions
   } = props
@@ -319,6 +323,7 @@ function DynamicVirtualList<T>(props: DynamicVirtualListProps<T>) {
           )
         })}
       </div>
+      {footer}
     </ScrollContainer>
   )
 }

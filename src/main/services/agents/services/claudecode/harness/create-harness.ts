@@ -1,3 +1,4 @@
+import { buildEditingMemoryPrompt } from '../runtime/build-editing-memory-prompt'
 import { DurableSession, buildSessionContext, createCompactionSummaryMessage, convertToLlm } from './durable-session'
 import * as durableSession from './durable-session'
 import { DurableAgentAdapter, formatSkillInvocation, configureAgentRuntime } from './durable-agent'
@@ -1090,12 +1091,34 @@ export function normalizeOpenAiMessages(messages: readonly unknown[]): unknown[]
   return normalized
 }
 
+function appendInvocationSystemTail(
+  payload: Record<string, unknown>, providerApiType: 'anthropic-messages' | 'openai-completions', tail: string
+): void {
+  if (providerApiType === 'anthropic-messages') {
+    // Keep the existing stable system block and its cache breakpoint intact.
+    const system = Array.isArray(payload.system) ? payload.system
+      : typeof payload.system === 'string' ? [{ type: 'text', text: payload.system }] : []
+    payload.system = [...system, { type: 'text', text: tail }]
+    return
+  }
+  if (!Array.isArray(payload.messages)) return
+  const firstConversationMessage = payload.messages.findIndex(message => message?.role !== 'system' && message?.role !== 'developer')
+  const systemEnd = firstConversationMessage < 0 ? payload.messages.length : firstConversationMessage
+  // Pi emits tool-only system messages for some models. Leave those anchors alone.
+  const index = payload.messages.slice(0, systemEnd)
+    .findIndex(message => typeof message.content === 'string' && message.content.trim() && !message.tools)
+  payload.messages = index < 0
+    ? [...payload.messages.slice(0, systemEnd), { role: 'system', content: tail }, ...payload.messages.slice(systemEnd)]
+    : payload.messages.map((message, i) => i === index ? { ...message, content: `${message.content}\n\n${tail}` } : message)
+}
+
 function normalizeProviderPayload(input: {
   payload: unknown
   providerApiType: 'anthropic-messages' | 'openai-completions'
   invokeContext: ClaudeCodeInvokeContext
   baseUrl?: string
   customReasoning?: CustomReasoningSnapshot
+  invocationSystemPromptTail?: string
   cacheRequestSequence?: number
 }): void {
   const { payload } = input
@@ -1140,6 +1163,7 @@ function normalizeProviderPayload(input: {
   if (input.providerApiType === 'openai-completions' && Array.isArray(record.messages)) {
     record.messages = normalizeOpenAiMessages(record.messages)
   }
+  if (input.invocationSystemPromptTail) appendInvocationSystemTail(record, input.providerApiType, input.invocationSystemPromptTail)
   if (isPromptCacheOptimizationEnabled()) {
     normalizePromptCachePayload(record, input.invokeContext.prompt?.dynamicSystemPrompt)
     if (isPromptCacheLoggingEnabled()) {
@@ -1181,7 +1205,12 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
         const effectivePayload = replacement ?? payload
         const isCompaction = (typedOptions.metadata as Record<string, unknown> | undefined)?.context_compaction === 'true'
         const payloadContext = isCompaction ? { ...invokeContext, thinkingLevel: 'off' } : invokeContext
-        normalizeProviderPayload({ payload: effectivePayload, providerApiType, invokeContext: payloadContext, baseUrl, customReasoning: isCompaction ? undefined : customReasoning, cacheRequestSequence })
+        normalizeProviderPayload({
+          payload: effectivePayload, providerApiType, invokeContext: payloadContext, baseUrl,
+          customReasoning: isCompaction ? undefined : customReasoning,
+          invocationSystemPromptTail: isCompaction ? undefined : invokeContext.prompt?.invocationSystemPromptTail,
+          cacheRequestSequence
+        })
         observation?.prepared(effectivePayload)
         return replacement
       }
@@ -1281,87 +1310,6 @@ export async function buildPiRuntimeBridge(input: {
   const contextWindowTokens = runtimeEnvironment.modelTokenLimits?.contextWindowTokens ?? 200_000
   const maxOutputTokens = Math.min(runtimeEnvironment.modelTokenLimits?.maxOutputTokens ?? 32_000, 32_000)
 
-  const tokenProvenance = [
-    ...getPromptTokenSources(invokeContext.prompt?.systemPrompt),
-    ...getPromptTokenSources(invokeContext.runtime.prompt),
-    ...(invokeContext.prompt?.initialMessages || []).flatMap(message => getPromptTokenSources(message.content)),
-    ...(invokeContext.runtime.prompt ? [{ text: invokeContext.runtime.prompt, category: 'user' as const, role: 'user' as const }] : []),
-    ...(invokeContext.skills?.skillInvocationContext ? invokeContext.prompt.resources.skills
-      .filter(skill => skill.name === invokeContext.skills.skillInvocationContext?.skillName)
-      .map(skill => ({ text: packageBridge.agentCore.formatSkillInvocation(skill), category: 'skills' as const, role: 'user' as const })) : []),
-    { text: buildImageInputGuidance(invokeContext.runtime.model?.supportsImageInput === true), category: 'system' as const, role: 'system' as const }
-  ]
-  const telemetryProviderId = invokeContext.runtime.provider?.id || runtimeEnvironment.modelInfo.provider?.id || providerId
-  const tokenTelemetry = createTokenTelemetryCollector({
-    runtimeSessionId: invokeContext.runtime.sessionId,
-    invocationId: invokeContext.runtime.traceId,
-    modelId,
-    providerId: telemetryProviderId,
-    contextWindowTokens: runtimeEnvironment.modelTokenLimits?.contextWindowTokens,
-    provenance: tokenProvenance
-  })
-  const rawApiModule =
-    providerApiType === 'openai-completions'
-      ? packageBridge.openAiCompletionsApi
-      : packageBridge.anthropicMessagesApi
-  const apiModule = wrapPiApiModuleWithPayloadNormalization({
-    apiModule: rawApiModule,
-    invokeContext,
-    providerApiType,
-    baseUrl,
-    customReasoning: runtimeEnvironment.customReasoning,
-    tokenTelemetry
-  })
-
-  const models = packageBridge.piAi.createModels()
-  const provider = packageBridge.piAi.createProvider({
-    id: providerId,
-    name: 'CapCutHelper ClaudeCode',
-    baseUrl,
-    auth: {
-      apiKey: {
-        name: 'CapCutHelper runtime API key',
-        async resolve() {
-          if (!runtimeGatewayToken) return undefined
-          return {
-            auth: {
-              headers: {
-                Authorization: `Bearer ${runtimeGatewayToken}`
-              }
-            }
-          }
-        }
-      }
-    },
-    models: [
-      {
-        id: modelId,
-        name: `CapCutHelper ${modelId}`,
-        api: providerApiType,
-        provider: providerId,
-        baseUrl,
-        reasoning: false,
-        input: ['text', 'image'],
-        compat:
-          providerApiType === 'openai-completions'
-            ? {
-                supportsDeveloperRole: false
-              }
-            : undefined,
-        cost: {
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0
-        },
-        contextWindow: contextWindowTokens,
-        maxTokens: maxOutputTokens
-      }
-    ],
-    api: apiModule as any
-  })
-  models.setProvider(provider)
-
   // Await database recovery only. Runtime storage is shared topic memory;
   // background persistence must never become a prompt/completion barrier.
   const storage = await runBootstrapStep(input.signal, () => SqlitePiSessionStorage.openOrCreate({
@@ -1374,11 +1322,6 @@ export async function buildPiRuntimeBridge(input: {
     }
   }))
   const session = new DurableSession(storage)
-
-  const model = models.getModel(providerId, modelId) as PiModel | undefined
-  if (!model) {
-    throw new Error(`Failed to resolve pi model ${providerId}/${modelId}`)
-  }
 
   const nestedToolListeners = new Set<(event: PiNestedToolEvent) => void | Promise<void>>()
   const emitNestedToolEvent = async (event: PiNestedToolEvent): Promise<void> => {
@@ -1399,6 +1342,98 @@ export async function buildPiRuntimeBridge(input: {
   let disposeCodemode: (() => void) | undefined
   try {
     throwIfCancelled(input.signal)
+    const { editingMemoryWorkspace } = invokeContext
+    const editingMemoryPrompt = editingMemoryWorkspace && mcpTools.tools.some(tool => tool.name === 'mcp__vectcut__agent-memory__memory')
+      ? await runBootstrapStep(input.signal, () => buildEditingMemoryPrompt(editingMemoryWorkspace))
+      : undefined
+    const invocationSystemPromptTail = [invokeContext.prompt?.invocationSystemPromptTail, editingMemoryPrompt].filter(Boolean).join('\n\n') || undefined
+    const tokenProvenance = [
+      ...getPromptTokenSources(invokeContext.prompt?.systemPrompt),
+      ...(invocationSystemPromptTail ? [{ text: invocationSystemPromptTail, category: 'injections' as const, role: 'system' as const }] : []),
+      ...getPromptTokenSources(invokeContext.runtime.prompt),
+      ...(invokeContext.prompt?.initialMessages || []).flatMap(message => getPromptTokenSources(message.content)),
+      ...(invokeContext.runtime.prompt ? [{ text: invokeContext.runtime.prompt, category: 'user' as const, role: 'user' as const }] : []),
+      ...(invokeContext.skills?.skillInvocationContext ? invokeContext.prompt.resources.skills
+        .filter(skill => skill.name === invokeContext.skills.skillInvocationContext?.skillName)
+        .map(skill => ({ text: packageBridge.agentCore.formatSkillInvocation(skill), category: 'skills' as const, role: 'user' as const })) : []),
+      { text: buildImageInputGuidance(invokeContext.runtime.model?.supportsImageInput === true), category: 'system' as const, role: 'system' as const }
+    ]
+    const telemetryProviderId = invokeContext.runtime.provider?.id || runtimeEnvironment.modelInfo.provider?.id || providerId
+    const tokenTelemetry = createTokenTelemetryCollector({
+      runtimeSessionId: invokeContext.runtime.sessionId,
+      invocationId: invokeContext.runtime.traceId,
+      modelId,
+      providerId: telemetryProviderId,
+      contextWindowTokens: runtimeEnvironment.modelTokenLimits?.contextWindowTokens,
+      provenance: tokenProvenance
+    })
+    const rawApiModule =
+      providerApiType === 'openai-completions'
+        ? packageBridge.openAiCompletionsApi
+        : packageBridge.anthropicMessagesApi
+    const apiModule = wrapPiApiModuleWithPayloadNormalization({
+      apiModule: rawApiModule,
+      invokeContext: { ...invokeContext, prompt: { ...invokeContext.prompt, invocationSystemPromptTail } },
+      providerApiType,
+      baseUrl,
+      customReasoning: runtimeEnvironment.customReasoning,
+      tokenTelemetry
+    })
+
+    const models = packageBridge.piAi.createModels()
+    const provider = packageBridge.piAi.createProvider({
+      id: providerId,
+      name: 'CapCutHelper ClaudeCode',
+      baseUrl,
+      auth: {
+        apiKey: {
+          name: 'CapCutHelper runtime API key',
+          async resolve() {
+            if (!runtimeGatewayToken) return undefined
+            return {
+              auth: {
+                headers: {
+                  Authorization: `Bearer ${runtimeGatewayToken}`
+                }
+              }
+            }
+          }
+        }
+      },
+      models: [
+        {
+          id: modelId,
+          name: `CapCutHelper ${modelId}`,
+          api: providerApiType,
+          provider: providerId,
+          baseUrl,
+          reasoning: false,
+          input: ['text', 'image'],
+          compat:
+            providerApiType === 'openai-completions'
+              ? {
+                  supportsDeveloperRole: false
+                }
+              : undefined,
+          cost: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0
+          },
+          contextWindow: contextWindowTokens,
+          maxTokens: maxOutputTokens
+        }
+      ],
+      api: apiModule as any
+    })
+    models.setProvider(provider)
+
+    const model = models.getModel(providerId, modelId) as PiModel | undefined
+    if (!model) {
+      throw new Error(`Failed to resolve pi model ${providerId}/${modelId}`)
+    }
+
     const codemode = await createOfficialCodemodeBridge({
       sdk: packageBridge.codingAgent,
       Agent: packageBridge.agentCore.Agent,
@@ -1460,8 +1495,9 @@ export async function buildPiRuntimeBridge(input: {
       supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
     })
     const compactionListeners = new Set<(event: ContextCompactionProgress) => void>()
+    const modelSystemPrompt = [systemPrompt, invocationSystemPromptTail].filter(Boolean).join('\n\n')
     const compactor = createContextCompactor({
-      core: packageBridge.agentCore, models, model, session, systemPrompt,
+      core: packageBridge.agentCore, models, model, session, systemPrompt: modelSystemPrompt,
       isRetryableAssistantError: packageBridge.piAi.isRetryableAssistantError,
       tools: tools.filter(tool => activeToolNames.includes(tool.name)),
       limits: runtimeEnvironment.modelTokenLimits,
@@ -1485,7 +1521,7 @@ export async function buildPiRuntimeBridge(input: {
       }
     })
     const contextPayload = (messages: unknown[]) => ({
-      system: systemPrompt,
+      system: modelSystemPrompt,
       messages: messages.map((message: any) => message.role === 'compactionSummary'
         ? { role: 'user', content: message.content ?? message.summary }
         : message),

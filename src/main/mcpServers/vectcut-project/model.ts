@@ -1,6 +1,10 @@
 import type { TemplateId } from '../caption-templates/catalog'
 import type { CaptionPage, CaptionStyle, Cue } from '../caption-templates/model'
+import type { MediaAnimations } from '../media-animations/model'
 import type { TextSegment, TextStyle } from '../text-animations/types'
+import type { TitleSlot } from '../title-templates/types'
+import type { VideoEffect } from '../video-effects/model'
+import type { VideoTransition } from '../video-transitions/model'
 
 export const MICROSECONDS = 1_000_000
 export const DEFAULT_PROJECT_ID = 'default'
@@ -30,6 +34,9 @@ export type Segment = {
   track_render_index: number
   common_keyframes: KeyframeGroup[]
   extra_material_refs: string[]
+  media_animations?: MediaAnimations
+  video_effects?: VideoEffect[]
+  transition_in?: VideoTransition
 }
 export type TrackType = 'video' | 'audio' | 'text' | 'code' | 'caption' | 'text-animation'
 export type Track = { id: string; type: TrackType; name: string; attribute: 0; flag: 0; render_index: number; segments: Segment[] }
@@ -78,6 +85,10 @@ export type CodeMaterial = {
   assets?: string[]
   /** 用 add_code_layer 的 component 装进来的 remocn 组件名；改 props 只需要改工程，不用重新编译。 */
   component?: string
+  /** 静态花字注册表 ID；此类图层的 code 为空，由合成直接绘制。 */
+  flower_text_preset_id?: string
+  /** 静态标题模板注册表 ID；此类图层的 code 为空，由合成直接绘制。 */
+  title_template_preset_id?: string
 }
 export type Project = {
   version: 1
@@ -139,6 +150,8 @@ export type RegistryFontFace = {
   unicodeRange: string | null
 }
 
+export type TitleTemplateFont = NonNullable<TitleSlot['font']>
+
 /** 渲染入参：预览截图与最终成片共用同一 composition，像素只有一处定义。 */
 export type ProjectRenderProps = {
   project: Project
@@ -157,6 +170,10 @@ export type ProjectRenderProps = {
   textAnimations: Record<string, TextAnimationLayerInput>
   /** 文字动画字体：font_id → 可直接加载的 URL（由本地服务提供）。 */
   textAnimationFonts: Record<string, string>
+  /** 花字预设使用的离线宋体；没有使用宋体预设时不加载。 */
+  flowerTextSerifFont?: string
+  /** 标题模板使用的离线字体；buildProps 中为文件键，服务解析后为 URL。 */
+  titleTemplateFonts?: Partial<Record<TitleTemplateFont, string>>
   fallbackFont: string
   width: number
   height: number
@@ -217,6 +234,13 @@ export function projectDuration(project: Project): number {
   return end
 }
 
+/** A cross-clip transition belongs to a real cut, not a gap or an overlap. */
+export function isTouchingCut(outgoing: Segment, incoming: Segment): boolean {
+  const from = outgoing.target_timerange
+  const to = incoming.target_timerange
+  return from.duration > 0 && to.duration > 0 && from.start + from.duration === to.start
+}
+
 export function findSegment(project: Project, materialId: string): { track: Track; segment: Segment; index: number } | undefined {
   for (const track of project.tracks) {
     const index = track.segments.findIndex((segment) => segment.material_id === materialId)
@@ -264,7 +288,13 @@ export function dropEmptyTracks(project: Project): void {
 /** 删除片段后回收不再被引用的素材，避免 project.json 无限增长。 */
 export function pruneMaterials(project: Project): void {
   const used = new Set<string>()
-  for (const track of project.tracks) for (const segment of track.segments) used.add(segment.material_id)
+  const segments = project.tracks.flatMap((track) => track.segments)
+  const segmentIds = new Set(segments.map((segment) => segment.id))
+  for (const segment of segments) {
+    used.add(segment.material_id)
+    // Moves merely invalidate the cut; only removing its source destroys the attachment.
+    if (segment.transition_in && !segmentIds.has(segment.transition_in.from_segment_id)) delete segment.transition_in
+  }
   for (const key of Object.keys(project.materials) as (keyof Project['materials'])[]) {
     project.materials[key] = (project.materials[key] as { id: string }[]).filter((item) => used.has(item.id)) as never
   }

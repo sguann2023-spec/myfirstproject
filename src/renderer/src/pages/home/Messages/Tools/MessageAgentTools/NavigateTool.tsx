@@ -6,6 +6,8 @@ interface NavigateToolInput {
   query?: Record<string, string>
 }
 
+const LEGACY_MEMORY_ROUTE = '/settings/memory'
+
 const ROUTE_LABELS: Record<string, { icon: string; label: string }> = {
   // Top-level pages
   '/': { icon: '🏠', label: 'Home' },
@@ -29,7 +31,6 @@ const ROUTE_LABELS: Record<string, { icon: string; label: string }> = {
   '/settings/data': { icon: '💾', label: 'Data' },
   '/settings/mcp': { icon: '🔌', label: 'MCP' },
   '/settings/websearch': { icon: '🔍', label: 'Web Search' },
-  '/settings/memory': { icon: '🧠', label: 'Memory' },
   '/settings/api-server': { icon: '🌐', label: 'API Server' },
   '/settings/docprocess': { icon: '📄', label: 'Doc Processing' },
   '/settings/quickphrase': { icon: '⚡', label: 'Quick Phrases' },
@@ -100,13 +101,17 @@ export function NavigateToolInline({
     }
   }
 
-  const routeInfo = getRouteInfo(fullPath)
+  // Keep the label in saved navigation results, but the retired route is no longer actionable.
+  const normalizedPath = (basePath.startsWith('/') ? basePath : `/${basePath}`).split(/[?#]/)[0]
+  const isLegacyMemoryRoute =
+    normalizedPath === LEGACY_MEMORY_ROUTE || normalizedPath.startsWith(`${LEGACY_MEMORY_ROUTE}/`)
+  const routeInfo = isLegacyMemoryRoute ? { icon: '🧠', label: 'Memory' } : getRouteInfo(fullPath)
 
   const outputText = extractTextPreviewFromToolResult(output)
   const isSuccess = outputText.includes('Navigated to')
 
   const handleClick = () => {
-    if (typeof window.navigate === 'function') {
+    if (!isLegacyMemoryRoute && typeof window.navigate === 'function') {
       window.navigate(fullPath)
     }
   }
@@ -114,7 +119,8 @@ export function NavigateToolInline({
   return (
     <button
       onClick={handleClick}
-      className="my-1 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-border)] border-solid bg-[var(--color-background-soft)] px-3 py-1.5 text-[var(--color-text-1)] text-sm transition-colors hover:bg-[var(--color-background-mute)]"
+      disabled={isLegacyMemoryRoute}
+      className="my-1 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--color-border)] border-solid bg-[var(--color-background-soft)] px-3 py-1.5 text-[var(--color-text-1)] text-sm transition-colors enabled:hover:bg-[var(--color-background-mute)] disabled:cursor-default"
       type="button">
       <Compass className="h-3.5 w-3.5 opacity-60" />
       <span>

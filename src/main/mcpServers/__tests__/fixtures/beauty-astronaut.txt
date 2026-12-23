@@ -1,0 +1,4 @@
+beauty-astronaut.jpg is a resized crop-free copy of skimage.data.astronaut.
+Photo: NASA, astronaut Eileen Collins. scikit-image lists it as public domain.
+Source: https://github.com/scikit-image/scikit-image/blob/v0.24.0/skimage/data/astronaut.png
+Rights: https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut

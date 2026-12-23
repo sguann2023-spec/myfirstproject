@@ -1,9 +1,25 @@
 import type { MCPServer, MCPTool } from '@types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { CacheService } from '../CacheService'
+
 vi.mock('@main/apiServer/utils/mcp', () => ({
   getMCPServersFromRedux: vi.fn()
 }))
+
+vi.mock('@main/mcpServers/factory', () => ({ createInMemoryMCPServer: vi.fn() }))
+vi.mock('@main/utils', () => ({}))
+vi.mock('@main/utils/process', () => ({}))
+vi.mock('@main/utils/shell-env', () => ({ default: vi.fn() }))
+vi.mock('@shared/utils', () => ({ defaultAppHeaders: vi.fn() }))
+vi.mock('@mcp-trace/trace-core', () => ({
+  TraceMethod: () => () => undefined,
+  withSpanFunc: (_name: string, _tag: string, fn: (...args: unknown[]) => unknown, args: unknown[]) => fn(...args)
+}))
+vi.mock('electron', () => ({ app: { getVersion: vi.fn(() => 'test') }, net: { fetch: vi.fn() } }))
+vi.mock('../DxtService', () => ({ default: class {} }))
+vi.mock('../mcp/oauth/callback', () => ({ CallBackServer: class {} }))
+vi.mock('../mcp/oauth/provider', () => ({ McpOAuthClientProvider: class {} }))
 
 vi.mock('@main/services/WindowService', () => ({
   windowService: {
@@ -23,6 +39,7 @@ vi.mock('@logger', () => ({
 }))
 
 import { getMCPServersFromRedux } from '@main/apiServer/utils/mcp'
+import { createInMemoryMCPServer } from '@main/mcpServers/factory'
 import mcpService from '../MCPService'
 
 const baseInputSchema: { type: 'object'; properties: Record<string, unknown>; required: string[] } = {
@@ -40,6 +57,26 @@ const createTool = (overrides: Partial<MCPTool>): MCPTool => ({
   inputSchema: baseInputSchema,
   type: 'mcp',
   ...overrides
+})
+
+describe('MCPService retired built-ins', () => {
+  const event = null as unknown as Electron.IpcMainInvokeEvent
+
+  afterEach(() => {
+    CacheService.clear()
+    vi.clearAllMocks()
+  })
+
+  it.each(['@cherry/memory', '@cherry/nowledge-mem'])('rejects stale direct requests for %s before using clients or caches', async (name) => {
+    const server: MCPServer = { id: 'legacy', name, type: 'inMemory', isActive: true }
+    const key = JSON.stringify({ args: [], id: server.id })
+    CacheService.set(`mcp:list_tool:${key}`, [createTool({ serverId: server.id, serverName: name })], 5000)
+
+    await expect(mcpService.initClient(server)).rejects.toThrow('has been retired')
+    await expect(mcpService.listTools(event, server)).rejects.toThrow('has been retired')
+    await expect(mcpService.callTool(event, { server, name: 'tool', args: {} })).rejects.toThrow('has been retired')
+    expect(createInMemoryMCPServer).not.toHaveBeenCalled()
+  })
 })
 
 describe('MCPService.listAllActiveServerTools', () => {

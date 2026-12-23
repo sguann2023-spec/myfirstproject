@@ -1,0 +1,12 @@
+GPUPixel — Apache License 2.0 (LICENSE-GPUPixel.txt)
+https://github.com/pixpark/gpupixel/tree/ef552bf8ce2d0d41fa9b979bfb5c7cf79374ca88
+retouch.py adapts the red-channel gate and variance-dependent smoothing blend
+from src/filter/beauty_face_unit_filter.cc. It uses local CPU variance rather
+than the GL high-pass passes, a face-region mask, and a separate midtone lift
+instead of the upstream LUTs. No native GPUPixel binaries, LUTs or Mars Face Kit
+are included.
+
+YuNet face detector — MIT (LICENSE-YuNet.txt)
+https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet
+Original filename: face_detection_yunet_2023mar.onnx
+SHA-256: 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4

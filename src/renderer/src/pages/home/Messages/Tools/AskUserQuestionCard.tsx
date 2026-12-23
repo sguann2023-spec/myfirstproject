@@ -674,6 +674,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
   const [customInputs, setCustomInputs] = useState<Record<number, string>>({})
   const [showCustomInput, setShowCustomInput] = useState<Record<number, boolean>>({})
   const [submittedAnswers, setSubmittedAnswers] = useState<Record<string, string>>({})
+  const [submitError, setSubmitError] = useState('')
 
   const displayAnswers = Object.keys(answers).length > 0 ? answers : submittedAnswers
 
@@ -684,6 +685,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     setCustomInputs({})
     setShowCustomInput({})
     setSubmittedAnswers({})
+    setSubmitError('')
   }, [toolResponse.toolCallId])
   const isSubmitting = request?.status === 'submitting'
   const resolvedQuestion = (q: AskUserQuestionItem, idx: number) =>
@@ -800,9 +802,11 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     const collectedAnswers: Record<string, string> = {}
     const collectedStructured: Record<string, QuestionAnswer> = {}
     questions.forEach((q, idx) => {
-      const answer = getAnswer(q, idx) ?? { type: questionType(q) }
-      collectedStructured[questionId(q, idx)] = answer
-      collectedAnswers[q.question] = summarizeAnswer(resolvedQuestion(q, idx), answer)
+      const answer = getAnswer(q, idx)
+      // An untouched optional question stays unanswered: an empty answer object would make the
+      // main process apply constraints (minFiles, group requirements) this card never showed.
+      if (answer) collectedStructured[questionId(q, idx)] = answer
+      collectedAnswers[q.question] = answer ? summarizeAnswer(resolvedQuestion(q, idx), answer) : ''
     })
 
     logger.info('AskUserQuestion submit start', {
@@ -815,6 +819,7 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
     })
 
     setSubmittedAnswers(collectedAnswers)
+    setSubmitError('')
     dispatch(
       userQuestionsActions.submissionSent({
         requestId: request.requestId,
@@ -843,12 +848,19 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
         requestId: request.requestId,
         toolCallId: toolResponse.toolCallId,
         success: Boolean(response?.success),
-        error: response?.error || ''
+        error: response?.error || '',
+        reason: response?.reason || ''
       })
 
-      if (!response?.success) throw new Error('Response rejected by main process')
+      if (!response?.success) throw new Error(response?.reason || 'Response rejected by main process')
     } catch (error) {
-      logger.error('Failed to submit AskUserQuestion answers', { error })
+      const reason = error instanceof Error ? error.message : String(error)
+      logger.error('Failed to submit AskUserQuestion answers', { error, reason })
+      setSubmitError(
+        reason === 'Response rejected by main process'
+          ? t('agent.askUserQuestion.sendFailed', 'Failed to submit answer')
+          : t('agent.askUserQuestion.submitRejected', { reason })
+      )
       window.toast?.error?.(t('agent.askUserQuestion.sendFailed', 'Failed to submit answer'))
       setSubmittedAnswers({})
       dispatch(
@@ -1007,6 +1019,8 @@ export function AskUserQuestionCard({ toolResponse }: { toolResponse: NormalTool
             }
           />
         )}
+
+        {submitError && <div className="ask-user-question-submit-error" role="alert">{submitError}</div>}
 
         {(totalQuestions > 1 || isPending) && (
           <Navigation

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), handle: vi.fn(), window: vi.fn(), picker: vi.fn() }))
 vi.mock('electron', () => ({ ipcMain: { handle: mocks.handle } }))
-vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ error: vi.fn() }) } }))
+vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ error: vi.fn(), warn: vi.fn() }) } }))
 vi.mock('../../../../WindowService', () => ({ windowService: { getMainWindow: mocks.window } }))
 vi.mock('@main/mcpServers/video-generate', () => ({ expandVideoModelPicker: mocks.picker }))
 
@@ -31,7 +31,7 @@ describe('independent user question execution', () => {
     expect(request).not.toHaveProperty('autoApprove')
     expect(request).not.toHaveProperty('requiresPermissions')
     expect(await submit({ requestId: request.requestId, updatedInput: { structuredAnswers: { name: { type: 'text', text: 'a' } } } }))
-      .toEqual({ success: false, error: 'invalid-answers' })
+      .toMatchObject({ success: false, error: 'invalid-answers', reason: 'name: Invalid text length' })
     expect(await submit({ requestId: request.requestId, updatedInput: {
       questions: [{ question: 'tampered' }], structuredAnswers: { name: { type: 'text', text: 'Alice' } }
     } })).toEqual({ success: true })
@@ -40,6 +40,23 @@ describe('independent user question execution', () => {
     expect(result.answers).toEqual({ 'Your name?': 'Alice' })
     expect(mocks.send.mock.calls.at(-1)?.[1]).toMatchObject({ status: 'answered', reason: 'response' })
     expect(await submit({ requestId: request.requestId, updatedInput: {} })).toEqual({ success: false, error: 'unknown-request' })
+  })
+
+  it('keeps an untouched optional question unanswered and names what a fabricated answer breaks', async () => {
+    const ask = await service()
+    const questions = [
+      { id: 'voice', type: 'upload', header: 'Voice', question: 'Upload voice?', required: false, minFiles: 1 },
+      { id: 'outfit', type: 'single_select', header: 'Outfit', question: 'Wear?', options: [{ id: 'keep', label: 'Keep' }] }
+    ]
+    const pending = ask({ questions }, options())
+    const { requestId } = await sent()
+    expect(await submit({ requestId, updatedInput: { structuredAnswers: {
+      voice: { type: 'upload' }, outfit: { type: 'single_select', selectedIds: ['keep'] }
+    } } })).toMatchObject({ success: false, error: 'invalid-answers', reason: 'voice: Invalid file count' })
+    expect(await submit({ requestId, updatedInput: { structuredAnswers: {
+      outfit: { type: 'single_select', selectedIds: ['keep'] }
+    } } })).toEqual({ success: true })
+    await expect(pending).resolves.toMatchObject({ answers: { 'Upload voice?': '', 'Wear?': 'Keep' } })
   })
 
   it('cancels pending interaction and rejects late answers', async () => {
@@ -66,6 +83,27 @@ describe('independent user question execution', () => {
     mocks.window.mockReturnValue(null)
     await expect(ask(input, options())).rejects.toThrow('renderer not ready')
     expect(mocks.send).not.toHaveBeenCalled()
+  })
+
+  it('requires a structured video review answer from the renderer that received it', async () => {
+    const sender = { send: mocks.send, once: vi.fn(), removeListener: vi.fn() }
+    mocks.window.mockReturnValue({ webContents: sender })
+    const presentation = { kind: 'video-audio-review' as const, sessionId: 'session', tracks: [] }
+    const pending = (await service())({ questions: [{
+      id: 'confirm', type: 'single_select', header: 'Audio', question: 'Ready?', options: [{ id: 'approve', label: 'Approve' }]
+    }] }, { ...options(), toolName: 'video_audio_review', presentation })
+    const { requestId } = await sent()
+    expect(mocks.send.mock.calls[0][1].presentation).toEqual(presentation)
+    const handler = mocks.handle.mock.calls[0][1]
+    const structuredAnswers = { confirm: { type: 'single_select', selectedIds: ['approve'] } }
+    const response = { requestId, updatedInput: { structuredAnswers } }
+    expect(await handler({ sender: {} }, response)).toEqual({ success: false, error: 'invalid-sender' })
+    expect(await handler({ sender }, { requestId, updatedInput: { answers: { 'Ready?': 'Approve' } } }))
+      .toMatchObject({ success: false, error: 'invalid-answers' })
+    expect(await handler({ sender }, response)).toEqual({ success: true })
+    await expect(pending).resolves.toMatchObject({ structuredAnswers })
+    expect(await handler({ sender }, response)).toEqual({ success: false, error: 'unknown-request' })
+    expect(sender.removeListener).toHaveBeenCalledWith('destroyed', expect.any(Function))
   })
 
   it('expands the compact model picker before requesting an answer', async () => {

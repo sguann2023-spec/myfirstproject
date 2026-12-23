@@ -407,6 +407,10 @@ const ChatShell = ({
   const currentWorkspacePath = React.useMemo(() => getSelectedWorkspacePath(runtimeSession), [runtimeSession]);
   React.useEffect(() => { setStoryboardTarget(null); }, [chatSessionId, currentWorkspacePath]);
   const hasLockedWorkspace = Boolean(currentWorkspacePath);
+  const editingMemoryScope = agentId && resolvedSessionId && hasLockedWorkspace && runtimeSession?.accessible_paths?.length
+    && !getConfigObject(runtimeSession.configuration).wechat_channel
+    ? { agentId, sessionId: resolvedSessionId, workspacePath: currentWorkspacePath }
+    : null;
   const previewRequested = Boolean(panePreview) && !inlinePreviewCollapsed;
   const showTrailingWebPreview = previewRequested && previewWindowReady;
   const isResizingAnyPanel = isResizingWebPreview;
@@ -1648,6 +1652,7 @@ const ChatShell = ({
             visible={showTrailingWebPreview}
             sessionId={chatSessionId}
             runtimeSessionId={resolvedSessionId}
+            editingMemoryScope={editingMemoryScope}
             sessionMessages={sessionMessages}
             workspaceController={workspaceController}
             renderWorkspaceTreeNodes={renderTreeNodes}

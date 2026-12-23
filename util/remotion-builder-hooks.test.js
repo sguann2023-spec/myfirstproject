@@ -35,7 +35,8 @@ function fixture(t, platform, arch) {
     fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({ name: hooks.packageName(platform, cpu), version: '4.0.547' }))
     const files = hooks.requiredFiles(platform)
     for (const name of files.executables) fs.writeFileSync(path.join(source, name), executable(platform, cpu), { mode: 0o755 })
-    for (const name of [...files.libraries, 'LICENSE.md']) fs.writeFileSync(path.join(source, name), 'fixture')
+    for (const name of files.libraries) fs.writeFileSync(path.join(source, name), platform === 'darwin' ? executable(platform, cpu) : 'fixture')
+    fs.writeFileSync(path.join(source, 'LICENSE.md'), 'fixture')
     fs.cpSync(source, destination, { recursive: true })
     directories.push({ source, destination, cpu })
   }

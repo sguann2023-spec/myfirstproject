@@ -1,7 +1,27 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import appStore from '@renderer/store';
+import { selectUniqueActiveQuestionByToolName, userQuestionsActions } from '@renderer/store/userQuestions';
 import MessagePane from './MessagePane';
+
+const reviewIpc = vi.hoisted(() => {
+  const listeners = {};
+  const listen = (type) => (callback) => {
+    listeners[type] = callback;
+    return () => delete listeners[type];
+  };
+  window.electronAPI = { cherryChatStream: { onQuestionRequest: listen('request'), onQuestionResult: listen('result') } };
+  return listeners;
+});
+
+vi.mock('@renderer/store', async () => {
+  const { configureStore } = await import('@reduxjs/toolkit');
+  const { useSelector } = await import('react-redux');
+  const { default: userQuestions } = await import('@renderer/store/userQuestions');
+  return { default: configureStore({ reducer: { userQuestions } }), useAppSelector: useSelector };
+});
 
 const layout = vi.hoisted(() => ({
   height: 1200,
@@ -10,7 +30,7 @@ const layout = vi.hoisted(() => ({
 }));
 
 vi.mock('@renderer/components/VirtualList', () => ({
-  DynamicVirtualList: React.forwardRef(({ list, children, shouldAdjustScrollPositionOnItemSizeChange }, ref) => {
+  DynamicVirtualList: React.forwardRef(({ list, children, footer, shouldAdjustScrollPositionOnItemSizeChange }, ref) => {
     const elementRef = React.useRef(null);
     layout.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustScrollPositionOnItemSizeChange;
     React.useImperativeHandle(ref, () => {
@@ -31,7 +51,7 @@ vi.mock('@renderer/components/VirtualList', () => ({
         resizeItem: () => {},
       };
     });
-    return <div ref={elementRef} data-testid="scroller">{list.map(children)}</div>;
+    return <div ref={elementRef} data-testid="scroller">{list.map(children)}{footer}</div>;
   }),
 }));
 
@@ -54,7 +74,7 @@ let messages;
 
 const render = async (session = 'session-1', props = {}) => {
   await act(async () => root.render(
-    <MessagePane messages={messages} runtimeSessionId={session} {...props} />
+    <Provider store={appStore}><MessagePane messages={messages} runtimeSessionId={session} {...props} /></Provider>
   ));
 };
 const flushSingleFrame = async () => {
@@ -81,6 +101,8 @@ const wheelUp = async () => {
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  appStore.dispatch(userQuestionsActions.clearAll());
+  window.api = { agentTools: { answerQuestion: vi.fn() } };
   layout.height = 1200;
   layout.viewport = 400;
   layout.scrollTo.mockClear();
@@ -124,6 +146,152 @@ it.each([['draftRequest', '[draft]'], ['imageGenerateRequest', '[image]']])('res
   messages = [{ ...messages[0], [key]: { name: 'restored' } }];
   await render();
   expect(container.textContent).toContain(marker);
+});
+
+function audioReview(sessionId, tracks) {
+  return {
+    requestId: `review-${sessionId}`, toolCallId: `${sessionId}:review`, toolName: 'video_audio_review',
+    toolId: 'video_audio_review', inputPreview: '', createdAt: 1,
+    presentation: { kind: 'video-audio-review', sessionId, tracks },
+    input: { questions: [{
+      id: 'confirm', type: 'single_select', header: '视频配音确认', question: '请试听并核对情绪和音乐。',
+      options: [{ id: 'approve', label: '确认并生成视频' }, { id: 'revise', label: '先调整声音' }, { id: 'cancel', label: '取消生成' }]
+    }] }
+  };
+}
+
+const track = (label, source = '/tmp/voice #?%.wav') => ({ label, source, report: '情绪自然，背景音正常' });
+const reviewCard = () => scroller()?.querySelector('.video-audio-review-card');
+const radio = (value) => reviewCard().querySelector(`input[value="${value}"]`);
+const click = (element) => act(async () => { element.click(); });
+const emitReview = (payload) => act(async () => reviewIpc.request(payload));
+const finishReview = (request, status) => act(async () => reviewIpc.result({
+  requestId: request.requestId, toolCallId: request.toolCallId, status, updatedInput: {},
+}));
+
+describe('MessagePane inline video audio review', () => {
+  it('renders one review after the messages with inline players and no modal', async () => {
+    const request = audioReview('session-1', [track('对白'), track('混音', '/tmp/mix.wav')]);
+    await render();
+    await flushFrames();
+    layout.scrollTo.mockClear();
+    layout.height = 1470;
+    await emitReview(request);
+    await emitReview(request);
+    await flushFrames();
+    expect(layout.scrollTo).toHaveBeenLastCalledWith({ top: 1070, behavior: 'auto' });
+    expect(scroller().querySelectorAll('.video-audio-review-card')).toHaveLength(1);
+    expect(scroller().textContent.indexOf('Hello')).toBeLessThan(scroller().textContent.indexOf('视频配音确认'));
+    expect(document.querySelector('[role="dialog"], .ant-modal-mask')).toBeNull();
+    expect(reviewCard().querySelector('details')).toBeNull();
+    expect(reviewCard().textContent).not.toContain('情绪自然');
+    const players = reviewCard().querySelectorAll('audio');
+    expect(players[0].getAttribute('src')).toBe('file:///tmp/voice%20%23%3F%25.wav');
+    expect(players[0].controls).toBe(true);
+    expect(radio('approve').disabled).toBe(false);
+    await act(async () => players[0].dispatchEvent(new Event('ended')));
+    expect(radio('approve').disabled).toBe(false);
+    await act(async () => players[1].dispatchEvent(new Event('ended')));
+    expect(radio('approve').disabled).toBe(false);
+    await act(async () => players[1].dispatchEvent(new Event('error')));
+    expect(radio('approve').disabled).toBe(false);
+    expect(reviewCard().textContent).toContain('无法播放');
+    expect(radio('revise').disabled).toBe(false);
+  });
+
+  it('keeps requests isolated, pauses on switch, and leaves ordinary questions separate', async () => {
+    const a = audioReview('session-1', [track('配音 A')]);
+    const b = audioReview('session-2', [track('配音 B')]);
+    await emitReview(b);
+    await render();
+    expect(reviewCard()).toBeNull();
+    await emitReview(a);
+    expect(reviewCard().textContent).toContain('配音 A');
+    expect(selectUniqueActiveQuestionByToolName(appStore.getState().userQuestions, 'AskUserQuestion')).toBeUndefined();
+    const player = reviewCard().querySelector('audio');
+    Object.defineProperty(player, 'paused', { value: false });
+    player.pause = vi.fn();
+    await render('session-2');
+    expect(player.pause).toHaveBeenCalledOnce();
+    expect(reviewCard().textContent).toContain('配音 B');
+    await render();
+    expect(reviewCard().textContent).toContain('配音 A');
+    await finishReview(a, 'cancelled');
+    expect(reviewCard()).toBeNull();
+    expect(window.api.agentTools.answerQuestion).not.toHaveBeenCalled();
+  });
+
+  it.each(['approve', 'revise', 'cancel'])('submits %s in the card once and clears it on the matching result', async (decision) => {
+    const request = audioReview('session-1', [track('对白')]);
+    const answerQuestion = window.api.agentTools.answerQuestion.mockResolvedValue({ success: true });
+    await render();
+    await emitReview(request);
+    if (decision === 'approve') {
+      await act(async () => reviewCard().querySelector('audio').dispatchEvent(new Event('ended')));
+    }
+    await click(radio(decision));
+    if (decision === 'revise') {
+      const textarea = reviewCard().querySelector('textarea');
+      const setValue = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+      await act(async () => {
+        setValue.call(textarea, '  背景音乐再小一点  ');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    const button = reviewCard().querySelector('button[type="submit"]');
+    await act(async () => { button.click(); button.click(); });
+    expect(answerQuestion).toHaveBeenCalledExactlyOnceWith({ requestId: request.requestId, updatedInput: {
+      structuredAnswers: { confirm: { type: 'single_select', selectedIds: [decision], ...(decision === 'revise'
+        ? { optionInputs: { revise: { type: 'text', text: '背景音乐再小一点' } } } : {})
+      } }
+    } });
+    expect(button.disabled).toBe(true);
+    await emitReview(request);
+    expect(button.disabled).toBe(true);
+    await finishReview(request, 'answered');
+    expect(reviewCard()).toBeNull();
+    expect(appStore.getState().userQuestions).toEqual({ requests: {}, resolvedInputs: {} });
+  });
+
+  it('allows retrying an answer after an IPC failure without reopening the card', async () => {
+    const request = audioReview('session-1', [track('对白')]);
+    const answerQuestion = window.api.agentTools.answerQuestion
+      .mockResolvedValueOnce({ success: false })
+      .mockResolvedValueOnce({ success: true });
+    await render();
+    await emitReview(request);
+    const card = reviewCard();
+    await click(radio('cancel'));
+    const button = card.querySelector('button[type="submit"]');
+    await click(button);
+    expect(card.querySelector('[role="alert"]').textContent).toContain('请重试');
+    expect(button.disabled).toBe(false);
+    await click(button);
+    expect(answerQuestion).toHaveBeenCalledTimes(2);
+    expect(reviewCard()).toBe(card);
+    await finishReview(request, 'answered');
+    expect(reviewCard()).toBeNull();
+  });
+
+  it('does not pull the scroll position to a new review while reading earlier messages', async () => {
+    await render();
+    await flushFrames();
+    await wheelUp();
+    await scroll(100);
+    layout.scrollTo.mockClear();
+    await emitReview(audioReview('session-1', [track('对白')]));
+    await flushFrames();
+    expect(layout.scrollTo).not.toHaveBeenCalled();
+    expect(scroller().scrollTop).toBe(100);
+  });
+
+  it('shows a pending review even while an empty session is loading', async () => {
+    messages = [];
+    await emitReview(audioReview('session-1', [track('对白')]));
+    await render('session-1', { sending: true, historyLoading: true });
+    expect(reviewCard().textContent).toContain('对白');
+    expect(container.textContent).not.toContain('Welcome');
+  });
 });
 
 describe('MessagePane empty state', () => {

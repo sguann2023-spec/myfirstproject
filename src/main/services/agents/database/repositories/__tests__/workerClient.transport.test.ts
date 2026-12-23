@@ -124,6 +124,21 @@ afterEach(async () => {
   await Promise.all(brokers.splice(0).map(broker => broker.stop()))
 })
 
+it('finds a broker on a fallback candidate port without starting a Worker', async () => {
+  let databaseUrl = url()
+  while (true) {
+    const { port } = databaseEndpoint(databaseIdentity(databaseUrl), 1)
+    if (port >= 20000 && port < 30000 && !usedPorts.has(port)) { usedPorts.add(port); break }
+    databaseUrl = url()
+  }
+  const broker = new Broker(databaseIdentity(databaseUrl))
+  await broker.listen(databaseEndpoint(databaseIdentity(databaseUrl), 1))
+  const client = open(databaseUrl)
+  await client.waitUntilReady()
+  expect(startup.spawn).not.toHaveBeenCalled()
+  expect(broker.connections).toBe(1)
+})
+
 it('shares an existing canonical-path broker without starting a Worker', async () => {
   const databaseUrl = url()
   const { broker, client } = await listening(databaseUrl)

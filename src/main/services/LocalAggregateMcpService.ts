@@ -63,12 +63,16 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: VideoUnderstandServer },
       { default: VoiceConversionServer },
       { default: VoiceLibraryServer },
-      { default: WorkspaceMemoryServer },
       { default: ClawServer },
       { default: ZhipuSearchServer },
       { default: ColorGradeServer },
       { default: CaptionTemplateServer },
       { default: TextAnimationServer },
+      { default: FlowerTextServer },
+      { default: TextTemplateServer },
+      { default: MediaAnimationServer },
+      { default: VideoEffectServer },
+      { default: VideoTransitionServer },
       { default: RemocnServer },
       { default: VectCutProjectServer },
       { default: WxChannelsDownloadServer }
@@ -114,12 +118,16 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/video-understand'),
       import('@main/mcpServers/voice-conversion'),
       import('@main/mcpServers/voice-library'),
-      import('@main/mcpServers/workspaceMemory'),
       import('@main/mcpServers/claw'),
       import('@main/mcpServers/zhipu-search'),
       import('@main/mcpServers/color-grade'),
       import('@main/mcpServers/caption-template'),
       import('@main/mcpServers/text-animation'),
+      import('@main/mcpServers/flower-text'),
+      import('@main/mcpServers/text-template'),
+      import('@main/mcpServers/media-animation'),
+      import('@main/mcpServers/video-effect'),
+      import('@main/mcpServers/video-transition'),
       import('@main/mcpServers/remocn'),
       import('@main/mcpServers/vectcut-project'),
       import('@main/mcpServers/wx-channels-download')
@@ -283,6 +291,36 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         createInstance: () => new TextAnimationServer(workspacePath).mcpServer
       },
       {
+        serverId: 'flower-text',
+        serverName: 'flower-text',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new FlowerTextServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'text-template',
+        serverName: 'text-template',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new TextTemplateServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'media-animation',
+        serverName: 'media-animation',
+        timeoutMs: 26 * 60 * 1000,
+        createInstance: () => new MediaAnimationServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'video-effect',
+        serverName: 'video-effect',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new VideoEffectServer(workspacePath).mcpServer
+      },
+      {
+        serverId: 'video-transition',
+        serverName: 'video-transition',
+        timeoutMs: 6 * 60 * 1000,
+        createInstance: () => new VideoTransitionServer(workspacePath).mcpServer
+      },
+      {
         serverId: 'remocn',
         serverName: 'remocn',
         timeoutMs: 70_000,
@@ -373,11 +411,6 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         serverId: 'skills',
         serverName: 'skills',
         createInstance: () => new SkillsServer(LOCAL_AGGREGATE_AGENT_ID, workspacePath).mcpServer
-      },
-      {
-        serverId: 'agent-memory',
-        serverName: 'agent-memory',
-        createInstance: () => new WorkspaceMemoryServer(LOCAL_AGGREGATE_AGENT_ID).mcpServer
       },
       {
         serverId: 'claw',

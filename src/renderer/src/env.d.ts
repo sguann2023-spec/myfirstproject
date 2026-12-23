@@ -49,7 +49,7 @@ declare global {
         requestId: string
         updatedInput?: Record<string, unknown>
         message?: string
-      }) => Promise<{ success: boolean }>
+      }) => Promise<{ success: boolean; error?: string; reason?: string }>
     }
   }
 }

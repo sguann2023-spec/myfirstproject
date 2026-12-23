@@ -272,6 +272,9 @@ describe('SpeechGenerateServer', () => {
 
     expect(result.tools).toHaveLength(1)
     expect(result.tools[0].name).toBe('generate_speech')
+    expect(result.tools[0].description).toContain('Use only for plain off-screen narration')
+    expect(result.tools[0].description).toContain('Do not use for character dialogue or lip-sync')
+    expect(result.tools[0].description).toContain('generate_seed_audio')
   })
 
   it('should generate speech with default minimax provider and voice', async () => {

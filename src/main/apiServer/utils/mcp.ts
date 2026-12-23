@@ -5,7 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import type { ListToolsResult } from '@modelcontextprotocol/sdk/types.js'
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
-import { buildMcpToolName } from '@shared/mcp'
+import { buildMcpToolName, filterRetiredMcpServers } from '@shared/mcp'
 import {
   DEFAULT_LOCAL_MCP_EXPOSURE_CONFIG,
   LOCAL_MCP_EXTERNAL_AGENT_IDS,
@@ -130,31 +130,29 @@ function normalizeLocalMcpExposureConfig(value: unknown): LocalMcpExposureConfig
   return { agents }
 }
 
-/**
- * Get servers directly from Redux store
- */
-export async function getMCPServersFromRedux(): Promise<MCPServer[]> {
+/** Read configured servers. Metadata refreshes can bypass the cache and distinguish lookup errors from removal. */
+export async function getMCPServersFromRedux({ bypassCache = false } = {}): Promise<MCPServer[]> {
   try {
-    logger.debug('Getting servers from Redux store')
-
-    // Try to get from cache first (faster)
-    const cachedServers = CacheService.get<MCPServer[]>(MCP_SERVERS_CACHE_KEY)
-    if (cachedServers) {
-      logger.debug('MCP servers resolved from cache', { count: cachedServers.length })
-      return cachedServers
+    if (!bypassCache) {
+      const cachedServers = CacheService.get<MCPServer[]>(MCP_SERVERS_CACHE_KEY)
+      if (cachedServers) {
+        const serverList = filterRetiredMcpServers(cachedServers)
+        logger.debug('MCP servers resolved from cache', { count: serverList.length })
+        return serverList
+      }
     }
 
-    // If cache is not available, get fresh data from Redux
     const servers = await reduxService.select<MCPServer[]>('state.mcp.servers')
-    const serverList = servers || []
-
-    // Cache the results
-    CacheService.set(MCP_SERVERS_CACHE_KEY, serverList, MCP_SERVERS_CACHE_TTL)
+    const serverList = filterRetiredMcpServers(servers ?? [])
+    if (!bypassCache) {
+      CacheService.set(MCP_SERVERS_CACHE_KEY, serverList, MCP_SERVERS_CACHE_TTL)
+    }
 
     logger.debug('Fetched servers from Redux store', { count: serverList.length })
     return serverList
   } catch (error: any) {
     logger.error('Failed to get servers from Redux', { error })
+    if (bypassCache) throw error
     return []
   }
 }

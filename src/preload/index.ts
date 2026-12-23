@@ -22,8 +22,6 @@ import type { CustomChatModel, CustomChatProvider, OfficialChatModelPrefs } from
 import { createSubscriptionRequests, createSuccessfulRequestCache } from './requestReuse'
 import type { Notification } from '@types'
 import type {
-  AddMemoryOptions,
-  AssistantMessage,
   FileListResponse,
   FileMetadata,
   FileUploadResponse,
@@ -33,9 +31,6 @@ import type {
   KnowledgeSearchResult,
   LocalMcpDetectedAgent,
   MCPServer,
-  MemoryConfig,
-  MemoryListOptions,
-  MemorySearchOptions,
   Model,
   OcrProvider,
   OcrResult,
@@ -394,23 +389,6 @@ const api = {
       { search, base, results }: { search: string; base: KnowledgeBaseParams; results: KnowledgeSearchResult[] },
       context?: SpanContext
     ) => tracedInvoke(IpcChannel.KnowledgeBase_Rerank, context, { search, base, results })
-  },
-  memory: {
-    add: (messages: string | AssistantMessage[], options?: AddMemoryOptions) =>
-      ipcRenderer.invoke(IpcChannel.Memory_Add, messages, options),
-    search: (query: string, options: MemorySearchOptions) =>
-      ipcRenderer.invoke(IpcChannel.Memory_Search, query, options),
-    list: (options?: MemoryListOptions) => ipcRenderer.invoke(IpcChannel.Memory_List, options),
-    delete: (id: string) => ipcRenderer.invoke(IpcChannel.Memory_Delete, id),
-    update: (id: string, memory: string, metadata?: Record<string, any>) =>
-      ipcRenderer.invoke(IpcChannel.Memory_Update, id, memory, metadata),
-    get: (id: string) => ipcRenderer.invoke(IpcChannel.Memory_Get, id),
-    setConfig: (config: MemoryConfig) => ipcRenderer.invoke(IpcChannel.Memory_SetConfig, config),
-    deleteUser: (userId: string) => ipcRenderer.invoke(IpcChannel.Memory_DeleteUser, userId),
-    deleteAllMemoriesForUser: (userId: string) =>
-      ipcRenderer.invoke(IpcChannel.Memory_DeleteAllMemoriesForUser, userId),
-    getUsersList: () => ipcRenderer.invoke(IpcChannel.Memory_GetUsersList),
-    migrateMemoryDb: () => ipcRenderer.invoke(IpcChannel.Memory_MigrateMemoryDb)
   },
   window: {
     setMinimumSize: (width: number, height: number) =>
@@ -976,6 +954,13 @@ const legacyElectronAPI = {
     getSession: (sessionId: string) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionGet, { sessionId }),
     getTokenStats: (sessionId: string): Promise<import('../main/services/agents/services/SessionService').SessionTokenStatsResponse> =>
       ipcRenderer.invoke(IpcChannel.CherryChatStream_TokenStats, { sessionId }),
+    getEditingMemory: (agentId: string, sessionId: string): Promise<import('../main/services/agents/services/channels/sessionStreamIpc').EditingMemoryResponse> =>
+      ipcRenderer.invoke(IpcChannel.CherryChatStream_EditingMemoryGet, { agentId, sessionId }),
+    onEditingMemoryChanged: (callback: () => void) => {
+      const listener = () => callback()
+      ipcRenderer.on(IpcChannel.CherryChatStream_EditingMemoryChanged, listener)
+      return () => ipcRenderer.off(IpcChannel.CherryChatStream_EditingMemoryChanged, listener)
+    },
     updateSession: (payload: any) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionUpdate, payload),
     deleteSession: (payload: { sessionId: string; agent_id?: string }) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionDelete, payload),
     listSessions: (payload: any = {}) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionList, payload),

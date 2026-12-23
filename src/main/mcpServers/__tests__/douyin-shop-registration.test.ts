@@ -66,6 +66,43 @@ beforeAll(() => {
   for (const name of stubbedModules) vi.doMock(name, () => ({ default: StubServer }))
 })
 
+describe('Media animation runtime registration', () => {
+  it('discovers the same new tools in the editing session and local aggregate', async () => {
+    const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')
+    const options: any = {}
+    const mounted = await mountRuntimeMcpServers({
+      options, session: { id: 'media-animation-test', agent_id: 'agent', mcps: [] } as any,
+      apiConfig: { host: '127.0.0.1', port: 23333, apiKey: 'local-key' },
+      cwd: '/tmp/mock-workspace', autonomousEnabled: false, isAssistant: false,
+      imageGenerateServer: {} as any, videoGenerateServer: {} as any,
+      getOrCreateBrowserServer: async () => new StubServer() as any,
+      resolveSourceChannel: async () => undefined
+    })
+    expect(mounted.mountedRuntimeMcpServers).toContain('media-animation')
+    const { initializeLocalAggregateMcpService } = await import('../../services/LocalAggregateMcpService')
+    await initializeLocalAggregateMcpService()
+    const entries = mocks.entries.mock.lastCall![0]
+    // The aggregate has no bound conversation and must not expose workspace memory.
+    expect(entries.some((item: any) => item.serverId === 'agent-memory')).toBe(false)
+    for (const [namespace, expected] of [
+      ['media-animation', ['list_media_animations', 'preview_media_animation', 'render_media_animation']],
+      ['flower-text', ['search_flower_text_presets', 'preview_flower_text_preset', 'add_flower_text_preset']],
+      ['text-template', ['search_text_templates', 'preview_text_template', 'add_text_template_preset']],
+      ['video-effect', ['search_video_effects', 'preview_video_effect', 'set_video_effects']],
+      ['video-transition', ['search_video_transitions', 'preview_video_transition', 'set_video_transition']]
+    ] as const) {
+      expect(mounted.mountedRuntimeMcpServers).toContain(namespace)
+      const entry = entries.find((item: any) => item.serverId === namespace)
+      expect(entry).toMatchObject({ serverName: namespace })
+      for (const server of [options.mcpServers[namespace].instance, entry.createInstance()]) {
+        const { tools } = await server.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
+        expect(tools.map((tool: any) => tool.name)).toEqual(expected)
+        await server.close()
+      }
+    }
+  })
+})
+
 describe('Douyin shop runtime registration', () => {
   it('mounts the SDK server without approval registration beside scrapt in agent sessions', async () => {
     const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')

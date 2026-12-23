@@ -1445,19 +1445,6 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     }
   })
 
-  // memory (service removed, keep no-op handlers for compatibility)
-  ipcMain.handle(IpcChannel.Memory_Add, async () => ({ memories: [], count: 0, error: 'Memory service removed' }))
-  ipcMain.handle(IpcChannel.Memory_Search, async () => ({ memories: [], count: 0, error: 'Memory service removed' }))
-  ipcMain.handle(IpcChannel.Memory_List, async () => ({ memories: [], count: 0, error: 'Memory service removed' }))
-  ipcMain.handle(IpcChannel.Memory_Delete, async () => undefined)
-  ipcMain.handle(IpcChannel.Memory_Update, async () => undefined)
-  ipcMain.handle(IpcChannel.Memory_Get, async () => [])
-  ipcMain.handle(IpcChannel.Memory_SetConfig, async () => undefined)
-  ipcMain.handle(IpcChannel.Memory_DeleteUser, async () => undefined)
-  ipcMain.handle(IpcChannel.Memory_DeleteAllMemoriesForUser, async () => undefined)
-  ipcMain.handle(IpcChannel.Memory_GetUsersList, async () => [])
-  ipcMain.handle(IpcChannel.Memory_MigrateMemoryDb, async () => undefined)
-
   // window
   ipcMain.handle(IpcChannel.Windows_SetMinimumSize, (_, width: number, height: number) => {
     checkMainWindow()

@@ -1,5 +1,4 @@
-import type { MemorySearchToolInput, MemorySearchToolOutput } from '@renderer/aiCore/tools/MemorySearchTool'
-import type { NormalToolResponse } from '@renderer/types'
+import type { MemoryItem, NormalToolResponse } from '@renderer/types'
 import { Typography } from 'antd'
 import { ChevronRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -9,10 +8,11 @@ import { toolRunningShimmerCss } from './shared/toolShimmer'
 
 const { Text } = Typography
 
+// Legacy chat history only: render the saved payload without a live tool.
 export const MessageMemorySearchToolTitle = ({ toolResponse }: { toolResponse: NormalToolResponse }) => {
   const { t } = useTranslation()
-  const toolInput = toolResponse.arguments as MemorySearchToolInput
-  const toolOutput = toolResponse.response as MemorySearchToolOutput
+  const toolInput = toolResponse.arguments as { query?: string } | undefined
+  const toolOutput = toolResponse.response as MemoryItem[] | undefined
 
   return toolResponse.status !== 'done' ? (
     <MemorySearchRunningWrapper $running>

@@ -67,21 +67,26 @@ vi.mock('@logger', () => ({
   }
 }))
 
-import VideoGenerateServer from '../video-generate'
+import VideoGenerateServer, { type VideoAudioReview } from '../video-generate'
 
 type VideoGenerateServerInstance = InstanceType<typeof VideoGenerateServer>
 
-function createServer() {
-  return new VideoGenerateServer()
+function createServer(options?: ConstructorParameters<typeof VideoGenerateServer>[0]) {
+  return new VideoGenerateServer(options)
 }
 
-async function callTool(server: VideoGenerateServerInstance, args: Record<string, unknown>, toolName = 'generate_video') {
+async function callTool(
+  server: VideoGenerateServerInstance,
+  args: Record<string, unknown>,
+  toolName = 'generate_video',
+  extra: { signal?: AbortSignal } = {}
+) {
   const handlers = (server.mcpServer.server as any)._requestHandlers
   const callToolHandler = handlers?.get('tools/call')
   if (!callToolHandler) {
     throw new Error('No tools/call handler registered')
   }
-  return callToolHandler({ method: 'tools/call', params: { name: toolName, arguments: args } }, {})
+  return callToolHandler({ method: 'tools/call', params: { name: toolName, arguments: args } }, extra)
 }
 
 async function listTools(server: VideoGenerateServerInstance) {
@@ -146,6 +151,20 @@ describe('VideoGenerateServer', () => {
     expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(['generate_video', 'get_video_capabilities'])
   })
 
+  it('describes the seed-audio-first workflow for real and fictional speaking characters', async () => {
+    const { tools: [generateVideo] } = await listTools(createServer())
+    expect(generateVideo.description).toContain('real or fictional, including avatars and motion comics')
+    expect(generateVideo.description).toContain('use seed-audio before video generation')
+    expect(generateVideo.description).toContain('Do not use speech-generate (generate_speech) for character lines')
+    expect(generateVideo.description).toContain('For a photo-driven talking avatar, use AI video generation')
+    expect(generateVideo.inputSchema.properties.content.description).toContain('as reference_audio')
+    expect(generateVideo.inputSchema.properties.content.description).toContain('specify lip-sync')
+
+    const { tools: [submit] } = await listTools(new VideoGenerateServer({ external: true }))
+    expect(submit.description).toContain('call seed-audio submit and wait for task_status')
+    expect(submit.description).toContain('role:"reference_audio"')
+  })
+
   it('describes local references as tool-internal uploads instead of pre-upload requirements', async () => {
     const server = createServer()
     const result = await listTools(server)
@@ -193,6 +212,350 @@ describe('VideoGenerateServer', () => {
     expect(wait).toHaveBeenCalledOnce()
     expect(submit).not.toHaveBeenCalled()
     expect(status).not.toHaveBeenCalled()
+  })
+
+  describe('audio review for internal video generation', () => {
+    const brief = 'Match the speaker’s lip movements to the provided line.'
+    const text = { type: 'text', text: brief }
+    const portrait = { type: 'image_url', image_url: { url: '/tmp/portrait.png' }, role: 'reference_image' }
+    const referenceVideo = { type: 'video_url', video_url: { url: '/tmp/guide.mp4' }, role: 'reference_video' }
+    const dialoguePath = '/tmp/dialogue.wav'
+    const musicUrl = 'https://example.com/music.mp3'
+    const dialogue = { type: 'audio_url', audio_url: { url: dialoguePath }, role: 'reference_audio' }
+    const music = { type: 'audio_url', audio_url: { url: musicUrl }, role: 'reference_audio' }
+    const mixPreview = '/tmp/postprocessed-mix.wav'
+    const confirmationFields = {
+      approve: true,
+      confirmed: true,
+      answers: { audioReview: 'approve' },
+      structuredAnswers: { audioReview: 'approve' }
+    }
+    const happyWanDialogueArgs = {
+      model: 'happywan',
+      generationMode: 'reference',
+      audioIntent: 'on_screen_dialogue',
+      content: [text, portrait, referenceVideo, dialogue]
+    }
+
+    function mockSuccessfulGeneration(model?: string) {
+      mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token', expires_in: 3600 }))
+      if (model) {
+        mockNetFetch.mockResolvedValueOnce(mockJsonResponse({
+          capabilities: { [model]: { reference_supported: true, resolutions: {} } },
+          prices: {}
+        }))
+      }
+      mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ task_id: 'reviewed-task', status: 'queued' }))
+    }
+
+    function expectNoSubmission() {
+      expect(mockUploadLocalFile).not.toHaveBeenCalled()
+      expect(mockNetFetch).not.toHaveBeenCalled()
+    }
+
+    function submittedPayload() {
+      const submissions = mockNetFetch.mock.calls.filter(([url]) => String(url).endsWith('/generate_ai_video'))
+      expect(submissions).toHaveLength(1)
+      return JSON.parse(String(submissions[0][1]?.body))
+    }
+
+    it('requires an explicit audio intent and exposes an optional mix preview, not confirmation flags', async () => {
+      const reviewAudio = vi.fn<VideoAudioReview>()
+      const { tools: [tool] } = await listTools(createServer({ reviewAudio }))
+      const { properties, required } = tool.inputSchema
+
+      expect(required).toContain('audioIntent')
+      expect(properties.audioIntent).toMatchObject({ type: 'string' })
+      expect([...properties.audioIntent.enum].sort()).toEqual(['no_on_screen_dialogue', 'on_screen_dialogue'])
+      expect(properties.audioMixPreview).toMatchObject({ type: 'string' })
+      expect(required).not.toContain('audioMixPreview')
+      expect(properties).not.toHaveProperty('approve')
+      expect(properties).not.toHaveProperty('confirmed')
+      expect(tool.description).toContain('automatically runs an audio quality check and displays an inline audio review card')
+      expect(tool.description).toContain('Do not call a separate AskUserQuestion for this same listening review')
+      expect(tool.description).toContain('The videoModelPicker via AskUserQuestion is still used for model and resolution selection')
+    })
+
+    it('reviews HappyWan dialogue with image and video guides before any upload or backend request', async () => {
+      const signal = new AbortController().signal
+      let approve!: (decision: 'approve') => void
+      const approval = new Promise<'approve'>((resolve) => { approve = resolve })
+      let startReview!: () => void
+      const reviewStarted = new Promise<void>((resolve) => { startReview = resolve })
+      const reviewAudio = vi.fn<VideoAudioReview>().mockImplementation(() => {
+        startReview()
+        return approval
+      })
+      mockSuccessfulGeneration('happywan')
+      const uploadedUrls: Record<string, string> = {
+        '/tmp/portrait.png': 'https://oss.example.com/portrait.png',
+        '/tmp/guide.mp4': 'https://oss.example.com/guide.mp4',
+        [dialoguePath]: 'https://oss.example.com/dialogue.wav'
+      }
+      mockUploadLocalFile.mockImplementation(async (source: string) => ({ signedPublicUrl: uploadedUrls[source] }))
+
+      const pending = callTool(createServer({ reviewAudio }), {
+        ...happyWanDialogueArgs,
+        content: [...happyWanDialogueArgs.content, music],
+        audioMixPreview: mixPreview,
+        ...confirmationFields
+      }, 'generate_video', { signal })
+
+      try {
+        await Promise.race([reviewStarted, pending])
+        expect(reviewAudio).toHaveBeenCalledExactlyOnceWith({
+          dialogue: true,
+          sources: [dialoguePath, musicUrl],
+          mixPreview,
+          brief: expect.stringContaining(brief)
+        }, expect.objectContaining({ signal }))
+        expectNoSubmission()
+      } finally {
+        approve('approve')
+        await pending
+      }
+
+      const result = await pending
+      expect(result.isError).not.toBe(true)
+      expect(JSON.parse(result.content[0].text)).toMatchObject({ task_id: 'reviewed-task', status: 'succeeded' })
+      expect(mockUploadLocalFile.mock.calls.map(([source]) => source).sort()).toEqual(Object.keys(uploadedUrls).sort())
+      expect(submittedPayload()).toEqual({
+        model: 'happywan',
+        content: [
+          text,
+          { ...portrait, image_url: { url: uploadedUrls['/tmp/portrait.png'] } },
+          { ...referenceVideo, video_url: { url: uploadedUrls['/tmp/guide.mp4'] } },
+          { ...dialogue, audio_url: { url: uploadedUrls[dialoguePath] } },
+          music
+        ]
+      })
+    })
+
+    it('uploads the approved dialogue snapshot instead of the original and disposes it after upload', async () => {
+      const snapshotPath = '/tmp/approved-dialogue.wav'
+      const uploadedSnapshotUrl = 'https://oss.example.com/approved-dialogue.wav'
+      const dispose = vi.fn(async () => {})
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue({ sources: [snapshotPath], dispose })
+      mockSuccessfulGeneration()
+      mockUploadLocalFile.mockResolvedValue({ signedPublicUrl: uploadedSnapshotUrl })
+
+      const result = await callTool(createServer({ reviewAudio }), {
+        audioIntent: 'on_screen_dialogue',
+        content: [text, dialogue]
+      })
+
+      expect(result.isError).not.toBe(true)
+      expect(reviewAudio).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sources: [dialoguePath] }), expect.any(Object))
+      expect(mockUploadLocalFile).toHaveBeenCalledExactlyOnceWith(snapshotPath, expect.any(Object))
+      expect(dispose).toHaveBeenCalledOnce()
+      expect(mockUploadLocalFile).toHaveBeenCalledBefore(dispose)
+      expect(submittedPayload()).toEqual({ content: [text, { ...dialogue, audio_url: { url: uploadedSnapshotUrl } }] })
+    })
+
+    it('submits HappyWan visual guides without review when there is no on-screen dialogue or audio reference', async () => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('cancel')
+      mockSuccessfulGeneration('happywan')
+      mockUploadLocalFile
+        .mockResolvedValueOnce({ signedPublicUrl: 'https://oss.example.com/portrait.png' })
+        .mockResolvedValueOnce({ signedPublicUrl: 'https://oss.example.com/guide.mp4' })
+      const silentBrief = { type: 'text', text: 'Keep the person silent and use the guide for camera movement.' }
+
+      const result = await callTool(createServer({ reviewAudio }), {
+        ...happyWanDialogueArgs,
+        audioIntent: 'no_on_screen_dialogue',
+        content: [silentBrief, portrait, referenceVideo]
+      })
+
+      expect(result.isError).not.toBe(true)
+      expect(reviewAudio).not.toHaveBeenCalled()
+      expect(mockUploadLocalFile).toHaveBeenCalledTimes(2)
+      expect(submittedPayload()).toMatchObject({
+        model: 'happywan',
+        content: [silentBrief, expect.objectContaining({ role: 'reference_image' }), expect.objectContaining({ role: 'reference_video' })]
+      })
+    })
+
+    it.each([
+      { type: 'audio_url', audio_url: { url: musicUrl } },
+      { audio_url: musicUrl },
+      { role: 'reference_audio', audio_url: { url: musicUrl } }
+    ])('reviews non-dialogue audio detected in content: %j', async (audio) => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('approve')
+      mockSuccessfulGeneration()
+
+      const result = await callTool(createServer({ reviewAudio }), {
+        audioIntent: 'no_on_screen_dialogue',
+        content: [{ type: 'text', text: 'Use music only, with no speaking.' }, audio]
+      })
+
+      expect(result.isError).not.toBe(true)
+      expect(reviewAudio).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        dialogue: false,
+        sources: [musicUrl]
+      }), expect.any(Object))
+      expect(submittedPayload()).toMatchObject({ content: [expect.any(Object), audio] })
+      expect(mockUploadLocalFile).not.toHaveBeenCalled()
+    })
+
+    it('reviews a postprocessed mix preview without adding it to the video model’s references', async () => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('approve')
+      const musicBrief = { type: 'text', text: 'The soundtrack will be added in post; nobody speaks on screen.' }
+      mockSuccessfulGeneration()
+
+      const result = await callTool(createServer({ reviewAudio }), {
+        audioIntent: 'no_on_screen_dialogue',
+        audioMixPreview: mixPreview,
+        content: [musicBrief]
+      })
+
+      expect(result.isError).not.toBe(true)
+      expect(reviewAudio).toHaveBeenCalledExactlyOnceWith({
+        dialogue: false,
+        sources: [],
+        mixPreview,
+        brief: musicBrief.text
+      }, expect.any(Object))
+      expect(mockUploadLocalFile).not.toHaveBeenCalled()
+      expect(submittedPayload()).toEqual({ content: [musicBrief] })
+    })
+
+    it('rejects HappyWan on-screen dialogue without an actual dialogue reference, even with a mix preview', async () => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('approve')
+      const result = await callTool(createServer({ reviewAudio }), {
+        ...happyWanDialogueArgs,
+        content: [text, portrait, referenceVideo],
+        audioMixPreview: mixPreview
+      })
+
+      expect(result.isError).toBe(true)
+      expect(reviewAudio).not.toHaveBeenCalled()
+      expectNoSubmission()
+    })
+
+    it.each([
+      ['absent with visual-only content', { content: [text, portrait, referenceVideo] }],
+      ['absent with audio-guided content', { content: happyWanDialogueArgs.content }],
+      ['empty', { content: happyWanDialogueArgs.content, audioIntent: '' }],
+      ['unknown', { content: happyWanDialogueArgs.content, audioIntent: 'auto' }],
+      ['not a string', { content: happyWanDialogueArgs.content, audioIntent: true }]
+    ])('rejects audioIntent at runtime when it is %s', async (_label, args) => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('approve')
+      const result = await callTool(createServer({ reviewAudio }), { model: 'happywan', ...args })
+
+      expect(result.isError).toBe(true)
+      expect(reviewAudio).not.toHaveBeenCalled()
+      expectNoSubmission()
+    })
+
+    it.each([
+      { type: 'audio_url' },
+      { role: 'reference_audio' },
+      { audio_url: { url: '' } },
+      { type: 'audio_url', audio_url: { url: 123 } },
+      { type: 'audio_url', audio_url: { url: 'relative/dialogue.wav' } },
+      { audio_url: 'data:audio/wav;base64,AA' }
+    ])('rejects malformed or unsupported audio references without uploading or calling the backend: %j', async (invalidAudio) => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('approve')
+      mockSuccessfulGeneration('happywan')
+      mockUploadLocalFile.mockResolvedValue({ signedPublicUrl: 'https://oss.example.com/guide' })
+
+      const result = await callTool(createServer({ reviewAudio }), {
+        ...happyWanDialogueArgs,
+        audioIntent: 'no_on_screen_dialogue',
+        content: [text, portrait, referenceVideo, invalidAudio]
+      })
+
+      expect(result.isError).toBe(true)
+      expectNoSubmission()
+    })
+
+    it('rejects a non-string mix preview before reviewing or submitting', async () => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('approve')
+      const result = await callTool(createServer({ reviewAudio }), {
+        ...happyWanDialogueArgs,
+        audioMixPreview: { url: mixPreview }
+      })
+
+      expect(result.isError).toBe(true)
+      expect(reviewAudio).not.toHaveBeenCalled()
+      expectNoSubmission()
+    })
+
+    it.each(['cancel', 'revise', 'error'] as const)('does not upload or submit when audio review ends with %s', async (decision) => {
+      const reviewAudio = vi.fn<VideoAudioReview>()
+      if (decision === 'error') reviewAudio.mockRejectedValue(new Error('review unavailable'))
+      else reviewAudio.mockResolvedValue(decision)
+
+      const result = await callTool(createServer({ reviewAudio }), { ...happyWanDialogueArgs, ...confirmationFields })
+
+      expect(result.isError).toBe(true)
+      expect(reviewAudio).toHaveBeenCalledOnce()
+      expectNoSubmission()
+    })
+
+    it('returns revision feedback to the agent without uploading, submitting, or entering snapshot cleanup', async () => {
+      const feedback = '对白稍慢一些，尾句加停顿。\n背景音乐降低一点。'
+      const dispose = vi.fn(async () => {})
+      const revision = { decision: 'revise' as const, feedback, dispose }
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue(revision)
+
+      const result = await callTool(createServer({ reviewAudio }), { ...happyWanDialogueArgs, ...confirmationFields })
+
+      expect(result.isError).toBe(true)
+      expect(result.content[0].text).toContain('No video was submitted')
+      expect(result.content[0].text).toContain('without asking the user to repeat it')
+      expect(result.content[0].text).toContain(feedback)
+      expect(reviewAudio).toHaveBeenCalledOnce()
+      expect(dispose).not.toHaveBeenCalled()
+      expectNoSubmission()
+    })
+
+    it('does not upload or submit if the MCP request is aborted during audio review', async () => {
+      const controller = new AbortController()
+      const reviewAudio = vi.fn<VideoAudioReview>().mockImplementation(async () => {
+        controller.abort()
+        return 'approve'
+      })
+
+      const result = await callTool(createServer({ reviewAudio }), happyWanDialogueArgs, 'generate_video', {
+        signal: controller.signal
+      })
+
+      expect(result.isError).toBe(true)
+      expect(reviewAudio).toHaveBeenCalledExactlyOnceWith(expect.any(Object), expect.objectContaining({ signal: controller.signal }))
+      expectNoSubmission()
+    })
+
+    it('keeps internal generation without an injected reviewer compatible', async () => {
+      const server = createServer()
+      const { tools: [tool] } = await listTools(server)
+      expect(tool.inputSchema.properties).not.toHaveProperty('audioIntent')
+      expect(tool.inputSchema.properties).not.toHaveProperty('audioMixPreview')
+      const content = [text, { ...dialogue, audio_url: { url: 'https://example.com/dialogue.wav' } }]
+      mockSuccessfulGeneration()
+
+      const result = await callTool(server, { content })
+
+      expect(result.isError).not.toBe(true)
+      expect(submittedPayload()).toEqual({ content })
+    })
+
+    it('does not run the injected reviewer on external submit', async () => {
+      const reviewAudio = vi.fn<VideoAudioReview>().mockResolvedValue('cancel')
+      const server = createServer({ external: true, reviewAudio })
+      const { tools: [tool] } = await listTools(server)
+      expect(tool.inputSchema.properties).not.toHaveProperty('audioIntent')
+      expect(tool.inputSchema.properties).not.toHaveProperty('audioMixPreview')
+      const externalContent = [text, { ...dialogue, audio_url: { url: 'https://example.com/dialogue.wav' } }]
+      mockSuccessfulGeneration()
+
+      const result = await callTool(server, { content: externalContent }, 'submit')
+
+      expect(result.isError).not.toBe(true)
+      expect(reviewAudio).not.toHaveBeenCalled()
+      expect(mockUploadLocalFile).not.toHaveBeenCalled()
+      expect(submittedPayload()).toEqual({ content: externalContent })
+    })
   })
 
   it('should return filtered video capabilities', async () => {

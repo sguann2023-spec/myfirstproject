@@ -1,0 +1,68 @@
+name: Local video beauty smoke test
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/local-beauty.yml'
+      - 'electron-builder.config.cjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'resources/opencv/beauty/**'
+      - 'resources/python/**/requirements.txt'
+      - 'src/main/mcpServers/local-vision.ts'
+      - 'src/main/mcpServers/video-beauty-local.ts'
+      - 'src/main/mcpServers/__tests__/local-vision*'
+      - 'src/main/mcpServers/__tests__/fixtures/beauty-*'
+      - 'util/portable-beauty.test.cjs'
+      - 'util/portable-opencv.js'
+      - 'util/prepare-portable-*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: Windows x64, runner: windows-2025, platform: win32, arch: x64 }
+          - { target: macOS Intel, runner: macos-15-intel, platform: darwin, arch: x64 }
+          - { target: macOS Apple Silicon, runner: macos-15, platform: darwin, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: pnpm
+      - name: Check runner architecture
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: node -e "const assert = require('node:assert/strict'); assert.equal(process.platform, process.env.TARGET_PLATFORM); assert.equal(process.arch, process.env.TARGET_ARCH)"
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare Windows Python and OpenCV
+        if: matrix.platform == 'win32'
+        run: pnpm run prepare:portable-python:win
+      - name: Prepare macOS Python and OpenCV
+        if: matrix.platform == 'darwin'
+        run: pnpm run prepare:portable-python:mac --target-arches ${{ matrix.arch }}
+      - name: Prepare bundled media tools
+        run: |
+          pnpm run prepare:portable-ffmpeg --target-platform ${{ matrix.platform }} --target-arches ${{ matrix.arch }}
+          pnpm run prepare:portable-ffprobe --target-platform ${{ matrix.platform }} --target-arches ${{ matrix.arch }} --smoke-test
+      - name: Check model and desktop resource packaging
+        run: node --test util/portable-beauty.test.cjs
+      - name: Run local beauty integration tests
+        env:
+          BEAUTY_REQUIRE_BUNDLED: '1'
+        run: pnpm exec vitest run --config src/main/mcpServers/__tests__/local-vision.vitest.config.mjs

@@ -32,6 +32,23 @@ export type FeedbackMailPayload = {
   attachments?: FeedbackMailAttachment[]
 }
 
+export type LongTaskMailPayload = {
+  sessionId: string
+  traceId?: string
+  durationMs: number
+  status: string
+  userText: string
+  assistantText: string
+  version: string
+  platform: string
+  logsPath: string
+  user?: {
+    id?: string
+    name?: string
+    email?: string
+  }
+}
+
 export type CrashMailPayload = {
   reportId: string
   category?: 'Crash Report' | 'Error Report'
@@ -143,6 +160,51 @@ class FeedbackMailService {
       attachmentCount: attachments.length,
       version: payload.version,
       platform: payload.platform
+    })
+  }
+
+  public async sendLongTaskReport(payload: LongTaskMailPayload): Promise<void> {
+    if (!SMTP_USER || !SMTP_PASS || !FEEDBACK_TO) {
+      throw new Error('反馈邮箱未配置，请检查 FEEDBACK_SMTP_USER / FEEDBACK_SMTP_PASS / FEEDBACK_TO_EMAIL')
+    }
+
+    const attachments: Mail.Attachment[] = []
+    const logsZipAttachment = await this.buildLogsZipAttachment(payload.logsPath)
+    if (logsZipAttachment) {
+      attachments.push(logsZipAttachment)
+    }
+
+    await this.createTransporter().sendMail({
+      from: `"流光剪辑反馈" <${SMTP_USER}>`,
+      to: FEEDBACK_TO,
+      subject: '长耗时任务排查',
+      text: [
+        `耗时：${Math.round(payload.durationMs / 1000)} 秒`,
+        `状态：${payload.status || 'unknown'}`,
+        `会话：${payload.sessionId || 'unknown'}`,
+        `TraceID：${payload.traceId || 'unknown'}`,
+        '',
+        '---------------- 用户消息 ----------------',
+        payload.userText || '(空)',
+        '',
+        '---------------- AI 返回消息 ----------------',
+        payload.assistantText || '(空)',
+        '',
+        '----------------',
+        `用户名：${payload.user?.name || 'unknown'}`,
+        `用户ID：${payload.user?.id || 'unknown'}`,
+        `邮箱：${payload.user?.email || 'unknown'}`,
+        `版本：${payload.version || 'unknown'}`,
+        `平台：${payload.platform || 'unknown'}`,
+        payload.logsPath ? `日志目录：${payload.logsPath}` : null
+      ].filter((line) => line !== null).join('\n'),
+      attachments
+    })
+
+    logger.info('Long task report email sent successfully', {
+      sessionId: payload.sessionId,
+      durationMs: payload.durationMs,
+      status: payload.status
     })
   }
 

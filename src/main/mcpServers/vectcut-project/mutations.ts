@@ -9,10 +9,13 @@ import { resolveCaptionFont } from '../caption-templates/fonts'
 import { cueSchema, prepareCaptionPages, resolveCaptionStyle, styleSchema, TEMPLATE_IDS } from '../caption-templates/model'
 import type { Cue, TemplateId } from '../caption-templates/model'
 import { validatePath } from '../filesystem/types'
+import { getFlowerTextPreset, normalizeFlowerTextProps } from '../flower-text/model'
+import { published } from '../reviewed-presets'
 import { getTextAnimation, resolveSelection } from '../text-animations/catalog'
 import type { AnimationId, Selection } from '../text-animations/catalog'
 import { cueSchema as textCueSchema, phases, resolveTextStyle, textStyleSchema } from '../text-animations/model'
 import type { TextSegment } from '../text-animations/types'
+import { getTitleTemplatePreset, normalizeTitleTemplateProps } from '../title-templates/model'
 
 import {
   type Clip,
@@ -33,6 +36,7 @@ import {
   newId,
   normalizeLayerAssetPath,
   pixelsToCanvasSize,
+  projectDuration,
   pruneMaterials,
   resolveTrack,
   seconds,
@@ -44,6 +48,31 @@ import type { MediaResolver } from './media'
 
 export type MutationContext = { resolver: MediaResolver; signal?: AbortSignal; workspaceRoot: string }
 export type MutationResult = { material_id?: string; material_ids?: string[]; track_name?: string; warnings?: string[]; removed?: number }
+
+export type FlowerTextPresetInput = {
+  preset_id: string
+  text: string
+  start: number
+  end?: number
+  duration?: number
+  x?: number
+  y?: number
+  size?: number
+  name?: string
+  track_name?: string
+}
+
+export type TitleTemplatePresetInput = {
+  preset_id: string
+  texts: string[]
+  start: number
+  end?: number
+  duration?: number
+  x?: number
+  y?: number
+  size?: number
+  track_name?: string
+}
 
 const num = (body: Record<string, unknown>, key: string): number | undefined => {
   const value = body[key]
@@ -766,6 +795,73 @@ async function addCodeLayer(project: Project, body: Record<string, unknown>, con
   return { material_id: id, track_name: trackName }
 }
 
+/** 将静态花字放进代码轨道；仅修改内存工程，供预览和持久化事务共用。 */
+export function insertFlowerTextPreset(project: Project, input: FlowerTextPresetInput): { material_id: string; track_name: string } {
+  const presetId = str(input, 'preset_id')
+  const preset = presetId ? getFlowerTextPreset(presetId) : undefined
+  if (!preset || !published.flower.has(preset.id)) throw new Error(`花字预设未上架：${presetId ?? ''}`)
+  const { start, end, duration } = input
+  if (!Number.isFinite(start) || start < 0) throw new Error('start 必须是非负数')
+  if ((end === undefined) === (duration === undefined)) throw new Error('花字图层需要且只能提供 end 或 duration')
+  if (end !== undefined && !Number.isFinite(end)) throw new Error('end 必须是数字')
+  if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0)) throw new Error('duration 必须是正数')
+  // Round absolute boundaries so adjacent layers stay adjacent on the microsecond timeline.
+  const endUs = us(end ?? start + duration!)
+  const targetDuration = endUs - us(start)
+  if (!Number.isSafeInteger(endUs) || targetDuration <= 0) throw new Error('花字图层需要 end > start 或正的 duration')
+
+  const { text, x, y, size } = input
+  const props = normalizeFlowerTextProps({ text, x, y, size })
+  const id = newId('code')
+  const material: CodeMaterial = {
+    id,
+    type: 'code',
+    code: '',
+    name: str(input, 'name') ?? `花字 · ${preset.name}`,
+    props,
+    flower_text_preset_id: preset.id
+  }
+  const durationSeconds = seconds(targetDuration)
+  const segment = makeSegment(id, { start: 0, duration: durationSeconds }, { start, duration: durationSeconds })
+  const trackName = pushSegment(project, 'code', { track_name: input.track_name }, segment, 'code_main')
+  ;(project.materials.codes ??= []).push(material)
+  project.duration = projectDuration(project)
+  return { material_id: id, track_name: trackName }
+}
+
+/** 将静态标题模板放进代码轨道，供临时预览与工程事务共用。 */
+export function insertTitleTemplatePreset(project: Project, input: TitleTemplatePresetInput): { material_id: string; track_name: string } {
+  const presetId = str(input, 'preset_id')
+  const preset = presetId ? getTitleTemplatePreset(presetId) : undefined
+  if (!preset || !published.title.has(preset.id)) throw new Error(`文字模板预设未上架：${presetId ?? ''}`)
+  const { start, end, duration } = input
+  if (!Number.isFinite(start) || start < 0) throw new Error('start 必须是非负数')
+  if ((end === undefined) === (duration === undefined)) throw new Error('标题模板图层需要且只能提供 end 或 duration')
+  if (end !== undefined && !Number.isFinite(end)) throw new Error('end 必须是数字')
+  if (duration !== undefined && (!Number.isFinite(duration) || duration <= 0)) throw new Error('duration 必须是正数')
+  const endUs = us(end ?? start + duration!)
+  const targetDuration = endUs - us(start)
+  if (!Number.isSafeInteger(endUs) || targetDuration <= 0) throw new Error('标题模板图层需要 end > start 或正的 duration')
+
+  const { texts, x, y, size } = input
+  const props = normalizeTitleTemplateProps(preset.id, { texts, x, y, size })
+  const id = newId('code')
+  const material: CodeMaterial = {
+    id,
+    type: 'code',
+    code: '',
+    name: `标题模板 · ${preset.name}`,
+    props,
+    title_template_preset_id: preset.id
+  }
+  const durationSeconds = seconds(targetDuration)
+  const segment = makeSegment(id, { start: 0, duration: durationSeconds }, { start, duration: durationSeconds })
+  const trackName = pushSegment(project, 'code', { track_name: input.track_name }, segment, 'code_main')
+  ;(project.materials.codes ??= []).push(material)
+  project.duration = projectDuration(project)
+  return { material_id: id, track_name: trackName }
+}
+
 /** 改代码图层的源码、props、名字或时间：编译产物按代码缓存，改 props 不需要重新编译，预览立刻生效。 */
 async function modifyCodeLayer(project: Project, body: Record<string, unknown>, context: MutationContext): Promise<MutationResult> {
   const materialId = str(body, 'material_id')
@@ -774,6 +870,14 @@ async function modifyCodeLayer(project: Project, body: Record<string, unknown>, 
   if (!found) throw new Error(`找不到 material_id 对应的片段：${materialId}`)
   const material = project.materials.codes.find((item) => item.id === materialId)
   if (!material) throw new Error(`找不到代码图层素材：${materialId}`)
+  const isFlowerText = material.flower_text_preset_id !== undefined
+  const titlePresetId = material.title_template_preset_id
+  if ((isFlowerText || titlePresetId !== undefined)
+    && ['code', 'code_file', 'component', 'component_export', 'preset_id', 'flower_text_preset_id', 'title_template_preset_id'].some((key) => body[key] !== undefined)) {
+    throw new Error(isFlowerText
+      ? '花字预设不支持替换源码或预设 ID；请用 props 修改 text、x、y、size'
+      : '标题模板预设不支持替换源码或预设 ID；请用 props 修改 texts、x、y、size')
+  }
   const codeFile = str(body, 'code_file')
   const inlineCode = str(body, 'code')
   if (codeFile && inlineCode) throw new Error("'code' 和 'code_file' 只能给一个：代码已经在文件里就别再内联一遍")
@@ -795,7 +899,14 @@ async function modifyCodeLayer(project: Project, body: Record<string, unknown>, 
   const props = body.props
   if (props !== undefined) {
     if (typeof props !== 'object' || props === null || Array.isArray(props)) throw new Error('props 必须是对象')
-    material.props = { ...(material.props ?? {}), ...(props as Record<string, unknown>) }
+    const merged = { ...(material.props ?? {}), ...props }
+    if (isFlowerText) {
+      material.props = normalizeFlowerTextProps(merged)
+    } else if (titlePresetId !== undefined) {
+      material.props = normalizeTitleTemplateProps(titlePresetId, merged)
+    } else {
+      material.props = merged
+    }
   }
   const name = str(body, 'name')
   if (name) material.name = name

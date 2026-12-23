@@ -17,6 +17,7 @@ export function configureAgentRuntime(constructor: typeof Agent) { agentConstruc
 /** Host persistence/resource boundary. All scheduling and execution belongs to PI 1.9 Agent. */
 export class DurableAgentAdapter {
   private agent?: Agent
+  private initialSystemMessage?: AgentMessage
   private hooks = new Map<string, Set<Hook>>()
   private listeners = new Set<Listener>()
   private running = false
@@ -40,7 +41,24 @@ export class DurableAgentAdapter {
     return isPromptCacheOptimizationEnabled() ? normalizePiToolSchemas(tools) : tools
   }
   private prepareHistory(messages: AgentMessage[]): AgentMessage[] {
-    return isPromptCacheOptimizationEnabled() ? normalizePiHistoryToolSchemas(messages) : messages
+    const systemPrompt = this.options.systemPrompt
+    const first = messages[0]
+    // Pi ignores initialState.systemPrompt when a leading system anchor exists.
+    // Replace only the saved base instructions, retaining its tool declarations
+    // and leaving later system updates at their original positions.
+    let history = messages
+    if (systemPrompt !== undefined && first?.role === 'system') {
+      const { sections: _sections, ...anchor } = first
+      history = [{ ...anchor, content: systemPrompt }, ...messages.slice(1)]
+    }
+    return isPromptCacheOptimizationEnabled() ? normalizePiHistoryToolSchemas(history) : history
+  }
+  private restoreHistory(messages: AgentMessage[]) {
+    const history = this.prepareHistory(messages)
+    // This anchor was made by Pi from today's prompt and tools. Do not reuse
+    // an arbitrary system message (possibly a tool delta) from the old branch.
+    this.agent!.state.messages = history[0]?.role === 'system' || !this.initialSystemMessage
+      ? history : [this.initialSystemMessage, ...history]
   }
   subscribe(listener: Listener) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   on(name: string, hook: Hook) {
@@ -63,7 +81,7 @@ export class DurableAgentAdapter {
     const Agent = agentConstructor ?? (await nativeImport('@earendil-works/pi-agent-core')).Agent
     const history = await this.options.session.buildContext()
     this.agent = new Agent({
-      initialState: { model: this.options.model, systemPrompt: this.options.systemPrompt ?? '', tools: this.getActiveTools(), messages: this.prepareHistory(history.messages), thinkingLevel: 'off' },
+      initialState: { model: this.options.model, systemPrompt: this.options.systemPrompt ?? '', tools: this.getActiveTools(), thinkingLevel: 'off' },
       streamFn: this.options.models.streamSimple.bind(this.options.models),
       convertToLlm,
       prepareRequest: async (request, signal) => {
@@ -115,6 +133,8 @@ export class DurableAgentAdapter {
         }
       }
     })
+    this.initialSystemMessage = this.agent.state.messages[0]
+    this.restoreHistory(history.messages)
     this.agent.subscribe(async event => {
       if (event.type === 'message_end') {
         try { await this.options.session.appendMessage(event.message) }
@@ -132,12 +152,7 @@ export class DurableAgentAdapter {
       if (this.persistenceFailure) throw this.persistenceFailure
       // Restore the active durable branch for retries and externally appended exchanges.
       if (!this.agent) await this.initialize()
-      else {
-        const system = this.agent.state.messages.find(message => message.role === 'system')
-        const messages = this.prepareHistory((await this.options.session.buildContext()).messages)
-        // PI stores its system instruction in messages, not a separate mutable field.
-        this.agent.state.messages = messages[0]?.role === 'system' || !system ? messages : [system, ...messages]
-      }
+      else this.restoreHistory((await this.options.session.buildContext()).messages)
       if (this.cancelled) throw new DOMException('Request was aborted', 'AbortError')
       const start = this.agent!.state.messages.length
       await this.agent!.prompt(text, options?.images)

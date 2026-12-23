@@ -121,6 +121,13 @@ test('extra resources retain offline assets but exclude downloads, archives and 
     'ffmpeg/win32/x64/ffmpeg.exe',
     'caption-templates/bundle/bundle.js', 'caption-templates/bundle/public/NotoSansCJKsc-Regular.otf',
     'caption-templates/previews/example.jpg', 'remocn/previews/example.jpg',
+    'media-animation/demo.png', 'media-animation/previews/in%3Aexample.jpg',
+    'flower-text/previews/flower-v1-01.jpg', 'fonts/zhuque-fangsong/ZhuqueFangsong-Regular.ttf',
+    'text-template/previews/title-v1-001.jpg', 'fonts/ma-shan-zheng/MaShanZheng-Regular.ttf', 'fonts/wenyuan-rounded/WenYuanRoundedSC-Regular.ttf',
+    'fonts/jingnan-bobohei/荆南波波黑-Bold.ttf', 'fonts/hunter-narrow/HunterNarrowCN-Heavy.ttf',
+    'fonts/long-cang/LongCang-Regular.ttf', 'fonts/smiley-sans/SmileySans-Oblique.otf',
+    'video-effect/demo.mp4', 'video-effect/previews/scene-ref-010.jpg', 'video-effect/previews/character-ref-001.jpg',
+    'video-transition/first.png', 'video-transition/second.png', 'video-transition/previews/transition-ref-001.jpg',
     'remocn/sources/example.tsx.gz', 'template-presets/personalized-welcome/logo/vectcut.png',
     'database/drizzle/0000.sql', 'skills/manifest.json'
   ]) assert.ok(accepts(matcher, file), file)

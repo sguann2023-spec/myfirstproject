@@ -115,6 +115,18 @@ export function buildFunctionCallToolName(serverName: string, toolName: string):
   })
 }
 
+type McpServerIdentity = { name?: unknown } | null | undefined
+
+/** Match only the reserved names of the removed built-ins, not similarly named custom MCPs. */
+export function isRetiredMcpServer(server: McpServerIdentity): boolean {
+  return server?.name === '@cherry/memory' || server?.name === '@cherry/nowledge-mem'
+}
+
+/** Filter stale configuration while retaining the original array when no rows were removed. */
+export function filterRetiredMcpServers<T extends McpServerIdentity>(servers: T[]): T[] {
+  return servers.some(isRetiredMcpServer) ? servers.filter((server) => !isRetiredMcpServer(server)) : servers
+}
+
 export const VECTCUT_MCP_NAMESPACE = 'vectcut'
 
 export const VECTCUT_BUILTIN_MCP_SERVERS = new Set([

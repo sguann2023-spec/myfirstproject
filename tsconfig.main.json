@@ -1,6 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2021",
+    "jsx": "react-jsx",
     "module": "CommonJS",
     "moduleResolution": "Node",
     "rootDir": ".",

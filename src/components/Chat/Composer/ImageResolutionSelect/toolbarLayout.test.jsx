@@ -33,7 +33,9 @@ import ImageResolutionSelect from './index';
 import VideoResolutionSelect from '../VideoResolutionSelect/index';
 import DraftResolutionSelect from '../../../DraftToolDetail/DraftResolutionSelect';
 import DraftSelect from '../../../DraftSelect/index';
-import MusicGenerateToolDetail from '../../../MusicGenerateToolDetail/index';
+import MusicGenerateToolDetail, {
+  MUSIC_GENERATE_PRICE_QUERY, buildMusicGeneratePriceState, buildMusicGenerateRequestParams, getMusicGenerateToolSendState,
+} from '../../../MusicGenerateToolDetail/index';
 import { draftList, searchDraft } from '../../../../api/capcut';
 
 const composerFile = (path) => readFileSync(`${process.cwd()}/src/components/Chat/Composer/${path}`, 'utf8');
@@ -258,6 +260,33 @@ describe('popover placement and selection behavior', () => {
     await click(container.querySelector('input[type="checkbox"]'));
     expect(onSelectedDraftIdsChange).toHaveBeenLastCalledWith(['draft-1']);
     expect(container.querySelector('.chat-panel__draft-select-picker')).toBeNull();
+  });
+
+  it('builds and validates new music requests with 1.5 even when using the 1.0 alias', () => {
+    expect(buildMusicGenerateRequestParams('  Generate ambience ')).toEqual({ text_prompt: 'Generate ambience', model: 'seed-audio-1.5' });
+    const model = ' SEED-AUDIO-1.0 ';
+    expect(buildMusicGenerateRequestParams('Generate ambience', { model }).model).toBe('seed-audio-1.5');
+    const uploadedFiles = Array.from({ length: 6 }, (_, i) => ({ name: `audio${i}.wav`, size: 15 * 1024 * 1024 }));
+    expect(getMusicGenerateToolSendState({ input: 'Generate ambience', uploadedFiles }).canSend).toBe(true);
+    expect(getMusicGenerateToolSendState({ input: 'Generate ambience', uploadedFiles, model }).canSend).toBe(true);
+    expect(getMusicGenerateToolSendState({ input: 'Generate ambience', uploadedFiles: [{ name: 'ref.ogg' }], model }))
+      .toEqual({ canSend: false, disabledReason: '参考音频仅支持 wav/mp3' });
+  });
+
+  it.each(['seed-audio-2.0', 1.5])('blocks music submissions with invalid model %s without requiring references', (model) => {
+    expect(() => buildMusicGenerateRequestParams('Generate ambience', { model })).toThrow('Invalid parameter: model');
+    expect(getMusicGenerateToolSendState({ input: 'Generate ambience', model })).toEqual({
+      canSend: false, disabledReason: expect.stringContaining('Invalid parameter: model'),
+    });
+  });
+
+  it('displays only the current generate price, not stale, legacy, or other-task quotes', () => {
+    expect(MUSIC_GENERATE_PRICE_QUERY).toEqual({ provider: 'volc', model: 'seed-audio-1.5', task: 'generate' });
+    const quote = { ...MUSIC_GENERATE_PRICE_QUERY, success: true, resource_points_per_unit: 3, price_unit: '秒' };
+    expect(buildMusicGeneratePriceState(quote)).toMatchObject({ text: '3积分/秒', title: expect.stringContaining('上游计费用量') });
+    for (const staleQuote of [null, { ...quote, model: 'seed-audio-1.0' }, { ...quote, task: 'video' }, { ...quote, success: false }]) {
+      expect(buildMusicGeneratePriceState(staleQuote).text).toBe('');
+    }
   });
 
   it('retains the music Dropdown with an 8px top gap and template callbacks', async () => {

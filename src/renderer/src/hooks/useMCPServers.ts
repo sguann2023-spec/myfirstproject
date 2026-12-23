@@ -1,10 +1,16 @@
-import { createSelector } from '@reduxjs/toolkit'
 import NavigationService from '@renderer/services/NavigationService'
-import type { RootState } from '@renderer/store'
 import store, { useAppDispatch, useAppSelector } from '@renderer/store'
-import { addMCPServer, deleteMCPServer, setMCPServers, updateMCPServer } from '@renderer/store/mcp'
+import {
+  addMCPServer,
+  deleteMCPServer,
+  getActiveServers,
+  getAllServers,
+  setMCPServers,
+  updateMCPServer
+} from '@renderer/store/mcp'
 import type { MCPServer } from '@renderer/types'
 import { IpcChannel } from '@shared/IpcChannel'
+import { isRetiredMcpServer } from '@shared/mcp'
 
 // Listen for server changes from main process
 window.electron.ipcRenderer.on(IpcChannel.Mcp_ServersChanged, (_event, servers) => {
@@ -12,19 +18,15 @@ window.electron.ipcRenderer.on(IpcChannel.Mcp_ServersChanged, (_event, servers) 
 })
 
 window.electron.ipcRenderer.on(IpcChannel.Mcp_AddServer, (_event, server: MCPServer) => {
+  if (isRetiredMcpServer(server)) return
   store.dispatch(addMCPServer(server))
   NavigationService.navigate?.('/settings/mcp')
   NavigationService.navigate?.(`/settings/mcp/settings/${encodeURIComponent(server.id)}`)
 })
 
-const selectMcpServers = (state: RootState) => state.mcp.servers
-const selectActiveMcpServers = createSelector([selectMcpServers], (servers) =>
-  servers.filter((server) => server.isActive)
-)
-
 export const useMCPServers = () => {
-  const mcpServers = useAppSelector(selectMcpServers)
-  const activedMcpServers = useAppSelector(selectActiveMcpServers)
+  const mcpServers = useAppSelector(getAllServers)
+  const activedMcpServers = useAppSelector(getActiveServers)
   const dispatch = useAppDispatch()
 
   return {
@@ -40,7 +42,7 @@ export const useMCPServers = () => {
 }
 
 export const useMCPServer = (id: string) => {
-  const server = useAppSelector((state) => (state.mcp.servers || []).find((server) => server.id === id))
+  const server = useAppSelector((state) => getAllServers(state).find((server) => server.id === id))
   const dispatch = useAppDispatch()
 
   return {

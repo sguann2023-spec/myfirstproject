@@ -862,7 +862,22 @@ it('renders multiline text with placeholder and submits optional empty text', as
       .find((b) => b.textContent?.includes('submit'))!
       .click()
   )
-  expect(mocks.respond.mock.calls[0][0].updatedInput.structuredAnswers.text).toEqual({ type: 'text' })
+  expect(mocks.respond.mock.calls[0][0].updatedInput.structuredAnswers.text).toBeUndefined()
+  expect(mocks.respond.mock.calls[0][0].updatedInput.answers).toEqual({ Write: '' })
+})
+
+it('leaves an untouched optional upload unanswered and shows why the main process rejected it', async () => {
+  mocks.realTranslation = true
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } } })
+  mocks.state.userQuestions.requests.request.input = { questions: [
+    { id: 'voice', type: 'upload', header: '声音', question: '上传爸爸录音？', required: false, minFiles: 1 }
+  ] }
+  mocks.respond.mockResolvedValue({ success: false, error: 'invalid-answers', reason: 'voice: Invalid file count' })
+  await act(async () => root.render(<I18nextProvider i18n={i18n}><AskUserQuestionCard toolResponse={toolResponse} /></I18nextProvider>))
+  await act(async () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes(zhCN.agent.askUserQuestion.submit))!.click())
+  expect(mocks.respond.mock.calls[0][0].updatedInput.structuredAnswers).toEqual({})
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('voice: Invalid file count')
 })
 
 it.each(['single_select', 'multi_select', 'group_multi_check'])(

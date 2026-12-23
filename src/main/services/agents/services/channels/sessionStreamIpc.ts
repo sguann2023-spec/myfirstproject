@@ -29,15 +29,17 @@ import SubtitleRecognitionServer from '@main/mcpServers/subtitle-recognition'
 import VideoUnderstandServer from '@main/mcpServers/video-understand'
 import { buildVideoUnderstandBlocks, normalizeVideoUnderstandRequest, parseVideoUnderstandResult } from '../../../../../shared/videoUnderstand'
 import { loggerService } from '@logger'
+import { editingMemoryStore, resolveEditingMemoryWorkspace } from '@main/services/EditingMemoryService'
 import { getDataPath } from '@main/utils'
 import { t } from '@main/utils/locales'
 import { IpcChannel } from '@shared/IpcChannel'
 import { validateTextStyleRanges } from '../../../../../shared/textTypography'
 import { normalizeTextEffectParams } from '../../../../../shared/textEffects'
+import { normalizeSeedAudioSubmissionRequestPayload } from '../../../../../shared/seedAudioRequest'
 import { buildReversePromptBlocks, normalizeReversePromptRequest, parseReversePromptResult } from '../../../../../shared/reversePrompt'
 import { buildSubtitleRecognitionBlocks, normalizeSubtitleRecognitionRequest, parseSubtitleRecognitionResult } from '../../../../../shared/subtitleRecognition'
 import { sql } from 'drizzle-orm'
-import { ipcMain } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { EOL } from 'node:os'
@@ -72,6 +74,10 @@ const SESSION_MESSAGE_START_RETRY_BASE_DELAY_MS = 800
 const SESSION_MESSAGE_START_TIMEOUT_MS = 15_000
 const DIRECT_DRAFT_SYSTEM_PROMPT_VERSION = 'draft-request-v1'
 const DIRECT_DRAFT_SYSTEM_PROMPT_HASH = 'draft-request'
+
+export type EditingMemoryResponse =
+  | { ok: true; snapshot: { updatedAt: string | null; entries: Array<{ id: string; category: string; text: string; updatedAt: string }> } | null }
+  | { ok: false; error: string }
 
 type DirectDraftRequestPayload = {
   sessionId: string
@@ -800,74 +806,6 @@ function normalizeDirectSpeechRequest(input: Record<string, unknown> = {}, fallb
       ? { only_tts: input.only_tts }
       : (typeof input?.onlyTts === 'boolean' ? { only_tts: input.onlyTts } : {})),
     ...optionalParams
-  }
-}
-
-function normalizeDirectSeedAudioRequest(input: Record<string, unknown> = {}, fallbackPrompt = '') {
-  const promptRaw = typeof input?.text_prompt === 'string'
-    ? input.text_prompt
-    : typeof input?.textPrompt === 'string'
-      ? input.textPrompt
-      : typeof input?.prompt === 'string'
-        ? input.prompt
-        : typeof input?.prompt_text === 'string'
-          ? input.prompt_text
-          : fallbackPrompt
-  const textPrompt = String(promptRaw || '').trim()
-  if (!textPrompt) {
-    throw new Error('text_prompt is required for seed audio request')
-  }
-
-  const model = typeof input?.model === 'string' && input.model.trim() ? input.model.trim() : 'seed-audio-1.0'
-  const voiceIdRaw = typeof input?.voiceId === 'string' ? input.voiceId : input?.voice_id
-  const voiceId = typeof voiceIdRaw === 'string' && voiceIdRaw.trim() ? voiceIdRaw.trim() : undefined
-  const voiceIdsRaw = Array.isArray((input as Record<string, unknown>)?.voiceIds)
-    ? ((input as Record<string, unknown>).voiceIds as unknown[])
-    : Array.isArray((input as Record<string, unknown>)?.voice_ids)
-      ? ((input as Record<string, unknown>).voice_ids as unknown[])
-      : []
-  const voiceIds = voiceIdsRaw
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter(Boolean)
-  const speaker = typeof input?.speaker === 'string' && input.speaker.trim() ? input.speaker.trim() : undefined
-  const audioUrlRaw = typeof input?.audioUrl === 'string' ? input.audioUrl : input?.audio_url
-  const audioUrl = typeof audioUrlRaw === 'string' && audioUrlRaw.trim() ? audioUrlRaw.trim() : undefined
-  const imageUrlRaw = typeof input?.imageUrl === 'string' ? input.imageUrl : input?.image_url
-  const imageUrl = typeof imageUrlRaw === 'string' && imageUrlRaw.trim() ? imageUrlRaw.trim() : undefined
-  const references = Array.isArray(input?.references)
-    ? input.references.filter((item) => item && typeof item === 'object' && !Array.isArray(item))
-    : []
-  const referenceAudiosRaw = Array.isArray(input?.referenceAudios)
-    ? input.referenceAudios
-    : Array.isArray(input?.reference_audios)
-      ? input.reference_audios
-      : []
-  const referenceAudios = referenceAudiosRaw
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter(Boolean)
-  const referenceImageRaw = typeof input?.referenceImage === 'string'
-    ? input.referenceImage
-    : typeof input?.reference_image === 'string'
-      ? input.reference_image
-      : ''
-  const referenceImage = typeof referenceImageRaw === 'string' && referenceImageRaw.trim()
-    ? referenceImageRaw.trim()
-    : undefined
-
-  return {
-    text_prompt: textPrompt,
-    model,
-    ...(voiceId ? { voice_id: voiceId } : {}),
-    ...(voiceIds.length ? { voice_ids: voiceIds } : {}),
-    ...(speaker ? { speaker } : {}),
-    ...(audioUrl ? { audio_url: audioUrl } : {}),
-    ...(imageUrl ? { image_url: imageUrl } : {}),
-    ...(references.length ? { references } : {}),
-    ...(referenceAudios.length ? { referenceAudios } : {}),
-    ...(referenceImage ? { referenceImage } : {}),
-    ...(input?.audio_config && typeof input.audio_config === 'object' ? { audio_config: input.audio_config } : {}),
-    ...(input?.audioConfig && typeof input.audioConfig === 'object' ? { audio_config: input.audioConfig } : {}),
-    ...(input?.watermark && typeof input.watermark === 'object' ? { watermark: input.watermark } : {})
   }
 }
 
@@ -2739,6 +2677,31 @@ export function registerSessionStreamIpc(): void {
     }
   }
 
+  const handleEditingMemoryGet = async (event: IpcMainInvokeEvent, payload?: { agentId?: unknown; sessionId?: unknown }): Promise<EditingMemoryResponse> => {
+    const mainWindow = windowService.getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed() || event?.sender !== mainWindow.webContents) {
+      return { ok: false, error: 'Untrusted sender' }
+    }
+    if (!event.senderFrame || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      return { ok: false, error: 'Untrusted sender frame' }
+    }
+    const agentId = typeof payload?.agentId === 'string' ? payload.agentId.trim() : ''
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : ''
+    if (!agentId || !sessionId) return { ok: false, error: 'agentId and sessionId are required' }
+
+    try {
+      const session = await sessionService.getSession(agentId, sessionId)
+      if (!session || session.agent_id !== agentId || session.id !== sessionId) return { ok: false, error: 'session not found' }
+      const workspace = await resolveEditingMemoryWorkspace(session)
+      if (!workspace) return { ok: true, snapshot: null }
+      const { updatedAt, entries } = await editingMemoryStore.getSnapshot(workspace)
+      return { ok: true, snapshot: { updatedAt, entries: entries.map(({ id, category, text, updatedAt }) => ({ id, category, text, updatedAt })) } }
+    } catch {
+      // The renderer only needs the status, not internal paths or storage errors.
+      return { ok: false, error: 'Unable to read editing memory' }
+    }
+  }
+
   const handleSessionUpdate = async (_event: unknown, payload: any = {}) => {
     try {
       const sessionId = String(payload?.sessionId || payload?.id || '').trim()
@@ -2936,6 +2899,7 @@ export function registerSessionStreamIpc(): void {
               abortController,
               {
                 persist: true,
+                desktopVideoAudioReview: true,
                 displayContent: content,
                 images,
                 userMessageExtras: {
@@ -4335,13 +4299,12 @@ export function registerSessionStreamIpc(): void {
       const session = await resolveSessionById(sessionId, payload?.agent_id as string | undefined)
       if (!session) return { ok: false, error: 'session not found' }
 
-      const normalizedSeedAudioRequest = normalizeDirectSeedAudioRequest(
-        payload?.seedAudioRequest && typeof payload.seedAudioRequest === 'object'
-          ? payload.seedAudioRequest as Record<string, unknown>
-          : {},
+      const normalizedSeedAudioRequest = normalizeSeedAudioSubmissionRequestPayload(
+        payload?.seedAudioRequest ?? {},
         String(payload?.userContent || '').trim()
       )
-      const prompt = String(normalizedSeedAudioRequest?.text_prompt || '').trim()
+      if (!normalizedSeedAudioRequest) throw new Error('Invalid parameter: a Seed Audio request with text_prompt is required')
+      const prompt = normalizedSeedAudioRequest.text_prompt
       const userContent = String(payload?.userContent || '').trim()
       const createdAtMs =
         typeof payload?.createdAt === 'number' && Number.isFinite(payload.createdAt)
@@ -5386,6 +5349,7 @@ export function registerSessionStreamIpc(): void {
   ipcMain.handle(CherryChannels.SessionCreate, guardWorkspaceRequest(handleSessionCreate))
   ipcMain.handle(CherryChannels.SessionGet, guardWorkspaceRequest(handleSessionGet, false))
   ipcMain.handle(IpcChannel.CherryChatStream_TokenStats, guardWorkspaceRequest(handleTokenStats, false))
+  ipcMain.handle(IpcChannel.CherryChatStream_EditingMemoryGet, handleEditingMemoryGet)
   ipcMain.handle(CherryChannels.SessionUpdate, guardWorkspaceRequest(handleSessionUpdate))
   ipcMain.handle(CherryChannels.SessionDelete, guardWorkspaceRequest(handleSessionDelete))
   ipcMain.handle(CherryChannels.SessionList, guardWorkspaceRequest(handleSessionList))
@@ -5407,6 +5371,20 @@ export function registerSessionStreamIpc(): void {
   ipcMain.handle(IpcChannel.CherryChatStream_SubtitleRecognitionRequest, guardWorkspaceRequest(handleReversePromptRequest))
   ipcMain.handle(IpcChannel.CherryChatStream_DraftExportRequest, guardWorkspaceRequest(handleDraftExportRequest))
   ipcMain.handle(IpcChannel.CherryChatStream_DraftDownloadRequest, guardWorkspaceRequest(handleDraftDownloadRequest))
+
+  // Keep the process-lifetime subscription independent of the window lifetime.
+  // The invalidation carries no workspace identifiers or memory contents.
+  let editingMemoryChangeTimer: ReturnType<typeof setTimeout> | undefined
+  editingMemoryStore.subscribe(() => {
+    if (editingMemoryChangeTimer) return
+    editingMemoryChangeTimer = setTimeout(() => {
+      editingMemoryChangeTimer = undefined
+      const mainWindow = windowService.getMainWindow()
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send(IpcChannel.CherryChatStream_EditingMemoryChanged)
+      }
+    }, 50)
+  })
 
   sessionStreamIpcRegistered = true
   logger.info('[SessionStreamIpc] IPC registration completed')

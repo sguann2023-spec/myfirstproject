@@ -68,13 +68,7 @@ const BLOCKED_ENV_KEYS = new Set([
   'PROTOTYPE'
 ])
 
-export function resolveWorkspaceCwd(session: GetAgentSessionResponse): string {
-  const configuredWorkspacePath = String(
-    (session.configuration as Record<string, unknown> | undefined)?.selected_workspace_path || ''
-  ).trim()
-  const cwdCandidate = path.isAbsolute(configuredWorkspacePath) ? configuredWorkspacePath : session.accessible_paths[0] || ''
-  return cwdCandidate ? path.normalize(path.resolve(cwdCandidate)) : ''
-}
+export { resolveWorkspaceCwd } from '../../workspaceCwd'
 
 export async function buildClaudeRuntimeEnvironment(input: {
   session: GetAgentSessionResponse

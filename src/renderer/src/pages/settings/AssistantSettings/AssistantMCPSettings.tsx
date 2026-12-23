@@ -3,6 +3,7 @@ import { Box } from '@renderer/components/Layout'
 import { useMCPServers } from '@renderer/hooks/useMCPServers'
 import type { Assistant, AssistantSettings, McpMode } from '@renderer/types'
 import { getEffectiveMcpMode } from '@renderer/types'
+import { filterRetiredMcpServers } from '@shared/mcp'
 import { Empty, Radio, Switch, Tooltip } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
@@ -28,10 +29,12 @@ const AssistantMCPSettings: React.FC<Props> = ({ assistant, updateAssistant }) =
   const { t } = useTranslation()
   const { mcpServers: allMcpServers } = useMCPServers()
 
-  const currentMode = getEffectiveMcpMode(assistant)
+  const selectedServers = assistant.mcpServers && filterRetiredMcpServers(assistant.mcpServers)
+  const currentMode = getEffectiveMcpMode({ ...assistant, mcpServers: selectedServers })
+  const selectedIds = new Set(selectedServers?.map((server) => server.id))
 
   const handleModeChange = (mode: McpMode) => {
-    updateAssistant({ ...assistant, mcpMode: mode })
+    updateAssistant({ ...assistant, mcpServers: selectedServers, mcpMode: mode })
   }
 
   const onUpdate = (ids: string[]) => {
@@ -43,16 +46,16 @@ const AssistantMCPSettings: React.FC<Props> = ({ assistant, updateAssistant }) =
   }
 
   const handleServerToggle = (serverId: string) => {
-    const currentServerIds = assistant.mcpServers?.map((server) => server.id) || []
+    const currentServerIds = [...selectedIds]
 
-    if (currentServerIds.includes(serverId)) {
+    if (selectedIds.has(serverId)) {
       onUpdate(currentServerIds.filter((id) => id !== serverId))
     } else {
       onUpdate([...currentServerIds, serverId])
     }
   }
 
-  const enabledCount = assistant.mcpServers?.length || 0
+  const enabledCount = allMcpServers.filter((server) => selectedIds.has(server.id)).length
 
   return (
     <Container>
@@ -99,7 +102,7 @@ const AssistantMCPSettings: React.FC<Props> = ({ assistant, updateAssistant }) =
           {allMcpServers.length > 0 ? (
             <ServerList>
               {allMcpServers.map((server) => {
-                const isEnabled = assistant.mcpServers?.some((s) => s.id === server.id) || false
+                const isEnabled = selectedIds.has(server.id)
 
                 return (
                   <ServerItem key={server.id} isEnabled={isEnabled}>

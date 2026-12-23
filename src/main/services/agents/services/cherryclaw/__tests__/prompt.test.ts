@@ -81,7 +81,14 @@ describe('PromptBuilder', () => {
     expect(result).not.toContain('## Memories')
     expect(result).not.toContain('<soul>')
     expect(result).not.toContain('<user>')
-    expect(result.length).toBeLessThan(2300)
+    const presets = result.match(/## Visual presets and reference matching\n[\s\S]*?(?=\n\n# Environment)/)?.[0]
+    expect(presets).toBeDefined()
+    expect(result.length - presets!.length).toBeLessThan(2400)
+    expect(presets!.length).toBeLessThan(900)
+    expect(presets).toContain('editable local presets')
+    expect(presets).toContain('Compare candidate preview grids with the reference')
+    expect(presets).toContain('preview the edited sequence')
+    expect(presets).not.toMatch(/[\u4e00-\u9fff]|\b(?:search|list|preview|add|set|mcp)_/)
   })
 
   it('registers producer-side system/environment and workspace injection attribution without prompt tags', async () => {
@@ -124,10 +131,9 @@ describe('PromptBuilder', () => {
     expect(result).toContain('Tool-catalog search is not web search')
     expect(result).toContain('no matching tool does not mean the information is unavailable')
     expect(result).not.toContain('## Web and browser')
-    expect(result.length).toBeLessThan(2300)
   })
 
-  it('includes compact speech-timed editing rules without a draft-first delivery policy', async () => {
+  it('keeps a compact six-stage, speech-timed workflow without a draft-first delivery policy', async () => {
     setupFiles({})
 
     const result = await builder.buildSystemPrompt('/workspace', undefined, {})
@@ -137,15 +143,27 @@ describe('PromptBuilder', () => {
     expect(result).toContain('vectcut-project (剪辑工程) ONLY on explicit request')
     expect(result).not.toContain('Default timeline: vectcut-project')
     expect(result).toContain('Jianying draft ONLY on explicit request')
+    expect(result).toContain('Discover MCP tools via api().')
+    expect(result).not.toContain('compare all three')
     expect(result).toContain('MUST use VectCut MCP')
     expect(result).not.toContain('Prefer available MCP tools')
     expect(result).not.toContain('only when the user requests a finished video')
     expect(result).not.toContain('otherwise prefer Jianying draft export')
-    expect(result).toContain('use source speech and transcript timestamps as the timeline')
-    expect(result).toContain('finalize the script and voiceover first')
-    expect(result).toContain('actual speech timestamps and meaning, not estimated text duration')
-    expect(result).toContain('Preserve source media and project state')
-    expect(result.length).toBeLessThan(2300)
+    expect(result).toContain('preserve originals and project state')
+    const stages = result.split('\n').filter(line => /^\d\. /.test(line))
+    expect(stages.map(line => line.split(':')[0])).toEqual([
+      '1. Voice', '2. A-roll', '3. B-roll', '4. Text', '5. Polish', '6. Mix'
+    ])
+    expect(stages[0]).toContain('speech, seed-audio')
+    expect(stages[0]).toContain('actual timestamps (subtitle-recognition)')
+    expect(stages[1]).toContain('speech timing and meaning')
+    expect(stages[2]).toContain('footage-search')
+    expect(stages[3]).toContain('mcp__vectcut__text')
+    expect(stages[3]).toContain('no scripts')
+    expect(stages[4]).toContain('filters, keyframes and masks as supported')
+    expect(stages[5]).toContain('Apply gain once: voice +20 dB, BGM/SFX +5 dB')
+    expect(stages[5]).toContain('Check units and clipping')
+    expect(stages.join('\n').length).toBeLessThan(550)
   })
 
   it.each([
@@ -159,8 +177,8 @@ describe('PromptBuilder', () => {
     expect(result).toContain('MUST use VectCut MCP')
     expect(result).toContain('use draft-elements for timeline edits')
     expect(result).toContain('NEVER write draft files via scripts or file tools, even if MCP fails: they are unusable')
-    const editing = result.split('# Editing\n')[1].split('\n\n# Environment')[0]
-    expect(editing.length).toBeLessThan(950)
+    const deliveryRules = result.split('# Editing\n')[1].split('Edit in order;')[0]
+    expect(deliveryRules.length).toBeLessThan(500)
   })
 
   it('loads capped workspace instruction files instead of Soul memory files', async () => {

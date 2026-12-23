@@ -102,6 +102,31 @@ it('reloads externally appended durable history without duplicating the system t
   expect((await session.buildContext()).messages.filter(message => message.role === 'user' && JSON.stringify(message.content).includes('first'))).toHaveLength(1)
 })
 
+it('replaces stale system text on restore and retry without moving or persisting tool anchors', async () => {
+  const { agent, requests, session } = fixture()
+  const local = { name: 'local', description: 'Local test tool', parameters: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] } }
+  const root = { role: 'system' as const, content: 'STALE_ROOT', sections: { memory: 'STALE_MEMORY' }, timestamp: 1,
+    toolsAdded: [{ ...local, name: 'retired' }] }
+  const delta = { role: 'system' as const, content: 'TOOL_UPDATE', sections: { guidance: 'TOOL_GUIDANCE' }, timestamp: 3,
+    toolsAdded: [local], toolsRemoved: [{ name: 'retired' }] }
+  await session.appendMessage(root)
+  await session.appendMessage({ role: 'user', content: 'old request', timestamp: 2 })
+  await session.appendMessage(delta)
+  await session.appendMessage(fauxAssistantMessage('old answer'))
+  await agent.prompt('first')
+  await agent.prompt('retry')
+  for (const { messages } of requests) {
+    expect(messages[0]).toMatchObject({ role: 'system', content: 'SYSTEM_INSTRUCTION', toolsAdded: [{ name: 'retired' }] })
+    expect(messages[1]).toMatchObject({ role: 'user', content: 'old request' })
+    expect(messages[2]).toMatchObject(delta)
+    expect(messages.filter((message: any) => message.role === 'system')).toHaveLength(2)
+    expect(JSON.stringify(messages)).not.toContain('STALE_')
+  }
+  const history = (await session.buildContext()).messages
+  expect(history.filter(message => message.role === 'system')).toEqual([root, delta])
+  expect(JSON.stringify(history)).not.toContain('SYSTEM_INSTRUCTION')
+})
+
 it.each([true, false])('avoids spurious restored tool updates from schema key order when optimization=%s', async enabled => {
   vi.stubEnv('CAPCUT_PROMPT_CACHE_ENABLED', enabled ? '1' : '0')
   const session = new DurableSession(new InMemorySessionStorage())

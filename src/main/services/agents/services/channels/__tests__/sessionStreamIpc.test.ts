@@ -15,10 +15,21 @@ const { handleMock, publishMock, getSessionMock, listSessionsMock, createSession
   loggerError: vi.fn()
 }))
 const { updateContextMock, tokenStatsMock, contextGenerationMock, mainWebContents } = vi.hoisted(() => ({
-  updateContextMock: vi.fn(), tokenStatsMock: vi.fn(), contextGenerationMock: vi.fn(async () => 0), mainWebContents: { send: vi.fn() }
+  updateContextMock: vi.fn(), tokenStatsMock: vi.fn(), contextGenerationMock: vi.fn(async () => 0),
+  mainWebContents: { send: vi.fn(), mainFrame: {}, isDestroyed: vi.fn(() => false) }
 }))
-const { digitalHumanCall, packagingCall, exportCall, persistDirect, saveTurn } = vi.hoisted(() => ({
-  digitalHumanCall: vi.fn(), packagingCall: vi.fn(), exportCall: vi.fn(), persistDirect: vi.fn(), saveTurn: vi.fn()
+const { resolveMemoryWorkspace, getMemorySnapshot, subscribeMemory } = vi.hoisted(() => ({
+  resolveMemoryWorkspace: vi.fn(), getMemorySnapshot: vi.fn(),
+  subscribeMemory: vi.fn((_listener: (workspaceKey: string) => void) => () => undefined)
+}))
+
+vi.mock('@main/services/EditingMemoryService', () => ({
+  resolveEditingMemoryWorkspace: resolveMemoryWorkspace,
+  editingMemoryStore: { getSnapshot: getMemorySnapshot, subscribe: subscribeMemory }
+}))
+const { digitalHumanCall, packagingCall, exportCall, seedAudioCall, persistDirect, saveTurn } = vi.hoisted(() => ({
+  digitalHumanCall: vi.fn(), packagingCall: vi.fn(), exportCall: vi.fn(), seedAudioCall: vi.fn(),
+  persistDirect: vi.fn(), saveTurn: vi.fn()
 }))
 const { wechatSend, wechatGetChannel, wechatGetAdapter } = vi.hoisted(() => ({
   wechatSend: vi.fn(), wechatGetChannel: vi.fn(), wechatGetAdapter: vi.fn()
@@ -48,6 +59,8 @@ vi.mock('@shared/IpcChannel', () => ({
     CherryChatStream_SessionCreate: 'CherryChatStream_SessionCreate',
     CherryChatStream_SessionGet: 'CherryChatStream_SessionGet',
     CherryChatStream_TokenStats: 'CherryChatStream_TokenStats',
+    CherryChatStream_EditingMemoryGet: 'CherryChatStream_EditingMemoryGet',
+    CherryChatStream_EditingMemoryChanged: 'CherryChatStream_EditingMemoryChanged',
     CherryChatStream_SessionUpdate: 'CherryChatStream_SessionUpdate',
     CherryChatStream_SessionDelete: 'CherryChatStream_SessionDelete',
     CherryChatStream_SessionList: 'CherryChatStream_SessionList',
@@ -58,6 +71,7 @@ vi.mock('@shared/IpcChannel', () => ({
     CherryChatStream_Unsubscribe: 'CherryChatStream_Unsubscribe',
     CherryChatStream_Chunk: 'CherryChatStream_Chunk',
     CherryChatStream_DigitalHumanRequest: 'CherryChatStream_DigitalHumanRequest',
+    CherryChatStream_SeedAudioRequest: 'CherryChatStream_SeedAudioRequest',
     AgentSession_Changed: 'AgentSession_Changed'
   }
 }))
@@ -89,7 +103,9 @@ vi.mock('@main/mcpServers/digital-human', () => ({ default: class {
 vi.mock('@main/mcpServers/koubo-template', () => ({ default: class {
   mcpServer = { server: { _requestHandlers: new Map([['tools/call', packagingCall]]) } }
 } }))
-vi.mock('@main/mcpServers/seed-audio', () => ({ default: class MockMcpServer {} }))
+vi.mock('@main/mcpServers/seed-audio', () => ({ default: class {
+  mcpServer = { server: { _requestHandlers: new Map([['tools/call', seedAudioCall]]) } }
+} }))
 vi.mock('@main/mcpServers/speech-generate', () => ({ default: class MockMcpServer {} }))
 vi.mock('@main/mcpServers/image-generate', () => ({ default: class MockMcpServer {} }))
 vi.mock('@main/mcpServers/video-generate', () => ({ default: class MockMcpServer {} }))
@@ -207,7 +223,7 @@ describe('sessionStreamIpc abort handling', () => {
     const invoke = vi.fn().mockResolvedValue({ ok: true })
     const typescript = readFileSync(new URL('../../../../../../preload/index.ts', import.meta.url), 'utf8')
     const start = typescript.indexOf('    getTokenStats: (sessionId: string)')
-    const end = typescript.indexOf('\n    updateSession:', start)
+    const end = typescript.indexOf('\n    getEditingMemory:', start)
     expect(start).toBeGreaterThan(-1)
     const source = `const bridge = { ${typescript.slice(start, end)} }; bridge.getTokenStats('session')`
     runInNewContext(transpileModule(source, { compilerOptions: { target: 99 } }).outputText,
@@ -233,6 +249,86 @@ describe('sessionStreamIpc abort handling', () => {
     tokenStatsMock.mockResolvedValue({ ok: true, historyComplete: true })
     expect(await getStats({ sender: mainWebContents }, { sessionId: 'session-1' })).toMatchObject({ ok: true })
     expect(tokenStatsMock).toHaveBeenCalledWith('agent-1', 'session-1')
+  })
+
+  it('bridges editing memory using only session IDs and a payload-free listener', () => {
+    const preload = readFileSync(new URL('../../../../../../preload/index.ts', import.meta.url), 'utf8')
+    const start = preload.indexOf('    getEditingMemory:')
+    const end = preload.indexOf('\n    updateSession:', start)
+    const invoke = vi.fn()
+    const on = vi.fn()
+    const off = vi.fn()
+    const changed = vi.fn()
+    const scope = { ipcRenderer: { invoke, on, off }, changed, IpcChannel: {
+      CherryChatStream_EditingMemoryGet: 'memory:get', CherryChatStream_EditingMemoryChanged: 'memory:changed'
+    } }
+    const source = `const bridge = { ${preload.slice(start, end)} }; bridge.getEditingMemory('agent', 'session'); bridge.onEditingMemoryChanged(changed)()`
+    runInNewContext(transpileModule(source, { compilerOptions: { target: 99 } }).outputText, scope)
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('memory:get', { agentId: 'agent', sessionId: 'session' })
+    const listener = on.mock.calls[0][1]
+    listener({}, { workspaceKey: 'internal' })
+    expect(changed).toHaveBeenCalledExactlyOnceWith()
+    expect(off).toHaveBeenCalledExactlyOnceWith('memory:changed', listener)
+  })
+
+  it('authorizes the top-level main window and reads editing memory only using current DB session scope', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const get = handlers.get('CherryChatStream_EditingMemoryGet')
+    const event = { sender: mainWebContents, senderFrame: mainWebContents.mainFrame }
+    const payload = { agentId: 'agent-1', sessionId: 'session-1', workspacePath: '/forged', key: 'forged' }
+    expect(await get({ ...event, sender: {} }, payload)).toEqual({ ok: false, error: 'Untrusted sender' })
+    expect(await get({ ...event, senderFrame: {} }, payload)).toEqual({ ok: false, error: 'Untrusted sender frame' })
+    expect(await get(event, { sessionId: 'session-1' })).toMatchObject({ ok: false })
+    expect(getSessionMock).not.toHaveBeenCalled()
+    expect(await get(event, { ...payload, agentId: 'another-agent' })).toMatchObject({ ok: false })
+    expect(resolveMemoryWorkspace).not.toHaveBeenCalled()
+
+    const session = { id: 'session-1', agent_id: 'agent-1', configuration: { selected_workspace_path: '/trusted' } }
+    const workspace = { key: 'from-db' }
+    const entry = { id: 'entry', category: 'pacing', text: 'Start quickly', updatedAt: '2026-12-22T12:00:00Z' }
+    getSessionMock.mockResolvedValueOnce(session)
+    resolveMemoryWorkspace.mockResolvedValueOnce(workspace)
+    getMemorySnapshot.mockResolvedValueOnce({ updatedAt: entry.updatedAt, entries: [{ ...entry, key: workspace.key }], workspacePath: '/trusted' })
+    expect(await get(event, payload)).toEqual({ ok: true, snapshot: { updatedAt: entry.updatedAt, entries: [entry] } })
+    expect(getSessionMock).toHaveBeenLastCalledWith('agent-1', 'session-1')
+    expect(resolveMemoryWorkspace).toHaveBeenCalledExactlyOnceWith(session)
+    expect(getMemorySnapshot).toHaveBeenCalledExactlyOnceWith(workspace)
+  })
+
+  it('returns no snapshot for a protected or unbound workspace and hides internal read errors', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const get = handlers.get('CherryChatStream_EditingMemoryGet')
+    const event = { sender: mainWebContents, senderFrame: mainWebContents.mainFrame }
+    const payload = { agentId: 'agent-1', sessionId: 'session-1' }
+    getSessionMock.mockResolvedValueOnce({ id: payload.sessionId, agent_id: payload.agentId, configuration: { wechat_channel: {} } })
+    resolveMemoryWorkspace.mockResolvedValueOnce(null)
+    expect(await get(event, payload)).toEqual({ ok: true, snapshot: null })
+    expect(getMemorySnapshot).not.toHaveBeenCalled()
+    resolveMemoryWorkspace.mockResolvedValueOnce({ key: 'private' })
+    getMemorySnapshot.mockRejectedValueOnce(new Error('Unable to read /private/workspace'))
+    expect(await get(event, payload)).toEqual({ ok: false, error: 'Unable to read editing memory' })
+  })
+
+  it('coalesces writes into one payload-free notification to the live main window', async () => {
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    registerSessionStreamIpc()
+    expect(subscribeMemory).toHaveBeenCalledTimes(1)
+    const changed = subscribeMemory.mock.calls[0][0]
+    changed('one')
+    changed('two')
+    await vi.runOnlyPendingTimersAsync()
+    expect(sessionChangedMock).toHaveBeenCalledExactlyOnceWith('CherryChatStream_EditingMemoryChanged')
+    mainWebContents.isDestroyed.mockReturnValueOnce(true)
+    changed('three')
+    await vi.runOnlyPendingTimersAsync()
+    expect(sessionChangedMock).toHaveBeenCalledTimes(1)
   })
 
   it('captures generation once, ingests full telemetry and broadcasts the service accepted snapshot', async () => {
@@ -343,6 +439,55 @@ describe('sessionStreamIpc abort handling', () => {
     expect(tools[tools.length - 1]).toMatchObject({ status: 'error',
       metadata: { rawMcpToolResponse: { responseRaw: { error: failure.message } } } })
     if (failedStage === 'packaging') expect(exportCall).not.toHaveBeenCalled()
+  })
+
+  it.each([undefined, null, ' ', ' SEED-AUDIO-1.0 ', ' SeEd-AuDiO-1.5 '])('forwards and persists the effective direct Seed Audio request (%s)', async model => {
+    const handlers = new Map<string, (event: unknown, payload?: any) => Promise<any>>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const toolResponse = {
+      success: true, url: 'https://example.com/audio.wav', duration_seconds: 8.2,
+      billing: { resource_amount: 5.76, points_consumed: 17.28 }, filePath: '/tmp/audio.wav'
+    }
+    seedAudioCall.mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify(toolResponse) }] })
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const result = await handlers.get('CherryChatStream_SeedAudioRequest')!(null, {
+      sessionId: 'session-1', userContent: 'chosen prompt',
+      seedAudioRequest: {
+        model, audioData: 'YQ==', audioConfig: { sample_rate: 24000 },
+        references: [{ audio_url: '/workspace/media/staged.wav' }],
+        watermark: false, include: ['subtitles.srt'], outputFormat: 'wav'
+      }
+    })
+    const expectedArgs = {
+      text_prompt: 'chosen prompt', model: 'seed-audio-1.5',
+      audio_data: 'YQ==', audio_config: { sample_rate: 24000 },
+      references: [{ audio_url: '/workspace/media/staged.wav' }],
+      watermark: false, include: ['subtitles.srt'], output_format: 'wav'
+    }
+    expect(result).toMatchObject({ ok: true, toolResponse })
+    expect(seedAudioCall).toHaveBeenCalledExactlyOnceWith({
+      method: 'tools/call', params: { name: 'generate_seed_audio', arguments: expectedArgs }
+    }, {})
+    const exchange = persistDirect.mock.calls[0][0]
+    expect(exchange.user.payload.message.seedAudioRequest).toEqual(expectedArgs)
+    expect(exchange.assistant.payload.blocks[0]).toMatchObject({
+      arguments: expectedArgs, content: toolResponse, metadata: { rawMcpToolResponse: { responseRaw: toolResponse } }
+    })
+  })
+
+  it.each(['seed-audio-2.0', 1.5])('rejects an invalid direct Seed Audio model (%s) without running or persisting it', async model => {
+    const handlers = new Map<string, (event: unknown, payload?: any) => Promise<any>>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const result = await handlers.get('CherryChatStream_SeedAudioRequest')!(null, {
+      sessionId: 'session-1', userContent: 'chosen prompt', seedAudioRequest: { model }
+    })
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('Invalid parameter: model') })
+    expect(seedAudioCall).not.toHaveBeenCalled()
+    expect(saveTurn).not.toHaveBeenCalled()
+    expect(persistDirect).not.toHaveBeenCalled()
   })
 
   it('waits for the workspace guard before startup and preserves the request trace ID', async () => {

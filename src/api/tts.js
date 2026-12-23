@@ -117,6 +117,7 @@ export async function getTtsSpeechPrice({
   provider,
   voice_id,
   model,
+  task,
 } = {}) {
   const params = {};
   const normalizedVoiceId = Array.isArray(voice_id)
@@ -126,6 +127,7 @@ export async function getTtsSpeechPrice({
   if (provider) params.provider = String(provider);
   if (normalizedVoiceId) params.voice_id = normalizedVoiceId;
   if (model) params.model = String(model);
+  if (task) params.task = String(task);
 
   const qs = new URLSearchParams(params).toString();
   return http.getJson(`${BASE_URL}/llm/tts/speech_price${qs ? `?${qs}` : ''}`);

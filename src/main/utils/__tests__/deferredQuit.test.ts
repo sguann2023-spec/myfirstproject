@@ -29,4 +29,24 @@ describe('deferred app quit', () => {
     await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(1))
     expect(report).toHaveBeenCalledWith(error)
   })
+
+  it('quits anyway when cleanup never settles', async () => {
+    vi.useFakeTimers()
+    try {
+      const quit = vi.fn()
+      const onTimeout = vi.fn()
+      const listener = createDeferredQuit(() => new Promise<void>(() => {}), quit, vi.fn(), 1000, onTimeout)
+      const event = { preventDefault: vi.fn() }
+      listener(event)
+      listener(event)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(onTimeout).toHaveBeenCalledTimes(1)
+      expect(quit).toHaveBeenCalledTimes(1)
+      const final = { preventDefault: vi.fn() }
+      listener(final)
+      expect(final.preventDefault).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

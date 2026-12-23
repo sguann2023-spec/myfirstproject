@@ -1,10 +1,18 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ entries: vi.fn(), fetch: vi.fn(), getAdapter: vi.fn() }))
+const mocks = vi.hoisted(() => ({ entries: vi.fn(), fetch: vi.fn(), getAdapter: vi.fn(), getSession: vi.fn(), getDataPath: vi.fn(() => '/tmp/mock-data') }))
 vi.mock('electron', () => ({ net: { fetch: mocks.fetch } }))
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ info() {}, warn() {}, debug() {}, error() {} }) } }))
-vi.mock('@main/utils', () => ({ getDataPath: () => '/tmp/mock-data' }))
-vi.mock('@main/apiServer/utils/mcp', () => ({ setAggregateServerEntries: mocks.entries }))
+vi.mock('@main/utils', () => ({ getDataPath: mocks.getDataPath }))
+vi.mock('@main/services/agents/services/SessionService', () => ({ sessionService: { getSession: mocks.getSession } }))
+vi.mock('@main/apiServer/utils/mcp', () => ({
+  setAggregateServerEntries: mocks.entries,
+  getMCPServersFromRedux: async () => [{ id: 'custom-memory', name: 'memory' }]
+}))
 vi.mock('@main/services/agents/services/AgentRuntimeAuthService', () => ({
   agentRuntimeAuthService: { ensureValidAccessToken: vi.fn() }
 }))
@@ -56,7 +64,6 @@ const stubbedModules = [
   '@main/mcpServers/video-understand',
   '@main/mcpServers/voice-conversion',
   '@main/mcpServers/voice-library',
-  '@main/mcpServers/workspaceMemory',
   '@main/mcpServers/zhipu-search'
 ]
 class StubServer {
@@ -74,16 +81,16 @@ const wechatConfiguration = {
   wechat_channel: { channelId: 'fd113ec7', chatId: 'o9cq80@im.wechat' }
 }
 
-async function mount(configuration: Record<string, unknown>) {
+async function mount(configuration: Record<string, unknown>, cwd = '/tmp/mock-workspace', mcps: string[] = [], isAssistant = false) {
   const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')
   const options: any = {}
   const result = await mountRuntimeMcpServers({
     options,
-    session: { id: 'session', agent_id: 'agent', mcps: [], configuration, accessible_paths: ['/tmp/mock-workspace'] } as any,
+    session: { id: 'session', agent_id: 'agent', mcps, configuration, accessible_paths: [cwd] } as any,
     apiConfig: { host: '127.0.0.1', port: 23333, apiKey: 'local-key' },
-    cwd: '/tmp/mock-workspace',
+    cwd,
     autonomousEnabled: true,
-    isAssistant: false,
+    isAssistant,
     imageGenerateServer: {} as any,
     videoGenerateServer: {} as any,
     getOrCreateBrowserServer: async () => new StubServer() as any,
@@ -97,6 +104,8 @@ describe('channel-media runtime registration', () => {
     const { options, result } = await mount(wechatConfiguration)
     expect(options.mcpServers['channel-media']).toMatchObject({ type: 'sdk', name: 'channel-media' })
     expect(result.mountedRuntimeMcpServers).toContain('channel-media')
+    expect(options.mcpServers['agent-memory']).toBeUndefined()
+    expect(result.editingMemoryWorkspace).toBeUndefined()
 
     const server = options.mcpServers['channel-media'].instance
     const listed = await server.server._requestHandlers.get('tools/list')({ method: 'tools/list' }, {})
@@ -108,5 +117,35 @@ describe('channel-media runtime registration', () => {
     const { options, result } = await mount({})
     expect(options.mcpServers['channel-media']).toBeUndefined()
     expect(result.mountedRuntimeMcpServers).not.toContain('channel-media')
+  })
+
+  it('skips retired IDs on a stored session while keeping configured custom tools', async () => {
+    const { options } = await mount({}, undefined, ['retired-graph', 'retired-nowledge', 'custom-memory'])
+    expect(options.mcpServers['retired-graph']).toBeUndefined()
+    expect(options.mcpServers['retired-nowledge']).toBeUndefined()
+    expect(options.mcpServers['custom-memory']).toMatchObject({ type: 'http', url: expect.stringContaining('/custom-memory/mcp') })
+  })
+
+  it.each([false, true])('rechecks the persisted desktop session before accessing editing memory (Assistant: %s)', async (isAssistant) => {
+    const cwd = await mkdtemp(path.join(os.tmpdir(), 'editing-memory-registry-'))
+    const configuration = { selected_workspace_path: cwd }
+    mocks.getSession.mockResolvedValue({ id: 'session', agent_id: 'agent', configuration, accessible_paths: [cwd] })
+    const { options, result } = await mount(configuration, cwd, [], isAssistant)
+    const server = options.mcpServers['agent-memory']?.instance
+    try {
+      expect(result.mountedRuntimeMcpServers).toContain('agent-memory')
+      expect(result.editingMemoryWorkspace?.key).toEqual(expect.any(String))
+      const call = server.server._requestHandlers.get('tools/call')
+      const request = { method: 'tools/call', params: { name: 'memory', arguments: { action: 'list' } } }
+      const found = await call(request, {})
+      expect(JSON.parse(found.content[0].text)).toEqual({ updatedAt: null, entries: [] })
+      expect(mocks.getSession).toHaveBeenCalledWith('agent', 'session')
+      mocks.getSession.mockResolvedValue(null)
+      const removed = await call(request, {})
+      expect(removed.isError).toBe(true)
+    } finally {
+      await server?.close()
+      await rm(cwd, { recursive: true, force: true })
+    }
   })
 })

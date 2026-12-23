@@ -10,7 +10,6 @@ import type { Request, Response } from 'express'
 import type { IncomingMessage, ServerResponse } from 'http'
 
 import { loggerService } from '../../services/LoggerService'
-import { reduxService } from '../../services/ReduxService'
 import { createMcpServerForTransport, getMCPServersFromRedux } from '../utils/mcp'
 
 import { McpMetadataCache, mcpMetadataEvents } from './McpMetadataCache'
@@ -104,8 +103,8 @@ class MCPApiService extends EventEmitter {
   private metadata = new McpMetadataCache(
     async (id) => {
       // Bypass the API's five-minute config cache, but only in background work.
-      const servers = await reduxService.select<MCPServer[]>('state.mcp.servers')
-      return servers?.find((server) => server.id === id) ?? null
+      const servers = await getMCPServersFromRedux({ bypassCache: true })
+      return servers.find((server) => server.id === id) ?? null
     },
     async (server) => {
       const client = await mcpService.initClient(server)

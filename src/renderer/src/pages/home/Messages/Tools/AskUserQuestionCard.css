@@ -461,3 +461,10 @@
   font-size: 14px;
   line-height: 1.5;
 }
+
+.ask-user-question-submit-error {
+  color: #dc2626;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+}

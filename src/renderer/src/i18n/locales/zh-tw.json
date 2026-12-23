@@ -106,6 +106,7 @@
       "other": "其他",
       "previous": "之前",
       "submit": "提交",
+      "submitRejected": "答案未通過校驗：{{reason}}",
       "title": "來自Agent的提問"
     },
     "cherryClaw": {
@@ -2809,7 +2810,9 @@
             "web_search": "聯網搜尋"
           },
           "seed_audio": {
-            "generate_seed_audio": "生成AI音訊"
+            "generate_seed_audio": "生成AI音訊",
+            "dub_seed_audio": "影片翻譯配音",
+            "separate_seed_audio": "音訊分軌"
           },
           "skills": {
             "skills": "技能管理"
@@ -7425,6 +7428,22 @@
   "previewTab": {
     "newTab": "新分頁",
     "mySkills": "我的技能",
+    "editingMemory": {
+      "title": "記憶與進化",
+      "updatedAt": "更新於 {{time}}",
+      "expand": "展開",
+      "collapse": "收合",
+      "more": "另有 {{count}} 則記憶",
+      "categories": {
+        "hook": "開場",
+        "structure": "結構",
+        "pacing": "節奏",
+        "captions": "字幕",
+        "visuals": "畫面",
+        "audio": "聲音",
+        "workflow": "工作流程"
+      }
+    },
     "open": "開啟",
     "openItem": "開啟{{name}}",
     "workspace": {

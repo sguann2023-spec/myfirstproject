@@ -106,6 +106,7 @@
       "other": "Other",
       "previous": "Previous",
       "submit": "Submit",
+      "submitRejected": "The answer was rejected: {{reason}}",
       "title": "Questions from Agent"
     },
     "cherryClaw": {
@@ -2814,7 +2815,9 @@
             "web_search": "Search the Web"
           },
           "seed_audio": {
-            "generate_seed_audio": "Generate Audio"
+            "generate_seed_audio": "Generate Audio",
+            "dub_seed_audio": "Video Dubbing",
+            "separate_seed_audio": "Audio Separation"
           },
           "skills": {
             "skills": "Skill Management"
@@ -7434,6 +7437,23 @@
   "previewTab": {
     "newTab": "New tab",
     "mySkills": "My skills",
+    "editingMemory": {
+      "title": "Memory and Evolution",
+      "updatedAt": "Updated {{time}}",
+      "expand": "Expand",
+      "collapse": "Collapse",
+      "more_one": "{{count}} more entry",
+      "more_other": "{{count}} more entries",
+      "categories": {
+        "hook": "Opening hook",
+        "structure": "Structure",
+        "pacing": "Pacing",
+        "captions": "Captions",
+        "visuals": "Visuals",
+        "audio": "Audio",
+        "workflow": "Workflow"
+      }
+    },
     "open": "Open",
     "openItem": "Open {{name}}",
     "workspace": {

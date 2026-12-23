@@ -75,6 +75,8 @@ export type CreateMessageOptions = {
   userMessageExtras?: Record<string, unknown>
   /** Stable identities supplied by a retrying caller. Omit for first acceptance. */
   invocationIds?: AgentInvocationIds
+  /** The desktop chat can present and answer video audio reviews. */
+  desktopVideoAudioReview?: boolean
 }
 
 // Ensure errors emitted through SSE are serializable
@@ -421,6 +423,7 @@ export class SessionMessageService extends BaseService {
         options?.images,
         invocationIds,
         {
+          desktopVideoAudioReview: options?.desktopVideoAudioReview,
           onQuestionReceived: (question, signal) => {
             if (finished || !acceptingEvents || signal.aborted || abortController.signal.aborted) {
               throw new DOMException('Request was aborted', 'AbortError')

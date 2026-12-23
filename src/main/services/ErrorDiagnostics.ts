@@ -13,9 +13,12 @@ export function createErrorDiagnostic(
   let guidance = kind === 'update-error'
     ? '更新失败不影响继续登录。请关闭安装器和应用后重试；仍失败时，重启电脑并使用完整安装包覆盖安装到原目录。不要删除用户数据。'
     : '请检查网络后点击“重新初始化”；仍失败时，完全退出并重启应用。请勿删除用户数据，将错误详情截图发给客服。'
-  if (/ENOSPC|disk.*full|not enough space|no space left/i.test(original.message)) {
+  if (/ENOSPC|disk.*full|not enough space|no space left|空间不足/i.test(original.message)) {
     code = 'UPDATE_DISK_SPACE'
-    guidance = '磁盘空间不足。请清理系统盘和安装盘空间，然后重新下载更新。'
+    guidance = '磁盘空间不足。可先到「设置 → 通用」清理缓存数据释放空间，也可清理系统盘和安装盘的其他文件，然后重新下载更新。'
+  } else if (/listen (EACCES|EPERM|EADDRINUSE)/i.test(original.message)) {
+    code = kind === 'update-error' ? 'UPDATE_PORT_RESERVED' : 'LOGIN_INIT_PORT'
+    guidance = '本地通信端口被系统保留或占用（常见于 Windows 虚拟网卡/Hyper-V 保留端口段）。请完全退出并重新打开应用；仍失败时重启电脑再试。请勿删除用户数据。'
   } else if (/EACCES|EPERM|access.*denied|permission/i.test(original.message)) {
     code = 'UPDATE_PERMISSION'
     guidance = '系统拒绝访问文件。请先保存工作，退出应用并关闭相关后台任务；Windows 可尝试以管理员身份运行完整安装包。'

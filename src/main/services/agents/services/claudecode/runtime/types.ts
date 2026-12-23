@@ -1,3 +1,4 @@
+import type { EditingMemoryWorkspace } from '@main/services/EditingMemoryService'
 export type RuntimeSnapshot = {
   traceId: string
   agentId: string
@@ -63,6 +64,8 @@ export type ToolRuntimeSnapshot = {
 
 export type PromptRuntimeSnapshot = {
   systemPrompt: string
+  // Request-scoped system content, not part of the persisted segment baseline.
+  invocationSystemPromptTail?: string
   // Runtime facts only: serialized after history, never as replacement policy.
   dynamicSystemPrompt?: string
   initialMessages: Array<{
@@ -97,6 +100,7 @@ export type ProjectionContext = {
 }
 
 export type ClaudeCodeInvokeContext = {
+  editingMemoryWorkspace?: EditingMemoryWorkspace
   thinkingLevel?: string
   runtime: RuntimeSnapshot
   skills: SkillRuntimeSnapshot

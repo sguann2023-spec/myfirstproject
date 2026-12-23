@@ -6,16 +6,18 @@ import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ handlers: new Map<string, any>(), resources: '', sent: [] as [string, any][], opened: [] as string[], waited: [] as string[], instructions: '' }))
+const state = vi.hoisted(() => ({ handlers: new Map<string, any>(), resources: '', sent: [] as [string, any][], instructions: '' }))
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn: vi.fn(), info: vi.fn(), error: vi.fn() }) } }))
 vi.mock('@main/services/artifactIndex', () => ({ registerArtifact: (input: any) => ({ id: 'artifact-1', createdAt: 1, ...input }) }))
 vi.mock('@main/services/WindowService', () => ({
   windowService: { getMainWindow: () => ({ webContents: { send: (channel: string, payload: any) => state.sent.push([channel, payload]) } }) }
 }))
 vi.mock('../vectcut-project/previewTab', () => ({
-  isPreviewOpen: (file: string) => state.opened.includes(file),
-  showPreviewTab: async (file: string) => { state.opened.push(file); return { width: 960, height: 540 } },
-  openProjectPreview: async (file: string) => { state.waited.push(file); return { width: 960, height: 540 } }
+  isPreviewOpen: () => false,
+  showPreviewTab: vi.fn(async () => ({ width: 960, height: 540 })),
+  openProjectPreview: vi.fn(async () => ({ width: 960, height: 540 })),
+  captureForegroundPreviewFrames: vi.fn(async () => undefined),
+  recordForegroundPreview: vi.fn(async () => undefined)
 }))
 vi.mock('@main/utils', () => ({
   getResourcePath: () => state.resources,
@@ -30,9 +32,11 @@ vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
 
 import VectCutProjectServer from '../vectcut-project'
 import { compileCodeLayer } from '../vectcut-project/codeLayer'
-import { buildProps, captureProjectFrames } from '../vectcut-project/render'
+import { captureForegroundPreviewFrames, openProjectPreview, recordForegroundPreview, showPreviewTab } from '../vectcut-project/previewTab'
+import * as render from '../vectcut-project/render'
 import { ProjectStore } from '../vectcut-project/store'
 
+const { buildProps, captureProjectFrames } = render
 const resources = fileURLToPath(new URL('../../../../resources', import.meta.url))
 const ffmpeg = path.join(resources, 'ffmpeg', process.platform, process.arch, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
 const RED_CODE = `import { AbsoluteFill, useCurrentFrame, interpolate } from 'remotion';
@@ -92,14 +96,20 @@ const ok = async (name: string, args: Record<string, unknown> = {}) => {
   if (!payload.success) throw new Error(`${name} failed: ${payload.error}`)
   return payload.output
 }
+const expectNoPreviewOpen = () => {
+  expect(showPreviewTab).not.toHaveBeenCalled()
+  expect(openProjectPreview).not.toHaveBeenCalled()
+}
 
 beforeEach(async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vectcut-project-')))
   state.resources = resources
   state.handlers.clear()
   state.sent.length = 0
-  state.opened.length = 0
-  state.waited.length = 0
+  vi.mocked(showPreviewTab).mockClear()
+  vi.mocked(openProjectPreview).mockClear()
+  vi.mocked(captureForegroundPreviewFrames).mockReset()
+  vi.mocked(recordForegroundPreview).mockReset()
   store = new ProjectStore(root)
   new VectCutProjectServer(root)
   await sharp({ create: { width: 320, height: 240, channels: 3, background: '#2244aa' } }).png().toFile(path.join(root, 'photo.png'))
@@ -117,34 +127,41 @@ describe('vectcut-project 本地剪辑工程', () => {
     for (const name of ['create_project', 'query_project', 'capture_project_preview', 'list_project_fonts',
       'add_video', 'add_image', 'add_text', 'add_audio', 'add_subtitle', 'add_video_keyframe',
       'modify_text', 'remove_video', 'add_batch_text', 'add_code_layer', 'modify_code_layer', 'remove_code_layer',
-      'add_caption_layer', 'modify_caption_layer', 'remove_caption_layer',
+      'add_caption_layer', 'modify_caption_layer', 'remove_caption_layer', 'set_media_animation',
       'add_text_animation_layer', 'modify_text_animation_layer', 'remove_text_animation_layer']) {
       expect(names).toContain(name)
     }
     expect(names).not.toContain('add_sticker')
   })
 
-  it('创建工程就打开预览标签页，后续编辑不重复抢焦点', async () => {
+  it('有会话时创建和编辑也不开预览标签页，但可显式打开', async () => {
     new VectCutProjectServer(root, 'runtime-preview-owner')
-    const created = await ok('create_project', { project_id: 'autoopen', width: 640, height: 360 })
-    expect(created.preview).toEqual({ width: 960, height: 540 })
-    expect(state.opened).toEqual([path.join(root, 'projects/autoopen/project.json')])
-    // 开页即返回，不等 guest 冷启动就绪（dev 下要一分多钟）。
-    expect(state.waited).toHaveLength(0)
-    await ok('add_text', { project_id: 'autoopen', text: '你好', start: 0, end: 1 })
-    expect(state.opened).toHaveLength(1)
-    expect(state.waited).toHaveLength(0)
+    const project_id = 'manual-open'
+    const projectPath = path.join(root, 'projects', project_id, 'project.json')
+    const created = await ok('create_project', { project_id, width: 640, height: 360 })
+    expect(created).not.toHaveProperty('preview')
+    await ok('add_text', { project_id, text: '你好', start: 0, end: 1 })
+    expectNoPreviewOpen()
+
+    expect(await ok('open_project_preview', { project_id })).toMatchObject({
+      project_id, path: projectPath, preview: { width: 960, height: 540 }, duration: 1
+    })
+    expect(openProjectPreview).toHaveBeenCalledExactlyOnceWith(projectPath, root, 'runtime-preview-owner')
   })
 
-  it('没有 create_project 也会为隐式默认工程开标签页', async () => {
+  it('编辑隐式默认工程也不开预览标签页', async () => {
     new VectCutProjectServer(root, 'runtime-preview-owner')
     await ok('add_text', { text: '你好', start: 0, end: 1 })
-    expect(state.opened).toHaveLength(1)
+    expect((await store.load('default')).materials.texts).toHaveLength(1)
+    expectNoPreviewOpen()
   })
 
-  it('没有会话时不开预览标签页', async () => {
+  it('没有会话时不能显式打开预览标签页', async () => {
     await ok('create_project', { project_id: 'nosession', width: 640, height: 360 })
-    expect(state.opened).toHaveLength(0)
+    const result = await call('open_project_preview', { project_id: 'nosession' })
+    expect(result.isError).toBe(true)
+    expect(data(result)).toMatchObject({ success: false, error: expect.stringContaining('需要会话上下文') })
+    expectNoPreviewOpen()
   })
 
   it('有会话时把工程登记成产物，供产物面板打开预览', async () => {
@@ -168,6 +185,40 @@ describe('vectcut-project 本地剪辑工程', () => {
   it('没有会话时不登记产物', async () => {
     await ok('create_project', { project_id: 'anonymous', width: 640, height: 360 })
     expect(state.sent).toHaveLength(0)
+  })
+
+  it('媒体动画挂在原有图片片段上，支持局部更新和清除，并在非零起点实时绘制', async () => {
+    await ok('create_project', { width: 320, height: 240, fps: 30 })
+    const { material_id } = await ok('add_image', { image_url: 'photo.png', start: 1, end: 3 })
+    const before = (await ok('query_project')).tracks[0].segments[0]
+    await ok('set_media_animation', { material_id, animations: { in: { id: '渐显', duration_ms: 800 } } })
+    await ok('set_media_animation', { material_id, animations: { out: { id: 'out:渐隐', duration_ms: 500 } } })
+    const after = (await ok('query_project')).tracks[0].segments[0]
+    expect(after).toEqual({ ...before, media_animations: { in: { id: 'in:渐显', duration_ms: 800 }, out: { id: 'out:渐隐', duration_ms: 500 } } })
+    const [start, middle, exit] = await captureProjectFrames(await store.load('default'), [1, 2, 89 / 30 + 0.000001], root, new AbortController().signal)
+    const maxBlue = async (png: Buffer) => (await sharp(png).stats()).channels[2].max
+    expect(await maxBlue(start.png)).toBeLessThan(8)
+    expect(await maxBlue(middle.png)).toBeGreaterThan(160)
+    expect(await maxBlue(exit.png)).toBeLessThan(8)
+    expect(data(await call('set_media_animation', { material_id, animations: { in: { id: 'out:渐隐' } } })).success).toBe(false)
+    await ok('set_media_animation', { material_id, animations: null })
+    expect((await ok('query_project')).tracks[0].segments[0]).toEqual(before)
+  })
+
+  it('媒体动画不改裁切、倍速、音量和关键帧，视频副本不叠加音轨', async () => {
+    execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=500', '-t', '2', '-pix_fmt', 'yuv420p', path.join(root, 'tone.mp4')])
+    await ok('create_project', { width: 320, height: 240, fps: 30 })
+    const { material_id } = await ok('add_video', { video_url: 'tone.mp4', start: 0.3, end: 1.8, target_start: 0.3, speed: 1.25, volume: 0.4 })
+    await ok('add_video_keyframe', { material_id, property_type: 'uniform_scale', time: 0.1, value: 1.1 })
+    const before = (await ok('query_project')).tracks[0].segments[0]
+    const plain = await ok('export_project_video', { output_path: 'plain.mp4' })
+    await ok('set_media_animation', { material_id, animations: { combo: { id: 'combo:叠叠乐' } } })
+    const after = (await ok('query_project')).tracks[0].segments[0]
+    expect(after).toEqual({ ...before, media_animations: { combo: { id: 'combo:叠叠乐' } } })
+    const animated = await ok('export_project_video', { output_path: 'animated.mp4' })
+    const decode = (source: string, kind: string, format: string) => execFileSync(ffmpeg, ['-v', 'error', '-i', source, '-map', kind, '-f', format, '-'])
+    expect(decode(plain.file, '0:v:0', 'framemd5').equals(decode(animated.file, '0:v:0', 'framemd5'))).toBe(false)
+    expect(decode(plain.file, '0:a:0', 's16le').equals(decode(animated.file, '0:a:0', 's16le'))).toBe(true)
   })
 
   it('编辑只改写本地 project.json 并持久化', async () => {
@@ -385,24 +436,30 @@ export default function Sticker() { return <AbsoluteFill /> }`
     expect(red).toBeGreaterThan(64 * 64 * 0.9)
   }, 180_000)
 
-  it('离屏渲染器输出真实画面 PNG（成片链路）', async () => {
+  it('截图没有可用的前台标签页时返回真实离屏 JPEG 画面', async () => {
     await ok('create_project', { project_id: 'shot', width: 320, height: 240 })
     await ok('add_video', { project_id: 'shot', video_url: 'clip.mp4', start: 0, end: 2 })
     await ok('add_text', { project_id: 'shot', text: '预览验证', start: 0, end: 2, font_size: 14, font_color: '#FFDD00' })
-    const project = await store.load('shot')
-    const frames = await captureProjectFrames(project, [0.5, 1.5], root, new AbortController().signal)
-    expect(frames).toHaveLength(2)
-    for (const frame of frames) {
-      const metadata = await sharp(frame.png).metadata()
-      expect(metadata.width).toBe(320)
-      expect(metadata.height).toBe(240)
-      const { data: pixels, info } = await sharp(frame.png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    const result = await call('capture_project_preview', { project_id: 'shot', times: [0.5, 1.5] })
+    expect(captureForegroundPreviewFrames).toHaveBeenCalledExactlyOnceWith(store.projectPath('shot'), [0.5, 1.5], expect.any(AbortSignal))
+    expect(data(result)).toMatchObject({ success: true, output: { project_id: 'shot', source: 'offscreen' } })
+    const frames = data(result).output.frames
+    expect(frames.map((frame: { time: number }) => frame.time)).toEqual([0.5, 1.5])
+    const images = result.content.slice(1)
+    expect(images).toHaveLength(2)
+    for (const [index, image] of images.entries()) {
+      expect(image).toMatchObject({ type: 'image', mimeType: 'image/jpeg' })
+      const jpeg = Buffer.from(image.data, 'base64')
+      expect(jpeg.length).toBe(frames[index].bytes)
+      expect(await sharp(jpeg).metadata()).toMatchObject({ format: 'jpeg', width: 320, height: 240 })
+      const { data: pixels, info } = await sharp(jpeg).removeAlpha().raw().toBuffer({ resolveWithObject: true })
       let lit = 0
       for (let index = 0; index < pixels.length; index += info.channels) {
         if (pixels[index] > 200 && pixels[index + 1] > 150 && pixels[index + 2] < 120) lit++
       }
       expect(lit).toBeGreaterThan(200)
     }
+    expectNoPreviewOpen()
     expect(fs.readdirSync(root).filter((name) => name.startsWith('.vectcut-project-'))).toHaveLength(0)
   }, 180_000)
 
@@ -454,6 +511,157 @@ export default function Sticker() { return <AbsoluteFill /> }`
     expect(byName.get('control_project_preview').inputSchema.properties.action.enum).toEqual(['play', 'pause', 'seek', 'rate', 'volume', 'state'])
     expect(byName.get('capture_project_preview').description).toContain('record_project_preview')
   })
+
+  it('截图优先返回前台标签页画面，默认采样时间线中点', async () => {
+    await ok('add_image', { image_url: 'photo.png', end: 2 })
+    const jpeg = await sharp(path.join(root, 'photo.png')).jpeg().toBuffer()
+    vi.mocked(captureForegroundPreviewFrames).mockResolvedValueOnce([{ time: 1, jpeg }])
+    const offscreen = vi.spyOn(render, 'captureProjectFrames')
+
+    const result = await call('capture_project_preview')
+    expect(captureForegroundPreviewFrames).toHaveBeenCalledExactlyOnceWith(store.projectPath('default'), [1], expect.any(AbortSignal))
+    expect(data(result)).toMatchObject({ success: true, output: { source: 'window', frames: [{ time: 1, bytes: jpeg.length }] } })
+    expect(result.content.slice(1)).toEqual([{ type: 'image', data: jpeg.toString('base64'), mimeType: 'image/jpeg' }])
+    expect(offscreen).not.toHaveBeenCalled()
+    expectNoPreviewOpen()
+  })
+
+  it('截图在选取来源前拒绝空时间线、越界时间和过多帧', async () => {
+    let result = await call('capture_project_preview')
+    expect(data(result)).toMatchObject({ success: false, error: expect.stringContaining('时间线为空') })
+    await ok('add_image', { image_url: 'photo.png', end: 2 })
+    for (const time of [-0.1, 2, Infinity]) {
+      result = await call('capture_project_preview', { time })
+      expect(data(result)).toMatchObject({ success: false, error: expect.stringContaining('采样时间必须在') })
+    }
+    result = await call('capture_project_preview', { times: Array(13).fill(0) })
+    expect(data(result)).toMatchObject({ success: false, error: expect.stringContaining('最多采样 12 帧') })
+    expect(captureForegroundPreviewFrames).not.toHaveBeenCalled()
+    expectNoPreviewOpen()
+  })
+
+  it('录制优先使用前台标签页，默认只取三秒且不超过时间线结尾', async () => {
+    await ok('create_project', { fps: 24 })
+    await ok('add_image', { image_url: 'photo.png', end: 12 })
+    const offscreen = vi.spyOn(render, 'renderProjectPreviewClip')
+    const output_path = 'previews/window.mp4'
+    const file = path.join(root, output_path)
+    const projectPath = store.projectPath('default')
+    for (const [args, from, to, fps, rate] of [
+      [{}, 0, 3, 24, 1],
+      [{ from: 11 }, 11, 12, 24, 1],
+      [{ from: 0.5, to: 11.5, fps: 15, rate: 2 }, 0.5, 11.5, 15, 2]
+    ] as const) {
+      const recording = { file, bytes: 123, from, to, rate }
+      vi.mocked(recordForegroundPreview).mockResolvedValueOnce(recording)
+      expect(await ok('record_project_preview', { ...args, output_path })).toMatchObject({ ...recording, fps, source: 'window' })
+      expect(recordForegroundPreview).toHaveBeenLastCalledWith(projectPath, root, { from, to, fps, rate, outputPath: file }, expect.any(AbortSignal))
+    }
+    expect(recordForegroundPreview).toHaveBeenCalledTimes(3)
+    expect(offscreen).not.toHaveBeenCalled()
+    expectNoPreviewOpen()
+  })
+
+  it('录制在选取来源前校验范围、帧率、速度和输出路径', async () => {
+    const empty = await call('record_project_preview')
+    expect(data(empty)).toMatchObject({ success: false, error: expect.stringContaining('时间线为空') })
+    await ok('add_image', { image_url: 'photo.png', end: 12 })
+    for (const [args, message] of [
+      [{ from: -1 }, '录屏区间'],
+      [{ from: 3, to: 3 }, '录屏区间'],
+      [{ to: 13 }, '录屏区间'],
+      [{ to: Infinity }, '录屏区间'],
+      [{ fps: 1.5 }, 'fps'],
+      [{ rate: 0 }, 'rate'],
+      [{ output_path: '../outside.mp4' }, /工作区|workspace/i],
+      [{ output_path: 'preview.mov' }, '.mp4'],
+      [{ output_path: 'clip.mp4' }, '已存在']
+    ] as const) {
+      const result = await call('record_project_preview', args)
+      expect(result.isError, JSON.stringify(args)).toBe(true)
+      expect(data(result).error).toMatch(message)
+    }
+    expect(recordForegroundPreview).not.toHaveBeenCalled()
+    expectNoPreviewOpen()
+  })
+
+  it('离屏录制拒绝超过十秒的有效时间线区间', async () => {
+    await ok('add_image', { image_url: 'photo.png', end: 12 })
+    const output_path = 'previews/long.mp4'
+    const result = await call('record_project_preview', { from: 0, to: 11, output_path })
+    expect(result.isError).toBe(true)
+    expect(data(result)).toMatchObject({ success: false, error: expect.stringContaining('离屏预览最多 10 秒') })
+    expect(recordForegroundPreview).toHaveBeenCalledTimes(1)
+    expect(fs.existsSync(path.join(root, output_path))).toBe(false)
+    expectNoPreviewOpen()
+  })
+
+  it('前台截图或录制抛错时直接报告错误，不回退到离屏渲染', async () => {
+    await ok('add_image', { image_url: 'photo.png', end: 2 })
+    const offscreenCapture = vi.spyOn(render, 'captureProjectFrames')
+    const offscreenRecord = vi.spyOn(render, 'renderProjectPreviewClip')
+    vi.mocked(captureForegroundPreviewFrames).mockRejectedValueOnce(new Error('foreground capture failed'))
+    vi.mocked(recordForegroundPreview).mockRejectedValueOnce(new Error('foreground recording failed'))
+
+    const capture = await call('capture_project_preview')
+    const record = await call('record_project_preview', { output_path: 'previews/failed.mp4' })
+    expect(capture.isError).toBe(true)
+    expect(record.isError).toBe(true)
+    expect(data(capture)).toMatchObject({ success: false, error: 'foreground capture failed' })
+    expect(data(record)).toMatchObject({ success: false, error: 'foreground recording failed' })
+    expect(offscreenCapture).not.toHaveBeenCalled()
+    expect(offscreenRecord).not.toHaveBeenCalled()
+    expect(fs.existsSync(path.join(root, 'previews/failed.mp4'))).toBe(false)
+    expectNoPreviewOpen()
+  })
+
+  it('离屏录制只输出所选区间，画面切点与项目音频同步', async () => {
+    const width = 64, height = 48, fps = 10
+    await ok('create_project', { width, height, fps })
+    await ok('add_image', { image_url: 'photo.png', end: 0.5 })
+    for (const [filename, background, start, end] of [
+      ['red.png', '#ff0000', 0.5, 1],
+      ['green.png', '#00ff00', 1, 1.5]
+    ] as const) {
+      await sharp({ create: { width, height, channels: 3, background } }).png().toFile(path.join(root, filename))
+      await ok('add_image', { image_url: filename, start, end })
+    }
+    await ok('add_image', { image_url: 'photo.png', start: 1.5, end: 2 })
+    execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5', path.join(root, 'tone.wav')])
+    await ok('add_audio', { audio_url: 'tone.wav', target_start: 1 })
+
+    const output_path = 'previews/slice.mp4'
+    const file = path.join(root, output_path)
+    const recorded = await ok('record_project_preview', { from: 0.5, to: 1.5, output_path })
+    expect(recorded).toMatchObject({ file, source: 'offscreen', from: 0.5, to: 1.5, fps, rate: 1, width, height, duration: 1 })
+    expect(recorded.bytes).toBe(fs.statSync(file).size)
+    expect(recordForegroundPreview).toHaveBeenCalledExactlyOnceWith(store.projectPath('default'), root,
+      { from: 0.5, to: 1.5, fps, rate: 1, outputPath: file }, expect.any(AbortSignal))
+    expectNoPreviewOpen()
+
+    const decode = (...options: string[]) => execFileSync(ffmpeg, ['-v', 'error', '-i', file, ...options, '-'])
+    const rgb = decode('-map', '0:v:0', '-pix_fmt', 'rgb24', '-f', 'rawvideo')
+    const frameBytes = width * height * 3
+    expect(rgb.length).toBe(fps * frameBytes)
+    for (let i = 0; i < fps; i++) {
+      const center = i * frameBytes + (width * (height / 2) + width / 2) * 3
+      const [red, green, blue] = rgb.subarray(center, center + 3)
+      const [dominant, other] = i < fps / 2 ? [red, green] : [green, red]
+      expect(dominant, `frame ${i}`).toBeGreaterThan(200)
+      expect(Math.max(other, blue), `frame ${i}`).toBeLessThan(32)
+    }
+
+    const sampleRate = 8000
+    const pcm = decode('-map', '0:a:0', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le')
+    const peak = (from: number, to: number) => {
+      let max = 0
+      for (let i = from * sampleRate; i < to * sampleRate; i++) max = Math.max(max, Math.abs(pcm.readInt16LE(i * 2)))
+      return max
+    }
+    // Stay clear of the cut itself to allow for AAC encoder padding.
+    expect(peak(0.1, 0.4)).toBeLessThan(256)
+    expect(peak(0.6, 0.9)).toBeGreaterThan(500)
+  }, 180_000)
 
   it('服务器总纲只声明一次，不在每个工具描述里重复', async () => {
     const { tools } = await state.handlers.get('tools/list')({ params: {} })
@@ -603,6 +811,21 @@ export default function Sticker() { return <AbsoluteFill /> }`
 
     const bad = data(await call('add_caption_layer', { project_id: 'caption-transcript', template_id: 'word-highlight', transcript: { words: [] } }))
     expect(bad.success).toBe(false)
+  })
+
+  it('字幕动画图层：无标点识别词直接生成字幕，保留英文词间空格和高亮时间', async () => {
+    const words = [
+      { text: "Don't", start: 0, end: 300, punct_after: '', space_before: false },
+      { text: 'stop', start: 320, end: 700, punct_after: '', space_before: true }
+    ]
+    await ok('add_caption_layer', {
+      template_id: 'word-highlight',
+      transcript: { words, utterances: [{ word_from: 0, word_to: 1 }] }
+    })
+    expect((await store.load('default')).materials.captions[0].cues).toEqual([{
+      text: "Don't stop", start_ms: 0, end_ms: 700,
+      words: [{ text: "Don't", start_ms: 0, end_ms: 300 }, { text: ' stop', start_ms: 320, end_ms: 700 }]
+    }])
   })
 
   it('字幕动画图层live渲染：预览帧里是模板直接画的字，不是先烧好的视频', async () => {

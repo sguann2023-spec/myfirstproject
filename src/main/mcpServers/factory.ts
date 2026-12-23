@@ -11,7 +11,6 @@ import FetchServer from './fetch'
 import FileSystemServer from './filesystem'
 import { resolveFilesystemBaseDir } from './filesystem/config'
 import HubServer from './hub'
-import MemoryServer from './memory'
 import PythonServer from './python'
 import ThinkingServer from './sequentialthinking'
 
@@ -24,10 +23,6 @@ export function createInMemoryMCPServer(
 ): Server {
   logger.debug(`[MCP] Creating in-memory MCP server: ${name} with args: ${args} and envs: ${JSON.stringify(envs)}`)
   switch (name) {
-    case BuiltinMCPServerNames.memory: {
-      const envPath = envs.MEMORY_FILE_PATH
-      return new MemoryServer(envPath).server
-    }
     case BuiltinMCPServerNames.sequentialThinking: {
       return new ThinkingServer().server
     }

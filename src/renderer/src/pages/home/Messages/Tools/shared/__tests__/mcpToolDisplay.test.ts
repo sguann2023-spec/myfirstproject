@@ -147,6 +147,22 @@ describe('mcpToolDisplay', () => {
     }
   })
   it.each([
+    ['zh-CN', zhCn, 'AI生成音频', ['生成音频', '视频翻配', '音频分轨'], '：'],
+    ['zh-TW', zhTw, 'AI音訊', ['生成AI音訊', '影片翻譯配音', '音訊分軌'], '：'],
+    ['en-US', enUs, 'AI Audio', ['Generate Audio', 'Video Dubbing', 'Audio Separation'], ': ']
+  ] as const)('localizes Seed Audio tools in %s without language fallback', async (language, locale, server, titles, colon) => {
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    for (const [index, tool] of ['generate_seed_audio', 'dub_seed_audio', 'separate_seed_audio'].entries()) {
+      const expected = `${server}${colon}${titles[index]}`
+      for (const name of [`mcp__vectcut__seed-audio__${tool}`, `mcp__seed-audio__${tool}`, `seed-audio:${tool}`]) {
+        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(expected)
+      }
+      expect(getMcpToolDisplayName({ serverName: 'seed-audio', toolName: tool, t: i18n.t })).toBe(expected)
+    }
+  })
+
+  it.each([
     ['zh-cn', zhCn, '字幕动画', ['查看模板和字体', '预览字幕动画', '合成字幕视频'], '：'],
     ['zh-tw', zhTw, '字幕動畫', ['檢視範本與字型', '預覽字幕動畫', '合成字幕影片'], '：'],
     ['en-us', enUs, 'Caption Animation', ['List Templates and Fonts', 'Preview Caption Animation', 'Render Caption Video'], ': ']

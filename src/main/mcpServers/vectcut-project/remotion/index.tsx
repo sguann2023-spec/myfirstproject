@@ -1,11 +1,22 @@
 import { loadFont } from '@remotion/fonts'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import * as Remotion from 'remotion'
-import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, cancelRender, continueRender, delayRender, useCurrentFrame } from 'remotion'
+import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, cancelRender, continueRender, delayRender, useCurrentFrame, useRemotionEnvironment } from 'remotion'
 
 import { CaptionLayer } from '../../caption-templates/remotion/layer'
+import { FlowerTextLayer } from '../../flower-text/layer'
+import { normalizeFlowerTextProps } from '../../flower-text/model'
+import { MediaAnimationLayer } from '../../media-animations/layer'
 import { TextAnimationLayer } from '../../text-animations/remotion/layer'
-import { type Project, type ProjectRenderProps, type CaptionLayerInput, type CodeMaterial, type RegistryFontFace, type Segment, type TextAnimationLayerInput, type TextMaterial, codeGlobalName, fontSizeToPixels, normalizeLayerAssetPath } from '../model'
+import { TitleTemplateLayer } from '../../title-templates/layer'
+import { normalizeTitleTemplateProps } from '../../title-templates/model'
+import { VideoEffectsLayer } from '../../video-effects/layer'
+import { hasPixelEffect, scenePass } from '../../video-effects/shaders'
+import { transitionPass } from '../../video-transitions/shaders'
+import { PixelSurface, type FrameSink } from './PixelSurface'
+import { getVideoTransition } from '../../video-transitions/model'
+import { TransitionPicture } from '../../video-transitions/visual'
+import { type Project, type ProjectRenderProps, type CaptionLayerInput, type CodeMaterial, type RegistryFontFace, type Segment, type TextAnimationLayerInput, type TextMaterial, codeGlobalName, fontSizeToPixels, isTouchingCut, normalizeLayerAssetPath, seconds } from '../model'
 
 // 代码图层登记的素材：工作区相对路径 → 本地服务 URL，由 ProjectVideo 按当前 props 刷新。
 const layerAssets: Record<string, string> = {}
@@ -15,6 +26,7 @@ const registryFonts: Record<string, RegistryFontFace[]> = {}
 const registryFontPackages: Record<string, RegistryFontFace[]> = {}
 
 const FALLBACK_FAMILY = 'VectCutProjectCJK'
+const FLOWER_SERIF_FAMILY = 'VectCutFlowerSerif'
 
 const googleFontLoads = new Map<string, Promise<void>>()
 
@@ -105,12 +117,6 @@ function loadOnce(key: string, family: string, url: string): Promise<void> {
   return ready
 }
 
-function ensureFont(id: string, src: string | undefined, fallbackUrl: string) {
-  const fallback = loadOnce(`fallback:${fallbackUrl}`, FALLBACK_FAMILY, fallbackUrl)
-  if (!src) return fallback
-  return Promise.all([fallback, loadOnce(`${id}:${src}`, `VectCutProject-${id}`, src)]).then(() => undefined)
-}
-
 const number = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
 
@@ -123,6 +129,45 @@ export function segmentFrameWindow(segment: Segment, fps: number) {
   const from = Math.round(start / 1_000_000 * fps)
   const to = Math.max(from + 1, Math.round((start + duration) / 1_000_000 * fps))
   return { from, durationInFrames: to - from }
+}
+
+export function segmentSourceFrame(segment: Segment, fps: number, localFrame: number) {
+  return Math.round(seconds(segment.source_timerange.start) * fps) + localFrame * segment.speed
+}
+
+type TransitionWindow = {
+  presetId: string; outgoing: Segment; incoming: Segment; trackIndex: number
+  from: number; cut: number; to: number
+}
+
+/** Both export and preview use these half-open windows; stale edits never transition the wrong pair. */
+export function projectTransitionWindows(project: Project, fps: number, assets: ProjectRenderProps['assets']): TransitionWindow[] {
+  const pictures = new Set(project.materials.videos.filter((item) => item.type === 'photo' || item.type === 'video').map((item) => item.id))
+  const windows: TransitionWindow[] = []
+  project.tracks.forEach((track, trackIndex) => {
+    if (track.type !== 'video' || !track.segments.some((segment) => segment.transition_in)) return
+    const ordered = [...track.segments].sort((a, b) => a.target_timerange.start - b.target_timerange.start)
+    for (let i = 1; i < ordered.length; i++) {
+      const outgoing = ordered[i - 1]
+      const incoming = ordered[i]
+      const transition = incoming.transition_in
+      if (!transition || transition.from_segment_id !== outgoing.id || !isTouchingCut(outgoing, incoming) || !getVideoTransition(transition.id)) continue
+      if (![outgoing, incoming].every((segment) => pictures.has(segment.material_id) && assets[segment.material_id])) continue
+      const duration = Math.min(transition.duration, 3, seconds(outgoing.target_timerange.duration), seconds(incoming.target_timerange.duration))
+      if (!Number.isFinite(duration) || duration * fps < 2) continue
+      const left = segmentFrameWindow(outgoing, fps)
+      const right = segmentFrameWindow(incoming, fps)
+      const cut = right.from
+      if (left.from + left.durationInFrames !== cut) continue
+      // Round absolute boundaries, as for clip windows. Consecutive transitions sharing a clip
+      // can meet but never overlap because each uses at most half of that clip.
+      const cutSeconds = seconds(incoming.target_timerange.start)
+      const from = Math.max(left.from, Math.round((cutSeconds - duration / 2) * fps))
+      const to = Math.min(right.from + right.durationInFrames, Math.round((cutSeconds + duration / 2) * fps))
+      if (from < cut && to > cut) windows.push({ presetId: transition.id, outgoing, incoming, trackIndex, from, cut, to })
+    }
+  })
+  return windows
 }
 
 /** 关键帧只支持单值线性插值，与画布预览的约定一致。 */
@@ -145,6 +190,10 @@ function sampleKeyframes(segment: Segment, localUs: number): Record<string, numb
     }
   }
   return out
+}
+
+export function segmentPictureAlpha(segment: Segment, timeUs: number) {
+  return number(sampleKeyframes(segment, timeUs - segment.target_timerange.start).alpha, segment.clip.alpha)
 }
 
 const rgbToCss = (color: unknown, fallback: string): string => {
@@ -230,7 +279,12 @@ const TextLayer: React.FC<{ material: TextMaterial; width: number; height: numbe
   </div>
 }
 
-const SegmentLayer: React.FC<{ segment: Segment; project: Project; props: ProjectRenderProps; timeUs: number; fontFamily: (id: string) => string }> = ({ segment, project, props, timeUs, fontFamily }) => {
+type SegmentLayerProps = {
+  segment: Segment; project: Project; props: ProjectRenderProps; durationInFrames: number
+  timeUs: number; fontFamily: (id: string) => string; pictureFrame?: number; hidePicture?: boolean; frameSink?: FrameSink
+}
+
+const SegmentLayer: React.FC<SegmentLayerProps> = ({ segment, project, props, durationInFrames, timeUs, fontFamily, pictureFrame, frameSink, hidePicture = false }) => {
   const { width, height, fps } = props
   const localUs = timeUs - segment.target_timerange.start
   const keyframes = sampleKeyframes(segment, localUs)
@@ -248,7 +302,8 @@ const SegmentLayer: React.FC<{ segment: Segment; project: Project; props: Projec
   const wrapper: React.CSSProperties = {
     transform: `translate(${dx}px, ${dy}px) rotate(${rotation}deg) scale(${scaleX}, ${scaleY})`,
     transformOrigin: 'center center',
-    opacity: alpha
+    // Replace the selected picture without unmounting its original audio source.
+    opacity: hidePicture ? 0 : alpha
   }
 
   if (material.type === 'text') {
@@ -257,22 +312,103 @@ const SegmentLayer: React.FC<{ segment: Segment; project: Project; props: Projec
     </AbsoluteFill>
   }
   if (!src) return null
-  const sourceStartFrame = Math.round(segment.source_timerange.start / 1_000_000 * fps)
-  if (material.type === 'photo') {
-    return <AbsoluteFill style={wrapper}>
-      <Img src={src} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-    </AbsoluteFill>
-  }
-  return <AbsoluteFill style={wrapper}>
-    {/* useWebAudioApi 是预览录屏的前提：只有走 WebAudio，声音才会汇到总增益节点供录屏分流。 */}
-    <OffthreadVideo
+  const trimmedStart = seconds(segment.source_timerange.start) * fps
+  const sourceStartFrame = segmentSourceFrame(segment, fps, 0)
+  const mediaStyle = { width: '100%', height: '100%', objectFit: 'contain' } as const
+  const isPhoto = material.type === 'photo'
+  const pictureOnly = pictureFrame !== undefined
+  const requestedSourceFrame = !isPhoto && pictureFrame !== undefined ? segmentSourceFrame(segment, fps, pictureFrame) : undefined
+  const { from, durationInFrames: frameCount } = segmentFrameWindow(segment, fps)
+  const localFrame = Math.max(0, Math.min(frameCount - 1, Math.round(timeUs * fps / 1_000_000) - from))
+  const trimmedEnd = seconds(segment.source_timerange.start + segment.source_timerange.duration) * fps
+  // Rounding a trim start and rounding the timeline boundaries are independent. If those roundings
+  // put a transition sample outside its source trim, freeze just the media at a safe source time.
+  const sourceFrame = requestedSourceFrame === undefined ? undefined
+    : Math.max(trimmedStart, Math.min(trimmedEnd - 1e-6, requestedSourceFrame))
+  const clamped = sourceFrame !== undefined && sourceFrame !== requestedSourceFrame
+  const video = (muted: boolean, sink?: FrameSink) => {
+    const element = <OffthreadVideo
       src={src}
-      startFrom={sourceStartFrame}
+      onVideoFrame={sink}
+      startFrom={clamped ? sourceFrame : sourceStartFrame}
       playbackRate={segment.speed}
-      volume={segment.volume * (props.monitorVolume ?? 1)}
-      useWebAudioApi
-      style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+      muted={muted}
+      showInTimeline={!muted}
+      volume={muted ? undefined : segment.volume * (props.monitorVolume ?? 1)}
+      // Send only the primary video's audio to the preview recorder's master gain.
+      useWebAudioApi={!muted}
+      pauseWhenBuffering={pictureOnly || undefined}
+      style={mediaStyle}
     />
+    return pictureOnly ? <Freeze frame={0} active={clamped}>{element}</Freeze> : element
+  }
+  const effects = segment.video_effects ?? []
+  const pixelEffects = effects.filter(hasPixelEffect)
+  const others = effects.filter(effect => !pixelEffects.includes(effect))
+  const active = pixelEffects.map(effect => scenePass(effect, localFrame / fps, durationInFrames / fps)).filter(pass => pass !== null)
+  const picture = (muted: boolean) => {
+    const source = (sink?: FrameSink) => isPhoto ? <Img src={src} crossOrigin={sink ? 'anonymous' : undefined} onImageFrame={sink} style={mediaStyle} /> : video(muted, sink)
+    if (!pixelEffects.length) return source(frameSink)
+    // Keep the original decoder and its audio mounted across effect boundaries.
+    // Use the styled picture only when the GPU cannot draw the whole stack.
+    return <PixelSurface passes={active}>{sink =>
+      <VideoEffectsLayer effects={pixelEffects} durationInFrames={durationInFrames} fps={fps} media={source(sink)} />
+    }</PixelSurface>
+  }
+  const media = picture(pictureOnly)
+  const animations = segment.media_animations
+  const mutedCopy = animations?.combo ? picture(true) : undefined
+  const animatedMedia = animations ? <MediaAnimationLayer
+    animations={animations}
+    durationInFrames={durationInFrames}
+    fps={fps}
+    mediaKind={isPhoto ? 'image' : 'video'}
+    mediaAspect={material.width && material.height ? material.width / material.height : undefined}
+    canvasAspect={width / height}
+    media={media}
+    mutedCopy={mutedCopy}
+  /> : media
+  return <AbsoluteFill
+    style={wrapper}
+    data-vectcut-video-id={isPhoto ? undefined : segment.id}
+    data-vectcut-expected-media-seconds={isPhoto ? undefined : (sourceFrame ?? segmentSourceFrame(segment, fps, localFrame)) / fps}
+  >
+    {others.length ? <VideoEffectsLayer effects={others} durationInFrames={durationInFrames} fps={fps} media={animatedMedia} /> : animatedMedia}
+  </AbsoluteFill>
+}
+
+const TransitionLayer: React.FC<{
+  transition: TransitionWindow; frame: number; props: ProjectRenderProps; fontFamily: SegmentLayerProps['fontFamily']
+}> = ({ transition, frame, props, fontFamily }) => {
+  const { from, to, presetId, outgoing, incoming } = transition
+  // Decode in advance, but never show a premounted transition on the existing picture.
+  const visible = frame >= from
+  const transitionFrame = Math.max(frame, from)
+  const picture = (segment: Segment, frameSink?: FrameSink) => {
+    const window = segmentFrameWindow(segment, props.fps)
+    const lastFrame = window.from + window.durationInFrames - 1
+    const sampledFrame = Math.min(lastFrame, Math.max(window.from, transitionFrame))
+    // No source handles: show each side at its original timeline time when available, otherwise
+    // hold its first/last visible trimmed frame, with the matching keyframes, animations and effects.
+    return <Freeze frame={sampledFrame} active={sampledFrame !== frame}>
+      <Sequence from={window.from} durationInFrames={window.durationInFrames} layout="none" showInTimeline={false}>
+        <SegmentLayer segment={segment} project={props.project} props={props} durationInFrames={window.durationInFrames}
+          timeUs={sampledFrame / props.fps * 1_000_000} fontFamily={fontFamily} pictureFrame={sampledFrame - window.from} frameSink={frameSink} />
+      </Sequence>
+    </Freeze>
+  }
+  // Sample the center of each transition frame so even a two-frame transition has a visible blend.
+  const progress = (transitionFrame - from + 0.5) / (to - from)
+  // Raw textures contain the two fitted media frames, not the styled DOM tree.
+  // Keep the full compositing path whenever either picture has an authored edit.
+  const pass = transitionPass(presetId, progress)
+  const plain = pass && [outgoing, incoming].every(({ clip, media_animations, video_effects, common_keyframes }) =>
+    !media_animations && !video_effects?.length && !common_keyframes.length && clip.alpha === 1 && !clip.rotation &&
+    !clip.transform.x && !clip.transform.y && clip.scale.x === 1 && clip.scale.y === 1 && !clip.flip.horizontal && !clip.flip.vertical)
+  const composite = (first?: FrameSink, second?: FrameSink) => <TransitionPicture presetId={presetId} progress={progress}
+    outgoing={picture(outgoing, first)} incoming={picture(incoming, second)} />
+  return <AbsoluteFill style={{ opacity: visible ? 1 : 0 }} data-vectcut-transition-picture={visible ? incoming.id : undefined}>
+    {plain && pass ? <PixelSurface passes={[pass]} pair>{composite}</PixelSurface> : composite()}
   </AbsoluteFill>
 }
 
@@ -337,7 +473,6 @@ const TextAnimationSegmentLayer: React.FC<{ segment: Segment; layer: TextAnimati
 
 /** 代码动效图层：加载主进程编译好的 IIFE，live 渲染默认导出的组件；加载失败画醒目占位，不静默丢图层。 */
 const CodeLayer: React.FC<{ segment: Segment; material: CodeMaterial; url: string; fps: number }> = ({ segment, material, url, fps }) => {
-  const frame = useCurrentFrame()
   const [component, setComponent] = useState<React.ComponentType<Record<string, unknown>> | null>(null)
   const [error, setError] = useState('')
   const [handle] = useState(() => delayRender('Loading code layer'))
@@ -395,6 +530,13 @@ const CodeLayer: React.FC<{ segment: Segment; material: CodeMaterial; url: strin
   }
   if (!component) return null
   const Component = component
+  return <CodeLayerTransform segment={segment} fps={fps}>
+    <Component {...(material.props ?? {})} />
+  </CodeLayerTransform>
+}
+
+const CodeLayerTransform: React.FC<React.PropsWithChildren<{ segment: Segment; fps: number }>> = ({ segment, fps, children }) => {
+  const frame = useCurrentFrame()
   const localUs = (frame / fps) * 1_000_000
   const keyframes = sampleKeyframes(segment, localUs)
   const clip = segment.clip
@@ -407,7 +549,7 @@ const CodeLayer: React.FC<{ segment: Segment; material: CodeMaterial; url: strin
     transformOrigin: 'center center',
     opacity: number(keyframes.alpha, clip.alpha)
   }}>
-    <Component {...(material.props ?? {})} />
+    {children}
   </AbsoluteFill>
 }
 
@@ -423,26 +565,42 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
     if (face.fontsource) (registryFontPackages[face.fontsource] ??= []).push(face)
   }
   const frame = useCurrentFrame()
+  const { isRendering } = useRemotionEnvironment()
   const timeUs = (frame / fps) * 1_000_000
+  const transitions = useMemo(() => projectTransitionWindows(project, fps, props.assets), [project, fps, props.assets])
   const [handle] = useState(() => delayRender('Loading bundled project fonts'))
   const first = useRef(true)
   const [ready, setReady] = useState(false)
   const fontIds = useMemo(() => [...new Set(project.materials.texts.map((item) => item.font_id))], [project.materials.texts])
+  const needsFallbackFont = fontIds.length > 0 || (project.materials.codes ?? []).length > 0
 
   useEffect(() => {
     const current = first.current ? handle : delayRender('Loading project font')
     first.current = false
     let mounted = true
-    Promise.all(fontIds.map((id) => ensureFont(id, props.fonts[id], props.fallbackFont)))
+    fontGate.done = false
+    const loads: Promise<void>[] = []
+    // Code-only timelines also need the real CJK font (static presets and the remocn font bridge).
+    if (needsFallbackFont) loads.push(loadOnce(`fallback:${props.fallbackFont}`, FALLBACK_FAMILY, props.fallbackFont))
+    if (props.flowerTextSerifFont) loads.push(loadOnce(`flower-serif:${props.flowerTextSerifFont}`, FLOWER_SERIF_FAMILY, props.flowerTextSerifFont))
+    for (const [font, src] of Object.entries(props.titleTemplateFonts ?? {})) {
+      if (src) loads.push(loadOnce(`title-template:${font}:${src}`, `VectCutTemplate-${font}`, src))
+    }
+    for (const id of fontIds) {
+      const src = props.fonts[id]
+      if (src) loads.push(loadOnce(`${id}:${src}`, `VectCutProject-${id}`, src))
+    }
+    Promise.all(loads)
       .then(() => {
-        if (mounted) setReady(true)
+        if (!mounted) return
+        setReady(true)
         fontGate.done = true
         fontGate.resolve?.()
         continueRender(current)
       })
-      .catch(cancelRender)
+      .catch((error) => { if (mounted) cancelRender(error) })
     return () => { mounted = false; continueRender(current) }
-  }, [handle, fontIds, props.fonts, props.fallbackFont])
+  }, [handle, fontIds, needsFallbackFont, props.fonts, props.fallbackFont, props.flowerTextSerifFont, props.titleTemplateFonts])
 
   const fontFamily = (id: string) => `VectCutProject-${id}, ${FALLBACK_FAMILY}`
   // 切点黑屏的来源：片段到点才挂载，<video> 还在加载和 seek 时底下就是黑底。
@@ -454,12 +612,24 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
     return frame >= from - premountFrames && frame < from + durationInFrames
   }
   // render_index 越大越接近前景；同层保持轨道数组顺序，绘制结果才稳定。
-  const layers = project.tracks
+  const layers: { track: Project['tracks'][number]; trackIndex: number; segment: Segment; transition?: TransitionWindow }[] = project.tracks
     .flatMap((track, trackIndex) => track.segments.filter(active).map((segment) => ({ track, trackIndex, segment })))
-    .sort((a, b) => a.segment.render_index - b.segment.render_index || a.trackIndex - b.trackIndex)
+  const hiddenPictures = new Set<Segment>()
+  for (const transition of transitions) {
+    const { outgoing, incoming, from, cut, to, trackIndex } = transition
+    if (frame >= to || frame < from - (isRendering ? 0 : premountFrames)) continue
+    if (frame >= from) {
+      hiddenPictures.add(outgoing)
+      hiddenPictures.add(incoming)
+    }
+    // Use the stacking position of the clip the composite is replacing on this side of the cut.
+    layers.push({ track: project.tracks[trackIndex], trackIndex, segment: frame < cut ? outgoing : incoming, transition })
+  }
+  layers.sort((a, b) => a.segment.render_index - b.segment.render_index || a.trackIndex - b.trackIndex)
 
-  return <AbsoluteFill style={{ backgroundColor: '#000000' }}>
-    {ready ? layers.map(({ track, segment }) => {
+  return <AbsoluteFill style={{ backgroundColor: '#000000' }} data-vectcut-preview-frame={frame}>
+    {ready ? layers.map(({ track, segment, transition }) => {
+      if (transition) return <TransitionLayer key={`transition-${transition.incoming.id}`} transition={transition} frame={frame} props={props} fontFamily={fontFamily} />
       // startFrom 是相对当前帧的偏移：片段必须包在 Sequence 里，否则素材会按「源起点 + 全局时间」播放，
       // 多片段工程会整体错位（字幕对不上画面、越界后黑屏/静音）。
       const { from, durationInFrames } = segmentFrameWindow(segment, fps)
@@ -493,8 +663,25 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
       }
       if (track.type === 'code') {
         const material = project.materials.codes.find((item) => item.id === segment.material_id)
+        if (!material) return null
+        const presetId = material.flower_text_preset_id
+        if (presetId !== undefined) {
+          return <Sequence key={segment.id} from={from} durationInFrames={durationInFrames} layout="none">
+            <CodeLayerTransform segment={segment} fps={fps}>
+              <FlowerTextLayer presetId={presetId} style={normalizeFlowerTextProps(material.props)} fontFamily={FALLBACK_FAMILY} />
+            </CodeLayerTransform>
+          </Sequence>
+        }
+        const titlePresetId = material.title_template_preset_id
+        if (titlePresetId !== undefined) {
+          return <Sequence key={segment.id} from={from} durationInFrames={durationInFrames} layout="none">
+            <CodeLayerTransform segment={segment} fps={fps}>
+              <TitleTemplateLayer presetId={titlePresetId} style={normalizeTitleTemplateProps(titlePresetId, material.props)} fontFamily={FALLBACK_FAMILY} />
+            </CodeLayerTransform>
+          </Sequence>
+        }
         const url = props.codes[segment.material_id]
-        if (!material || !url) return null
+        if (!url) return null
         return <Sequence key={segment.id} from={from} durationInFrames={durationInFrames} layout="none">
           <CodeLayer segment={segment} material={material} url={url} fps={fps} />
         </Sequence>
@@ -513,7 +700,7 @@ export const ProjectVideo: React.FC<ProjectRenderProps> = (props) => {
         </Sequence>
       }
       return <Sequence key={segment.id} from={from} durationInFrames={durationInFrames} premountFor={premountFrames}>
-        <SegmentLayer segment={segment} project={project} props={props} timeUs={timeUs} fontFamily={fontFamily} />
+        <SegmentLayer segment={segment} project={project} props={props} durationInFrames={durationInFrames} timeUs={timeUs} fontFamily={fontFamily} hidePicture={hiddenPictures.has(segment)} />
       </Sequence>
     }) : null}
   </AbsoluteFill>

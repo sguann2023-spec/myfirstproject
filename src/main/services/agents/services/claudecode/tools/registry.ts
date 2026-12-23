@@ -10,7 +10,10 @@ import ArtifactServer from '@main/mcpServers/artifact-server'
 import AudioUnderstandServer from '@main/mcpServers/audio-understand'
 import BlenderLocalServer from '@main/mcpServers/blender-local'
 import CaptionTemplateServer from '@main/mcpServers/caption-template'
+import FlowerTextServer from '@main/mcpServers/flower-text'
+import MediaAnimationServer from '@main/mcpServers/media-animation'
 import TextAnimationServer from '@main/mcpServers/text-animation'
+import TextTemplateServer from '@main/mcpServers/text-template'
 import ChannelMediaServer, { CHANNEL_MEDIA_SERVER } from '@main/mcpServers/channel-media'
 import RemocnServer from '@main/mcpServers/remocn'
 import type BrowserServer from '@main/mcpServers/browser/server'
@@ -49,13 +52,16 @@ import StockSearchServer from '@main/mcpServers/stock-search'
 import StoryboardEditorServer from '@main/mcpServers/storyboard-editor'
 import SubtitleRecognitionServer from '@main/mcpServers/subtitle-recognition'
 import SystemServer from '@main/mcpServers/system'
+import VideoEffectServer from '@main/mcpServers/video-effect'
 import VideoGenerateServer from '@main/mcpServers/video-generate'
+import VideoTransitionServer from '@main/mcpServers/video-transition'
 import VideoUnderstandServer from '@main/mcpServers/video-understand'
 import VoiceConversionServer from '@main/mcpServers/voice-conversion'
 import VoiceLibraryServer from '@main/mcpServers/voice-library'
 import WorkspaceMemoryServer from '@main/mcpServers/workspaceMemory'
 import WxChannelsDownloadServer from '@main/mcpServers/wx-channels-download'
 import ZhipuSearchServer from '@main/mcpServers/zhipu-search'
+import { resolveEditingMemoryWorkspace, type EditingMemoryWorkspace } from '@main/services/EditingMemoryService'
 import { BLENDER_MCP_TIMEOUT_SECONDS } from '@shared/blender'
 
 import type { GetAgentSessionResponse } from '../..'
@@ -70,6 +76,7 @@ type RuntimeMcpServerConfig = NonNullable<Options['mcpServers']>[string] & {
 
 export type RuntimeMcpRegistryResult = {
   mountedRuntimeMcpServers: string[]
+  editingMemoryWorkspace?: EditingMemoryWorkspace
 }
 
 export async function mountRuntimeMcpServers(input: {
@@ -86,6 +93,7 @@ export async function mountRuntimeMcpServers(input: {
   imageGenerateServer: ImageGenerateServer
   videoGenerateServer: VideoGenerateServer
   getOrCreateBrowserServer: (sessionId: string) => Promise<BrowserServer>
+  desktopVideoAudioReview?: boolean
   onQuestionReceived?: import('../../../interfaces/AgentStreamInterface').AgentPersistenceHooks['onQuestionReceived']
   resolveSourceChannel: (agentId: string, sessionId: string) => Promise<string | undefined>
 }): Promise<RuntimeMcpRegistryResult> {
@@ -98,12 +106,17 @@ export async function mountRuntimeMcpServers(input: {
     isAssistant,
     getOrCreateBrowserServer,
     resolveSourceChannel,
+    desktopVideoAudioReview,
     onQuestionReceived
   } = input
 
   if (session.mcps && session.mcps.length > 0) {
+    const { getMCPServersFromRedux } = await import('@main/apiServer/utils/mcp')
+    const configured = await getMCPServersFromRedux()
+    const configuredIds = new Set(configured.map(server => server.id))
     const mcpList: Record<string, McpHttpServerConfig> = {}
     for (const mcpId of session.mcps) {
+      if (!configuredIds.has(mcpId)) continue
       mcpList[mcpId] = {
         type: 'http',
         url: `http://${apiConfig.host}:${apiConfig.port}/v1/mcps/${mcpId}/mcp`,
@@ -264,12 +277,14 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   if (hasAiMediaDomain) {
+    const audioReview = desktopVideoAudioReview ? await import('./video-audio-review') : undefined
+    const reviewAudio = audioReview?.createVideoAudioReview(session.id, cwd, session.accessible_paths || [])
     mountMcpServer('video', {
       type: 'sdk',
       name: 'video',
-      instance: new VideoGenerateServer({ runtimeSessionId: session.id, workspaceRoot: cwd }).mcpServer,
+      instance: new VideoGenerateServer({ runtimeSessionId: session.id, workspaceRoot: cwd, reviewAudio }).mcpServer,
       longRunning: true,
-      timeout: 35 * 60
+      timeout: 35 * 60 + (audioReview ? audioReview.VIDEO_AUDIO_REVIEW_BUDGET_SECONDS + 60 : 0)
     })
   }
 
@@ -355,6 +370,31 @@ export async function mountRuntimeMcpServers(input: {
       instance: new TextAnimationServer(cwd, session.accessible_paths || []).mcpServer,
       longRunning: true,
       timeout: 31 * 60
+    })
+    mountMcpServer('flower-text', {
+      type: 'sdk', name: 'flower-text',
+      instance: new FlowerTextServer(cwd, session.id).mcpServer,
+      longRunning: true, timeout: 6 * 60
+    })
+    mountMcpServer('text-template', {
+      type: 'sdk', name: 'text-template',
+      instance: new TextTemplateServer(cwd, session.id).mcpServer,
+      longRunning: true, timeout: 6 * 60
+    })
+    mountMcpServer('media-animation', {
+      type: 'sdk', name: 'media-animation',
+      instance: new MediaAnimationServer(cwd, session.accessible_paths || []).mcpServer,
+      longRunning: true, timeout: 26 * 60
+    })
+    mountMcpServer('video-effect', {
+      type: 'sdk', name: 'video-effect',
+      instance: new VideoEffectServer(cwd, session.accessible_paths || [], session.id).mcpServer,
+      longRunning: true, timeout: 6 * 60
+    })
+    mountMcpServer('video-transition', {
+      type: 'sdk', name: 'video-transition',
+      instance: new VideoTransitionServer(cwd, session.accessible_paths || [], session.id).mcpServer,
+      longRunning: true, timeout: 6 * 60
     })
     mountMcpServer('remocn', {
       type: 'sdk', name: 'remocn', instance: new RemocnServer().mcpServer, timeout: 70
@@ -529,13 +569,19 @@ export async function mountRuntimeMcpServers(input: {
     mountMcpServer('skills', { type: 'sdk', name: 'skills', instance: skillsServer.mcpServer })
   }
 
+  let editingMemoryWorkspace: EditingMemoryWorkspace | undefined
   if (hasAuxiliaryDomain) {
-    const workspaceMemoryServer = new WorkspaceMemoryServer(session.agent_id)
-    mountMcpServer('agent-memory', {
-      type: 'sdk',
-      name: 'agent-memory',
-      instance: workspaceMemoryServer.mcpServer
-    })
+    const workspace = await resolveEditingMemoryWorkspace(session).catch(() => null)
+    if (workspace) {
+      const server = new WorkspaceMemoryServer(async () => {
+        const { sessionService } = await import('../../SessionService')
+        const current = await sessionService.getSession(session.agent_id, session.id)
+        const resolved = current && await resolveEditingMemoryWorkspace(current)
+        return resolved?.key === workspace.key ? resolved : null
+      })
+      mountMcpServer('agent-memory', { type: 'sdk', name: 'agent-memory', instance: server.mcpServer })
+      editingMemoryWorkspace = workspace
+    }
   }
 
   if (autonomousEnabled && hasAuxiliaryDomain) {
@@ -560,6 +606,7 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   return {
-    mountedRuntimeMcpServers
+    mountedRuntimeMcpServers,
+    editingMemoryWorkspace
   }
 }

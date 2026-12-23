@@ -57,7 +57,6 @@ export type Assistant = {
   knowledgeRecognition?: 'off' | 'on'
   regularPhrases?: QuickPhrase[] // Added for regular phrase
   tags?: string[] // 助手标签
-  enableMemory?: boolean
   // for translate. 更好的做法是定义base assistant，把 Assistant 作为多种不同定义 assistant 的联合类型，但重构代价太大
   content?: string
   targetLanguage?: TranslateLanguage
@@ -864,7 +863,6 @@ export const isBuiltinMCPServer = (server: MCPServer): server is BuiltinMCPServe
 export const BuiltinMCPServerNames = {
   flomo: '@cherry/flomo',
   mcpAutoInstall: '@cherry/mcp-auto-install',
-  memory: '@cherry/memory',
   sequentialThinking: '@cherry/sequentialthinking',
   braveSearch: '@cherry/brave-search',
   fetch: '@cherry/fetch',
@@ -873,7 +871,6 @@ export const BuiltinMCPServerNames = {
   python: '@cherry/python',
   didiMCP: '@cherry/didi-mcp',
   browser: '@cherry/browser',
-  nowledgeMem: '@cherry/nowledge-mem',
   hub: '@cherry/hub'
 } as const
 
@@ -1042,20 +1039,7 @@ export type S3Config = {
 export type { Message } from './newMessage'
 export * from './tool'
 
-// Memory Service Types
-// ========================================================================
-export interface MemoryConfig {
-  embeddingDimensions?: number
-  embeddingModel?: Model
-  llmModel?: Model
-  // Dynamically retrieved, not persistently stored
-  embeddingApiClient?: ApiClient
-  customFactExtractionPrompt?: string
-  customUpdateMemoryPrompt?: string
-  /** Indicates whether embedding dimensions are automatically detected */
-  isAutoDimensions?: boolean
-}
-
+/** Legacy semantic memory payload retained for saved tool results and citations. */
 export interface MemoryItem {
   id: string
   memory: string
@@ -1065,53 +1049,6 @@ export interface MemoryItem {
   score?: number
   metadata?: Record<string, any>
 }
-
-export interface MemorySearchResult {
-  results: MemoryItem[]
-  relations?: any[]
-}
-
-export interface MemoryEntity {
-  userId?: string
-  agentId?: string
-  runId?: string
-}
-
-export interface MemorySearchFilters {
-  userId?: string
-  agentId?: string
-  runId?: string
-  [key: string]: any
-}
-
-export interface AddMemoryOptions extends MemoryEntity {
-  metadata?: Record<string, any>
-  filters?: MemorySearchFilters
-  infer?: boolean
-}
-
-export interface MemorySearchOptions extends MemoryEntity {
-  limit?: number
-  filters?: MemorySearchFilters
-}
-
-export interface MemoryHistoryItem {
-  id: number
-  memoryId: string
-  previousValue?: string
-  newValue: string
-  action: 'ADD' | 'UPDATE' | 'DELETE'
-  createdAt: string
-  updatedAt: string
-  isDeleted: boolean
-}
-
-export interface MemoryListOptions extends MemoryEntity {
-  limit?: number
-  offset?: number
-}
-
-export interface MemoryDeleteAllOptions extends MemoryEntity {}
 
 export type EditorView = 'preview' | 'source' | 'read' // 实时,源码,预览
 // ========================================================================

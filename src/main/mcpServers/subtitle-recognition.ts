@@ -39,7 +39,7 @@ const FILE_UPLOAD_OBJECT_KEY_PREFIX = 'vectcut_subtitle_recognition_'
 const FILE_UPLOAD_SIGN_EXPIRES_SECONDS = 60 * 60
 const isHttpLikeUrl = (value: string) => /^https?:\/\//i.test(value)
 
-// 逐词时间戳、气口、标点、语气词候选：识别结果里直接给齐，模型不用再写脚本解析原始 payload。
+// 逐词时间戳、气口、语气词候选直接给齐；上屏台词与原始识别回包分别保存。
 const TRANSCRIPT_MIN_GAP_MS = 300
 // 超过这个体积的结果会被 harness 落盘成指针，而指针会让模型回去用 Bash/jq，所以只在内联后仍放得下时才内联。
 const INLINE_RESULT_LIMIT_BYTES = 16 * 1024
@@ -51,7 +51,48 @@ const TRANSCRIPT_ARTIFACT_PATHS = {
   srt: 'transcript.srt'
 } as const
 const FILLER_TOKENS = new Set(['嗯', '呃', '额', '唔', 'uh', 'um', 'er', 'erm'])
-const WORD_CHAR = /[\p{L}\p{N}]/u
+const WORD_CHAR = /[\p{L}\p{M}\p{N}]/u
+const CAPTION_PUNCTUATION = /[,.!?;:，。！？；：、．｡､…‥—–“”‘’「」『』《》〈〉【】〔〕（）()\[\]"']+/gu
+const APOSTROPHE_LETTER = /[\p{Script=Latin}\p{M}]/u
+const LATIN_OR_DIGIT = /[\p{Script=Latin}\p{Nd}]/u
+const DIGIT = /\p{Nd}/u
+
+function cleanCaptionText(text: string) {
+  return text.replace(CAPTION_PUNCTUATION, (mark, index) => {
+    const before = text[index - 1] ?? ''
+    const after = text[index + mark.length] ?? ''
+    if (/^[.,:．，：]$/u.test(mark) && DIGIT.test(before) && DIGIT.test(after)) return mark
+    if (/^[’']$/u.test(mark) && APOSTROPHE_LETTER.test(before) && APOSTROPHE_LETTER.test(after)) return mark
+    // Some ASR results use punctuation as the only separator between Latin words.
+    return LATIN_OR_DIGIT.test(before) && LATIN_OR_DIGIT.test(after) ? ' ' : ''
+  })
+}
+
+function cleanCaptionSrt(srt: string) {
+  const lines = srt.split(/(\r\n|\n|\r)/)
+  let inCue = false
+  let text = ''
+  let endMs = 0
+  for (let index = 0; index < lines.length; index += 2) {
+    const line = lines[index]
+    const eol = lines[index + 1] ?? ''
+    if (!line.trim()) inCue = false
+    if (inCue) {
+      const cleaned = cleanCaptionText(line)
+      // A blank text line would start a new SRT block and swallow the next line of speech.
+      if (cleaned.trim()) text += cleaned + eol
+    } else {
+      text += line + eol
+      const timing = /^\s*\d+:\d{2}:\d{2}[,.]\d{1,3}\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})/.exec(line)
+      inCue = Boolean(timing)
+      if (timing) {
+        const [, hours, minutes, seconds, milliseconds] = timing
+        endMs = Math.max(endMs, ((+hours * 60 + +minutes) * 60 + +seconds) * 1000 + Number(milliseconds.padEnd(3, '0')))
+      }
+    }
+  }
+  return { text, endMs }
+}
 
 type TranscriptWord = {
   i: number
@@ -67,29 +108,28 @@ function readMilliseconds(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
-/** 把带标点的整段文本按字符对齐回逐词序列：返回每个词的前置空格与后置标点，对不齐就整体放弃。 */
-function alignPunctuation(text: string, words: string[]): { punctAfter: string; spaceBefore: boolean }[] | null {
-  const positions: number[] = []
-  for (let index = 0; index < text.length; index += 1) {
-    if (WORD_CHAR.test(text[index])) positions.push(index)
+/** 从识别原文找回词间空格，忽略对齐时的标点差异，不把标点加回字幕。 */
+function alignWordSpacing(text: string, words: string[]): boolean[] | null {
+  const characters: { char: string; index: number }[] = []
+  let index = 0
+  for (const char of text) {
+    if (WORD_CHAR.test(char)) characters.push({ char, index })
+    index += char.length
   }
-  const starts: number[] = []
-  const ends: number[] = []
+  const spaces: boolean[] = []
   let cursor = 0
+  let previousEnd = 0
   for (const word of words) {
-    const chars = Array.from(word)
-    const slice = positions.slice(cursor, cursor + chars.length)
-    if (slice.length !== chars.length || chars.some((char, offset) => text[slice[offset]] !== char)) return null
-    starts.push(slice[0])
-    ends.push(slice[slice.length - 1])
+    const chars = Array.from(word).filter(char => WORD_CHAR.test(char))
+    if (!chars.length) { spaces.push(false); continue }
+    const slice = characters.slice(cursor, cursor + chars.length)
+    if (slice.length !== chars.length || chars.some((char, offset) => slice[offset].char !== char)) return null
+    spaces.push(/\s/.test(text.slice(previousEnd, slice[0].index)))
+    const last = slice[slice.length - 1]
+    previousEnd = last.index + last.char.length
     cursor += chars.length
   }
-  if (cursor !== positions.length) return null
-  return words.map((_word, index) => {
-    const leading = text.slice(index === 0 ? 0 : ends[index - 1] + 1, starts[index])
-    const trailing = text.slice(ends[index] + 1, index + 1 < words.length ? starts[index + 1] : text.length)
-    return { punctAfter: trailing.trim(), spaceBefore: /\s/.test(leading) }
-  })
+  return cursor === characters.length ? spaces : null
 }
 
 type TranscriptRawPayload = {
@@ -98,6 +138,7 @@ type TranscriptRawPayload = {
 }
 
 type TranscriptSource = {
+  content?: unknown
   raw?: TranscriptRawPayload
   srt?: unknown
   result?: { raw?: TranscriptRawPayload; srt?: unknown }
@@ -109,10 +150,11 @@ function buildTranscriptAnalysis(result: unknown) {
   const nested = source.result && typeof source.result === 'object' ? source.result : undefined
   const raw = nested?.raw ?? source.raw
   const payload = raw?.result
+  const rawSrt = typeof nested?.srt === 'string' ? nested.srt : typeof source.srt === 'string' ? source.srt : ''
+  const { text: srt, endMs: srtEndMs } = cleanCaptionSrt(rawSrt)
   const utterances = Array.isArray(payload?.utterances) ? (payload.utterances as Record<string, unknown>[]) : []
-  if (!utterances.length) return undefined
 
-  const text = typeof payload?.text === 'string' ? payload.text : ''
+  const text = cleanCaptionText(typeof payload?.text === 'string' ? payload.text : typeof source.content === 'string' ? source.content : '')
   const words: TranscriptWord[] = []
   const utteranceSummaries: Record<string, unknown>[] = []
   let untimedWords = 0
@@ -121,7 +163,8 @@ function buildTranscriptAnalysis(result: unknown) {
     const wordFrom = words.length
     const tokens = Array.isArray(utterance?.words) ? (utterance.words as Record<string, unknown>[]) : []
     for (const token of tokens) {
-      const tokenText = typeof token?.text === 'string' ? token.text.trim() : ''
+      const originalText = typeof token?.text === 'string' ? token.text : ''
+      const tokenText = cleanCaptionText(originalText).trim()
       if (!tokenText) continue
       const start = readMilliseconds(token?.start_time)
       const end = readMilliseconds(token?.end_time)
@@ -136,27 +179,26 @@ function buildTranscriptAnalysis(result: unknown) {
         end: Math.round(end),
         utterance: utteranceIndex,
         punct_after: '',
-        space_before: false
+        space_before: /^\s/.test(originalText)
       })
     }
+    const utteranceText = typeof utterance?.text === 'string' ? cleanCaptionText(utterance.text) : ''
+    const utteranceWords = words.slice(wordFrom)
+    const spaces = utteranceText && alignWordSpacing(utteranceText, utteranceWords.map(word => word.text))
+    if (spaces) utteranceWords.forEach((word, index) => { word.space_before ||= spaces[index] })
     utteranceSummaries.push({
       i: utteranceIndex,
       start: Math.round(readMilliseconds(utterance?.start_time) ?? words[wordFrom]?.start ?? 0),
       end: Math.round(readMilliseconds(utterance?.end_time) ?? words[words.length - 1]?.end ?? 0),
-      text: typeof utterance?.text === 'string' ? utterance.text : '',
+      text: utteranceText,
       word_from: wordFrom,
       word_to: words.length - 1
     })
   })
-  if (!words.length) return undefined
+  if (!words.length && !srtEndMs) return undefined
 
-  const aligned = text ? alignPunctuation(text, words.map((word) => word.text)) : null
-  if (aligned) {
-    words.forEach((word, index) => {
-      word.punct_after = aligned[index].punctAfter
-      word.space_before = aligned[index].spaceBefore
-    })
-  }
+  const spaces = text && alignWordSpacing(text, words.map(word => word.text))
+  if (spaces) words.forEach((word, index) => { word.space_before ||= spaces[index] })
 
   const gaps: Record<string, unknown>[] = []
   for (let index = 1; index < words.length; index += 1) {
@@ -184,7 +226,7 @@ function buildTranscriptAnalysis(result: unknown) {
     fillerCandidates.push({ i: word.i, text: word.text, start: word.start, end: word.end, reason })
   })
 
-  const durationMs = Math.round(readMilliseconds(raw?.audio_info?.duration) ?? words[words.length - 1].end)
+  const durationMs = Math.round(readMilliseconds(raw?.audio_info?.duration) ?? words.at(-1)?.end ?? srtEndMs)
   const speechMs = words.reduce((total, word) => total + (word.end - word.start), 0)
 
   return {
@@ -194,9 +236,9 @@ function buildTranscriptAnalysis(result: unknown) {
     speech_ms: speechMs,
     silence_ms: Math.max(0, durationMs - speechMs),
     min_gap_ms: TRANSCRIPT_MIN_GAP_MS,
-    punctuation_aligned: Boolean(aligned),
+    punctuation_aligned: false,
     text,
-    srt: typeof nested?.srt === 'string' ? nested.srt : typeof source.srt === 'string' ? source.srt : '',
+    srt,
     utterances: utteranceSummaries,
     words,
     gaps,
@@ -209,7 +251,7 @@ type SubtitleRecognitionEffectMode = (typeof SUBTITLE_RECOGNITION_EFFECT_MODES)[
 const SUBMIT_SUBTITLE_RECOGNITION_TASK_TOOL: Tool = {
   name: 'submit_subtitle_recognition_task',
   description:
-    'Run subtitle recognition on an audio or video source and wait until the same tool call finishes. The source may be an HTTP(S) link, a file:// URL, or an absolute local file path; video is accepted and only its audio track is used, so a source without an audio track fails. Remote media is downloaded first. All media is duration-checked (maximum 2 hours), converted to a compact MP3 audio track, then uploaded internally for recognition using an OSS signed URL. This extracts subtitle text and timed segments only, without writing anything back into a draft. The result carries a ready-made transcript block under `transcript`: words[] (per-word start/end in ms with punctuation re-attached), utterances[], gaps[] (silences of 300 ms or more), filler_candidates[] and srt. It is inlined when the result stays small; otherwise `transcript_paths` names those same fields inside the workspace artifact. Use those fields as they are; do not write scripts to re-parse the raw recognition payload under `result`.',
+    'Run subtitle recognition on an audio or video source and wait until the same tool call finishes. The source may be an HTTP(S) link, a file:// URL, or an absolute local file path; video is accepted and only its audio track is used, so a source without an audio track fails. Remote media is downloaded first. All media is duration-checked (maximum 2 hours), converted to a compact MP3 audio track, then uploaded internally for recognition using an OSS signed URL. This extracts subtitle text and timed segments only, without writing anything back into a draft. The result carries a ready-made transcript block under `transcript`: words[] (per-word start/end in ms), utterances[], gaps[] (silences of 300 ms or more), filler_candidates[] and srt. These caption-ready fields omit sentence punctuation; keep them as returned when creating captions. It is inlined when the result stays small; otherwise `transcript_paths` names those same fields inside the workspace artifact. Use those fields as they are; do not write scripts to re-parse the raw recognition payload under `result`.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -867,7 +909,7 @@ class SubtitleRecognitionServer {
       progress: finalResult.progress,
       success: isError ? false : finalResult.success,
       status: finalResult.status,
-      content: typeof finalResult.result?.content === 'string' ? finalResult.result.content : '',
+      content: typeof finalResult.result?.content === 'string' ? cleanCaptionText(finalResult.result.content) : '',
       recognition_mode: finalResult.mode,
       recognition_url: finalResult.url,
       task_id: undefined

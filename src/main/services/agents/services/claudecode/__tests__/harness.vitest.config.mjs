@@ -23,6 +23,7 @@ export default defineConfig({
       'src/main/services/agents/services/claudecode/__tests__/models-service-cache.test.ts',
       'src/main/services/agents/services/claudecode/__tests__/model-api-metadata.test.ts',
       'src/main/services/agents/services/claudecode/__tests__/user-questions.test.ts',
+      'src/main/services/agents/services/claudecode/__tests__/video-audio-review.test.ts',
       'src/main/services/agents/services/claudecode/__tests__/tool-surface.test.ts',
       'src/preload/__tests__/requestReuse.test.ts',
       'src/main/services/agents/services/claudecode/__tests__/image-generation-action.test.ts',

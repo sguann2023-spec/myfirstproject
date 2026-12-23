@@ -106,6 +106,7 @@
       "other": "其他",
       "previous": "上一个",
       "submit": "提交",
+      "submitRejected": "答案未通过校验：{{reason}}",
       "title": "来自 Agent 的问题"
     },
     "cherryClaw": {
@@ -2814,7 +2815,9 @@
             "web_search": "联网搜索"
           },
           "seed_audio": {
-            "generate_seed_audio": "生成音频"
+            "generate_seed_audio": "生成音频",
+            "dub_seed_audio": "视频翻配",
+            "separate_seed_audio": "音频分轨"
           },
           "skills": {
             "skills": "技能管理"
@@ -7434,6 +7437,22 @@
   "previewTab": {
     "newTab": "新标签页",
     "mySkills": "我的技能",
+    "editingMemory": {
+      "title": "记忆与进化",
+      "updatedAt": "更新于 {{time}}",
+      "expand": "展开",
+      "collapse": "收起",
+      "more": "另有 {{count}} 条记忆",
+      "categories": {
+        "hook": "开场",
+        "structure": "结构",
+        "pacing": "节奏",
+        "captions": "字幕",
+        "visuals": "画面",
+        "audio": "声音",
+        "workflow": "工作流程"
+      }
+    },
     "open": "打开",
     "openItem": "打开{{name}}",
     "workspace": {

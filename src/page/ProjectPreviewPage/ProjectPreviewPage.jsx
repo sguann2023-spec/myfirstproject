@@ -1,7 +1,8 @@
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Player } from '@remotion/player';
 import { Internals } from 'remotion';
-import { ProjectVideo, segmentFrameWindow } from '../../main/mcpServers/vectcut-project/remotion';
+import { ProjectVideo, projectTransitionWindows, segmentFrameWindow, segmentPictureAlpha } from '../../main/mcpServers/vectcut-project/remotion';
 import './ProjectPreviewPage.css';
 
 const ipc = () => window.electron?.ipcRenderer || window.require?.('electron')?.ipcRenderer;
@@ -37,23 +38,28 @@ const trackPresented = (el) => {
   };
   el.requestVideoFrameCallback(step);
 };
-const videoPresented = (el, epoch) => !('requestVideoFrameCallback' in el)
-  || (el.__vectcutPresentedAt ?? -1) > epoch;
+const PRESENTATION_GRACE_MS = 180;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const beforeDeadline = (promise, deadline, signal, reason) => new Promise((resolve, reject) => {
+  if (signal.aborted) { reject(signal.reason); return; }
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) { reject(new Error(reason)); return; }
+  const finish = (fn, value) => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+    fn(value);
+  };
+  const abort = () => finish(reject, signal.reason);
+  const timer = setTimeout(() => finish(reject, new Error(reason)), remaining);
+  signal.addEventListener('abort', abort, { once: true });
+  promise.then(value => finish(resolve, value), error => finish(reject, error));
+});
 
 // 成功和失败都留现场：失败时只有主进程一句报错不够定位，视频层状态必须随报错一起留下。
-const recordSettleDebug = ({ videos = [], ...entry }) => {
+const recordSettleDebug = (entry) => {
   const debug = (window.__vectcutSettleDebug ??= []);
-  debug.push({
-    ...entry,
-    visibility: document.visibilityState,
-    videos: videos.map(el => ({
-      currentTime: el.currentTime,
-      readyState: el.readyState,
-      seeking: el.seeking,
-      mediaTime: el.__vectcutPresentedTime ?? null,
-      presentedAt: el.__vectcutPresentedAt ?? null
-    }))
-  });
+  debug.push({ ...entry, visibility: document.visibilityState });
   if (debug.length > 8) debug.shift();
 };
 
@@ -107,56 +113,82 @@ const AudioBridge = () => {
 };
 const PreviewComposition = (props) => <><AudioBridge /><ProjectVideo {...props} /></>;
 
-/** 等 Player 的帧号、字体、媒体元素和代码图层都真的到位，截图才不会拍到黑帧或上一次 seek 的画面。 */
-const waitSettled = async (player, frame, { epoch, expectedVideos, frameTime }) => {
-  const deadline = Date.now() + SETTLE_TIMEOUT_MS;
-  await document.fonts.ready;
-  let videos = [];
-  for (;;) {
-    const media = [...(player.getContainerNode()?.querySelectorAll('video, audio') ?? [])].filter(el => !isHidden(el));
-    const seeking = media.some(el => el.seeking);
-    const loaded = media.every(el => el.readyState >= 2);
-    media.forEach(el => { if (el.tagName === 'VIDEO') trackPresented(el); });
-    videos = media.filter(el => el.tagName === 'VIDEO');
-    // 空数组的 every 恒真：视频元素还没挂载时必须继续等，否则截到没有视频层的黑底。
-    const presented = videos.length >= expectedVideos && videos.every(el => videoPresented(el, epoch));
-    // seek 的呈现可能早于 rVFC 注册：paused 视频之后不再产新帧，回调永远不来。
-    // currentTime 已停在目标帧且解码就绪时，短暂等待后承认呈现，不让截图干等 8 秒。
-    const positioned = videos.length >= expectedVideos && videos.every(el => Math.abs(el.currentTime - frameTime) < 0.06);
-    const missedPresentation = !presented && positioned && (epoch === -1 || performance.now() - epoch > 250);
-    const codeReady = (window.__vectcutCodeLoads || []).every(entry => entry.done);
-    const captionReady = (window.__vectcutCaptionLoads || []).every(entry => entry.done);
-    const fontsReady = !!window.__vectcutProjectFontGate?.done;
-    if (!seeking && loaded && (presented || missedPresentation) && codeReady && captionReady && fontsReady && player.getCurrentFrame() === frame) break;
-    if (Date.now() > deadline) {
-      const fail = (reason) => {
-        recordSettleDebug({ reason, frame, expectedVideos, epoch, playerFrame: player.getCurrentFrame(), videos });
-        throw new Error(reason);
-      };
-      if (seeking) fail('预览素材 seek 超时');
-      if (!fontsReady) fail('预览字体加载超时');
-      if (!captionReady) fail('字幕动画字体加载超时');
-      if (videos.length < expectedVideos) fail('预览视频层未挂载');
-      if (!presented) {
-        // 整窗被遮挡时合成器停帧，rVFC 永远不回调；报遮挡让主进程把窗口救到前台再重试。
-        if (document.visibilityState !== 'visible') fail('预览窗口被遮挡，画面停帧');
-        // mediaTime 已对齐说明帧其实呈现过（遮挡刚发生），放行而不是干等报错。
-        // rVFC 注册晚于 seek 呈现时 paused 视频不再有新帧：currentTime 已停在目标帧也算到位。
-        const aligned = videos.every(el => Math.abs((el.__vectcutPresentedTime ?? -1) - el.currentTime) < 0.06
-          || Math.abs(el.currentTime - frameTime) < 0.06);
-        if (!aligned) fail('预览视频帧未呈现');
+/** Wait for the committed composition and its visible source frames, not preloaded or hidden clips. */
+const waitSettled = async (player, frame, { epoch, videoIds, transitionPictures, signal, withAudio }) => {
+  const deadline = performance.now() + SETTLE_TIMEOUT_MS;
+  let reason = '预览目标帧未就绪';
+  let alignedSince = null;
+  let snapshot = [];
+  const debug = error => recordSettleDebug({ reason: error?.message, frame, videoIds, epoch, playerFrame: player.getCurrentFrame(), media: snapshot });
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const now = performance.now();
+      const container = player.getContainerNode();
+      const frameCommitted = () => container?.querySelector('[data-vectcut-preview-frame]')?.dataset.vectcutPreviewFrame === String(frame);
+      const pictures = new Set([...(container?.querySelectorAll('[data-vectcut-transition-picture]') ?? [])]
+        .map(el => el.dataset.vectcutTransitionPicture));
+      const videos = [...(container?.querySelectorAll('video') ?? [])].filter(el => !isHidden(el));
+      const sources = videos.map(el => {
+        trackPresented(el);
+        const marker = el.closest('[data-vectcut-expected-media-seconds]');
+        const expected = marker ? Math.min(Number(marker.dataset.vectcutExpectedMediaSeconds), el.duration || Infinity) : null;
+        const inPosition = expected === null || Math.abs(el.currentTime - expected) <= 0.012;
+        // A video frame contains the source time up to its next PTS; allow one source frame
+        // plus a little jitter here, but never accept a callback for a different seek position.
+        const presented = (el.__vectcutPresentedAt ?? -1) > epoch
+          && (expected === null || Math.abs(el.__vectcutPresentedTime - expected) < 0.055);
+        return { el, id: marker?.dataset.vectcutVideoId, expected, inPosition, presented };
+      });
+      const scopedAudio = withAudio ? [...(container?.querySelectorAll('audio') ?? [])].filter(el => !isHidden(el)) : [];
+      const media = [...videos, ...scopedAudio];
+      snapshot = sources.map(({ el, id, expected }) => ({
+        id, expected, currentTime: el.currentTime, mediaTime: el.__vectcutPresentedTime ?? null,
+        seeking: el.seeking, readyState: el.readyState, networkState: el.networkState, error: el.error?.code,
+        seekable: Array.from({ length: el.seekable.length }, (_, i) => [el.seekable.start(i), el.seekable.end(i)])
+      })).concat(scopedAudio.map(el => ({ type: 'audio', currentTime: el.currentTime, seeking: el.seeking, readyState: el.readyState, error: el.error?.code })));
+      const code = window.__vectcutCodeLoads || [];
+      const captions = window.__vectcutCaptionLoads || [];
+      const font = window.__vectcutProjectFontGate;
+      if (media.some(el => el.error)) throw new Error('预览素材解码失败');
+      if (document.visibilityState !== 'visible') throw new Error('预览窗口被遮挡，画面停帧');
+      if (player.getCurrentFrame() !== frame || !frameCommitted()) reason = '预览播放器未到达目标帧';
+      else if (!transitionPictures.every(id => pictures.has(id))) reason = '转场画面未挂载';
+      else if (!videoIds.every(id => sources.some(source => source.id === id))) reason = '预览视频层未挂载';
+      else if (media.some(el => el.seeking)) reason = '预览素材 seek 超时';
+      else if (media.some(el => el.readyState < 2)) reason = '预览素材解码超时';
+      else if (!font?.done || document.fonts.status === 'loading') reason = '预览字体加载超时';
+      else if (!captions.every(entry => entry.done)) reason = '字幕动画字体加载超时';
+      else if (!code.every(entry => entry.done)) reason = '预览代码图层加载超时';
+      else if (!sources.every(source => source.inPosition)) reason = '预览素材未到达目标帧';
+      else {
+        alignedSince ??= now;
+        if (sources.every(source => source.presented) || now - alignedSince >= PRESENTATION_GRACE_MS) {
+          await beforeDeadline(Promise.all([...code, ...captions, font].map(entry => entry.promise)), deadline, signal, '预览图层加载超时');
+          await beforeDeadline(nextPaint(), deadline, signal, '预览绘制超时');
+          if (document.visibilityState !== 'visible') throw new Error('预览窗口被遮挡，画面停帧');
+          if (player.getCurrentFrame() !== frame || !frameCommitted() || sources.some(({ el, expected }) => !el.isConnected || el.seeking
+            || el.readyState < 2 || (expected !== null && Math.abs(el.currentTime - expected) > 0.012))) {
+            throw new Error('预览目标帧在绘制时发生变化');
+          }
+          debug();
+          return;
+        }
+        reason = '预览视频帧未呈现';
       }
-      break;
+      if (reason !== '预览视频帧未呈现') alignedSince = null;
+      if (now >= deadline) throw new Error(reason);
+      await sleep(Math.min(35, deadline - now));
     }
-    await new Promise(resolve => setTimeout(resolve, 40));
+  } catch (error) {
+    debug(error);
+    const detail = snapshot.filter(el => el.seeking || el.readyState < 2 || el.error).slice(0, 4);
+    if (detail.length && !signal.aborted) {
+      const state = detail.map(el => `${el.id || el.type || 'video'}: ${el.currentTime.toFixed(3)}/${el.expected?.toFixed(3) ?? '?'}s, ready=${el.readyState}, seeking=${el.seeking}`).join('; ');
+      throw new Error(`${error.message}（工程帧 ${frame}；${state}）`);
+    }
+    throw error;
   }
-  await Promise.all([
-    ...(window.__vectcutCodeLoads || []).map(entry => entry.promise),
-    ...(window.__vectcutCaptionLoads || []).map(entry => entry.promise),
-    window.__vectcutProjectFontGate?.promise
-  ]);
-  await nextPaint();
-  recordSettleDebug({ frame, expectedVideos, videos });
 };
 
 const ProjectPreviewPage = () => {
@@ -165,7 +197,10 @@ const ProjectPreviewPage = () => {
   const [playbackRate, setPlaybackRate] = useState(1);
   const [monitorVolume, setMonitorVolume] = useState(1);
   const playerRef = useRef(null);
-  const recordingRef = useRef(null);
+  const operationRef = useRef(null);
+  const leaseRef = useRef(null);
+  const refreshRef = useRef(null);
+  const revisionRef = useRef(null);
   const rateRef = useRef(1);
   const volumeRef = useRef(1);
 
@@ -209,7 +244,8 @@ const ProjectPreviewPage = () => {
     for (let attempt = 0; ; attempt++) {
       try {
         const next = await invoke('vectcut-project:preview-load');
-        setPreview(next);
+        flushSync(() => setPreview(next));
+        revisionRef.current = next.revision;
         return next;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -238,107 +274,112 @@ const ProjectPreviewPage = () => {
     return () => observer.disconnect();
   }, []);
 
-  // project.json 由 MCP 毫秒级改写，窗口按 mtime 轮询跟进，不做人工刷新入口。
+  // Keep the same media URLs until the entire capture (not just seek) is finished.
   useEffect(() => {
     let active = true;
-    const timer = setInterval(() => {
-      invoke('vectcut-project:preview-revision').then(revision => {
-        if (active && preview && revision !== preview.revision) return load();
-        return undefined;
-      }).catch(() => undefined);
+    const timer = setInterval(async () => {
+      if (leaseRef.current || operationRef.current || refreshRef.current || !preview) return;
+      try {
+        const revision = await invoke('vectcut-project:preview-revision');
+        if (!active || leaseRef.current || operationRef.current || refreshRef.current || revision === preview.revision) return;
+        const refresh = load();
+        refreshRef.current = refresh;
+        try { await refresh; } finally { refreshRef.current = null; }
+      } catch { /* A later poll retries the load. */ }
     }, 400);
     return () => { active = false; clearInterval(timer); };
   }, [preview, load]);
 
   const frameAt = useCallback((time) => Math.min(durationInFrames - 1, Math.max(0, Math.round(time * fps))), [durationInFrames, fps]);
 
-  // 该时刻应挂载的视频层数量：waitSettled 用它堵住「视频元素还没挂载、空检查恒真」的黑帧窗口。
-  // 必须按合成实际画的那一帧的窗口数，否则拼接处会多等一层不存在的视频，或少等一层真在加载的视频。
-  const expectedVideosAt = useCallback((time) => {
-    if (!props) return 0;
-    const frame = frameAt(time);
-    const videoIds = new Set(props.project.materials.videos.filter(item => item.type === 'video').map(item => item.id));
-    return props.project.tracks.reduce((count, track) => count + track.segments.filter(segment => {
-      if (!videoIds.has(segment.material_id) || !props.assets[segment.material_id]) return false;
+  const expectedMediaAt = useCallback((frame) => {
+    if (!props) return { videoIds: [], transitionPictures: [] };
+    const transitions = projectTransitionWindows(props.project, fps, props.assets).filter(({ from, to }) => frame >= from && frame < to);
+    const replaced = new Set(transitions.flatMap(({ outgoing, incoming }) => [outgoing.id, incoming.id]));
+    const videoMaterials = new Set(props.project.materials.videos.filter(item => item.type === 'video').map(item => item.id));
+    const isVideo = segment => videoMaterials.has(segment.material_id) && props.assets[segment.material_id];
+    const videoIds = props.project.tracks.flatMap(track => track.segments.filter(segment => {
+      if (replaced.has(segment.id) || !isVideo(segment) || segmentPictureAlpha(segment, frame / fps * 1_000_000) === 0) return false;
       const { from, durationInFrames } = segmentFrameWindow(segment, fps);
       return frame >= from && frame < from + durationInFrames;
-    }).length, 0);
-  }, [props, frameAt, fps]);
+    }).map(segment => segment.id));
+    return { videoIds, transitionPictures: transitions.map(({ incoming }) => incoming.id) };
+  }, [props, fps]);
 
-  const settleAt = useCallback(async (time) => {
+  const settleAt = useCallback(async (time, signal, withAudio = false) => {
+    signal.throwIfAborted();
     const player = playerRef.current;
     if (!player) throw new Error('预览播放器尚未就绪');
     player.pause();
     const frame = frameAt(time);
-    // 同帧 seek 不会触发新的呈现回调，epoch 取 -1 承认既有呈现；真实 seek 才要求其后有新帧呈现。
     const epoch = player.getCurrentFrame() === frame ? -1 : performance.now();
     player.seekTo(frame);
-    await waitSettled(player, frame, { epoch, expectedVideos: expectedVideosAt(time), frameTime: time });
+    await waitSettled(player, frame, { epoch, ...expectedMediaAt(frame), signal, withAudio });
     return frame;
-  }, [frameAt, expectedVideosAt]);
+  }, [frameAt, expectedMediaAt]);
 
-  const playUntil = useCallback((to, timeoutMs) => new Promise((resolve, reject) => {
+  const playUntil = useCallback((to, timeoutMs, signal) => new Promise((resolve, reject) => {
     const player = playerRef.current;
     const target = frameAt(to);
     const cleanup = () => {
       clearTimeout(timer);
       player.removeEventListener('frameupdate', onFrame);
       player.removeEventListener('ended', onEnded);
-    };
-    const onFrame = ({ detail }) => {
-      if (detail.frame < target) return;
-      cleanup();
+      signal.removeEventListener('abort', onAbort);
       player.pause();
-      resolve();
     };
+    const onFrame = ({ detail }) => { if (detail.frame >= target) { cleanup(); resolve(); } };
     const onEnded = () => { cleanup(); resolve(); };
-    const timer = setTimeout(() => {
-      cleanup();
-      player.pause();
-      reject(new Error('预览播放超时'));
-    }, timeoutMs);
+    const onAbort = () => { cleanup(); reject(signal.reason); };
+    const timer = setTimeout(() => { cleanup(); reject(new Error('预览播放超时')); }, timeoutMs);
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener('abort', onAbort, { once: true });
     player.addEventListener('frameupdate', onFrame);
     player.addEventListener('ended', onEnded);
     player.play();
   }), [frameAt]);
 
-  const record = useCallback(async ({ from, to, fps: recordFps, rate: recordRate }) => {
-    if (recordingRef.current) throw new Error('已有录屏在进行中');
+  const record = useCallback(async ({ from, to, fps: recordFps, rate: recordRate, lease }, signal) => {
     const audioContext = sharedAudio?.audioContext;
     const masterGain = sharedAudio?.gainNode;
     if (!audioContext || !masterGain) throw new Error('预览音频尚未就绪，无法录到声音');
-    // 录屏倍速由指令给定（默认 1×），人工预览选中的倍速不参与；录完恢复原值。
     const previousRate = rateRef.current;
     const previousVolume = volumeRef.current;
-    const rate = applyRate(recordRate ?? 1);
-    applyVolume(1);
-    await nextPaint();
-    await settleAt(from);
-    // 主进程把 getDisplayMedia 锁定到本窗口这一帧，录不到桌面，也不带标题栏。
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: recordFps }, audio: false });
-    const mixdown = audioContext.createMediaStreamDestination();
-    masterGain.connect(mixdown);
-    for (const track of mixdown.stream.getAudioTracks()) stream.addTrack(track);
-    const mimeType = recorderMimeType();
-    const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
-    const chunks = [];
-    recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
-    const stopped = new Promise(resolve => { recorder.onstop = resolve; });
-    recordingRef.current = recorder;
+    let stream, mixdown, recorder;
     try {
+      const rate = applyRate(recordRate ?? 1);
+      applyVolume(1);
+      await beforeDeadline(nextPaint(), performance.now() + SETTLE_TIMEOUT_MS, signal, '预览绘制超时');
+      await settleAt(from, signal, true);
+      await beforeDeadline(invoke('vectcut-project:preview-record-source', lease), performance.now() + 4_000, signal, '预览录屏来源确认超时');
+      const capture = navigator.mediaDevices.getDisplayMedia({ video: { frameRate: recordFps }, audio: false });
+      try {
+        stream = await beforeDeadline(capture, performance.now() + 5_000, signal, '预览录屏媒体流超时');
+      } catch (error) {
+        void capture.then(late => late.getTracks().forEach(track => track.stop()), () => undefined);
+        throw error;
+      }
+      signal.throwIfAborted();
+      mixdown = audioContext.createMediaStreamDestination();
+      masterGain.connect(mixdown);
+      for (const track of mixdown.stream.getAudioTracks()) stream.addTrack(track);
+      recorder = new MediaRecorder(stream, { mimeType: recorderMimeType(), videoBitsPerSecond: 8_000_000 });
+      const chunks = [];
+      recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
+      const stopped = new Promise(resolve => { recorder.onstop = resolve; });
       recorder.start(200);
-      await playUntil(to, Math.max(10_000, ((to - from) * 1000) / rate + 15_000));
-      // 末尾多留一帧的时间，避免最后一帧还没进编码器就停止。
-      await new Promise(resolve => setTimeout(resolve, 120));
+      await playUntil(to, Math.max(10_000, ((to - from) * 1000) / rate + 15_000), signal);
+      await sleep(120);
+      signal.throwIfAborted();
       recorder.stop();
-      await stopped;
+      await beforeDeadline(stopped, performance.now() + 3_000, signal, '预览录屏结束超时');
       const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+      if (!blob.size) throw new Error('预览录屏没有采集到视频');
       return { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: blob.type };
     } finally {
-      if (recorder.state !== 'inactive') recorder.stop();
-      recordingRef.current = null;
-      masterGain.disconnect(mixdown);
-      stream.getTracks().forEach(track => track.stop());
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      if (mixdown) masterGain.disconnect(mixdown);
+      stream?.getTracks().forEach(track => track.stop());
       applyRate(previousRate);
       applyVolume(previousVolume);
     }
@@ -346,7 +387,7 @@ const ProjectPreviewPage = () => {
 
   // 指令监听只注册一次：重复注册会让上一次 props 为空的旧监听先回 ready:false，主进程永远等不到就绪。
   const commandContext = useRef(null);
-  commandContext.current = { settleAt, record, fps, duration, props, applyRate, applyVolume };
+  commandContext.current = { settleAt, record, fps, duration, props, applyRate, applyVolume, load };
 
   useEffect(() => {
     const bridge = ipc();
@@ -354,13 +395,49 @@ const ProjectPreviewPage = () => {
     // 热更新/刷新重挂载本页后，主进程在途指令等不到回执；上报重置让它立即中断并重试。
     bridge.send('vectcut-project:preview-reset');
     const handler = async (_event, message) => {
-      const { settleAt: seek, record: capture, fps: rate, duration: total, props: loaded, applyRate: setRate, applyVolume: setVolume } = commandContext.current;
+      const { fps: rate, duration: total, props: loaded, applyRate: setRate, applyVolume: setVolume } = commandContext.current;
       const reply = (payload) => bridge.send('vectcut-project:preview-reply', { id: message.id, ...payload });
       try {
         const player = playerRef.current;
         let result;
-        if (message.type === 'seek') result = { frame: await seek(message.time) };
-        else if (message.type === 'record') result = await capture(message);
+        if (message.type === 'cancel') {
+          if (operationRef.current?.id === message.operationId) operationRef.current.controller.abort(new Error('预览操作已中止'));
+          return;
+        }
+        if (message.type === 'reserve') {
+          if (leaseRef.current) throw new Error('预览正在抓图或录屏');
+          leaseRef.current = message.lease;
+          try {
+            const deadline = performance.now() + SETTLE_TIMEOUT_MS;
+            const signal = AbortSignal.timeout(SETTLE_TIMEOUT_MS);
+            const refresh = refreshRef.current;
+            if (refresh) await beforeDeadline(refresh, deadline, signal, '预览工程加载超时');
+            const revision = await beforeDeadline(invoke('vectcut-project:preview-revision'), deadline, signal, '预览工程版本读取超时');
+            if (revision !== revisionRef.current) {
+              const loadLatest = commandContext.current.load();
+              refreshRef.current = loadLatest;
+              void loadLatest.finally(() => { if (refreshRef.current === loadLatest) refreshRef.current = null; }).catch(() => undefined);
+              await beforeDeadline(loadLatest, deadline, signal, '预览工程加载超时');
+            }
+          } catch (error) {
+            if (leaseRef.current === message.lease) leaseRef.current = null;
+            throw error;
+          }
+          result = {};
+        } else if (message.type === 'release') {
+          if (leaseRef.current === message.lease) leaseRef.current = null;
+          result = {};
+        } else if (message.type === 'seek' || message.type === 'record') {
+          if (operationRef.current || (leaseRef.current && leaseRef.current !== message.lease)) throw new Error('预览正在抓图或录屏');
+          const controller = new AbortController();
+          operationRef.current = { id: message.id, controller };
+          try {
+            const context = commandContext.current;
+            result = message.type === 'seek' ? { frame: await context.settleAt(message.time, controller.signal) } : await context.record(message, controller.signal);
+          } finally {
+            operationRef.current = null;
+          }
+        } else if (message.type !== 'state' && (operationRef.current || leaseRef.current)) throw new Error('预览正在抓图或录屏');
         else if (message.type === 'play') { player?.play(); result = { playing: true }; }
         else if (message.type === 'pause') { player?.pause(); result = { playing: false }; }
         else if (message.type === 'rate') result = { rate: setRate(message.rate) };
@@ -382,7 +459,10 @@ const ProjectPreviewPage = () => {
       }
     };
     bridge.on('vectcut-project:preview-command', handler);
-    return () => bridge.removeListener('vectcut-project:preview-command', handler);
+    return () => {
+      operationRef.current?.controller.abort(new Error('预览页面已重置'));
+      bridge.removeListener('vectcut-project:preview-command', handler);
+    };
   }, []);
 
   if (error) return <div className="project-preview-error">{error}</div>;

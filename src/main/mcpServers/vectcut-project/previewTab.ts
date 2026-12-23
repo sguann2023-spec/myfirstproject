@@ -43,8 +43,11 @@ let lastPullMissLogAt = 0
 const CLAIM_FALLBACK_MS = 3000
 // 认领方在这个时间内仍开不出标签页，就认为它的面板已经切走，允许当前会话接手。
 const RECLAIM_AFTER_MS = 10_000
-// 录屏期间改抓宿主窗口（含播放条/轨道），录完按 pane 矩形裁；为空时录 guest 自己这一帧。
-let recordRegion: { hostId: number; guestId: number; rect: { x: number; y: number; width: number; height: number } } | null = null
+type CaptureRegion = { x: number; y: number; width: number; height: number; viewportWidth: number; viewportHeight: number }
+type PaneGuard = { id: string; host: WebContents; target: PreviewTarget }
+type Recording = PaneGuard & { abort: AbortController; foregroundOnly: boolean; region?: CaptureRegion; granted?: boolean }
+const recordings = new Map<number, Recording>()
+const previewLeases = new Map<number, string>()
 const RESEND_THROTTLE_MS = 2000
 // 预览标签页被别的面板顶掉时，推消息切回来并等它真正回到前台的上限。
 const FRONT_TIMEOUT_MS = 10_000
@@ -55,23 +58,21 @@ let registered = false
 function allowFrameCapture(session: Session) {
   if (mediaSessions.has(session)) return
   mediaSessions.add(session)
-  // 录屏默认只抓预览 guest 自己这一帧，不会录到桌面或别的窗口；recordRegion 存在时抓宿主供裁切。
+  // Only a recording with a verified host/pane may capture the host. Never fall back to another source.
   session.setDisplayMediaRequestHandler((request, callback) => {
     const owner = request.frame ? webContents.fromFrame(request.frame) : undefined
-    const target = owner ? targets.get(owner.id) : undefined
-    if (!target || !request.frame || owner?.isDestroyed()) {
+    const recording = owner?.hostWebContents && recordings.get(owner.hostWebContents.id)
+    if (!request.frame || !recording?.region || recording.granted || recording.target.webContents !== owner || recording.abort.signal.aborted || recording.host.isDestroyed()) {
       callback({})
       return
     }
-    if (recordRegion && recordRegion.guestId === owner.id) {
-      const host = webContents.fromId(recordRegion.hostId)
-      if (host && !host.isDestroyed()) {
-        callback({ video: host.mainFrame })
-        return
-      }
+    if (recording.foregroundOnly && !focusedWindow(recording.target)) {
+      recording.abort.abort(new ForegroundPreviewLost())
+      callback({})
+      return
     }
-    // 声音由渲染进程从 Remotion 的总增益节点分流，不走 frame 音频（那条路会按系统扬声器音量衰减）。
-    callback({ video: request.frame })
+    recording.granted = true
+    callback({ video: recording.host.mainFrame })
   })
 }
 
@@ -103,9 +104,15 @@ export function registerPreviewIpc() {
   ipcMain.handle('vectcut-project:preview-load', async (event) => {
     const target = targets.get(event.sender.id)
     if (!target) throw new Error('预览页面未注册')
-    const project = JSON.parse(await fs.readFile(target.projectFile, 'utf8')) as Project
+    // The atomic project writer may replace the path while buildProps awaits fonts/code.
+    // Read the JSON and revision from the same file handle.
+    const file = await fs.open(target.projectFile, 'r')
+    const { project, revision } = await (async () => {
+      try {
+        return { project: JSON.parse(await file.readFile('utf8')) as Project, revision: (await file.stat()).mtimeMs }
+      } finally { await file.close() }
+    })()
     const { props, files } = await buildProps(project, { allowEmpty: true, workspaceRoot: target.workspaceRoot })
-    const revision = (await fs.stat(target.projectFile)).mtimeMs
     // guest 用 fetch 取字体，file:// 会被 CSP 的 connect-src 拦掉，所以和截图/导出一样走本地 HTTP。
     if (!target.assets || target.assets.revision !== revision) {
       const previous = target.assets
@@ -115,6 +122,27 @@ export function registerPreviewIpc() {
     const { urls } = await target.assets.ready
     const resolved = resolveServedProps(props, urls, (file) => pathToFileURL(file).href)
     return { props: resolved, revision }
+  })
+  ipcMain.handle('vectcut-project:preview-record-source', async (event, id: string) => {
+    const host = event.sender.hostWebContents
+    const recording = host && recordings.get(host.id)
+    if (!recording || recording.target.webContents !== event.sender || recording.id !== id || recording.region) {
+      throw new Error('剪辑工程预览录屏来源无效')
+    }
+    recording.abort.signal.throwIfAborted()
+    const region = await startRecordingGuard(recording)
+    if (recording.abort.signal.aborted || recordings.get(host!.id) !== recording) {
+      await stopRecordingGuard(recording)
+      throw new Error('预览录屏已中止')
+    }
+    if (!region || (recording.foregroundOnly && !focusedWindow(recording.target))) {
+      const error = recording.foregroundOnly ? new ForegroundPreviewLost() : new Error('预览区域已隐藏或被遮挡，无法开始录屏')
+      recording.abort.abort(error)
+      throw error
+    }
+    recording.region = region
+    // Refresh the user gesture after seek, immediately before getDisplayMedia.
+    await event.sender.executeJavaScript('void 0', true)
   })
   ipcMain.handle('vectcut-project:preview-revision', async (event) => {
     const target = targets.get(event.sender.id)
@@ -141,6 +169,7 @@ export function registerPreviewIpc() {
     if (!target) throw new Error('剪辑工程预览尚未就绪')
     const type = String(payload.type || '')
     if (!['play', 'pause', 'seek', 'rate', 'volume'].includes(type)) throw new Error(`不支持的预览操作：${type}`)
+    assertPreviewUnlocked(target)
     return command(target, type, { time: Number(payload.time), rate: Number(payload.rate), volume: Number(payload.volume) })
   })
   ipcMain.handle('vectcut-project:preview-export', async (event, payload = {}) => {
@@ -202,9 +231,9 @@ export function registerPreviewIpc() {
       }
     })
   })
-  ipcMain.on('vectcut-project:preview-reply', (_event, message: { id: string; ok: boolean; result?: any; error?: string }) => {
+  ipcMain.on('vectcut-project:preview-reply', (event, message: { id: string; ok: boolean; result?: any; error?: string }) => {
     const entry = pending.get(message.id)
-    if (!entry) return
+    if (!entry || entry.targetId !== event.sender.id) return
     pending.delete(message.id)
     clearTimeout(entry.timer)
     if (message.ok) entry.resolve(message.result)
@@ -231,17 +260,47 @@ async function hostTicket(event: IpcMainInvokeEvent, payload: any): Promise<Prev
   return ticket
 }
 
-function command(target: PreviewTarget, type: string, args: Record<string, unknown> = {}, timeoutMs = COMMAND_TIMEOUT_MS): Promise<any> {
+function command(target: PreviewTarget, type: string, args: Record<string, unknown> = {}, timeoutMs = COMMAND_TIMEOUT_MS, signal?: AbortSignal): Promise<any> {
+  signal?.throwIfAborted()
   if (target.webContents.isDestroyed()) throw new Error('预览页面已关闭')
   const id = randomUUID()
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
+    const cleanup = () => {
+      clearTimeout(timer)
       pending.delete(id)
-      reject(new Error(`预览指令超时：${type}`))
-    }, timeoutMs)
-    pending.set(id, { resolve, reject, timer, targetId: target.webContents.id })
-    target.webContents.send('vectcut-project:preview-command', { id, type, ...args })
+      signal?.removeEventListener('abort', onAbort)
+    }
+    const fail = (error: Error) => { cleanup(); reject(error) }
+    const cancel = (error: Error) => {
+      if ((type === 'seek' || type === 'record') && !target.webContents.isDestroyed()) {
+        try { target.webContents.send('vectcut-project:preview-command', { type: 'cancel', operationId: id }) } catch { /* guest closed */ }
+      }
+      fail(error)
+    }
+    const onAbort = () => cancel(signal?.reason ?? new Error('预览操作已中止'))
+    const timer = setTimeout(() => cancel(new Error(`预览指令超时：${type}`)), timeoutMs)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    pending.set(id, { resolve: (value) => { cleanup(); resolve(value) }, reject: fail, timer, targetId: target.webContents.id })
+    try { target.webContents.send('vectcut-project:preview-command', { id, type, ...args }) } catch (error) { fail(error as Error) }
   })
+}
+
+function assertPreviewUnlocked(target: PreviewTarget) {
+  if (previewLeases.has(target.webContents.id)) throw new Error('预览正在抓图或录屏')
+}
+
+async function withPreviewLease<T>(target: PreviewTarget, task: (lease: string) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  assertPreviewUnlocked(target)
+  const id = target.webContents.id
+  const lease = randomUUID()
+  previewLeases.set(id, lease)
+  try {
+    await command(target, 'reserve', { lease }, 12_000, signal)
+    return await task(lease)
+  } finally {
+    await Promise.resolve().then(() => command(target, 'release', { lease }, 1_000)).catch(() => undefined)
+    previewLeases.delete(id)
+  }
 }
 
 function liveTarget(projectFile: string): PreviewTarget | undefined {
@@ -258,32 +317,132 @@ function bringToFront(target: PreviewTarget) {
   win?.show()
 }
 
-/** 预览 pane 是否真的在前台：矩形有效、没被隐藏、采样点最上层就是 pane 自己（被别的面板盖住就不算）。 */
+// Runs in the host renderer, not the guest. Sample the same pane used for cropping.
+function paneRegion(guestId: number): CaptureRegion | null {
+  const el = [...document.querySelectorAll('webview')].find((node) => {
+    try { return (node as Electron.WebviewTag).getWebContentsId() === guestId } catch { return false }
+  })
+  const pane = el?.closest('.chat-project-preview-tab')
+  if (!pane || pane.closest('.is-hidden') || document.visibilityState !== 'visible') return null
+  const box = pane.getBoundingClientRect()
+  if (box.width < 2 || box.height < 2 || box.left < -0.5 || box.top < -0.5 || box.right > innerWidth + 0.5 || box.bottom > innerHeight + 0.5) return null
+  const style = getComputedStyle(pane)
+  if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.99) return null
+  for (const fx of [0.05, 0.5, 0.95]) {
+    for (const fy of [0.05, 0.5, 0.95]) {
+      const top = document.elementFromPoint(box.x + box.width * fx, box.y + box.height * fy)
+      if (!top || !pane.contains(top)) return null
+    }
+  }
+  return { x: box.x, y: box.y, width: box.width, height: box.height, viewportWidth: innerWidth, viewportHeight: innerHeight }
+}
+
 async function isPaneInFront(target: PreviewTarget): Promise<boolean> {
   const host = target.webContents.hostWebContents
   if (!host || host.isDestroyed()) return false
-  const id = target.webContents.id
-  return Boolean(await host.executeJavaScript(`(() => {
-    const el = [...document.querySelectorAll('webview')].find((node) => {
-      try { return node.getWebContentsId && node.getWebContentsId() === ${id} } catch { return false }
-    })
-    const pane = el?.closest('.chat-project-preview-tab')
-    if (!pane || pane.closest('.is-hidden')) return false
-    const box = pane.getBoundingClientRect()
-    if (box.width < 2 || box.height < 2) return false
-    const style = getComputedStyle(pane)
-    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.99) return false
-    let tested = 0
-    for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]]) {
-      const x = box.x + box.width * fx
-      const y = box.y + box.height * fy
-      if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue
-      tested += 1
-      const top = document.elementFromPoint(x, y)
-      if (!top || !pane.contains(top)) return false
+  return Boolean(await host.executeJavaScript(`(${paneRegion.toString()})(${target.webContents.id})`))
+}
+
+class ForegroundPreviewLost extends Error {
+  constructor(reason = '目标预览不在前台') { super(reason) }
+}
+
+function focusedWindow(target: PreviewTarget): BrowserWindow | null {
+  if (target.webContents.isDestroyed()) return null
+  const host = target.webContents.hostWebContents
+  const win = host && !host.isDestroyed() ? BrowserWindow.fromWebContents(host) : null
+  return win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused() ? win : null
+}
+
+async function requireForeground(target: PreviewTarget) {
+  if (!focusedWindow(target)) throw new ForegroundPreviewLost('预览窗口未聚焦')
+  if (!await isPaneInFront(target).catch(() => false)) throw new ForegroundPreviewLost('预览标签页已隐藏或被遮挡')
+  if (!focusedWindow(target)) throw new ForegroundPreviewLost('预览窗口已失焦')
+}
+
+// No activation or retries here. A typed loss is the only reason to switch an in-progress attempt to offscreen.
+async function withForegroundPreview<T>(projectFile: string, signal: AbortSignal, task: (target: PreviewTarget, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  signal.throwIfAborted()
+  for (const target of targets.values()) {
+    if (target.projectFile !== projectFile) continue
+    const win = focusedWindow(target)
+    if (!win) continue
+    const lost = new AbortController()
+    const onLost = () => lost.abort(new ForegroundPreviewLost('预览窗口已失焦、隐藏或关闭'))
+    const active = AbortSignal.any([signal, lost.signal])
+    win.on('blur', onLost)
+    win.on('hide', onLost)
+    win.on('minimize', onLost)
+    win.on('closed', onLost)
+    target.webContents.on('destroyed', onLost)
+    let started = false
+    let checking = false
+    const watcher = setInterval(() => {
+      if (checking || active.aborted) return
+      checking = true
+      void requireForeground(target).catch((error) => lost.abort(error)).finally(() => { checking = false })
+    }, 120)
+    try {
+      await requireForeground(target)
+      const state = await command(target, 'state', {}, 1_000, active).catch(() => undefined)
+      active.throwIfAborted()
+      if (!state?.ready || state.visible === false) continue
+      started = true
+      return await task(target, active)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(error instanceof ForegroundPreviewLost)) throw error
+      if (started) return undefined
+    } finally {
+      clearInterval(watcher)
+      win.removeListener('blur', onLost)
+      win.removeListener('hide', onLost)
+      win.removeListener('minimize', onLost)
+      win.removeListener('closed', onLost)
+      if (!target.webContents.isDestroyed()) target.webContents.removeListener('destroyed', onLost)
     }
-    return tested > 0
-  })()`))
+  }
+  signal.throwIfAborted()
+  return undefined
+}
+
+async function startRecordingGuard({ host, target, id }: PaneGuard): Promise<CaptureRegion | null> {
+  return host.executeJavaScript(`(() => {
+    const snapshot = () => (${paneRegion.toString()})(${target.webContents.id})
+    const region = snapshot()
+    if (!region) return null
+    const guards = window.__vectcutRecordingGuards ??= new Map()
+    const guard = { invalid: '', timer: 0 }
+    const inspect = () => {
+      if (guard.invalid) return guard.invalid
+      const next = snapshot()
+      if (!next) guard.invalid = '预览区域已隐藏或被遮挡'
+      else if (Object.keys(region).some(key => Math.abs(next[key] - region[key]) > 0.5)) guard.invalid = '预览区域尺寸或位置变化'
+      return guard.invalid
+    }
+    const check = () => { if (!inspect()) guard.timer = requestAnimationFrame(check) }
+    guard.inspect = inspect
+    guard.dispose = () => { cancelAnimationFrame(guard.timer); document.removeEventListener('visibilitychange', inspect); window.removeEventListener('resize', inspect) }
+    guards.set(${JSON.stringify(id)}, guard)
+    document.addEventListener('visibilitychange', inspect)
+    window.addEventListener('resize', inspect)
+    guard.timer = requestAnimationFrame(check)
+    return region
+  })()`)
+}
+
+async function recordingGuardFailure({ host, id }: PaneGuard): Promise<string> {
+  if (host.isDestroyed()) return '预览宿主已关闭'
+  return host.executeJavaScript(`window.__vectcutRecordingGuards?.get(${JSON.stringify(id)})?.inspect() ?? '预览宿主页已重置'`)
+}
+
+async function stopRecordingGuard({ host, id }: PaneGuard) {
+  if (host.isDestroyed()) return
+  await host.executeJavaScript(`(() => {
+    const guards = window.__vectcutRecordingGuards
+    guards?.get(${JSON.stringify(id)})?.dispose()
+    guards?.delete(${JSON.stringify(id)})
+  })()`).catch(() => undefined)
 }
 
 /** 标签页已开时也照发开页消息：渲染端按稳定的 tabId 只激活已有标签，不会重挂载 guest。 */
@@ -408,7 +567,7 @@ async function waitReady(target: PreviewTarget): Promise<void> {
 
 /** mac 上整窗只有一个合成 surface，webview guest 没有自己的 surface，guest.capturePage 只会抓到黑帧；
  *  改从宿主窗口按 webview 的矩形裁，裁出来的仍然只有画面本身。 */
-async function captureGuestPicture(target: PreviewTarget) {
+async function captureGuestPicture(target: PreviewTarget, foregroundOnly = false) {
   const host = target.webContents.hostWebContents
   if (host && !host.isDestroyed()) {
     const id = target.webContents.id
@@ -421,34 +580,83 @@ async function captureGuestPicture(target: PreviewTarget) {
       const box = el.getBoundingClientRect()
       return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
     })()`)
-    if (rect && rect.width > 0 && rect.height > 0) return host.capturePage(rect)
+    if (rect && rect.width > 0 && rect.height > 0) {
+      if (foregroundOnly && !focusedWindow(target)) throw new ForegroundPreviewLost()
+      return host.capturePage(rect, foregroundOnly ? { stayHidden: true } : undefined)
+    }
   }
+  if (foregroundOnly) throw new ForegroundPreviewLost()
   return target.webContents.capturePage()
 }
 
 /** 在预览标签页里把光标移到指定时间，等媒体 seek 完成后截取真实画面。 */
-export async function capturePreviewFrames(projectFile: string, workspaceRoot: string, sessionId: string, times: number[]): Promise<{ time: number; jpeg: Buffer }[]> {
+export async function capturePreviewFrames(projectFile: string, workspaceRoot: string, sessionId: string, times: number[], signal?: AbortSignal): Promise<{ time: number; jpeg: Buffer }[]> {
+  signal?.throwIfAborted()
   await openProjectPreview(projectFile, workspaceRoot, sessionId)
-  const target = liveTarget(projectFile)!
-  const frames: { time: number; jpeg: Buffer }[] = []
-  for (const time of times) {
+  const capture = async () => {
+    const target = liveTarget(projectFile)
+    if (!target) throw new Error('预览页面已关闭')
     await ensurePaneInFront(projectFile, sessionId, target)
-    try {
-      await command(target, 'seek', { time })
-    } catch (error) {
-      // 遮挡停帧或 guest 重置丢指令：救场/等就绪后重试一次，仍失败才报错。
-      if (/未呈现|遮挡/.test(String(error))) bringToFront(target)
-      await waitReady(target)
-      await command(target, 'seek', { time })
-    }
-    await ensurePaneInFront(projectFile, sessionId, target)
-    const image = await captureGuestPicture(target)
-    frames.push({ time, jpeg: image.toJPEG(PREVIEW_CAPTURE_JPEG_QUALITY) })
+    return withPreviewLease(target, async (lease) => {
+      const frames: { time: number; jpeg: Buffer }[] = []
+      for (const time of times) {
+        signal?.throwIfAborted()
+        await command(target, 'seek', { time, lease }, 10_000, signal)
+        if (!await isPaneInFront(target)) throw new Error('预览窗口被遮挡，无法抓图')
+        const image = await captureGuestPicture(target)
+        if (image.isEmpty() || !await isPaneInFront(target)) throw new Error('预览画面已隐藏，无法抓图')
+        frames.push({ time, jpeg: image.toJPEG(PREVIEW_CAPTURE_JPEG_QUALITY) })
+      }
+      return frames
+    }, signal)
   }
-  return frames
+  try {
+    return await capture()
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (!/页面已重置|窗口被遮挡|画面已隐藏/.test(String(error))) throw error
+    const target = liveTarget(projectFile)
+    if (!target) throw error
+    bringToFront(target)
+    await waitReady(target)
+    return capture()
+  }
+}
+
+export async function captureForegroundPreviewFrames(projectFile: string, times: number[], signal: AbortSignal) {
+  return withForegroundPreview(projectFile, signal, (target, active) => withPreviewLease(target, async (lease) => {
+    const host = target.webContents.hostWebContents
+    if (!host) throw new ForegroundPreviewLost()
+    const guard = { id: lease, host, target }
+    const check = async () => {
+      active.throwIfAborted()
+      if (await recordingGuardFailure(guard).catch(() => '预览已关闭') || !focusedWindow(target)) throw new ForegroundPreviewLost()
+      active.throwIfAborted()
+    }
+    try {
+      if (!await startRecordingGuard(guard).catch(() => null)) throw new ForegroundPreviewLost()
+      const frames: { time: number; jpeg: Buffer }[] = []
+      for (const time of times) {
+        await check()
+        await command(target, 'seek', { time, lease }, 10_000, active).catch(async (error) => {
+          await check()
+          throw error
+        })
+        await check()
+        const image = await captureGuestPicture(target, true)
+        await check()
+        if (image.isEmpty()) throw new ForegroundPreviewLost('预览画面不可采集')
+        frames.push({ time, jpeg: image.toJPEG(PREVIEW_CAPTURE_JPEG_QUALITY) })
+      }
+      return frames
+    } finally {
+      await stopRecordingGuard(guard)
+    }
+  }, active))
 }
 
 export type PreviewRecording = { file: string; bytes: number; from: number; to: number; rate: number }
+type RecordOptions = { from: number; to: number; fps: number; rate: number; outputPath: string }
 
 /** AI 操控预览的入口：与播放条同一条指令通道；标签页没开时先开页等就绪。 */
 export async function controlPreview(
@@ -461,6 +669,7 @@ export async function controlPreview(
   if (!['play', 'pause', 'seek', 'rate', 'volume', 'state'].includes(type)) throw new Error(`不支持的预览操作：${type}`)
   await openProjectPreview(projectFile, workspaceRoot, sessionId)
   const target = liveTarget(projectFile)!
+  if (type !== 'state') assertPreviewUnlocked(target)
   return command(target, type, { time: Number(args.time), rate: Number(args.rate), volume: Number(args.volume) })
 }
 
@@ -469,87 +678,127 @@ export async function recordPreview(
   projectFile: string,
   workspaceRoot: string,
   sessionId: string,
-  options: { from: number; to: number; fps: number; rate: number; outputPath: string }
+  options: RecordOptions,
+  signal?: AbortSignal
+): Promise<PreviewRecording> {
+  signal?.throwIfAborted()
+  await openProjectPreview(projectFile, workspaceRoot, sessionId)
+  const target = liveTarget(projectFile)
+  if (!target) throw new Error('剪辑工程预览宿主不可用')
+  return recordPreviewTarget(target, workspaceRoot, options, signal, () => ensurePaneInFront(projectFile, sessionId, target), false)
+}
+
+export async function recordForegroundPreview(projectFile: string, workspaceRoot: string, options: RecordOptions, signal: AbortSignal) {
+  return withForegroundPreview(projectFile, signal, (target, active) =>
+    recordPreviewTarget(target, workspaceRoot, options, active, () => requireForeground(target), true, signal))
+}
+
+async function recordPreviewTarget(
+  target: PreviewTarget,
+  workspaceRoot: string,
+  options: RecordOptions,
+  signal: AbortSignal | undefined,
+  checkPane: () => Promise<void>,
+  foregroundOnly: boolean,
+  outputSignal = signal
 ): Promise<PreviewRecording> {
   const { from, to, fps, rate, outputPath } = options
   if (!(to > from)) throw new Error('录屏结束时间必须大于开始时间')
-  await openProjectPreview(projectFile, workspaceRoot, sessionId)
-  const target = liveTarget(projectFile)!
-  await ensurePaneInFront(projectFile, sessionId, target)
-  const output = await validatePath(outputPath, workspaceRoot)
-  if (!output.toLowerCase().endsWith('.mp4')) throw new Error('录屏输出必须是 .mp4')
-  try {
-    await fs.access(output)
-    throw new Error(`输出文件已存在，拒绝覆盖：${output}`)
-  } catch (error) {
-    if (!(error instanceof Error) || !('code' in error) || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-  }
-  await fs.mkdir(path.dirname(output), { recursive: true })
-  const staging = await fs.mkdtemp(path.join(workspaceRoot, '.vectcut-record-'))
-  const webm = path.join(staging, 'capture.webm')
-  // 录屏要带播放条和轨道：量预览 pane 矩形，录宿主窗口后按它裁掉聊天区。
+  signal?.throwIfAborted()
   const host = target.webContents.hostWebContents
-  const rect = host && !host.isDestroyed()
-    ? await host.executeJavaScript(`(() => {
-        const id = ${target.webContents.id}
-        const el = [...document.querySelectorAll('webview')].find((node) => {
-          try { return node.getWebContentsId && node.getWebContentsId() === id } catch { return false }
-        })
-        const pane = el?.closest('.chat-project-preview-tab')
-        if (!pane) return null
-        const box = pane.getBoundingClientRect()
-        return { x: box.x, y: box.y, width: box.width, height: box.height }
-      })()`) as { x: number; y: number; width: number; height: number } | null
-    : null
-  if (host && rect && rect.width > 2 && rect.height > 2) {
-    recordRegion = { hostId: host.id, guestId: target.webContents.id, rect }
-  }
-  // 录制期间被别的面板顶掉会把那个面板录进去：隔一秒复查一次，不在前台就推消息切回来。
-  const keepInFront = setInterval(() => {
-    void isPaneInFront(target)
-      .then((front) => (front ? undefined : pushActivate(projectFile, sessionId)))
-      .catch(() => undefined)
-  }, 1000)
-  try {
-    // getDisplayMedia 要求用户手势，MCP 驱动没有点击，这里显式授予一次激活。
-    await target.webContents.executeJavaScript('void 0', true)
-    const { bytes } = await command(target, 'record', { from, to, fps, rate }, Math.max(COMMAND_TIMEOUT_MS, ((to - from) * 1000) / rate + 30_000))
-    await fs.writeFile(webm, Buffer.from(bytes))
-    const filters: string[] = []
-    if (recordRegion && host && rect) {
+  if (!host || host.isDestroyed()) throw foregroundOnly ? new ForegroundPreviewLost() : new Error('剪辑工程预览宿主不可用')
+  if (recordings.has(host.id)) throw new Error('该窗口已有录屏在进行中')
+  return withPreviewLease(target, async (lease) => {
+    if (recordings.has(host.id)) throw new Error('该窗口已有录屏在进行中')
+    const abort = new AbortController()
+    const captureSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal
+    const recording: Recording = { id: lease, host, target, abort, foregroundOnly }
+    recordings.set(host.id, recording)
+    let staging: string | undefined
+    let guardTimer: NodeJS.Timeout | undefined
+    let checking = false
+    let captureFinished = false
+    const invalidate = (reason = '宿主窗口或预览页面已变化') => {
+      if (!captureFinished) {
+        const message = `录屏期间预览区域发生变化，已丢弃录屏：${reason}`
+        abort.abort(foregroundOnly ? new ForegroundPreviewLost(message) : new Error(message))
+      }
+    }
+    const onWindowChange = () => invalidate()
+    const win = BrowserWindow.fromWebContents(host)
+    try {
+      await checkPane()
+      const output = await validatePath(outputPath, workspaceRoot)
+      if (!output.toLowerCase().endsWith('.mp4')) throw new Error('录屏输出必须是 .mp4')
+      if (await fs.stat(output).then(() => true, (error) => {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      })) throw new Error(`输出文件已存在，拒绝覆盖：${output}`)
+      await fs.mkdir(path.dirname(output), { recursive: true })
+      const validatedOutput = await validatePath(output, workspaceRoot)
+      staging = await fs.mkdtemp(path.join(path.dirname(validatedOutput), '.vectcut-record-'))
+      const webm = path.join(staging, 'capture.webm')
+      const mp4 = path.join(staging, 'capture.mp4')
+      win?.on('resize', onWindowChange)
+      win?.on('hide', onWindowChange)
+      win?.on('minimize', onWindowChange)
+      host.on('destroyed', onWindowChange)
+      target.webContents.on('destroyed', onWindowChange)
+      guardTimer = setInterval(() => {
+        if (!recording.region || checking) return
+        checking = true
+        void recordingGuardFailure(recording).then(reason => { if (reason) invalidate(reason) }, () => invalidate()).finally(() => { checking = false })
+      }, 100)
+      await checkPane()
+      const { bytes } = await command(target, 'record', { from, to, fps, rate, lease }, Math.max(COMMAND_TIMEOUT_MS, ((to - from) * 1000) / rate + 30_000), captureSignal)
+      if (foregroundOnly) await requireForeground(target)
+      const failure = recording.region && recording.granted ? await recordingGuardFailure(recording) : '录屏来源未就绪'
+      if (failure) invalidate(failure)
+      captureSignal.throwIfAborted()
+      clearInterval(guardTimer)
+      guardTimer = undefined
+      captureFinished = true
+      win?.removeListener('resize', onWindowChange)
+      win?.removeListener('hide', onWindowChange)
+      win?.removeListener('minimize', onWindowChange)
+      await stopRecordingGuard(recording)
+      await fs.writeFile(webm, Buffer.from(bytes))
       const probe = await execute(path.join(path.dirname(resolveFfmpegPath()), 'ffprobe'), [
         '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', webm
-      ], { windowsHide: true, timeout: 60_000 })
+      ], { signal: outputSignal, windowsHide: true, timeout: 60_000 })
       const [videoWidth, videoHeight] = String(probe.stdout).trim().split(',').map(Number)
-      const bounds = BrowserWindow.fromWebContents(host)?.getContentBounds()
-      if (!(videoWidth > 0 && videoHeight > 0 && bounds && bounds.width > 0 && bounds.height > 0)) {
-        throw new Error('无法确定录屏裁切区域')
-      }
-      const scaleX = videoWidth / bounds.width
-      const scaleY = videoHeight / bounds.height
+      const { x, y, width, height, viewportWidth, viewportHeight } = recording.region!
+      if (!(videoWidth > 0 && videoHeight > 0 && viewportWidth > 0 && viewportHeight > 0)) throw new Error('无法确定录屏裁切区域')
+      const scaleX = videoWidth / viewportWidth
+      const scaleY = videoHeight / viewportHeight
       const even = (value: number) => Math.max(2, Math.floor(value / 2) * 2)
-      const width = even(Math.min(rect.width * scaleX, videoWidth))
-      const height = even(Math.min(rect.height * scaleY, videoHeight))
-      const x = Math.max(0, Math.min(Math.round(rect.x * scaleX), videoWidth - width))
-      const y = Math.max(0, Math.min(Math.round(rect.y * scaleY), videoHeight - height))
-      filters.push(`crop=${width}:${height}:${x}:${y}`)
+      const cropWidth = even(Math.min(width * scaleX, videoWidth))
+      const cropHeight = even(Math.min(height * scaleY, videoHeight))
+      const cropX = Math.max(0, Math.min(Math.round(x * scaleX), videoWidth - cropWidth))
+      const cropY = Math.max(0, Math.min(Math.round(y * scaleY), videoHeight - cropHeight))
+      await execute(resolveFfmpegPath(), [
+        '-v', 'error', '-i', webm, '-vf', `crop=${cropWidth}:${cropHeight}:${cropX}:${cropY}`,
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', mp4
+      ], { signal: outputSignal, windowsHide: true, timeout: Math.max(5 * 60_000, ((to - from) * 1000) / rate), maxBuffer: 4 * 1024 * 1024 })
+      const stat = await fs.stat(mp4)
+      if (!stat.size) throw new Error('录屏输出为空')
+      outputSignal?.throwIfAborted()
+      await fs.link(mp4, validatedOutput)
+      return { file: validatedOutput, bytes: stat.size, from, to, rate }
+    } catch (error) {
+      logger.warn('剪辑工程预览录屏失败', { error: String(error) })
+      throw error
+    } finally {
+      if (guardTimer) clearInterval(guardTimer)
+      win?.removeListener('resize', onWindowChange)
+      win?.removeListener('hide', onWindowChange)
+      win?.removeListener('minimize', onWindowChange)
+      host.removeListener('destroyed', onWindowChange)
+      if (!target.webContents.isDestroyed()) target.webContents.removeListener('destroyed', onWindowChange)
+      recordings.delete(host.id)
+      await stopRecordingGuard(recording)
+      if (staging) await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
     }
-    // 长录屏的转码也要跟着放宽：录了十分钟却在最后一步被 5 分钟上限掐掉，是最亏的失败。
-    await execute(resolveFfmpegPath(), [
-      '-v', 'error', '-i', webm,
-      ...(filters.length ? ['-vf', filters.join(',')] : []),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-y', output
-    ], { windowsHide: true, timeout: Math.max(5 * 60_000, ((to - from) * 1000) / rate), maxBuffer: 4 * 1024 * 1024 })
-    const stat = await fs.stat(output)
-    if (!stat.size) throw new Error('录屏输出为空')
-    return { file: output, bytes: stat.size, from, to, rate }
-  } catch (error) {
-    logger.warn('剪辑工程预览录屏失败', { error: String(error) })
-    throw error
-  } finally {
-    clearInterval(keepInFront)
-    recordRegion = null
-    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
-  }
+  }, signal)
 }

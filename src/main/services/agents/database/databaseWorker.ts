@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { createServer, type Socket } from 'node:net'
 import { PersistentRecordStore } from './persistentRecordStore'
-import { databaseEndpoint, encodeFrame, FrameDecoder, storageConfiguration } from './brokerProtocol'
+import { DATABASE_ENDPOINT_ATTEMPTS, databaseEndpoint, encodeFrame, FrameDecoder, storageConfiguration } from './brokerProtocol'
 
 const database: string = workerData.database
 const ownerToken: string = workerData.ownerToken
@@ -119,11 +119,17 @@ const server = createServer(socket => {
   })
 })
 
+let listenAttempt = 0
+
 server.on('error', error => {
-  if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE' && !store) {
+  const code = (error as NodeJS.ErrnoException).code
+  if (code === 'EADDRINUSE' && !store) {
     // Losing candidates never open the writable append file.
     parentPort?.postMessage({ ready: true, owner: false })
     parentPort?.close()
+  } else if (code === 'EACCES' && !store && listenAttempt + 1 < DATABASE_ENDPOINT_ATTEMPTS) {
+    listenAttempt += 1
+    server.listen(databaseEndpoint(database, listenAttempt), onListening)
   } else {
     parentPort?.postMessage({ error: errorData(error) })
     store?.close()
@@ -132,7 +138,7 @@ server.on('error', error => {
   }
 })
 
-server.listen(databaseEndpoint(database), async () => {
+async function onListening(): Promise<void> {
   try {
     // Result representation belongs to each client, never to durable recovery.
     parentPort?.postMessage({ progress: true, phase: 'opening' })
@@ -149,4 +155,6 @@ server.listen(databaseEndpoint(database), async () => {
     drain()
     stopBroker()
   }
-})
+}
+
+server.listen(databaseEndpoint(database), onListening)

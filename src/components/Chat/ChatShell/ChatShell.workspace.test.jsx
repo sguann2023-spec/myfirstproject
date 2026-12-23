@@ -107,7 +107,9 @@ vi.mock('./WebPagePreview', async () => {
     </section>;
   } };
 });
-vi.mock('antd', () => ({
+vi.mock('antd', async (importOriginal) => ({
+  Button: (await importOriginal()).Button,
+  Modal: (await importOriginal()).Modal,
   Tooltip: ({ children }) => children,
   Tour: () => null,
   message: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -163,7 +165,9 @@ const ChatActionsProbe = () => {
 };
 const render = async (updates = {}) => {
   props = { ...props, ...updates };
-  await act(async () => { root.render(<ChatShell {...props}><ChatActionsProbe /></ChatShell>); });
+  await act(async () => {
+    root.render(<ChatShell {...props}><ChatActionsProbe /></ChatShell>);
+  });
 };
 const start = async (callback) => {
   let result;
@@ -257,6 +261,21 @@ afterEach(() => {
 });
 
 describe('ChatShell workspace integration', () => {
+  it('passes only the current bound desktop session to the editing memory card', async () => {
+    await render();
+    expect(probe.preview.editingMemoryScope).toBeNull();
+    await click(container.querySelector('[data-testid="preview-open"]'));
+    expect(probe.preview.editingMemoryScope).toEqual({ agentId: 'agent-a', sessionId: 'runtime-a', workspacePath: '/opened' });
+
+    const next = deferred();
+    getSession.mockReturnValueOnce(next.promise);
+    await render({ chatSessionId: 'chat-b', runtimeSessionId: 'runtime-b' });
+    expect(probe.preview.editingMemoryScope).toBeNull();
+    await settle(next, sessionResult('runtime-b', '/protected', { wechat_channel: { channelId: 'wechat' } }));
+    expectWorkspace('/protected', 'runtime-b');
+    expect(probe.preview.editingMemoryScope).toBeNull();
+  });
+
   it('opens skill source using its own root without binding or changing the workspace', async () => {
     getSession.mockImplementation(async (id) => sessionResult(id, '/workspace'));
     window.api.file.listDirectory = vi.fn().mockResolvedValue(['/skills/demo/SKILL.md']);

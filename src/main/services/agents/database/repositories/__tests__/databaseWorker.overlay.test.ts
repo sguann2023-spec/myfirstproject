@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
-import { encodeFrame, FrameDecoder, storageConfiguration } from '../../brokerProtocol'
+import { DATABASE_ENDPOINT_ATTEMPTS, encodeFrame, FrameDecoder, storageConfiguration } from '../../brokerProtocol'
 
 const core = vi.hoisted(() => ({ open: vi.fn(), openOverlay: vi.fn() }))
 const transport = vi.hoisted(() => ({ createServer: vi.fn(), postMessage: vi.fn(), data: {} as any }))
@@ -164,5 +164,26 @@ it('reports overlay core failure without falling back to destructive legacy init
   await listen()
   expect(core.open).not.toHaveBeenCalled()
   expect(transport.postMessage).toHaveBeenCalledWith({ error: expect.objectContaining({ message: 'legacy unavailable' }) })
+  expect(transport.postMessage).not.toHaveBeenCalledWith({ ready: true, owner: true })
+})
+
+it('retries the next candidate port when listen fails with EACCES', async () => {
+  await import('../../databaseWorker')
+  const firstEndpoint = server.listen.mock.calls[0][0]
+  server.emit('error', Object.assign(new Error('listen EACCES: permission denied'), { code: 'EACCES' }))
+  expect(server.listen).toHaveBeenCalledTimes(2)
+  expect(server.listen.mock.calls[1][0].port).not.toBe(firstEndpoint.port)
+  expect(transport.postMessage).not.toHaveBeenCalledWith({ error: expect.anything() })
+  await listen()
+  expect(transport.postMessage).toHaveBeenCalledWith({ ready: true, owner: true })
+})
+
+it('reports the failure only after every candidate port is reserved', async () => {
+  await import('../../databaseWorker')
+  for (let attempt = 0; attempt < DATABASE_ENDPOINT_ATTEMPTS; attempt++) {
+    server.emit('error', Object.assign(new Error('listen EACCES: permission denied'), { code: 'EACCES' }))
+  }
+  expect(server.listen).toHaveBeenCalledTimes(DATABASE_ENDPOINT_ATTEMPTS)
+  expect(transport.postMessage).toHaveBeenCalledWith({ error: expect.objectContaining({ code: 'EACCES' }) })
   expect(transport.postMessage).not.toHaveBeenCalledWith({ ready: true, owner: true })
 })

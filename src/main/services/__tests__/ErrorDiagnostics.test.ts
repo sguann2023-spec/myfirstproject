@@ -31,6 +31,27 @@ describe('createErrorDiagnostic disk I/O guidance', () => {
     const diagnostic = loginError('ENOSPC: no space left on device')
     expect(diagnostic.code).toBe('UPDATE_DISK_SPACE')
   })
+
+  it('classifies the localized macOS "空间不足" save failure as disk space', () => {
+    const diagnostic = createErrorDiagnostic(
+      'update-error',
+      'download',
+      new Error('您不能存储文件“7f49577a.zip”，因为空间不足。: 空间不足。. 请从该宗卷移除一些文件，然后再试一次。')
+    )
+    expect(diagnostic.code).toBe('UPDATE_DISK_SPACE')
+    expect(diagnostic.guidance).toContain('磁盘空间不足')
+    expect(diagnostic.guidance).toContain('设置 → 通用')
+    expect(diagnostic.guidance).toContain('清理缓存数据')
+  })
+
+  it('classifies a reserved broker port as a port issue, not file permission', () => {
+    const diagnostic = loginError(
+      "Error invoking remote method 'app:initialize-login-services': Error: Database initialization failed: listen EACCES: permission denied 127.0.0.1:58211"
+    )
+    expect(diagnostic.code).toBe('LOGIN_INIT_PORT')
+    expect(diagnostic.guidance).toContain('端口')
+    expect(diagnostic.guidance).not.toContain('以管理员身份运行')
+  })
 })
 
 describe('createErrorDiagnostic update network guidance', () => {

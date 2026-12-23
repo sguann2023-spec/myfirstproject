@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import http from 'node:http'
 import os from 'node:os'
@@ -11,19 +12,27 @@ import { windowService } from '../src/main/services/WindowService'
 import { requestPreviewTab, openProjectPreview, capturePreviewFrames, showPreviewTab, recordPreview } from '../src/main/mcpServers/vectcut-project/previewTab'
 
 const ffmpeg = path.join(process.cwd(), 'resources/ffmpeg', process.platform, process.arch, 'ffmpeg')
-const rendererRoot = path.join(process.cwd(), 'out/renderer')
-const harnessRoot = path.join(process.cwd(), 'out/harness-react')
+const harnessRoot = process.env.VECTCUT_PREVIEW_HARNESS_DIR || path.join(process.cwd(), 'out/harness-react')
+const rendererRoot = process.env.VECTCUT_PREVIEW_HARNESS_DIR || path.join(process.cwd(), 'out/renderer')
 
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.json': 'application/json' }
 
 async function main() {
   const workspace = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'vectcut-react-')))
   const clip = path.join(workspace, 'source.mp4')
-  execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=360x640:rate=30:duration=6',
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-shortest', '-y', clip])
+  execFileSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=30:d=2',
+    '-f', 'lavfi', '-i', 'color=c=lime:s=640x360:r=30:d=2', '-f', 'lavfi', '-i', 'color=c=blue:s=640x360:r=30:d=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=700:sample_rate=48000:duration=6',
+    '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]', '-map', '[v]', '-map', '3:a',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-y', clip])
 
   const server = new VectCutProjectServer(workspace, 'harness-session')
   const handlers = (server.mcpServer.server as any)._requestHandlers
+  const dataFrom = (result: any) => {
+    const payload = JSON.parse(result.content[0].text)
+    if (!payload.success) throw new Error(payload.error)
+    return payload.output
+  }
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await handlers.get('tools/call')({ method: 'tools/call', params: { name, arguments: args } }, {})
     const payload = JSON.parse(result.content[0].text)
@@ -31,7 +40,9 @@ async function main() {
     return payload.output
   }
   await call('create_project', { project_id: 'react', width: 640, height: 360, name: '真实组件预览' })
-  await call('add_video', { project_id: 'react', video_url: clip, start: 0, end: 4 })
+  const firstVideo = await call('add_video', { project_id: 'react', video_url: clip, start: 2.2, end: 3.2, target_start: 0 })
+  const secondVideo = await call('add_video', { project_id: 'react', video_url: clip, start: 4.2, end: 5.8, target_start: 1, speed: 2 })
+  await call('add_video', { project_id: 'react', video_url: clip, start: 0.1, end: 1.9, target_start: 1.8 })
   const fonts = await call('list_project_fonts', {})
   const cjk = fonts.fonts.find((item) => item.supports_cjk) || fonts.fonts[0]
   console.log('font', cjk.id, cjk.family)
@@ -57,6 +68,25 @@ export default function Badge() {
     start: 0, end: 4
   })
   console.log('code layer', code.material_id, code.track_name)
+  const benchmarkProject = process.env.VECTCUT_PREVIEW_BENCHMARK_PROJECT
+  if (benchmarkProject) await fs.copyFile(benchmarkProject, projectFile)
+  if (benchmarkProject) {
+    const times = [0.6, 1.7, 3.2, 6.2, 7.3, 10.6, 13.4, 18.6, 20.7, 25.4]
+    const stillStarted = performance.now()
+    const result = await handlers.get('tools/call')({ method: 'tools/call', params: { name: 'capture_project_preview', arguments: { project_id: 'react', times } } }, {})
+    const stillMs = Math.round(performance.now() - stillStarted)
+    assert.equal(dataFrom(result).source, 'offscreen')
+    const images = result.content.filter(item => item.type === 'image')
+    assert.equal(images.length, times.length)
+    for (const [index, image] of images.entries()) await fs.writeFile(path.join(workspace, `offscreen-${times[index]}.jpg`), Buffer.from(image.data, 'base64'))
+    const clipStarted = performance.now()
+    const clip = await call('record_project_preview', { project_id: 'react', from: 17.5, to: 20.5, output_path: 'previews/offscreen-talking-head.mp4' })
+    const clipMs = Math.round(performance.now() - clipStarted)
+    assert.equal(clip.source, 'offscreen')
+    assert.equal(BrowserWindow.getAllWindows().length, 0)
+    console.log('offscreen benchmark', JSON.stringify({ count: images.length, stillMs, clipMs, clip, workspace }))
+    return
+  }
   const ticket = await requestPreviewTab(projectFile, workspace)
 
   // 同一个 URL：带 view 参数给 guest 用真实渲染器入口，不带给宿主用 React 组件页。
@@ -68,7 +98,7 @@ export default function Badge() {
       if (url.pathname.startsWith('/harness/')) file = path.join(harnessRoot, url.pathname.slice('/harness/'.length))
       else if (url.pathname === '/' || url.pathname === '/index.html') {
         file = url.searchParams.get('view') === 'vectcut-project-preview'
-          ? path.join(rendererRoot, 'index.html')
+          ? path.join(rendererRoot, process.env.VECTCUT_PREVIEW_HARNESS_DIR ? 'guest.html' : 'index.html')
           : path.join(harnessRoot, 'host.html')
       } else file = path.join(rendererRoot, url.pathname)
       const body = await fs.readFile(file)
@@ -126,17 +156,19 @@ export default function Badge() {
   })()`)
   const size = await openProjectPreview(projectFile, workspace, 'smoke-session')
   console.log('open size', size)
-  let frames: { time: number; png: Buffer }[]
+  let frames: { time: number; jpeg: Buffer }[]
   try {
-    frames = await capturePreviewFrames(projectFile, workspace, 'smoke-session', [0.05, 0.25, 1.5])
+    const started = performance.now()
+    frames = await capturePreviewFrames(projectFile, workspace, 'smoke-session', [0, 29 / 30, 1, 1.5, 1.8, 2.5, 0, 0])
+    console.log('split seek batch ms', Math.round(performance.now() - started))
   } catch (error) {
     console.log('settle debug on fail', JSON.stringify(await guest!.executeJavaScript('({ debug: window.__vectcutSettleDebug || null, visibility: document.visibilityState })')))
     throw error
   }
   for (const frame of frames) {
-    const file = path.join(workspace, `frame-${frame.time}.png`)
-    await fs.writeFile(file, frame.png)
-    console.log('frame', frame.time, frame.png.byteLength, file)
+    const file = path.join(workspace, `frame-${frame.time}.jpg`)
+    await fs.writeFile(file, frame.jpeg)
+    console.log('frame', frame.time, frame.jpeg.byteLength, file)
   }
   // mac 上 guest.capturePage 会抓黑帧：截图必须互不相同且不是纯黑。
   const lumaOf = (bitmap: Buffer) => {
@@ -144,7 +176,7 @@ export default function Badge() {
     for (let i = 0; i < bitmap.length; i += 4) sum += (bitmap[i] + bitmap[i + 1] + bitmap[i + 2]) / 3
     return Math.round(sum / (bitmap.length / 4))
   }
-  const luma = frames.map((frame) => lumaOf(nativeImage.createFromBuffer(frame.png).toBitmap()))
+  const luma = frames.map((frame) => lumaOf(nativeImage.createFromBuffer(frame.jpeg).toBitmap()))
   console.log('frame luma', JSON.stringify(luma))
   console.log('settle debug', JSON.stringify(await guest!.executeJavaScript('window.__vectcutSettleDebug || null')))
   const fullShot = await host.webContents.capturePage()
@@ -155,8 +187,6 @@ export default function Badge() {
     const crop = await host.webContents.capturePage({ x: Math.round(rectInfo.x), y: Math.round(rectInfo.y), width: Math.round(rectInfo.w), height: Math.round(rectInfo.h) })
     console.log('host crop luma', lumaOf(crop.toBitmap()))
   }
-  const exported = await call('export_project_video', { project_id: 'react', output_path: 'exports/final.mp4' })
-  console.log('exported', JSON.stringify(exported))
   // AI 视角的操控与录屏：走 MCP tools/call，证明 agent 不只靠截图。
   console.log('mcp seek', JSON.stringify(await call('control_project_preview', { project_id: 'react', action: 'seek', time: 0.5 })))
   console.log('mcp play', JSON.stringify(await call('control_project_preview', { project_id: 'react', action: 'play' })))
@@ -166,11 +196,23 @@ export default function Badge() {
   if (!mcpState.playing || mcpState.cursor <= 0.5) throw new Error('MCP play 后状态没有前进')
   console.log('mcp rate', JSON.stringify(await call('control_project_preview', { project_id: 'react', action: 'rate', rate: 2 })))
   console.log('mcp pause', JSON.stringify(await call('control_project_preview', { project_id: 'react', action: 'pause' })))
+  const focusHost = async () => {
+    if (process.platform === 'darwin' && !host.isFocused()) app.focus({ steal: true })
+    host.focus()
+    for (let attempt = 0; !host.isFocused(); attempt++) {
+      assert.ok(attempt < 40, 'Electron harness could not focus its own test window')
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+  await focusHost()
+  assert.equal((await call('capture_project_preview', { project_id: 'react', time: 0.5 })).source, 'window')
+  await focusHost()
   const mcpRecorded = await call('record_project_preview', { project_id: 'react', from: 0, to: 1, fps: 15, output_path: 'exports/mcp-record.mp4' })
+  assert.equal(mcpRecorded.source, 'window')
   console.log('mcp recorded', JSON.stringify(mcpRecorded))
-  const recorded = await recordPreview(projectFile, workspace, 'smoke-session', { from: 0, to: 1, fps: 15, outputPath: 'exports/clip.mp4' })
+  const recorded = await recordPreview(projectFile, workspace, 'smoke-session', { from: 0.6, to: 3, fps: 15, rate: 1, outputPath: 'exports/clip.mp4' })
   console.log('recorded', JSON.stringify(recorded))
-  const probe = path.join(workspace, 'record-frame.png')
+  const probe = path.join(workspace, 'record-frame.jpeg')
   execFileSync(ffmpeg, ['-v', 'error', '-i', recorded.file, '-frames:v', '1', '-y', probe])
   const recordBitmap = nativeImage.createFromPath(probe).toBitmap()
   let recordSum = 0
@@ -181,12 +223,88 @@ export default function Badge() {
   // 录屏要带播放条/轨道：状态栏当前时刻与频谱表是 #02c1cd，裁切正确才扫得到青色像素。
   let teal = 0
   for (let i = 0; i < recordBitmap.length; i += 4) {
-    if (Math.abs(recordBitmap[i] - 2) < 40 && Math.abs(recordBitmap[i + 1] - 193) < 40 && Math.abs(recordBitmap[i + 2] - 205) < 40) teal++
+    if (Math.abs(recordBitmap[i] - 205) < 40 && Math.abs(recordBitmap[i + 1] - 193) < 40 && Math.abs(recordBitmap[i + 2] - 2) < 40) teal++
   }
   console.log('record teal pixels', teal)
   if (teal < 50) throw new Error('录屏没带上播放条/轨道，pane 裁切失效')
-  if (new Set(frames.map((frame) => frame.png.toString('base64'))).size < frames.length) throw new Error('截图帧完全相同，seek 没生效')
-  if (luma.some((value) => value < 8)) throw new Error('截图是黑帧，guest 截图路径失效')
+  for (const [i, color] of ['green', 'green', 'blue', 'blue', 'red', 'red', 'green', 'green'].entries()) {
+    const image = nativeImage.createFromBuffer(frames[i].jpeg)
+    const { width, height } = image.getSize()
+    const bitmap = image.toBitmap()
+    const center = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4
+    const [b, g, r] = bitmap.subarray(center, center + 3)
+    const dominant = Object.entries({ blue: b, green: g, red: r }).sort((a, b) => b[1] - a[1])[0]
+    assert.ok(dominant[0] === color && dominant[1] > 100, `wrong source at ${frames[i].time}: ${[r, g, b]}`)
+  }
+  assert.ok(luma.every(value => value >= 8), '截图是黑帧')
+  const audio = execFileSync(ffmpeg, ['-v', 'error', '-i', recorded.file, '-map', '0:a:0', '-f', 's16le', '-t', '1', '-'])
+  assert.ok(audio.some((_, i) => i % 2 === 0 && Math.abs(audio.readInt16LE(i)) > 100), '录屏没有工程原声')
+
+  const pendingCapture = recordPreview(projectFile, workspace, 'smoke-session', { from: 0.6, to: 3.4, fps: 15, rate: 1, outputPath: 'exports/invalidated.mp4' })
+  const rejected = assert.rejects(pendingCapture, /预览区域发生变化/)
+  for (let attempt = 0; ; attempt++) {
+    if (await host.webContents.executeJavaScript('window.__vectcutRecordingGuards?.size > 0')) break
+    assert.ok(attempt < 120, '录屏没有进入采集阶段')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  await host.webContents.executeJavaScript(`(() => {
+    const pane = document.querySelector('.chat-project-preview-tab');
+    pane.style.visibility = 'hidden';
+  })()`)
+  await rejected
+  await assert.rejects(fs.access(path.join(workspace, 'exports/invalidated.mp4')), { code: 'ENOENT' })
+  await host.webContents.executeJavaScript(`document.querySelector('.chat-project-preview-tab').style.visibility = ''`)
+  await recordPreview(projectFile, workspace, 'smoke-session', { from: 1, to: 2, fps: 15, rate: 1, outputPath: 'exports/retry.mp4' })
+  await focusHost()
+  const sendsBefore = previewSends
+  const pendingHybrid = call('record_project_preview', { project_id: 'react', from: 0.6, to: 3.4, fps: 15, output_path: 'exports/fallback.mp4' })
+  for (let attempt = 0; ; attempt++) {
+    if (await host.webContents.executeJavaScript('window.__vectcutRecordingGuards?.size > 0')) break
+    assert.ok(attempt < 120, '自动录屏没有进入窗口采集阶段')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  await host.webContents.executeJavaScript(`void (document.querySelector('.chat-project-preview-tab').style.visibility = 'hidden')`)
+  const fallback = await pendingHybrid
+  assert.equal(fallback.source, 'offscreen')
+  assert.equal((await call('capture_project_preview', { project_id: 'react', time: 1.5 })).source, 'offscreen')
+  assert.equal(previewSends, sendsBefore, '后台采集不应激活预览标签页')
+  await host.webContents.executeJavaScript(`void (document.querySelector('.chat-project-preview-tab').style.visibility = '')`)
+  console.log('hybrid preview kept the hidden pane inactive')
+  await guest!.executeJavaScript(`(() => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'seeking');
+    window.__restoreSeek = () => Object.defineProperty(HTMLMediaElement.prototype, 'seeking', descriptor);
+    Object.defineProperty(HTMLMediaElement.prototype, 'seeking', { ...descriptor, get: () => true });
+  })()`)
+  const timeoutStarted = performance.now()
+  try {
+    await assert.rejects(capturePreviewFrames(projectFile, workspace, 'smoke-session', [0.7]), /预览素材 seek 超时/)
+    assert.ok(performance.now() - timeoutStarted < 11_000, '真正 seek 超时不应再等待第二轮')
+  } finally { await guest!.executeJavaScript('void window.__restoreSeek()') }
+  await capturePreviewFrames(projectFile, workspace, 'smoke-session', [0.7])
+  console.log('recording isolation and seek timeout regressions passed')
+  // Legacy projects can retain old transition IDs even when the preset catalog is unpublished.
+  await new ProjectStore(workspace).transact('react', undefined, (project) => {
+    const clips = project.tracks.find(track => track.type === 'video')!.segments
+    clips.find(segment => segment.material_id === secondVideo.material_id)!.transition_in = {
+      id: 'cross-dissolve', duration: 0.4,
+      from_segment_id: clips.find(segment => segment.material_id === firstVideo.material_id)!.id
+    }
+  })
+  const revision = (await fs.stat(projectFile)).mtimeMs
+  for (let attempt = 0; ; attempt++) {
+    const active = await guest!.executeJavaScript(`document.querySelectorAll('[data-vectcut-transition-picture]').length`)
+    if (active) break
+    await capturePreviewFrames(projectFile, workspace, 'smoke-session', [1])
+    assert.ok(attempt < 6, `转场工程未刷新 (${revision})`)
+    await new Promise(resolve => setTimeout(resolve, 350))
+  }
+  const [transition] = await capturePreviewFrames(projectFile, workspace, 'smoke-session', [1])
+  const transitionImage = nativeImage.createFromBuffer(transition.jpeg)
+  const transitionSize = transitionImage.getSize()
+  const transitionCenter = (Math.floor(transitionSize.height * 0.7) * transitionSize.width + Math.floor(transitionSize.width / 2)) * 4
+  const [transitionBlue, transitionGreen, transitionRed] = transitionImage.toBitmap().subarray(transitionCenter, transitionCenter + 3)
+  assert.ok(transitionBlue > 90 && transitionGreen > 90 && Math.min(transitionBlue, transitionGreen) - transitionRed > 35, `转场中应同时出现两个素材画面：${[transitionRed, transitionGreen, transitionBlue]}`)
+  console.log('live transition seek passed')
   const guestDiag = await guest!.executeJavaScript(`(() => ({
     scripts: [...document.querySelectorAll('script[src]')].map((s) => s.src).filter((s) => s.includes('code-')),
     globals: Object.keys(window).filter((k) => k.startsWith('__vectcutCode')),
@@ -247,8 +365,8 @@ export default function Badge() {
   console.log('align', JSON.stringify(align), 'expect cursorLeft ≈', Math.round(align.actionLeft + align.actionWidth * (afterClick.cursor / afterClick.duration)))
 
   const shot = await host.webContents.capturePage()
-  await fs.writeFile('/tmp/vectcut-host-ui.png', shot.toPNG())
-  console.log('host screenshot /tmp/vectcut-host-ui.png')
+  await fs.writeFile(path.join(workspace, 'host-ui.png'), shot.toPNG())
+  console.log('host screenshot', path.join(workspace, 'host-ui.png'))
   console.log('OK')
 }
 

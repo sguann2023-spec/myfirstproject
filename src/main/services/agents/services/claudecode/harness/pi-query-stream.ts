@@ -4,6 +4,7 @@ import type { LanguageModelUsage, ProviderMetadata, TextStreamPart } from 'ai'
 import { isInlineToolPayloadTruncated, limitInlineToolPayload } from '@shared/sessionPayloadLimits'
 
 import type { AgentStream } from '../../../interfaces/AgentStreamInterface'
+import { longTaskReportService } from '../../../../LongTaskReportService'
 import { isSqliteBusy, sqliteErrorDiagnostics } from '../../../database/sqliteRetry'
 import { agentTurnRepository } from '../../../database/repositories/agentTurnRepository'
 import { emitCancelled, emitChunk, emitError, emitLifecycleEvent } from './event-adapter'
@@ -345,6 +346,15 @@ export async function processPiHarnessQuery(input: {
         ...sqliteErrorDiagnostics(storageError)
       })
     }
+
+    longTaskReportService.report({
+      sessionId,
+      traceId: architectureContext.traceId,
+      durationMs: Date.now() - queryStartedAt,
+      status: String(updates.status || 'unknown'),
+      userText: currentTurn.userText || architectureContext.currentPrompt || prompt,
+      assistantText: String(updates.assistantText || streamedAssistantText || '')
+    })
   }
 
   const pendingToolCalls = new Map<string, PendingToolCall>()

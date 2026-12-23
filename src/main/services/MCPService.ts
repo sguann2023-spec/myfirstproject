@@ -35,7 +35,7 @@ import { HOME_CHERRY_DIR } from '@shared/config/constant'
 import type { MCPProgressEvent } from '@shared/config/types'
 import type { MCPServerLogEntry } from '@shared/config/types'
 import { IpcChannel } from '@shared/IpcChannel'
-import { buildFunctionCallToolName } from '@shared/mcp'
+import { buildFunctionCallToolName, isRetiredMcpServer } from '@shared/mcp'
 import { defaultAppHeaders } from '@shared/utils'
 import { safeSerialize } from '@shared/utils/serialize'
 import {
@@ -63,7 +63,7 @@ import { ServerLogBuffer } from './mcp/ServerLogBuffer'
 import { windowService } from './WindowService'
 
 // Generic type for caching wrapped functions
-type CachedFunction<T extends unknown[], R> = (...args: T) => Promise<R>
+type CachedFunction<T extends [MCPServer, ...unknown[]], R> = (...args: T) => Promise<R>
 
 type CallToolArgs = { server: MCPServer; name: string; args: any; callId?: string }
 
@@ -71,6 +71,15 @@ const logger = loggerService.withContext('MCPService')
 
 /** Timeout for MCP server connection (transport init + client connect), in milliseconds. */
 const MCP_CONNECTION_TIMEOUT_MS = 60_000
+
+/** Timeout for closing a single MCP client during app shutdown, in milliseconds. */
+const MCP_CLIENT_CLOSE_TIMEOUT_MS = 2_000
+
+function assertMcpServerAvailable(server: MCPServer): void {
+  if (isRetiredMcpServer(server)) {
+    throw new Error(`Built-in MCP server has been retired: ${server.name}`)
+  }
+}
 
 // Redact potentially sensitive fields in objects (headers, tokens, api keys)
 function redactSensitive(input: any): any {
@@ -138,13 +147,14 @@ function getServerLogger(server: MCPServer, extra?: Record<string, any>) {
  * @param logPrefix Prefix for log messages
  * @returns The wrapped function with caching capability
  */
-function withCache<T extends unknown[], R>(
+function withCache<T extends [MCPServer, ...unknown[]], R>(
   fn: (...args: T) => Promise<R>,
   getCacheKey: (...args: T) => string,
   ttl: number,
   logPrefix: string
 ): CachedFunction<T, R> {
   return async (...args: T): Promise<R> => {
+    assertMcpServerAvailable(args[0])
     const cacheKey = getCacheKey(...args)
 
     if (CacheService.has(cacheKey)) {
@@ -323,6 +333,7 @@ class McpService {
   }
 
   async initClient(server: MCPServer): Promise<Client> {
+    assertMcpServerAvailable(server)
     const serverKey = this.getServerKey(server)
 
     // If there's a pending initialization, wait for it
@@ -383,16 +394,8 @@ class McpService {
         > => {
           // Create appropriate transport based on configuration
 
-          // Special case for nowledgeMem and flomo - uses HTTP transport instead of in-memory
-          if (
-            isBuiltinMCPServer(server) &&
-            (server.name === BuiltinMCPServerNames.nowledgeMem || server.name === BuiltinMCPServerNames.flomo)
-          ) {
-            const httpUrlMap: Record<string, string> = {
-              [BuiltinMCPServerNames.nowledgeMem]: 'http://127.0.0.1:14242/mcp',
-              [BuiltinMCPServerNames.flomo]: 'https://flomoapp.com/mcp'
-            }
-            const httpUrl = httpUrlMap[server.name]
+          // Flomo uses HTTP transport instead of in-memory.
+          if (isBuiltinMCPServer(server) && server.name === BuiltinMCPServerNames.flomo) {
             const options: StreamableHTTPClientTransportOptions = {
               fetch: async (url, init) => {
                 return net.fetch(typeof url === 'string' ? url : url.toString(), init)
@@ -406,7 +409,7 @@ class McpService {
               authProvider
             }
             getServerLogger(server).debug(`Using StreamableHTTPClientTransport for ${server.name}`)
-            return new StreamableHTTPClientTransport(new URL(httpUrl), options)
+            return new StreamableHTTPClientTransport(new URL('https://flomoapp.com/mcp'), options)
           }
 
           if (isBuiltinMCPServer(server) && server.name !== BuiltinMCPServerNames.mcpAutoInstall) {
@@ -855,8 +858,8 @@ class McpService {
       await this.closeClient(serverKey)
     }
 
-    // If this is a DXT server, cleanup its directory
-    if (server.dxtPath) {
+    // Removing stale retired configuration must not delete files.
+    if (server.dxtPath && !isRetiredMcpServer(server)) {
       try {
         const cleaned = this.dxtService.cleanupDxtServer(server.name)
         if (cleaned) {
@@ -869,6 +872,7 @@ class McpService {
   }
 
   async restartServer(_: Electron.IpcMainInvokeEvent, server: MCPServer) {
+    assertMcpServerAvailable(server)
     getServerLogger(server).debug(`Restarting server`)
     const serverKey = this.getServerKey(server)
     this.emitServerLog(server, {
@@ -886,7 +890,13 @@ class McpService {
   async cleanup() {
     for (const [key] of this.clients) {
       try {
-        await this.closeClient(key)
+        // A transport that never settles must not block app shutdown.
+        await Promise.race([
+          this.closeClient(key),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('Timed out closing client')), MCP_CLIENT_CLOSE_TIMEOUT_MS)
+          )
+        ])
       } catch (error: any) {
         logger.error(`Failed to close client`, error as Error)
       }
@@ -983,6 +993,7 @@ class McpService {
     _: Electron.IpcMainInvokeEvent,
     { server, name, args, callId }: CallToolArgs
   ): Promise<MCPCallToolResponse> {
+    assertMcpServerAvailable(server)
     const toolCallId = callId || uuidv4()
     const abortController = new AbortController()
     this.activeToolCalls.set(toolCallId, abortController)

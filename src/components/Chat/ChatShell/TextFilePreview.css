@@ -307,7 +307,17 @@
 }
 
 .chat-file-preview__media-shell--video {
+  box-sizing: border-box;
+  height: 100%;
+  position: relative;
   background: #111111;
+}
+
+.chat-file-preview__media-shell--video .chat-file-preview__state {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 1;
+  text-align: center;
 }
 
 .chat-file-preview__media {
@@ -324,8 +334,8 @@
 
 .chat-file-preview__media--video {
   width: 100%;
-  height: auto;
-  max-height: min(100%, 70vh);
+  height: 100%;
+  object-fit: contain;
   background: #000;
   border-radius: 10px;
 }

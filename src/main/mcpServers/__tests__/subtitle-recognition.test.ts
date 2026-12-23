@@ -480,6 +480,74 @@ describe('SubtitleRecognitionServer', () => {
     })
   })
 
+  it.each(['nested', 'legacy'])('removes sentence punctuation from caption-ready %s results without changing the provider payload', async (shape) => {
+    const text = '你好，世界！ Don\'t,stop: 3.14，版本 1.8.6。'
+    const srt = '1\r\n00:00:00,010 --> 00:00:01,200\r\n你好，世界！\r\n…\r\nDon\'t,stop: 3.14。\r\n\r\n2\r\n00:00:01,600 --> 00:00:02,000\r\n版本 1.8.6。\r\n'
+    const cleanSrt = '1\r\n00:00:00,010 --> 00:00:01,200\r\n你好世界\r\nDon\'t stop 3.14\r\n\r\n2\r\n00:00:01,600 --> 00:00:02,000\r\n版本 1.8.6\r\n'
+    const raw = {
+      audio_info: { duration: 2100 },
+      result: { text, utterances: [
+        { text: '你好，世界！ Don\'t,stop: 3.14。', start_time: 10, end_time: 1200, words: [
+          { text: '你好，', start_time: 10, end_time: 150 },
+          { text: '世界', start_time: 170, end_time: 390 },
+          { text: '！', start_time: 390, end_time: 410 },
+          { text: "Don't", start_time: 500, end_time: 660 },
+          { text: 'stop:', start_time: 670, end_time: 800 },
+          { text: '3.14。', start_time: 900, end_time: 1200 }
+        ] },
+        { text: '版本 1.8.6。', start_time: 1600, end_time: 2000, words: [
+          { text: '版本', start_time: 1600, end_time: 1710 },
+          { text: '1.8.6', start_time: 1730, end_time: 2000 }
+        ] }
+      ] }
+    }
+    const providerResult = { content: text, ...(shape === 'nested' ? { result: { raw, srt } } : { raw, srt }) }
+    mockNetFetch
+      .mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token', expires_in: 3600 }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, task_id: 'task-clean' }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, status: 'success', result: providerResult }))
+
+    const result = await callTool(createServer(workspaceRoot), 'submit_subtitle_recognition_task', { url: 'https://example.com/audio.mp3' })
+    expect(result.isError).toBeUndefined()
+    const response = JSON.parse(result.content[0].text)
+    const artifact = JSON.parse(await fs.readFile(response.artifact.file_path, 'utf8'))
+    expect(response.content).toBe("你好世界 Don't stop 3.14版本 1.8.6")
+    expect(response.transcript).toEqual(artifact.transcript)
+    expect(artifact.result).toEqual(providerResult)
+    expect(response.transcript).toMatchObject({
+      text: response.content,
+      srt: cleanSrt,
+      punctuation_aligned: false,
+      duration_ms: 2100,
+      word_count: 7,
+      utterances: [
+        { text: "你好世界 Don't stop 3.14", start: 10, end: 1200, word_from: 0, word_to: 4 },
+        { text: '版本 1.8.6', start: 1600, end: 2000, word_from: 5, word_to: 6 }
+      ],
+      gaps: [{ start: 1200, end: 1600, duration: 400 }]
+    })
+    expect(response.transcript.words.map(({ text, start, end, punct_after, space_before }) => [text, start, end, punct_after, space_before])).toEqual([
+      ['你好', 10, 150, '', false], ['世界', 170, 390, '', false], ["Don't", 500, 660, '', true],
+      ['stop', 670, 800, '', true], ['3.14', 900, 1200, '', true], ['版本', 1600, 1710, '', false], ['1.8.6', 1730, 2000, '', true]
+    ])
+  })
+
+  it('provides cleaned SRT even when the recognition service returns no timed words', async () => {
+    const srt = '1\n00:00:00,000 --> 00:00:01,200\n“你好，世界！”\n'
+    const providerResult = { content: '“你好，世界！”', result: { srt } }
+    mockNetFetch
+      .mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token', expires_in: 3600 }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, task_id: 'task-srt' }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, status: 'success', result: providerResult }))
+
+    const result = await createServer(workspaceRoot).executeDirectRequest({ url: 'https://example.com/audio.mp3' })
+    expect(result.isError).toBeUndefined()
+    const response = JSON.parse(result.content[0].text)
+    expect(response).toMatchObject({ content: '你好世界', result: providerResult, transcript: {
+      text: '你好世界', duration_ms: 1200, words: [], srt: '1\n00:00:00,000 --> 00:00:01,200\n你好世界\n'
+    } })
+  })
+
   it('should support sta alignment mode with explicit effect mode', async () => {
     mockNetFetch
       .mockResolvedValueOnce(

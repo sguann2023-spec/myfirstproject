@@ -29,7 +29,6 @@ import { TRANSLATE_PROMPT } from '@renderer/config/prompts'
 import { SYSTEM_PROVIDERS } from '@renderer/config/providers'
 import { DEFAULT_SIDEBAR_ICONS } from '@renderer/config/sidebar'
 import db from '@renderer/databases'
-import { getModel } from '@renderer/hooks/useModel'
 import i18n from '@renderer/i18n'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@renderer/services/AssistantService'
 import { defaultPreprocessProviders } from '@renderer/store/preprocess'
@@ -59,6 +58,7 @@ import { DEFAULT_TOOL_ORDER, DEFAULT_TOOL_ORDER_BY_SCOPE } from './inputTools'
 import { initialState as llmInitialState, moveProvider } from './llm'
 import { mcpSlice } from './mcp'
 import { initialState as notesInitialState } from './note'
+import { retireMemoryState, RETIRE_MEMORY_STATE_VERSION } from './retireMemoryState'
 import { defaultActionItems } from './selectionStore'
 import { initialState as settingsInitialState } from './settings'
 import { initialState as shortcutsInitialState } from './shortcuts'
@@ -3075,35 +3075,6 @@ const migrateConfig = {
       return state
     }
   },
-  // 1.7.7
-  '189': (state: RootState) => {
-    try {
-      void window.api.memory.migrateMemoryDb()
-      // @ts-ignore
-      const memoryLlmApiClient = state?.memory?.memoryConfig?.llmApiClient
-      // @ts-ignore
-      const memoryEmbeddingApiClient = state?.memory?.memoryConfig?.embedderApiClient
-
-      if (memoryLlmApiClient) {
-        state.memory.memoryConfig.llmModel = getModel(memoryLlmApiClient.model, memoryLlmApiClient.provider)
-        // @ts-ignore
-        delete state.memory.memoryConfig.llmApiClient
-      }
-
-      if (memoryEmbeddingApiClient) {
-        state.memory.memoryConfig.embeddingModel = getModel(
-          memoryEmbeddingApiClient.model,
-          memoryEmbeddingApiClient.provider
-        )
-        // @ts-ignore
-        delete state.memory.memoryConfig.embedderApiClient
-      }
-      return state
-    } catch (error) {
-      logger.error('migrate 189 error', error as Error)
-      return state
-    }
-  },
   // 1.7.8
   '190': (state: RootState) => {
     try {
@@ -3436,7 +3407,8 @@ const migrateConfig = {
       logger.error('migrate 209 error', error as Error)
       return state
     }
-  }
+  },
+  [RETIRE_MEMORY_STATE_VERSION]: retireMemoryState
 }
 
 // 注意：添加新迁移时，记得同时更新 persistReducer

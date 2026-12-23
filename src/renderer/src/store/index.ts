@@ -30,7 +30,6 @@ import inputToolsReducer from './inputTools'
 import knowledge from './knowledge'
 import llm from './llm'
 import mcp from './mcp'
-import memory from './memory'
 import messageBlocksReducer from './messageBlock'
 import migrate from './migrate'
 import minapps from './minapps'
@@ -42,6 +41,7 @@ import ocr from './ocr'
 import openclaw from './openclaw'
 import paintings from './paintings'
 import preprocess from './preprocess'
+import { retireMemoryState, RETIRE_MEMORY_STATE_VERSION } from './retireMemoryState'
 import runtime from './runtime'
 import selectionStore from './selectionStore'
 import settings from './settings'
@@ -67,7 +67,6 @@ const rootReducer = combineReducers({
   minapps,
   websearch,
   mcp,
-  memory,
   copilot,
   openclaw,
   selectionStore,
@@ -86,9 +85,12 @@ const persistedReducer = persistReducer(
   {
     key: 'cherry-studio',
     storage,
-    version: 209,
-    blacklist: ['runtime', 'messages', 'messageBlocks', 'tabs', 'userQuestions'],
-    migrate
+    version: RETIRE_MEMORY_STATE_VERSION,
+    blacklist: ['runtime', 'messages', 'messageBlocks', 'tabs', 'userQuestions', 'memory'],
+    async migrate(state, version) {
+      const migrated = await migrate(state, version)
+      return migrated && retireMemoryState(migrated as typeof migrated & Partial<RootState>)
+    }
   },
   rootReducer
 )

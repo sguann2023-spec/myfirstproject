@@ -1,3 +1,4 @@
+import type { EditingMemoryWorkspace } from '@main/services/EditingMemoryService'
 import path from 'node:path'
 
 import { getGlobalSkillsRoot } from '@main/services/agents/skills/paths'
@@ -144,9 +145,11 @@ export async function buildClaudeCodeInvokeContext(input: {
   skillInvocationContext?: SkillInvocationContextInput
   toolSurface: ToolSurface
   mountedRuntimeMcpServers: string[]
+  editingMemoryWorkspace?: EditingMemoryWorkspace
   promptSnapshot: {
     systemPrompt: string
     dynamicSystemPrompt?: string
+    invocationSystemPromptTail?: string
     currentUserPrompt: string
     activeSegmentId?: string
     currentTurnId?: string
@@ -177,6 +180,7 @@ export async function buildClaudeCodeInvokeContext(input: {
     skillInvocationContext,
     toolSurface,
     mountedRuntimeMcpServers,
+    editingMemoryWorkspace,
     promptSnapshot
   } = input
 
@@ -208,6 +212,7 @@ export async function buildClaudeCodeInvokeContext(input: {
     sdkPrompt,
     systemPrompt: promptSnapshot.systemPrompt,
     dynamicSystemPrompt: promptSnapshot.dynamicSystemPrompt,
+    invocationSystemPromptTail: promptSnapshot.invocationSystemPromptTail,
     skillInvocationContext,
     assistantSystemPrompt: promptSnapshot.assistantSystemPrompt,
     clawSystemPrompt: promptSnapshot.clawSystemPrompt
@@ -228,6 +233,7 @@ export async function buildClaudeCodeInvokeContext(input: {
     skills,
     tools,
     prompt: promptRuntime,
+    editingMemoryWorkspace,
     projection
   }
 }
@@ -360,6 +366,7 @@ function buildPromptRuntimeSnapshot(input: {
   sdkPrompt: string
   systemPrompt: string
   dynamicSystemPrompt?: string
+  invocationSystemPromptTail?: string
   skillInvocationContext?: SkillInvocationContextInput
   assistantSystemPrompt?: string
   clawSystemPrompt?: string
@@ -380,6 +387,7 @@ function buildPromptRuntimeSnapshot(input: {
   return {
     systemPrompt,
     dynamicSystemPrompt: input.dynamicSystemPrompt,
+    invocationSystemPromptTail: input.invocationSystemPromptTail,
     initialMessages: [
       {
         role: 'user',

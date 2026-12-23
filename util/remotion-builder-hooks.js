@@ -1,6 +1,31 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const { assertArchitecture, readRegular, sha256 } = require('./ffprobe-integrity')
+
+const MACHO_64 = 0xfeedfacf
+const DYLIB_LOAD_COMMANDS = new Set([0x0c, 0x20, 0x80000018, 0x8000001f])
+
+function linkedDylibs(file) {
+  const data = readRegular(file)
+  if (data.length < 32 || data.readUInt32LE(0) !== MACHO_64) throw new Error(`Expected 64-bit Mach-O: ${file}`)
+  const names = []
+  let offset = 32
+  for (let index = data.readUInt32LE(16); index > 0; index -= 1) {
+    if (offset + 8 > data.length) throw new Error(`Truncated Mach-O load commands: ${file}`)
+    const command = data.readUInt32LE(offset)
+    const size = data.readUInt32LE(offset + 4)
+    if (size < 8 || offset + size > data.length) throw new Error(`Truncated Mach-O load command: ${file}`)
+    if (DYLIB_LOAD_COMMANDS.has(command)) {
+      const start = offset + data.readUInt32LE(offset + 8)
+      const end = data.indexOf(0, start)
+      if (start > offset + size || end < 0 || end > offset + size) throw new Error(`Invalid dylib name: ${file}`)
+      names.push(data.toString('utf8', start, end))
+    }
+    offset += size
+  }
+  return names
+}
 
 function platformOf(context) {
   return context.electronPlatformName === 'mas' ? 'darwin' : context.electronPlatformName
@@ -64,6 +89,33 @@ async function beforePack(context) {
   for (const arch of archesFor(context)) verify(sourceDirectory(context, arch), platform, arch, versionOf(context))
 }
 
+// Remotion links its companion dylibs by bare name and relies on the process cwd plus
+// DYLD_LIBRARY_PATH, both of which dyld refuses inside a hardened (notarized) program.
+// Point the packaged binaries at their own directory before the app is signed.
+function rewriteDarwinInstallNames(directory) {
+  const { executables, libraries } = requiredFiles('darwin')
+  for (const file of [...executables, ...libraries]) {
+    const fullPath = path.join(directory, file)
+    if (!fs.existsSync(fullPath)) continue
+    const bare = linkedDylibs(fullPath).filter(name => libraries.includes(name))
+    if (!bare.length) continue
+    for (const name of bare) {
+      execFileSync('install_name_tool', ['-change', name, `@loader_path/${name}`, fullPath], { stdio: 'ignore' })
+    }
+    if (linkedDylibs(fullPath).some(name => libraries.includes(name))) {
+      throw new Error(`Failed to rewrite dylib install names: ${fullPath}`)
+    }
+    execFileSync('codesign', ['--force', '--sign', '-', fullPath], { stdio: 'ignore' })
+  }
+}
+
+// The renderer resolves the compositor through node_modules when the distributed
+// copy is absent, and that unpacked copy is signed and shipped the same way.
+function unpackedDarwinDirectories(resources) {
+  const scope = path.join(resources, 'app.asar.unpacked', 'node_modules', '@remotion')
+  return ['arm64', 'x64'].map(arch => path.join(scope, `compositor-darwin-${arch}`)).filter(directory => fs.existsSync(directory))
+}
+
 async function afterPack(context) {
   await beforePack(context)
   const platform = platformOf(context)
@@ -79,6 +131,10 @@ async function afterPack(context) {
         throw new Error(`Remotion compositor SHA256 mismatch: ${path.join(destination, file)}`)
       }
     }
+    if (platform === 'darwin') rewriteDarwinInstallNames(destination)
+  }
+  if (platform === 'darwin') {
+    for (const directory of unpackedDarwinDirectories(resources)) rewriteDarwinInstallNames(directory)
   }
 }
 

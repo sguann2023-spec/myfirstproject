@@ -1,192 +1,149 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 
-const mockGetAgent = vi.fn()
-const mockMkdir = vi.fn()
-const mockWriteFile = vi.fn()
-const mockRename = vi.fn()
-const mockAppendFile = vi.fn()
-const mockReadFile = vi.fn()
-const mockReaddir = vi.fn()
-const mockStat = vi.fn()
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('node:fs/promises', () => ({
-  mkdir: (...args: unknown[]) => mockMkdir(...args),
-  writeFile: (...args: unknown[]) => mockWriteFile(...args),
-  rename: (...args: unknown[]) => mockRename(...args),
-  appendFile: (...args: unknown[]) => mockAppendFile(...args),
-  readFile: (...args: unknown[]) => mockReadFile(...args),
-  readdir: (...args: unknown[]) => mockReaddir(...args),
-  stat: (...args: unknown[]) => mockStat(...args)
-}))
+const { getDataPath } = vi.hoisted(() => ({ getDataPath: vi.fn<() => string>() }))
+vi.mock('@main/utils', () => ({ getDataPath }))
+vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ warn() {} }) } }))
 
-vi.mock('@main/services/agents/services/AgentService', () => ({
-  agentService: {
-    getAgent: mockGetAgent
+import { EditingMemoryStore, resolveEditingMemoryWorkspace } from '@main/services/EditingMemoryService'
+import WorkspaceMemoryServer from '../workspaceMemory'
+
+describe('workspace editing memory', () => {
+  let root: string
+  let first: string
+  let other: string
+  let store: EditingMemoryStore
+  const cleanup: (() => Promise<void>)[] = []
+
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'editing-memory-'))
+    first = path.join(root, 'first')
+    other = path.join(root, 'other')
+    await Promise.all([mkdir(first), mkdir(other)])
+    getDataPath.mockReturnValue(path.join(root, 'data'))
+    store = new EditingMemoryStore(() => path.join(getDataPath(), 'EditingMemory'))
+  })
+
+  afterEach(async () => {
+    await Promise.all(cleanup.splice(0).map((stop) => stop()))
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const bind = (cwd: string) => ({ accessible_paths: [cwd], configuration: { selected_workspace_path: cwd } })
+
+  async function connect(session: () => Parameters<typeof resolveEditingMemoryWorkspace>[0]) {
+    const workspace = await resolveEditingMemoryWorkspace(session())
+    const server = new WorkspaceMemoryServer(async () => {
+      const current = await resolveEditingMemoryWorkspace(session())
+      return current?.key === workspace?.key ? current : null
+    }, store)
+    const client = new Client({ name: 'memory-test', version: '1.0.0' })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    await Promise.all([server.mcpServer.connect(serverTransport), client.connect(clientTransport)])
+    cleanup.push(async () => { await client.close(); await server.mcpServer.close() })
+    return {
+      client,
+      async call(args: Record<string, unknown>) {
+        const result = await client.callTool({ name: 'memory', arguments: args })
+        const text = (result.content as Array<{ text: string }>)[0].text
+        return result.isError ? { error: text } : JSON.parse(text)
+      }
+    }
   }
-}))
 
-const { default: WorkspaceMemoryServer } = await import('../workspaceMemory')
-type WorkspaceMemoryServerInstance = InstanceType<typeof WorkspaceMemoryServer>
-
-function createServer(agentId = 'agent_test') {
-  return new WorkspaceMemoryServer(agentId)
-}
-
-async function callTool(server: WorkspaceMemoryServerInstance, args: Record<string, unknown>) {
-  const handlers = (server.mcpServer.server as any)._requestHandlers
-  const callToolHandler = handlers?.get('tools/call')
-  if (!callToolHandler) {
-    throw new Error('No tools/call handler registered')
-  }
-  return callToolHandler({ method: 'tools/call', params: { name: 'memory', arguments: args } }, {})
-}
-
-async function listTools(server: WorkspaceMemoryServerInstance) {
-  const handlers = (server.mcpServer.server as any)._requestHandlers
-  const listHandler = handlers?.get('tools/list')
-  if (!listHandler) {
-    throw new Error('No tools/list handler registered')
-  }
-  return listHandler({ method: 'tools/list', params: {} }, {})
-}
-
-describe('WorkspaceMemoryServer', () => {
-  const agentWithWorkspace = { accessible_paths: ['/workspace/test'] }
-
-  beforeEach(() => {
-    vi.clearAllMocks()
-    mockGetAgent.mockResolvedValue(agentWithWorkspace)
-    mockMkdir.mockResolvedValue(undefined)
-    mockWriteFile.mockResolvedValue(undefined)
-    mockRename.mockResolvedValue(undefined)
-    mockAppendFile.mockResolvedValue(undefined)
-    // resolveFileCI: exact path always found
-    mockStat.mockResolvedValue({ mtimeMs: 1000 })
+  it('keeps the MCP name and shares only among sessions using the same directory', async () => {
+    const a = await connect(() => bind(first))
+    const b = await connect(() => bind(first))
+    const c = await connect(() => bind(other))
+    const update = vi.fn()
+    store.subscribe(update)
+    expect((await a.client.listTools()).tools.map((tool) => tool.name)).toEqual(['memory'])
+    const { id } = await a.call({ action: 'save', category: 'pacing', text: '压缩口播停顿，保留转折前的呼吸' })
+    expect(await b.call({ action: 'list' })).toMatchObject({ entries: [{ id, category: 'pacing', text: '压缩口播停顿，保留转折前的呼吸' }] })
+    expect(await c.call({ action: 'list' })).toEqual({ updatedAt: null, entries: [] })
+    expect((await c.call({ action: 'save', id, category: 'visuals', text: 'Match cuts on motion' })).error).toContain('not found')
+    expect(update).toHaveBeenCalledOnce()
+    expect(update).toHaveBeenCalledWith((await resolveEditingMemoryWorkspace(bind(first)))!.key)
   })
 
-  it('should expose only the memory tool', async () => {
-    const server = createServer()
-    const result = await listTools(server)
-    expect(result.tools).toHaveLength(1)
-    expect(result.tools[0].name).toBe('memory')
+  it('rejects unbound, stale, arbitrary and protected workspace paths', async () => {
+    const unbound = await connect(() => ({ accessible_paths: [] }))
+    expect((await unbound.call({ action: 'list' })).error).toContain('not available')
+    const selected = { accessible_paths: [first, other], configuration: { selected_workspace_path: other } }
+    expect(await resolveEditingMemoryWorkspace(selected)).toEqual(await resolveEditingMemoryWorkspace(bind(other)))
+    expect(await resolveEditingMemoryWorkspace({ ...selected, accessible_paths: [first] })).toBeNull()
+    expect(await resolveEditingMemoryWorkspace({ ...selected, configuration: { ...selected.configuration, wechat_channel: {} } })).toBeNull()
+    const wechat = path.join(getDataPath(), 'wechatclaw')
+    await mkdir(wechat, { recursive: true })
+    expect(await resolveEditingMemoryWorkspace(bind(wechat))).toBeNull()
+
+    let active = first
+    const running = await connect(() => bind(active))
+    expect((await running.call({ action: 'list', workspacePath: other })).error).toContain('Invalid editing memory arguments')
+    active = other
+    expect((await running.call({ action: 'save', category: 'hook', text: 'Open with the result' })).error).toContain('not available')
+    expect(await resolveEditingMemoryWorkspace(bind(path.join(root, 'does-not-exist')))).toBeNull()
   })
 
-  describe('update action', () => {
-    it('should update FACT.md atomically', async () => {
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'update', content: '# Facts\n\nNew knowledge' })
-
-      expect(mockMkdir).toHaveBeenCalledWith('/workspace/test/memory', { recursive: true })
-      expect(mockWriteFile).toHaveBeenCalledWith(
-        expect.stringContaining('FACT.md.'),
-        '# Facts\n\nNew knowledge',
-        'utf-8'
-      )
-      expect(mockRename).toHaveBeenCalled()
-      expect(result.content[0].text).toBe('Memory updated.')
-    })
-
-    it('should error when content is missing', async () => {
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'update' })
-
-      expect(result.isError).toBe(true)
-      expect(result.content[0].text).toContain("'content' is required")
-    })
+  it('preserves memories across aliases and renames and leaves old files untouched', async () => {
+    const alias = path.join(root, 'alias')
+    await symlink(first, alias, 'junction')
+    await mkdir(path.join(first, 'memory'))
+    const oldFacts = 'Unrelated old facts'
+    await writeFile(path.join(first, 'memory', 'FACT.md'), oldFacts)
+    const source = await connect(() => bind(first))
+    expect(await source.call({ action: 'list' })).toEqual({ updatedAt: null, entries: [] })
+    await source.call({ action: 'save', category: 'hook', text: 'Open with a before-and-after' })
+    const fromAlias = await connect(() => bind(alias))
+    const snapshot = await fromAlias.call({ action: 'list' })
+    expect(snapshot.entries).toHaveLength(1)
+    const renamed = path.join(root, 'renamed')
+    await rename(first, renamed)
+    const moved = await connect(() => bind(renamed))
+    expect(await moved.call({ action: 'list' })).toEqual(snapshot)
+    expect(await readFile(path.join(renamed, 'memory', 'FACT.md'), 'utf8')).toBe(oldFacts)
+    await mkdir(first)
+    const replacement = await connect(() => bind(first))
+    expect(await replacement.call({ action: 'list' })).toEqual({ updatedAt: null, entries: [] })
   })
 
-  describe('append action', () => {
-    it('should append journal entry with tags', async () => {
-      const server = createServer('agent_1')
-      const result = await callTool(server, {
-        action: 'append',
-        text: 'Deployed v2.0',
-        tags: ['deploy', 'release']
-      })
-
-      expect(mockAppendFile).toHaveBeenCalledWith(
-        '/workspace/test/memory/JOURNAL.jsonl',
-        expect.stringContaining('"text":"Deployed v2.0"'),
-        'utf-8'
-      )
-      expect(result.content[0].text).toContain('Journal entry added')
-    })
-
-    it('should error when text is missing', async () => {
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'append' })
-
-      expect(result.isError).toBe(true)
-      expect(result.content[0].text).toContain("'text' is required")
-    })
+  it('serializes commits, deduplicates, updates in place and forgets by ID', async () => {
+    const workspace = (await resolveEditingMemoryWorkspace(bind(first)))!
+    const notices = vi.fn()
+    store.subscribe(notices)
+    const ids = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+      store.save(workspace, { category: 'captions', text: `Use the caption rule ${i}` })))
+    expect((await store.getSnapshot(workspace)).entries).toHaveLength(12)
+    expect(await store.save(workspace, { category: 'captions', text: 'USE  THE CAPTION RULE 0' })).toEqual({ id: ids[0].id, changed: false })
+    expect(await store.save(workspace, { category: 'captions', id: ids[0].id, text: 'Highlight key words only' })).toEqual({ id: ids[0].id, changed: true })
+    expect(await store.forget(workspace, ids[1].id)).toEqual({ id: ids[1].id, changed: true })
+    expect(await store.forget(workspace, ids[1].id)).toEqual({ id: ids[1].id, changed: false })
+    const persisted = await new EditingMemoryStore(() => path.join(getDataPath(), 'EditingMemory')).getSnapshot(workspace)
+    expect(persisted.entries).toHaveLength(11)
+    expect(persisted.entries[0]).toMatchObject({ id: ids[0].id, text: 'Highlight key words only' })
+    expect(notices).toHaveBeenCalledTimes(14)
   })
 
-  describe('search action', () => {
-    it('should search journal by tag', async () => {
-      const entries = [
-        '{"ts":"2024-01-01T00:00:00Z","tags":["deploy"],"text":"Deployed v1.0"}',
-        '{"ts":"2024-01-02T00:00:00Z","tags":["bugfix"],"text":"Fixed login bug"}',
-        '{"ts":"2024-01-03T00:00:00Z","tags":["deploy"],"text":"Deployed v2.0"}'
-      ].join('\n')
-      mockReadFile.mockResolvedValue(entries)
-
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'search', tag: 'deploy' })
-
-      const parsed = JSON.parse(result.content[0].text)
-      expect(parsed).toHaveLength(2)
-      expect(parsed[0].text).toBe('Deployed v2.0') // reverse chronological
-    })
-
-    it('should search journal with text query', async () => {
-      const entries = [
-        '{"ts":"2024-01-01T00:00:00Z","tags":[],"text":"Setup project"}',
-        '{"ts":"2024-01-02T00:00:00Z","tags":[],"text":"Fixed login bug"}'
-      ].join('\n')
-      mockReadFile.mockResolvedValue(entries)
-
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'search', query: 'login' })
-
-      const parsed = JSON.parse(result.content[0].text)
-      expect(parsed).toHaveLength(1)
-      expect(parsed[0].text).toBe('Fixed login bug')
-    })
-
-    it('should return message when no matches', async () => {
-      mockReadFile.mockResolvedValue('{"ts":"2024-01-01T00:00:00Z","tags":[],"text":"hello"}\n')
-
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'search', query: 'nonexistent' })
-
-      expect(result.content[0].text).toBe('No matching journal entries found.')
-    })
-
-    it('should return message when journal does not exist', async () => {
-      mockReadFile.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
-
-      const server = createServer('agent_1')
-      const result = await callTool(server, { action: 'search' })
-
-      expect(result.content[0].text).toBe('No journal entries found.')
-    })
-  })
-
-  it('should error when agent has no workspace', async () => {
-    mockGetAgent.mockResolvedValue({ accessible_paths: [] })
-
-    const server = createServer('agent_1')
-    const result = await callTool(server, { action: 'update', content: 'test' })
-
-    expect(result.isError).toBe(true)
-    expect(result.content[0].text).toContain('no workspace path')
-  })
-
-  it('should handle unknown action', async () => {
-    const server = createServer()
-    const result = await callTool(server, { action: 'unknown' })
-
-    expect(result.isError).toBe(true)
-    expect(result.content[0].text).toContain('Unknown action')
+  it('rejects old or invalid actions and bounds model reads', async () => {
+    const a = await connect(() => bind(first))
+    for (const args of [
+      { action: 'append', text: 'Status log' },
+      { action: 'save', category: 'status', text: 'Status log' },
+      { action: 'save', category: 'audio', text: 'Use /tmp/music.wav' },
+      { action: 'save', category: 'audio', text: 'x'.repeat(451) },
+      { action: 'list', limit: 9 }
+    ]) expect((await a.call(args)).error).toContain('Invalid editing memory arguments')
+    expect((await a.call({ action: 'list' })).entries).toEqual([])
+    await a.call({ action: 'save', category: 'audio', text: 'Fade music under the spoken hook' })
+    await a.call({ action: 'save', category: 'visuals', text: 'Cut on action' })
+    expect((await a.call({ action: 'list', category: 'audio', limit: 1 })).entries).toMatchObject([{ category: 'audio' }])
+    const page = await a.call({ action: 'list', limit: 1 })
+    expect(page).toMatchObject({ entries: [{ category: 'visuals' }], nextOffset: 1 })
+    expect((await a.call({ action: 'list', offset: page.nextOffset })).entries).toMatchObject([{ category: 'audio' }])
   })
 })

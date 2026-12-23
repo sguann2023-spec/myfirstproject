@@ -111,6 +111,12 @@ export interface Question {
   maxFileSize?: number
   extensions?: string[]
 }
+export type VideoAudioReviewPresentation = {
+  kind: 'video-audio-review'
+  sessionId: string
+  tracks: Array<{ label: string; source: string; report: string }>
+}
+
 export interface QuestionAnswer {
   type: QuestionType
   selectedIds?: string[]

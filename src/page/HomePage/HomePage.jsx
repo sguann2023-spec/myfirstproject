@@ -60,7 +60,7 @@ import { normalizePresetAddRequestPayload } from '../../shared/presetAddRequest'
 import { normalizeAudioAddRequestPayload } from '../../shared/audioAddRequest';
 import { normalizeImageAddRequestPayload } from '../../shared/imageAddRequest';
 import { normalizeSpeechRequestPayload } from '../../shared/speechRequest';
-import { normalizeSeedAudioRequestPayload } from '../../shared/seedAudioRequest';
+import { normalizeSeedAudioSubmissionRequestPayload, resolveSeedAudioPendingReferences } from '../../shared/seedAudioRequest';
 import { normalizeAiVideoRequestPayload } from '../../shared/aiVideoRequest';
 import { normalizeImageGenerateRequestPayload } from '../../shared/imageGenerateRequest';
 import { normalizeDigitalHumanRequestPayload } from '../../shared/digitalHumanRequest';
@@ -6255,9 +6255,6 @@ const HomePage = () => {
     const speechRequest = options?.speechRequest && typeof options.speechRequest === 'object'
       ? { ...options.speechRequest }
       : null;
-    const seedAudioRequest = options?.seedAudioRequest && typeof options.seedAudioRequest === 'object'
-      ? { ...options.seedAudioRequest }
-      : null;
     const voiceConversionRequest = options?.voiceConversionRequest && typeof options.voiceConversionRequest === 'object'
       ? { ...options.voiceConversionRequest }
       : null;
@@ -6310,6 +6307,18 @@ const HomePage = () => {
         && typeof item.file.arrayBuffer === 'function'
       ))
       : [];
+    // Reject invalid queued requests before creating optimistic messages or starting session work.
+    let seedAudioRequest = null;
+    if (options.seedAudioRequest != null) {
+      try {
+        seedAudioRequest = normalizeSeedAudioSubmissionRequestPayload(options.seedAudioRequest, text);
+        if (!seedAudioRequest) throw new Error('Invalid parameter: a Seed Audio request with text_prompt is required');
+      } catch (error) {
+        options.onQueueComplete?.('error');
+        window.toast?.error?.(error.message);
+        return false;
+      }
+    }
     if (!text) return;
 
     let targetSessionId = options.queueSessionId || activeChatId;
@@ -6360,7 +6369,7 @@ const HomePage = () => {
         ...(audioAddRequest ? { audioAddRequest: normalizeAudioAddRequestPayload(audioAddRequest) } : {}),
         ...(imageAddRequest ? { imageAddRequest: normalizeImageAddRequestPayload(imageAddRequest) } : {}),
         ...(speechRequest ? { speechRequest: normalizeSpeechRequestPayload(speechRequest, text) } : {}),
-        ...(seedAudioRequest ? { seedAudioRequest: normalizeSeedAudioRequestPayload(seedAudioRequest, text) } : {}),
+        ...(seedAudioRequest ? { seedAudioRequest } : {}),
         ...(voiceConversionRequest ? { voiceConversionRequest: normalizeVoiceConversionRequestPayload(voiceConversionRequest) } : {}),
         ...(aiVideoRequest ? { aiVideoRequest: normalizeAiVideoRequestPayload(aiVideoRequest, text) } : {}),
         ...(imageGenerateRequest ? { imageGenerateRequest: normalizeImageGenerateRequestPayload(imageGenerateRequest, text) } : {}),
@@ -6428,7 +6437,7 @@ const HomePage = () => {
         ...(audioAddRequest ? { audioAddRequest: normalizeAudioAddRequestPayload(audioAddRequest) } : {}),
         ...(imageAddRequest ? { imageAddRequest: normalizeImageAddRequestPayload(imageAddRequest) } : {}),
         ...(speechRequest ? { speechRequest: normalizeSpeechRequestPayload(speechRequest, text) } : {}),
-        ...(seedAudioRequest ? { seedAudioRequest: normalizeSeedAudioRequestPayload(seedAudioRequest, text) } : {}),
+        ...(seedAudioRequest ? { seedAudioRequest } : {}),
         ...(voiceConversionRequest ? { voiceConversionRequest: normalizeVoiceConversionRequestPayload(voiceConversionRequest) } : {}),
         ...(aiVideoRequest ? { aiVideoRequest: normalizeAiVideoRequestPayload(aiVideoRequest, text) } : {}),
         ...(imageGenerateRequest ? { imageGenerateRequest: normalizeImageGenerateRequestPayload(imageGenerateRequest, text) } : {}),
@@ -6685,10 +6694,7 @@ const HomePage = () => {
       }
 
       if (seedAudioRequest) {
-        const resolvedSeedAudioRequest = normalizeSeedAudioRequestPayload(seedAudioRequest, text);
-        if (!resolvedSeedAudioRequest || !String(resolvedSeedAudioRequest.text_prompt || '').trim()) {
-          throw new Error('seed audio request failed');
-        }
+        const resolvedSeedAudioRequest = resolveSeedAudioPendingReferences(seedAudioRequest, persistedPendingAttachmentEntries);
         updateChatMessage(targetSessionId, userMessage.id, {
           seedAudioRequest: resolvedSeedAudioRequest
         });

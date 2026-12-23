@@ -496,7 +496,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       options.additionalDirectories = additionalDirectories
     }
 
-    const { mountedRuntimeMcpServers } = await startupStep(() => mountRuntimeMcpServers({
+    const { mountedRuntimeMcpServers, editingMemoryWorkspace } = await startupStep(() => mountRuntimeMcpServers({
       options,
       session,
       apiConfig,
@@ -507,6 +507,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       videoGenerateServer: this.videoGenerateServer,
       getOrCreateBrowserServer: (sessionId) => this.getOrCreateBrowserServer(sessionId),
       onQuestionReceived: persistenceHooks?.onQuestionReceived,
+      desktopVideoAudioReview: persistenceHooks?.desktopVideoAudioReview,
       resolveSourceChannel: (agentId, sessionId) => this.resolveSourceChannel(agentId, sessionId)
     }))
 
@@ -551,6 +552,7 @@ class ClaudeCodeService implements AgentServiceInterface {
       skillInvocationContext,
       toolSurface,
       mountedRuntimeMcpServers,
+      editingMemoryWorkspace,
       promptSnapshot: {
         systemPrompt: promptEnvelope.systemPrompt,
         dynamicSystemPrompt,

@@ -21,6 +21,12 @@ const SCRIPT_TIMEOUT_FLOORS: [string, number][] = [
   ['export_project_video', 5 * 60 * 1000 + 30_000],
   // The speech MCP call itself allows 5 minutes.
   ['mcp__vectcut__speech__generate_speech', 5 * 60 * 1000 + 30_000],
+  // Seed Audio uses the existing 35-minute MCP budget; dubbing alone can take around 10 minutes.
+  ['generate_seed_audio', 35 * 60 * 1000 + 30_000],
+  ['dub_seed_audio', 35 * 60 * 1000 + 30_000],
+  ['separate_seed_audio', 35 * 60 * 1000 + 30_000],
+  // Desktop video can spend up to 15 minutes on audio review before the 35-minute generation wait.
+  ['generate_video', 52 * 60 * 1000],
   // 抠人像服务端轮询 35 分钟，成功后还要本地转 MOV 并上传；桥接层给 40 分钟。脚本提前掐断会让已扣费的任务拿不回计费数据。
   ['submit_video_portrait_matte_task', 40 * 60 * 1000 + 30_000]
 ]
@@ -29,7 +35,7 @@ const CODEMODE_OPTIONS_LINE = /^[ \t]*\/\/ @options:(.*)$/
 // The host re-attaches them to the parent result; the cap keeps one script from flooding the context.
 const NESTED_IMAGE_LIMIT = 12
 // 声明按"最便宜优先、每个 namespace 轮流"填进预算；4000 token 约 16k 字符，够覆盖常用的小工具声明。
-const CODEMODE_INLINE_BUDGET_TOKENS = 4000
+const CODEMODE_INLINE_BUDGET_TOKENS = 0
 type NestedImage = { type: 'image'; data: string; mimeType: string }
 const nestedImages = new Map<string, NestedImage[]>()
 
@@ -74,15 +80,38 @@ function withScriptTimeoutFloor<T>(args: T): T {
   return withCode([nextLine, ...rest].join('\n'))
 }
 
-/**
- * The namespace line in the `codemode` prompt section is the only budget-free place a namespace gets: declarations are
- * handed out in name order until the inline budget runs out, so late namespaces can end up as a bare name. Taking the
- * first sentence of the server instructions keeps that line filled without a second source of truth.
- */
-function namespaceDescription(instructions?: string): string | undefined {
+const TEXT_NAMESPACE = 'mcp__vectcut__text'
+const TEXT_NAMESPACE_ALIASES = ['caption-template', 'flower-text', 'remocn', 'text-animation', 'text-template']
+  .map(name => `mcp__vectcut__${name}`)
+
+// Keep the project summary in the upfront catalog; all other server instructions stay available on demand.
+function namespaceDescription(namespace: string | undefined, instructions?: string): string | undefined {
+  if (namespace !== 'mcp__vectcut__vectcut-project') return undefined
   const text = instructions?.replace(/\s+/g, ' ').trim()
   if (!text) return undefined
   return (/^(?:[^.\n]|\.(?=\S))*\.?/.exec(text)?.[0] ?? text).trim() || undefined
+}
+
+function toolNamespace(name: string): string | undefined {
+  return name.startsWith('mcp__') ? name.slice(0, name.lastIndexOf('__')) : undefined
+}
+
+function collectTextNamespace(tools: AgentTool<any>[]): CodingAgent.ToolNamespace {
+  const byService = new Map<string, Set<string>>()
+  for (const tool of tools) {
+    const name = toolNamespace(tool.name)
+    if (!name || !TEXT_NAMESPACE_ALIASES.includes(name)) continue
+    const instructions = (tool as { namespaceInstructions?: string }).namespaceInstructions?.trim()
+    if (!instructions) continue
+    const entries = byService.get(name) ?? new Set<string>()
+    entries.add(instructions)
+    byService.set(name, entries)
+  }
+  const instructions = TEXT_NAMESPACE_ALIASES.flatMap(name => {
+    const entries = byService.get(name)
+    return entries ? [`${name.slice('mcp__vectcut__'.length)}: ${[...entries].sort().join('\n')}`] : []
+  }).join('\n\n')
+  return { name: TEXT_NAMESPACE, aliases: TEXT_NAMESPACE_ALIASES, ...(instructions ? { instructions } : {}) }
 }
 
 /** An execution-only official session. The host remains the owner of conversation history. */
@@ -154,20 +183,24 @@ export async function createOfficialCodemodeBridge(input: {
     },
     finishTurn: () => ({ action: 'end' })
   })
+  // Pi takes one record per namespace, so every text tool must share the same metadata.
+  const textNamespace = collectTextNamespace(input.tools)
   const executionSession = new sdk.AgentSession({
     agent, cwd, sessionManager: manager, settingsManager, resourceLoader: loader,
     // No model request is made by this execution-only session; models.* is disabled.
     modelRuntime: input.models as CodingAgent.ModelRuntime,
     baseToolsOverride: {}, initialActiveToolNames: ['codemode'],
     customTools: input.tools.map(tool => {
+      const name = toolNamespace(tool.name)
       const instructions = (tool as { namespaceInstructions?: string }).namespaceInstructions
-      const description = namespaceDescription(instructions)
+      const description = namespaceDescription(name, instructions)
+      const namespace = name && (TEXT_NAMESPACE_ALIASES.includes(name) ? textNamespace : {
+        name,
+        ...(description ? { description } : {}),
+        ...(instructions ? { instructions } : {})
+      })
       return { ...tool, exposure: 'codemode' as const,
-        ...(tool.name.startsWith('mcp__') ? { namespace: {
-          name: tool.name.slice(0, tool.name.lastIndexOf('__')),
-          ...(description ? { description } : {}),
-          ...(instructions ? { instructions } : {})
-        } } : {}),
+        ...(namespace ? { namespace } : {}),
         execute: async (id, args, signal, onUpdate) => {
           signal?.throwIfAborted()
           await input.beforeToolCall(tool.name, args, id)

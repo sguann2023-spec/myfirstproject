@@ -52,8 +52,13 @@ export function databaseIdentity(url: string, overlayStorage?: OverlayStorageOpt
   return filename
 }
 
-export function databaseEndpoint(identity: string): { host: string; port: number } {
-  const digest = createHash('sha256').update(identity).digest()
+// Windows reserves dynamic port ranges (Hyper-V/WinNAT); a hash-derived port can
+// land inside one, making listen fail with EACCES on every launch. Both sides
+// probe the same deterministic candidate sequence instead.
+export const DATABASE_ENDPOINT_ATTEMPTS = 8
+
+export function databaseEndpoint(identity: string, attempt = 0): { host: string; port: number } {
+  const digest = createHash('sha256').update(attempt === 0 ? identity : `${identity}#${attempt}`).digest()
   return { host: '127.0.0.1', port: 10000 + digest.readUInt32BE(0) % 50000 }
 }
 

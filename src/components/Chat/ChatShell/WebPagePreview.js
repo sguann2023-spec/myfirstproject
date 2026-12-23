@@ -163,6 +163,7 @@ const WebPagePreview = ({
   artifactProps = {},
   sessionId = '',
   runtimeSessionId = '',
+  editingMemoryScope = null,
   sessionMessages = [],
   submittingComment = false
 }) => {
@@ -1272,6 +1273,8 @@ const WebPagePreview = ({
             onOpenStats={sessionId ? () => handleOpenSessionTab(STATS_PREVIEW_TYPE) : undefined}
             workspaceBusy={openingWorkspace || Boolean(workspaceController?.busy)}
             error={workspaceError}
+            editingMemoryScope={editingMemoryScope}
+            editingMemoryActive={visible}
             renderSkillMembers={renderSkillMembers}
           />
         ) : activeTab?.type === SKILL_SOURCE_PREVIEW_TYPE ? (

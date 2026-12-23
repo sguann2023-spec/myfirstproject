@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { Socket } from 'node:net'
 import { Worker } from 'node:worker_threads'
 import path from 'node:path'
-import { databaseIdentity, databaseEndpoint, encodeFrame, FrameDecoder, storageConfiguration, type OverlayStorageOptions } from './brokerProtocol'
+import { DATABASE_ENDPOINT_ATTEMPTS, databaseIdentity, databaseEndpoint, encodeFrame, FrameDecoder, storageConfiguration, type OverlayStorageOptions } from './brokerProtocol'
 import type { StorageManifest } from './persistentRecordStore'
 import type { RecordCompactionResult } from './recordCompaction'
 import { sqliteErrorDiagnostics } from './sqliteRetry'
@@ -69,7 +69,7 @@ export class WorkerDatabaseClient implements Client {
   closed = false
   private readonly database: string
   private readonly configuration: string
-  private readonly endpoint: { host: string; port: number }
+  private readonly endpoints: Array<{ host: string; port: number }>
   private readonly ownerToken = randomUUID()
   private worker?: Worker
   private workerExited = false
@@ -93,24 +93,35 @@ export class WorkerDatabaseClient implements Client {
       this.overlayStorage = { legacyPaths, migrationDir }
     }
     this.database = databaseIdentity(config.url, overlayStorage)
-    this.endpoint = databaseEndpoint(this.database)
+    this.endpoints = Array.from({ length: DATABASE_ENDPOINT_ATTEMPTS }, (_, attempt) => databaseEndpoint(this.database, attempt))
     this.ready = this.start().catch(error => { this.fail(error); throw error })
     // Construction starts asynchronously; callers observe startup failure through RPC.
     void this.ready.catch(() => undefined)
     void this.failed.catch(() => undefined)
   }
-  private connect(): Promise<Socket> {
+  private connect(endpoint: { host: string; port: number }): Promise<Socket> {
     return new Promise((resolve, reject) => {
       const socket = new Socket()
       const onError = (error: Error) => { clearTimeout(timer); socket.destroy(); reject(error) }
       const timer = setTimeout(() => socket.destroy(new Error('Database broker connection timed out')), CLOSE_TIMEOUT_MS)
       socket.once('error', onError)
-      socket.connect(this.endpoint, () => {
+      socket.connect(endpoint, () => {
         clearTimeout(timer)
         socket.removeListener('error', onError)
         resolve(socket)
       })
     })
+  }
+  private async connectAny(): Promise<Socket> {
+    let lastError!: Error
+    for (const endpoint of this.endpoints) {
+      try { return await this.connect(endpoint) }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') throw error
+        lastError = error as Error
+      }
+    }
+    throw lastError
   }
   private async launch(): Promise<void> {
     if (this.closed) throw this.failure
@@ -197,14 +208,14 @@ export class WorkerDatabaseClient implements Client {
   }
   private async start(): Promise<void> {
     let socket: Socket
-    try { socket = await this.connect() }
+    try { socket = await this.connectAny() }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED') throw error
       await this.launch()
       const deadline = Date.now() + 5000
       while (true) {
         if (this.closed) throw this.failure
-        try { socket = await this.connect(); break }
+        try { socket = await this.connectAny(); break }
         catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ECONNREFUSED' || Date.now() >= deadline) throw error
           await new Promise(resolve => setTimeout(resolve, 25))
@@ -344,7 +355,7 @@ export class WorkerDatabaseClient implements Client {
     // A separate authenticated control connection can stop an owner after close().
     // It never resubmits business commands or restores this failed client.
     try {
-      const control = await this.connect()
+      const control = await this.connectAny()
       try {
         await withTimeout(new Promise<void>((resolve, reject) => {
           const decoder = new FrameDecoder()

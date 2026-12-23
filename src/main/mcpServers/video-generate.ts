@@ -133,17 +133,23 @@ async function resolveSampleVideos(samples: Record<string, VideoModelSample>): P
   return result
 }
 
+const VIDEO_DIALOGUE_WORKFLOW =
+  'For an AI video with a character speaking on screen (real or fictional, including avatars and motion comics), use suitable existing dialogue audio if supplied. Otherwise, use seed-audio before video generation to create a clean, emotionally expressive dialogue track with the exact lines, dramatic tension, pacing, and pauses. Use the track as reference_audio and tell the video model which character speaks and to synchronize their lip movements and delivery to the audio. Do not use speech-generate (generate_speech) for character lines; reserve it for plain off-screen narration, which is a separate edit track, not a lip-sync reference. For a photo-driven talking avatar, use AI video generation with the portrait as the visual input and the dialogue as reference_audio. Silent characters do not require dialogue audio.'
+
 const VIDEO_GENERATE_TOOL: Tool = {
   name: PRIMARY_VIDEO_TOOL_NAME,
   description:
-    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Pass the compact picker argument { videoModelPicker: { mode: <generation_modes value>, duration: <seconds>, realPersonReference: <true when a real person\'s likeness must be preserved> } }, always including mode and using reference whenever a reference video is supplied (that mode bills the reference clip\'s seconds too, at its own unit price), and omit resolution unless the user already named a tier; the app builds the full card itself from live capabilities, asking the model first (EVERY eligible model with every resolution tier price and its sample preview) and then the resolution tier (only the tiers the picked model offers, each with its price), so never compose model or resolution options yourself. The card adds an Other option automatically. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model and tier. If the picked model does not offer the picked tier, confirm via get_video_capabilities and re-ask with a picker whose resolution is that tier instead of silently substituting. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. When the input or output involves a real person\'s face or portrait (a reference photo/video of a person, or a person requested on screen), filter to real_person_reference=true models and prioritize happywan and happywan-prime: pass realPersonReference: true and recommend these two first in the picker question; other eligible models remain user-selectable. When the video needs on-camera real-person speech (lip-synced dialogue, NOT off-screen narration/voiceover), first call generate_seed_audio to produce the dubbing track, then pass the returned audio url/filePath as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"} in content, and still prioritize the happywan family (happywan / happywan-prime) as the video model. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. This tool always submits and waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
+    'Create, generate, or extend AI videos via VectCut and wait until the same tool call finishes with the final video result. ' +
+    VIDEO_DIALOGUE_WORKFLOW + ' ' +
+    'Call generate_seed_audio when new dialogue is needed, then add its returned url or filePath to content as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. Use reference mode when the chosen model requires it for audio references. If the chosen model cannot accept reference audio, explain the limitation and confirm before switching models or changing workflows. ' +
+    'Model selection is the user\'s decision, not an automatic priority. Unless the user has already named a specific model, first call get_video_capabilities to list available models with their prices, real_person_reference flag, and sample_video paths, then ask the user to choose via the user-interaction AskUserQuestion tool (searchTools("user-interaction AskUserQuestion"), describeTool("mcp__vectcut__user-interaction__AskUserQuestion"), tools["mcp__vectcut__user-interaction__AskUserQuestion"]({...args})). Pass the compact picker argument { videoModelPicker: { mode: <generation_modes value>, duration: <seconds>, realPersonReference: <true when a real person\'s likeness must be preserved> } }, always including mode and using reference whenever a reference video is supplied (that mode bills the reference clip\'s seconds too, at its own unit price), and omit resolution unless the user already named a tier; the app builds the full card itself from live capabilities, asking the model first (EVERY eligible model with every resolution tier price and its sample preview) and then the resolution tier (only the tiers the picked model offers, each with its price), so never compose model or resolution options yourself. The card adds an Other option automatically. Do not auto-pick by price or escalate silently; let the user choose, then submit with that exact model and tier. If the picked model does not offer the picked tier, confirm via get_video_capabilities and re-ask with a picker whose resolution is that tier instead of silently substituting. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a specific real person\'s likeness from a reference image/video; when the request needs a real person\'s face/likeness, exclude Seedance and offer only real_person_reference=true models. Seedance is acceptable for purely fictional characters from text. When the input or output involves a real person\'s face or portrait (a reference photo/video of a real person, or a specific real person requested on screen), filter to real_person_reference=true models and prioritize happywan and happywan-prime: pass realPersonReference: true and recommend these two first in the picker question; other eligible models remain user-selectable. If no eligible model supports the request, explain the limitation. Use this for text-to-video, image-to-video, first-frame or first-last-frame guided generation, multimodal reference-driven generation, or related video generation workflows. For AI recreation of an existing shot or short clip, typically 15 seconds or less, with a reference image replacing a specific element in a reference video (such as a product, a face, or an entire person/body), MiniMax H3 is a strong candidate to offer when available and compatible; confirm its exact model ID and supported duration via get_video_capabilities. Supply both the original clip as reference_video and the replacement image as reference_image. The text prompt must explicitly identify the target and replacement scope (product only, face only, or entire person/body), describe how to use the replacement image, and specify what must remain unchanged, such as non-target people/objects, background, composition, camera motion, action, and shot timing. This is shot-level visual recreation/replacement, NOT whole-video cloning or reconstruction of subtitles, overall editing rhythm, or background music; handle those separately in the editing workflow. After submission, this tool waits for the final result; do not poll separately or use shell sleep commands. Submission payloads must use the unified content array format, with items such as {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. If the user provides a reference video, preserve it as a video reference via video_url/reference_video. Do not silently decompose a reference video into extracted frames plus audio unless the user explicitly asks for frame extraction or audio separation. Remote references are accepted directly, and local file URLs or absolute local paths inside the nested url fields are also accepted directly and uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when the user explicitly wants a reusable public URL.',
   inputSchema: {
     type: 'object',
     properties: {
       model: {
         type: 'string',
         description:
-          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion compact picker { videoModelPicker: { mode, duration, realPersonReference } } (see generate_video), then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. When faces/portraits appear in input or output, prioritize happywan and happywan-prime; for on-camera real-person speech (not off-screen narration), generate the dubbing via generate_seed_audio first and submit it as reference_audio, still preferring the happywan family. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
+          'Optional video model. If the user has not named one, do not guess or auto-pick by price: present available models via the user-interaction AskUserQuestion compact picker { videoModelPicker: { mode, duration, realPersonReference } } (see generate_video), then submit with the model the user picks. Use get_video_capabilities for exact supported model IDs, durations, prices, real_person_reference, and sample_video paths. real_person_reference=false (all Seedance variants) means the model only generates fictional characters and cannot preserve a real person\'s likeness from a reference image/video; exclude Seedance when a specific real person\'s face/likeness is required. When real faces/portraits appear in input or output, prioritize happywan and happywan-prime when compatible. For any speaking character, use a model that can accept the reference_audio described in generate_video. For reference-video plus reference-image replacement of a product, face, or entire person/body within a single shot or short clip (typically <=15 seconds), MiniMax H3 is a strong candidate to offer when available and compatible; this is shot-level visual recreation, not whole-video cloning of subtitles, editing rhythm, or background music. If a non-standard alias is provided, the server will try to map it to the closest supported model returned by capabilities.'
       },
       resolution: {
         type: 'string',
@@ -163,7 +169,7 @@ const VIDEO_GENERATE_TOOL: Tool = {
           type: 'object'
         },
         description:
-          'Required submission payload in unified multimodal content format. Example items: {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. Remote URLs can be passed directly. Local file URLs and absolute local paths in the nested url fields can also be passed directly and are uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when a reusable public URL is explicitly needed.'
+          'Required submission payload in unified multimodal content format. For on-screen dialogue, include the existing dialogue track or the generated seed-audio result as reference_audio, and specify lip-sync in the text prompt. Example items: {type:"text", text:"..."}, {type:"image_url", image_url:{url:"..."}, role:"reference_image"}, {type:"image_url", image_url:{url:"..."}, role:"first_frame"}, {type:"image_url", image_url:{url:"..."}, role:"last_frame"}, {type:"video_url", video_url:{url:"..."}, role:"reference_video"}, or {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}. Remote URLs can be passed directly. Local file URLs and absolute local paths in the nested url fields can also be passed directly and are uploaded internally before submission. Use workspace upload only when the input is a pasted screenshot, base64/data URL, or other inline attachment payload without a stable local file path, or when a reusable public URL is explicitly needed.'
       },
       generationMode: {
         type: 'string',
@@ -180,10 +186,42 @@ const VIDEO_GENERATE_TOOL: Tool = {
   }
 }
 
+const VIDEO_GENERATE_WITH_AUDIO_REVIEW_TOOL: Tool = {
+  ...VIDEO_GENERATE_TOOL,
+  description:
+    'Generate AI video. If the request includes reference audio or an audioMixPreview, call generate_video directly with the prepared audio. The app automatically runs an audio quality check and displays an inline audio review card with playback, confirmation, cancellation, and optional revision feedback. The tool waits for approval before uploading video references or submitting the video. Do not call a separate AskUserQuestion for this same listening review; use the inline card. The videoModelPicker via AskUserQuestion is still used for model and resolution selection when needed. If the card returns revision feedback, use it to revise the audio without asking the user to repeat it. ' +
+    VIDEO_GENERATE_TOOL.description,
+  inputSchema: {
+    ...VIDEO_GENERATE_TOOL.inputSchema,
+    required: ['content', 'audioIntent'],
+    properties: {
+      ...VIDEO_GENERATE_TOOL.inputSchema.properties,
+      audioIntent: {
+        type: 'string',
+        enum: ['on_screen_dialogue', 'no_on_screen_dialogue'],
+        description: 'Use on_screen_dialogue for any speaking character, including photo-driven avatars and fictional characters. Supply the actual dialogue as reference_audio, preferably using the Seed Audio result filePath. Use no_on_screen_dialogue only when no character speaks.'
+      },
+      audioMixPreview: {
+        type: 'string',
+        description: 'Optional local audio file for the automatic inline review of the intended dialogue, music, ambience and effects mix. If these are added separately after video generation, prepare and provide the mix here for review. Never put this mix in reference_audio when a clean dialogue track is needed for lip-sync. This preview is not submitted to the video model.'
+      }
+    }
+  }
+}
+
+export type VideoAudioReview = (
+  request: { dialogue: boolean; sources: string[]; mixPreview?: string; brief: string },
+  context: { signal?: AbortSignal; onAwaitingUser?: () => Promise<void> }
+) => Promise<
+  | 'approve' | 'revise' | 'cancel'
+  | { decision: 'revise'; feedback: string }
+  | { sources: string[]; dispose: () => Promise<void> }
+>
+
 const VIDEO_CAPABILITIES_TOOL: Tool = {
   name: 'get_video_capabilities',
   description:
-    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: pass { videoModelPicker: { mode, duration, realPersonReference } } to the user-interaction AskUserQuestion tool and the app builds the full picker card itself (every eligible model, per-tier prices, sample previews, then a resolution tier page); pass resolution only when the user already named a tier, and use this tool only to confirm supported generation modes, durations, exact model IDs and the size each tier lists. Do not auto-select by price. When the request involves real faces/portraits or on-camera real-person speech, happywan and happywan-prime are the preferred candidates; see generate_video for the generate_seed_audio dubbing-then-reference_audio flow. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
+    'Get supported AI video generation models, generation duration options, supported resolutions, first-frame or first-last-frame support, multimodal reference support, silent video generation support, super-resolution support, and optional pricing information from VectCut. Each model also returns real_person_reference (false for all Seedance variants: they generate fictional characters only and cannot preserve a real person\'s likeness from a reference image/video; true for other models) and, when available, sample_video (an absolute local path to a short pre-made sample clip for that model). Model choice belongs to the user: pass { videoModelPicker: { mode, duration, realPersonReference } } to the user-interaction AskUserQuestion tool and the app builds the full picker card itself (every eligible model, per-tier prices, sample previews, then a resolution tier page); pass resolution only when the user already named a tier, and use this tool only to confirm supported generation modes, durations, exact model IDs and the size each tier lists. Do not auto-select by price. For a speaking character (real or fictional), see generate_video for the seed-audio dialogue-then-reference_audio flow and confirm that the chosen model accepts audio references. For real faces/portraits, happywan and happywan-prime remain preferred candidates when compatible. silent_video_supported=true means generate_audio=false is supported; silent_video_supported=false means disabling audio is not supported, NOT that audio/voice generation is unavailable. This tool renames the upstream legacy generate_audio_supported field to silent_video_supported to avoid confusion. Do not use this capability to decide whether the model can generate audio or speech.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -234,6 +272,7 @@ type PendingToken = {
 
 type ToolExecutionExtra = {
   requestId: string | number
+  signal?: AbortSignal
   _meta?: {
     progressToken?: ProgressToken
   }
@@ -350,6 +389,8 @@ const MULTIMODAL_REFERENCE_FIELD_MAP = {
 } as const
 
 const isHttpLikeUrl = (value: string) => /^https?:\/\//i.test(value)
+const isAudioReference = (item: Record<string, unknown>) =>
+  item.type === 'audio_url' || item.role === 'reference_audio' || 'audio_url' in item
 const LOCAL_MEDIA_PATH_HINT_PATTERN =
   /^(file:\/\/|\.{1,2}[\\/]|~[\\/]|\/|[A-Za-z]:[\\/])|[\\/]|.+\.(png|jpe?g|webp|gif|bmp|svg|heic|tiff?|mp4|mov|m4v|avi|mkv|webm|mp3|wav|m4a|aac|flac|ogg)(?:[?#].*)?$/i
 const VIDEO_MODEL_ALIASES: Record<string, string[]> = {
@@ -373,7 +414,12 @@ class VideoGenerateServer {
   private capabilitiesCache: CachedVideoCapabilities | null = null
   private videoModelListCache: CachedVideoModelList | null = null
 
-  constructor(private readonly options: { external?: boolean; runtimeSessionId?: string; workspaceRoot?: string } = {}) {
+  constructor(private readonly options: {
+    external?: boolean
+    runtimeSessionId?: string
+    workspaceRoot?: string
+    reviewAudio?: VideoAudioReview
+  } = {}) {
     this.mcpServer = this.createMcpServer()
   }
 
@@ -396,10 +442,10 @@ class VideoGenerateServer {
   private setupHandlers(mcpServer: McpServer) {
     mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: this.options.external ? [
-        { name: 'submit', description: 'Submit a backend video task immediately; no polling. Media must be public HTTP(S) URLs. Use get_video_capabilities for supported models.', inputSchema: { ...VIDEO_GENERATE_TOOL.inputSchema, properties: Object.fromEntries(Object.entries(VIDEO_GENERATE_TOOL.inputSchema.properties || {}).filter(([key]) => !['action', 'taskId'].includes(key)).map(([key, schema]) => [key, key === 'content' ? { type: 'array', items: { type: 'object' }, description: 'Unified text/image_url/video_url/audio_url content. Every media URL must be public HTTP(S); local paths, file and data URLs are forbidden.' } : schema])) } },
+        { name: 'submit', description: 'Submit a backend video task immediately; no polling. Media must be public HTTP(S) URLs. Use get_video_capabilities for supported models. ' + VIDEO_DIALOGUE_WORKFLOW + ' To generate new dialogue, call seed-audio submit and wait for task_status to return the audio url, then include it in content as {type:"audio_url", audio_url:{url:"..."}, role:"reference_audio"}.', inputSchema: { ...VIDEO_GENERATE_TOOL.inputSchema, properties: Object.fromEntries(Object.entries(VIDEO_GENERATE_TOOL.inputSchema.properties || {}).filter(([key]) => !['action', 'taskId'].includes(key)).map(([key, schema]) => [key, key === 'content' ? { type: 'array', items: { type: 'object' }, description: 'Unified text/image_url/video_url/audio_url content. Every media URL must be public HTTP(S); local paths, file and data URLs are forbidden.' } : schema])) } },
         { name: 'task_status', description: 'Query a backend task once, preserving results, errors and billing.', inputSchema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] } },
         VIDEO_CAPABILITIES_TOOL
-      ] : [VIDEO_GENERATE_TOOL, VIDEO_CAPABILITIES_TOOL]
+      ] : [this.options.reviewAudio ? VIDEO_GENERATE_WITH_AUDIO_REVIEW_TOOL : VIDEO_GENERATE_TOOL, VIDEO_CAPABILITIES_TOOL]
     }))
 
     mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
@@ -951,7 +997,8 @@ class VideoGenerateServer {
         rawKey === 'taskId' ||
         rawKey === 'task_id' ||
         rawKey === 'generate_audio' ||
-        rawKey === 'generateAudio'
+        rawKey === 'generateAudio' ||
+        (this.options.reviewAudio && ['audioIntent', 'audioMixPreview', 'approve', 'confirmed', 'answers', 'structuredAnswers'].includes(rawKey))
       ) {
         continue
       }
@@ -1192,9 +1239,84 @@ class VideoGenerateServer {
     return Math.min(92, 12 + attempt * 5)
   }
 
+  private async reviewAudioBeforeSubmission(args: Record<string, unknown>, extra?: ToolExecutionExtra) {
+    const reviewAudio = this.options.reviewAudio
+    if (!reviewAudio) return
+    const intent = args.audioIntent
+    if (intent !== 'on_screen_dialogue' && intent !== 'no_on_screen_dialogue') {
+      throw new McpError(ErrorCode.InvalidParams, "Set 'audioIntent' to on_screen_dialogue or no_on_screen_dialogue before generating video.")
+    }
+    const content = this.normalizeContentArray(args.content)
+    const sources: string[] = []
+    const briefs: string[] = []
+    for (const item of content) {
+      if (item.type === 'text' && typeof item.text === 'string') briefs.push(item.text)
+      if (!isAudioReference(item)) continue
+      const audio = item.audio_url
+      const url = typeof audio === 'string' ? audio : (audio as { url?: unknown } | null)?.url
+      if (typeof url !== 'string' || !url.trim()) {
+        throw new McpError(ErrorCode.InvalidParams, 'Each audio reference must have a non-empty audio_url.')
+      }
+      const source = url.trim()
+      if (!isHttpLikeUrl(source) && !source.startsWith('file://') && !path.isAbsolute(source)) {
+        throw new McpError(ErrorCode.InvalidParams, 'Audio references must use HTTP(S) URLs, file URLs, or absolute local paths.')
+      }
+      sources.push(source)
+    }
+    if (intent === 'on_screen_dialogue' && !sources.length) {
+      throw new McpError(ErrorCode.InvalidParams, 'Speaking characters require dialogue as reference_audio before video generation. Generate clean expressive dialogue with generate_seed_audio or use suitable existing dialogue.')
+    }
+    if (args.audioMixPreview !== undefined && (typeof args.audioMixPreview !== 'string' || !args.audioMixPreview.trim())) {
+      throw new McpError(ErrorCode.InvalidParams, 'audioMixPreview must be a non-empty audio path.')
+    }
+    const mixPreview = typeof args.audioMixPreview === 'string' ? args.audioMixPreview.trim() : undefined
+    if (!sources.length && !mixPreview) return
+
+    extra?.signal?.throwIfAborted()
+    await this.reportProgress(extra, 1, '正在检查对白、情绪、背景音乐和音效')
+    const decision = await reviewAudio({
+      dialogue: intent === 'on_screen_dialogue', sources, mixPreview,
+      brief: briefs.join('\n').slice(0, 8000)
+    }, {
+      signal: extra?.signal,
+      onAwaitingUser: () => this.reportProgress(extra, 3, '等待用户试听确认')
+    })
+    if (typeof decision === 'object') {
+      if ('decision' in decision && decision.decision === 'revise') {
+        extra?.signal?.throwIfAborted()
+        throw new Error('The user requested audio revisions. No video was submitted. Use the feedback below to make a new audio version without asking the user to repeat it, then call generate_video for a new inline review. Do not retry the unchanged audio.\n\nUser audio revision feedback:\n' + decision.feedback)
+      }
+      // Only an approved snapshot belongs to the submission/cleanup path.
+      if ('sources' in decision) return decision
+    }
+    extra?.signal?.throwIfAborted()
+    if (decision === 'revise') {
+      throw new Error('The user requested audio revisions. No video was submitted. Ask what to adjust only if the user has not already provided feedback and clarification is needed, then make a new audio version and call generate_video for a new inline review. Do not retry the unchanged audio automatically.')
+    }
+    if (decision !== 'approve') throw new Error('The user cancelled audio review. No video was submitted. Do not retry video generation without a new user request.')
+  }
+
   private async submitAndWaitVideoTask(args: Record<string, unknown>, extra?: ToolExecutionExtra) {
-    await this.reportProgress(extra, 5, '正在提交视频生成任务')
-    const { payload, modelResolution, preparedReferenceAssets } = await this.buildVideoSubmitPayload(args)
+    const review = await this.reviewAudioBeforeSubmission(args, extra)
+    const { payload, modelResolution, preparedReferenceAssets } = await (async () => {
+      try {
+        extra?.signal?.throwIfAborted()
+        await this.reportProgress(extra, 5, '正在提交视频生成任务')
+        let submission = args
+        if (review) {
+          let index = 0
+          const content = this.normalizeContentArray(args.content).map(item => isAudioReference(item)
+            ? { ...item, type: 'audio_url', audio_url: { url: review.sources[index++] }, role: 'reference_audio' }
+            : item)
+          if (index !== review.sources.length) throw new Error('Reviewed audio no longer matches the video request')
+          submission = { ...args, content }
+        }
+        return await this.buildVideoSubmitPayload(submission)
+      } finally {
+        await review?.dispose()
+      }
+    })()
+    extra?.signal?.throwIfAborted()
     const hasUploadedLocalReference = preparedReferenceAssets.some((item) => item.sourceKind === 'local_file')
     const response = await this.requestWithAuth(VIDEO_GENERATE_ENDPOINT, {
       method: 'POST',

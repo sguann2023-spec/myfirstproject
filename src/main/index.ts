@@ -418,7 +418,10 @@ if (!app.requestSingleInstanceLock()) {
       // Release the writer; committed records do not depend on graceful shutdown.
       await DatabaseManager.shutdown()
     }
-  }, () => app.quit(), error => logger.warn('Error closing database during quit:', error as Error)))
+  }, () => app.quit(), error => logger.warn('Error closing database during quit:', error as Error), 5000, () => {
+    crashReportService.record('quit-cleanup-timeout')
+    logger.warn('Quit cleanup did not finish in time; forcing quit')
+  }))
 
   app.on('will-quit', () => {
     crashReportService.record('will-quit')

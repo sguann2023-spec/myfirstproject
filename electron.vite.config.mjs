@@ -13,6 +13,8 @@ const rendererChannelInviteCode = getChannelBrandConfig(channelBrand).inviteCode
 
 export default defineConfig({
   main: {
+    // Shared Remotion components can be loaded by the main process as well as the renderer.
+    esbuild: { jsx: 'automatic' },
     define: {
       'process.env.FEEDBACK_SMTP_HOST': JSON.stringify(process.env.FEEDBACK_SMTP_HOST || ''),
       'process.env.FEEDBACK_SMTP_PORT': JSON.stringify(process.env.FEEDBACK_SMTP_PORT || ''),

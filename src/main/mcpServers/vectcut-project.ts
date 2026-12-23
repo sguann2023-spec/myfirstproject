@@ -1,4 +1,6 @@
+import fs from 'node:fs/promises'
 import path from 'node:path'
+import sharp from 'sharp'
 
 import { loggerService } from '@logger'
 import { getResourcePath } from '@main/utils'
@@ -6,26 +8,28 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type ProgressToken, type Tool } from '@modelcontextprotocol/sdk/types.js'
 
 import { loadCaptionFonts } from './caption-templates/fonts'
+import { validatePath } from './filesystem/types'
+import { resolveMediaAnimations } from './media-animations/model'
 import { VECTCUT_PROJECT_GUIDANCE, VECTCUT_PROJECT_INSTRUCTIONS } from './vectcut-project/guidance'
 import { MediaResolver } from './vectcut-project/media'
-import { applyMutation } from './vectcut-project/mutations'
+import { applyMutation, insertFlowerTextPreset, insertTitleTemplatePreset, type FlowerTextPresetInput, type TitleTemplatePresetInput } from './vectcut-project/mutations'
 import { PROJECT_PREVIEW_LIMITS } from './vectcut-project/render'
-import { type Project, type ProjectStore, projectStoreFor, seconds } from './vectcut-project/store'
+import { DEFAULT_PROJECT_ID, type Project, type ProjectStore, findSegment, isTouchingCut, projectStoreFor, seconds } from './vectcut-project/store'
 import { VECTCUT_PROJECT_TOOLS } from './vectcut-project/tools'
+import { normalizeVideoEffects } from './video-effects/model'
+import { normalizeVideoTransition } from './video-transitions/model'
 
 const logger = loggerService.withContext('MCPServer:VectCutProject')
 
-// 录屏是唯一会跑很久的工具：录多久取决于区间和倍速，固定 5 分钟上限会把长录屏从中间掐断。
-// 开页最多等 2 分钟，转码最多 5 分钟，所以录屏的上限 = 实际播放时长 + 这段余量。
+// Explicit long ranges can still be captured from an already open preview.
 const RECORD_DEADLINE_SLACK_MS = 10 * 60 * 1000
 const RECORD_DEADLINE_MAX_MS = 25 * 60 * 1000
 
 function callDeadlineMs(name: string, body: Record<string, unknown>): number {
   if (name !== 'record_project_preview') return PROJECT_PREVIEW_LIMITS.timeoutMs
   const from = Number(body.from ?? 0)
-  const to = Number(body.to)
+  const to = Number(body.to ?? from + PROJECT_PREVIEW_LIMITS.defaultClipSeconds)
   const rate = Number(body.rate ?? 1)
-  // to 省略时录整条时间线，区间未知，按上限给。
   const playbackMs = Number.isFinite(to) && to > from && rate > 0 ? ((to - from) * 1000) / rate : RECORD_DEADLINE_MAX_MS
   return Math.min(RECORD_DEADLINE_MAX_MS, playbackMs + RECORD_DEADLINE_SLACK_MS)
 }
@@ -105,6 +109,7 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   add_batch_image: ['image_urls', 'ends'],
   modify_image: ['material_id'],
   remove_image: ['material_id'],
+  set_media_animation: ['material_id'],
   add_video: ['video_url'],
   add_batch_video: ['video_urls', 'starts', 'ends', 'durations', 'target_starts', 'target_ends'],
   modify_video: ['material_id'],
@@ -130,6 +135,16 @@ const REQUIRED_FIELDS: Record<string, string[]> = {
   remove_text_animation_layer: ['material_id']
 }
 
+const MEDIA_ANIMATION_SLOT = {
+  type: ['object', 'null'],
+  properties: {
+    id: { type: 'string', description: 'Media animation preset id for this phase.' },
+    duration_ms: { type: 'number', description: 'Optional duration override in milliseconds. Uses the preset default when omitted.' }
+  },
+  required: ['id'],
+  additionalProperties: false
+}
+
 const EXTRA_TOOLS: Tool[] = [
   {
     name: 'create_project',
@@ -149,7 +164,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'query_project',
-    description: `Read the project structure: canvas, duration, and every segment's material_id and time range. Call it first to get material_id before modifying anything. ${VECTCUT_PROJECT_GUIDANCE}`,
+    description: `Read the project structure: canvas, duration, and every segment's material_id, segment_id and time range, plus configured media_animations, video_effects, transition_in, or a flower-text or title-template preset_id and props. Call it first to get material_id before modifying anything. ${VECTCUT_PROJECT_GUIDANCE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -157,6 +172,25 @@ const EXTRA_TOOLS: Tool[] = [
         projectId: { type: 'string', description: 'Alias of project_id.' }
       },
       additionalProperties: true
+    }
+  },
+  {
+    name: 'set_media_animation',
+    description: 'Set live visual animation on an existing image or video clip. Choose preset ids with list_media_animations. Set an in, out or combo phase with {id, duration_ms?}; omitted phases stay unchanged, a null phase clears just that phase, and animations: null clears all phases. This does not change source trim, clip keyframes or audio. Check the motion with a short record_project_preview.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Existing project id; defaults to the default project.' },
+        material_id: { type: 'string', description: 'Image or video material_id from query_project.' },
+        animations: {
+          type: ['object', 'null'],
+          properties: { in: MEDIA_ANIMATION_SLOT, out: MEDIA_ANIMATION_SLOT, combo: MEDIA_ANIMATION_SLOT },
+          description: 'Phase updates, or null to clear all media animation.',
+          additionalProperties: false
+        }
+      },
+      required: ['material_id', 'animations'],
+      additionalProperties: false
     }
   },
   {
@@ -183,7 +217,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'capture_project_preview',
-    description: `Move the cursor to the given times in the preview tab, wait until the media really seeks, and return the real on-screen frames as images. It captures the on-screen preview, so it first makes sure the preview tab is in front and brings it back when another panel covers it. It only confirms static results such as caption position, font size, cropping and stacking — a screenshot cannot show animation, pacing or audio sync; whenever captions animate or a code layer is added, record a clip with record_project_preview to see the real result. Never guess the picture from parameters. At most ${PROJECT_PREVIEW_LIMITS.frames} times per call.`,
+    description: `Return composed timeline stills at the requested times. Reuse the project preview tab only if it is already open, ready and in the foreground; otherwise render the same frames offscreen. Never opens, activates or restores a window. The result reports source (window or offscreen). Use for position, size, cropping, stacking and fonts; use record_project_preview for motion or audio. At most ${PROJECT_PREVIEW_LIMITS.frames} times per call.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -197,7 +231,7 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'export_project_video',
-    description: `Export the final video: renders the whole timeline frame by frame off-screen and writes an MP4 at the canvas resolution with synced audio into the workspace. Use it when the user asks to export, render or deliver the finished video; never substitute a recording. It is the most expensive tool: the whole timeline is re-rendered, about 2 minutes for a 21 s 1080x1920 project, longer for longer or larger projects. In a normal flow it runs once at the very end — to check the result in between, always record a clip with record_project_preview (seconds, not minutes); do not use export as acceptance, or every edit costs minutes of waiting. Before exporting, confirm in the recording that captions, animation and audio sync are right; a problem found after export means re-rendering everything. Cost grows with duration and resolution. Refuses to overwrite an existing file.`,
+    description: `Export the final video: renders the whole timeline frame by frame off-screen and writes an MP4 at the canvas resolution with synced audio into the workspace. Use it when the user asks to export, render or deliver the finished video; never substitute a recording. It is the most expensive tool: the whole timeline is re-rendered, about 2 minutes for a 21 s 1080x1920 project, longer for longer or larger projects. In a normal flow it runs once at the very end — to check the result in between, always record a clip with record_project_preview (seconds, not minutes); do not use export as acceptance, or every edit costs minutes of waiting. Before exporting, confirm in the short preview that captions, animation and audio sync are right; a problem found after export means re-rendering everything. Cost grows with duration and resolution. Refuses to overwrite an existing file.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -211,16 +245,16 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'record_project_preview',
-    description: `Record the preview tab: picture and sound together (including the video's own audio and the audio tracks), with the playback bar and track panel visible (chat area cropped out), written as an MP4 into the workspace. Because the playback bar and tracks must be captured, the preview tab has to stay in front while recording: it is brought to front before recording and again when another panel covers it mid-recording. This is the first choice for verifying results: caption animation, code layers, pacing and audio sync are only visible in a recording, while static screenshots miss most problems — after adding captions or animation, record a clip and look at the real result before deciding to export. It records at real playback speed by default (a 3 s range takes about 3 s); rate 0.25-4 records at that speed, and the recorded picture and sound are at that speed. A range costs its own length divided by rate: a whole 10 min timeline at rate 1 takes ten minutes of waiting, so for anything longer than about a minute pass rate 2-4 — a fast pass shows pacing and sync just as well and the clip stays short. Prefer a short range around the change; record the full timeline only when the user asks for a full pass. It only confirms animation, pacing and audio sync and is not a final export — use export_project_video when the user wants the finished video. Refuses to overwrite an existing file.`,
+    description: `Create a short preview MP4 with picture and project audio. Record the preview tab (including playback controls and tracks) only when this project's tab is already open and in the foreground. Otherwise render just the requested range offscreen (composition only, no UI). Never opens or activates a window. If the tab is hidden while recording, discard the take and switch to offscreen. Reports source (window or offscreen); default range is up to 3 seconds. Offscreen ranges are limited to ${PROJECT_PREVIEW_LIMITS.clipSeconds} seconds; keep motion and audio checks to 2–3 seconds. Use export_project_video for final delivery. Refuses to overwrite an existing file.`,
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'Optional project id.' },
         projectId: { type: 'string', description: 'Alias of project_id.' },
         from: { type: 'number', description: 'Start time in seconds on the project timeline. Defaults to 0.' },
-        to: { type: 'number', description: 'End time in seconds. Defaults to the project duration.' },
+        to: { type: 'number', description: 'Exclusive end, in seconds. Defaults to 3 seconds after from, capped at the project duration.' },
         fps: { type: 'integer', description: 'Capture frame rate, 1-60. Defaults to the project fps.' },
-        rate: { type: 'number', description: 'Playback rate while recording, 0.25-4. Defaults to 1 (real time). Use 2-4 for ranges longer than about a minute.' },
+        rate: { type: 'number', description: 'Preview playback rate, 0.25-4. Defaults to 1 (real time).' },
         output_path: { type: 'string', description: 'Output .mp4 path inside the workspace. Defaults to previews/record-<timestamp>.mp4.' },
         outputPath: { type: 'string', description: 'Alias of output_path.' }
       },
@@ -272,13 +306,13 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'modify_code_layer',
-    description: `Change a code layer in place: props are merged into the current props, so a remocn component's text, colors or numbers change without recompiling or re-adding the layer, and the preview tab picks the change up on its own. code or code_file replaces the layer source and recompiles it under the same material_id, so a layer added from a workspace file can be reloaded after editing that file — never remove and re-add a layer just to change its code. The new source is compiled before it is stored, so a compile error returns immediately and leaves the previous code in place. name renames the layer; start, end or duration move it on the timeline. An overlapping layer moves to a free lane by itself.`,
+    description: `Change a code layer in place: props are merged into the current props, so a remocn component's text, colors or numbers change without recompiling or re-adding the layer, and the preview tab picks the change up on its own. For a static flower-text preset, props accepts only text, x, y, size. For a static title-template preset from text-template, props accepts only texts (replace the ordered array of text slots), x, y, size. Position and size are normalized fractions; neither type's preset ID nor source can be replaced. For scripted layers, code or code_file replaces the layer source and recompiles it under the same material_id, so a layer added from a workspace file can be reloaded after editing that file — never remove and re-add a layer just to change its code. The new source is compiled before it is stored, so a compile error returns immediately and leaves the previous code in place. name renames the layer; start, end or duration move it on the timeline. An overlapping layer moves to a free lane by itself.`,
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'Optional project id.' },
         projectId: { type: 'string', description: 'Alias of project_id.' },
-        material_id: { type: 'string', description: 'The code layer material_id returned by add_code_layer.' },
+        material_id: { type: 'string', description: 'The code layer material_id from add_code_layer, add_flower_text_preset, add_text_template_preset, or query_project.' },
         materialId: { type: 'string', description: 'Alias of material_id.' },
         code: { type: 'string', description: 'Inline TSX source whose default export is a Remotion component. Mutually exclusive with code_file.' },
         code_file: { type: 'string', description: 'Path to a .tsx/.ts file inside the workspace holding the layer source; the file is read again and replaces the stored code. Mutually exclusive with code.' },
@@ -294,13 +328,13 @@ const EXTRA_TOOLS: Tool[] = [
   },
   {
     name: 'remove_code_layer',
-    description: `Remove a code animation layer and reclaim its assets.`,
+    description: `Remove a scripted code layer or a static flower-text or title-template preset and reclaim its material.`,
     inputSchema: {
       type: 'object',
       properties: {
         project_id: { type: 'string', description: 'Optional project id.' },
         projectId: { type: 'string', description: 'Alias of project_id.' },
-        material_id: { type: 'string', description: 'The code layer material_id returned by add_code_layer.' },
+        material_id: { type: 'string', description: 'The code layer material_id from add_code_layer, add_flower_text_preset, add_text_template_preset, or query_project.' },
         materialId: { type: 'string', description: 'Alias of material_id.' }
       },
       additionalProperties: true
@@ -540,11 +574,16 @@ function summarize(project: Project) {
         const text = material && 'content' in material ? (JSON.parse(material.content) as { text?: string }).text : undefined
         return {
           material_id: segment.material_id,
+          segment_id: segment.id,
           kind: material?.type,
           name: material && 'name' in material ? material.name : undefined,
           template_id: material && 'template_id' in material ? material.template_id : undefined,
           animations: material && 'animations' in material ? material.animations : undefined,
+          media_animations: segment.media_animations,
+          video_effects: segment.video_effects,
+          transition_in: segment.transition_in,
           component: material && 'component' in material ? material.component : undefined,
+          preset_id: material?.type === 'code' ? material.flower_text_preset_id ?? material.title_template_preset_id : undefined,
           props: material && 'props' in material ? material.props : undefined,
           source: material && 'path' in material ? path.basename(material.path) : undefined,
           text,
@@ -612,17 +651,139 @@ export class VectCutProjectServer {
     }
   }
 
-  /** 工程一建出来就把预览标签页开出来，后续编辑靠页面自己的 revision 轮询刷新；开页失败不影响编辑。 */
-  private async ensurePreview(projectId: string) {
-    if (!this.runtimeSessionId?.trim()) return undefined
-    try {
-      const { showPreviewTab, isPreviewOpen } = await import('./vectcut-project/previewTab')
-      const projectFile = this.store.projectPath(projectId)
-      if (isPreviewOpen(projectFile)) return undefined
-      return await showPreviewTab(projectFile, this.workspacePath, this.runtimeSessionId)
-    } catch (error) {
-      logger.warn('打开剪辑工程预览标签页失败', { error: error instanceof Error ? error.message : String(error) })
-      return undefined
+  public async addFlowerTextPreset(input: FlowerTextPresetInput & { project_id?: string }, signal?: AbortSignal) {
+    return this.addStaticCodePreset(input.project_id, 'flower_text_preset_id', (project) => insertFlowerTextPreset(project, input), signal)
+  }
+
+  public async addTitleTemplatePreset(input: TitleTemplatePresetInput & { project_id?: string }, signal?: AbortSignal) {
+    return this.addStaticCodePreset(input.project_id, 'title_template_preset_id', (project) => insertTitleTemplatePreset(project, input), signal)
+  }
+
+  public async setVideoEffects(input: { project_id?: string; material_id: string; effects: unknown }, signal?: AbortSignal, readRoots: string[] = []) {
+    signal?.throwIfAborted()
+    if (typeof input.material_id !== 'string' || !input.material_id.trim()) {
+      throw new Error('material_id 必须是非空字符串')
+    }
+    const materialId = input.material_id.trim()
+    const projectId = input.project_id?.trim() || DEFAULT_PROJECT_ID
+    const projectFile = this.store.projectPath(projectId)
+    const validateProjectPath = async () => {
+      await validatePath(path.resolve(path.dirname(projectFile)), this.workspacePath)
+      await validatePath(path.resolve(projectFile), this.workspacePath)
+      signal?.throwIfAborted()
+    }
+    await validateProjectPath()
+    // Passing an explicit id (including default) prevents implicit project creation.
+    const { project, result } = await this.store.transact(projectId, undefined, async (current) => {
+      await validateProjectPath()
+      if (current.id !== projectId) throw new Error(`project.json 中的 id 与 project_id 不匹配：${projectId}`)
+      const found = findSegment(current, materialId)
+      const material = current.materials.videos.find((item) => item.id === materialId)
+      if (!found || found.track.type !== 'video' || (material?.type !== 'photo' && material?.type !== 'video')) {
+        throw new Error(`material_id 必须是已有的图片或视频片段：${materialId}`)
+      }
+      const requests = normalizeVideoEffects(input.effects, material.type === 'photo' ? 'image' : 'video', seconds(found.segment.target_timerange.duration))
+      let effects = requests
+      if (requests.some(effect => effect.auto_face)) {
+        const { analyzeFaceEffects, resolveSource } = await import('./video-effects/face-analysis')
+        const source = await resolveSource(material.path, this.workspacePath, readRoots)
+        effects = await analyzeFaceEffects(requests, source, found.segment, current, signal)
+        await validateProjectPath()
+      }
+      if (effects.length) found.segment.video_effects = effects
+      else delete found.segment.video_effects
+      return { material_id: materialId, video_effects: effects }
+    })
+    await this.registerProjectArtifact(project)
+    return { project_id: project.id, ...result }
+  }
+
+  public async setVideoTransition(input: { project_id?: string; from_material_id: string; to_material_id: string; transition: unknown }, signal?: AbortSignal) {
+    signal?.throwIfAborted()
+    if (typeof input.from_material_id !== 'string' || !input.from_material_id.trim() ||
+        typeof input.to_material_id !== 'string' || !input.to_material_id.trim()) {
+      throw new Error('from_material_id 和 to_material_id 必须是非空字符串')
+    }
+    const fromId = input.from_material_id.trim()
+    const toId = input.to_material_id.trim()
+    if (fromId === toId) throw new Error('转场需要两个不同的片段')
+    const projectId = input.project_id?.trim() || DEFAULT_PROJECT_ID
+    const projectFile = this.store.projectPath(projectId)
+    const validateProjectPath = async () => {
+      await validatePath(path.resolve(path.dirname(projectFile)), this.workspacePath)
+      await validatePath(path.resolve(projectFile), this.workspacePath)
+      signal?.throwIfAborted()
+    }
+    await validateProjectPath()
+    const { project, result } = await this.store.transact(projectId, undefined, async (current) => {
+      await validateProjectPath()
+      if (current.id !== projectId) throw new Error(`project.json 中的 id 与 project_id 不匹配：${projectId}`)
+      const picture = (id: string) => {
+        const found = findSegment(current, id)
+        const material = current.materials.videos.find((item) => item.id === id)
+        if (!found || found.track.type !== 'video' || (material?.type !== 'photo' && material?.type !== 'video')) {
+          throw new Error(`material_id 必须是已有的图片或视频片段：${id}`)
+        }
+        return found
+      }
+      const outgoing = picture(fromId)
+      const incoming = picture(toId)
+      if (input.transition === null) {
+        // Clearing a known attachment is allowed even if a later edit invalidated its cut.
+        if (incoming.segment.transition_in?.from_segment_id !== outgoing.segment.id) {
+          throw new Error('这两个片段没有已关联的转场')
+        }
+        delete incoming.segment.transition_in
+      } else {
+        if (outgoing.track !== incoming.track) throw new Error('转场必须连接同一轨道上的两个片段')
+        // Timing edits do not always re-sort the segment array. Compare in timeline order.
+        const ordered = [...incoming.track.segments].sort((a, b) => a.target_timerange.start - b.target_timerange.start)
+        if (ordered[ordered.indexOf(incoming.segment) - 1] !== outgoing.segment || !isTouchingCut(outgoing.segment, incoming.segment)) {
+          throw new Error('转场必须连接直接相邻且时间精确相接的片段（from 在 to 之前）')
+        }
+        const maxDuration = seconds(Math.min(outgoing.segment.target_timerange.duration, incoming.segment.target_timerange.duration))
+        const transition = normalizeVideoTransition(input.transition, outgoing.segment.id, maxDuration)
+        if (!transition || Math.min(transition.duration, maxDuration) * current.fps < 2) {
+          throw new Error('转场时长必须至少覆盖工程的两帧')
+        }
+        incoming.segment.transition_in = { ...transition, duration: Math.min(transition.duration, maxDuration) }
+      }
+      return { from_material_id: fromId, to_material_id: toId, transition_in: incoming.segment.transition_in ?? null }
+    })
+    await this.registerProjectArtifact(project)
+    return { project_id: project.id, ...result }
+  }
+
+  private async addStaticCodePreset(
+    requestedProjectId: string | undefined,
+    presetKey: 'flower_text_preset_id' | 'title_template_preset_id',
+    insert: (project: Project) => { material_id: string; track_name: string },
+    signal?: AbortSignal
+  ) {
+    signal?.throwIfAborted()
+    const projectId = requestedProjectId?.trim() || DEFAULT_PROJECT_ID
+    const projectFile = this.store.projectPath(projectId)
+    const validateProjectPath = async () => {
+      await validatePath(path.resolve(path.dirname(projectFile)), this.workspacePath)
+      await validatePath(path.resolve(projectFile), this.workspacePath)
+      signal?.throwIfAborted()
+    }
+    await validateProjectPath()
+    // Pass an explicit id so an add never creates a missing default project.
+    const { project, result } = await this.store.transact(projectId, undefined, async (current) => {
+      await validateProjectPath()
+      if (current.id !== projectId) throw new Error(`project.json 中的 id 与 project_id 不匹配：${projectId}`)
+      return insert(current)
+    })
+    await this.registerProjectArtifact(project)
+    const material = project.materials.codes.find((item) => item.id === result.material_id)!
+    return {
+      project_id: project.id,
+      path: this.store.projectPath(project.id),
+      duration: seconds(project.duration),
+      ...result,
+      preset_id: material[presetKey],
+      props: material.props
     }
   }
 
@@ -665,13 +826,33 @@ export class VectCutProjectServer {
       if (!Number.isInteger(fps) || fps < 1 || fps > 60) throw new Error('fps 必须是 1-60 的整数')
       const project = await this.store.create({ projectId, width, height, fps, name: typeof body.name === 'string' ? body.name : undefined })
       await this.registerProjectArtifact(project)
-      const preview = await this.ensurePreview(project.id)
-      return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { project_id: project.id, path: this.store.projectPath(project.id), canvas: project.canvas_config, fps: project.fps, preview })) }] }
+      return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { project_id: project.id, path: this.store.projectPath(project.id), canvas: project.canvas_config, fps: project.fps })) }] }
     }
 
     if (name === 'query_project') {
       const project = await this.store.loadOrCreate(projectId)
       return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { ...summarize(project), path: this.store.projectPath(project.id) })) }] }
+    }
+
+    if (name === 'set_media_animation') {
+      ensureRequiredFields(name, body)
+      if (typeof body.material_id !== 'string') throw new Error('material_id 必须是字符串')
+      if (body.animations === undefined) throw new Error("'animations' is required for set_media_animation")
+      const materialId = body.material_id.trim()
+      // Use an explicit id even for the default project: transact must not create a missing project for an edit.
+      const { project, result } = await this.store.transact(projectId ?? DEFAULT_PROJECT_ID, undefined, (current) => {
+        const found = findSegment(current, materialId)
+        const material = current.materials.videos.find((item) => item.id === materialId)
+        if (!found || found.track.type !== 'video' || (material?.type !== 'photo' && material?.type !== 'video')) {
+          throw new Error(`material_id 必须是已有的图片或视频片段：${materialId}`)
+        }
+        const animations = resolveMediaAnimations(body.animations, material.type === 'photo' ? 'image' : 'video', found.segment.media_animations)
+        if (animations && Object.keys(animations).length) found.segment.media_animations = animations
+        else delete found.segment.media_animations
+        return { material_id: materialId, media_animations: found.segment.media_animations ?? null }
+      })
+      await this.registerProjectArtifact(project)
+      return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { project_id: project.id, ...result })) }] }
     }
 
     if (name === 'open_project_preview') {
@@ -694,10 +875,16 @@ export class VectCutProjectServer {
           throw new Error(`采样时间必须在 [0, ${durationSeconds.toFixed(3)}) 秒内：${time}`)
         }
       }
-      const { capturePreviewFrames } = await import('./vectcut-project/previewTab')
-      const frames = await capturePreviewFrames(this.store.projectPath(project.id), this.workspacePath, this.requireSession(), times)
+      const { captureForegroundPreviewFrames } = await import('./vectcut-project/previewTab')
+      const foreground = await captureForegroundPreviewFrames(this.store.projectPath(project.id), times, signal)
+      signal.throwIfAborted()
+      const source = foreground ? 'window' : 'offscreen'
+      const { captureProjectFrames } = await import('./vectcut-project/render')
+      const frames = foreground ?? await Promise.all((await captureProjectFrames(project, times, this.workspacePath, signal, { preview: true }))
+        .map(async ({ time, png }) => ({ time, jpeg: await sharp(png).jpeg({ quality: 85 }).toBuffer() })))
+      signal.throwIfAborted()
       const content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[] = [
-        { type: 'text', text: JSON.stringify(envelope(name, { project_id: project.id, frames: frames.map((frame) => ({ time: frame.time, bytes: frame.jpeg.byteLength })) })) }
+        { type: 'text', text: JSON.stringify(envelope(name, { project_id: project.id, source, frames: frames.map((frame) => ({ time: frame.time, bytes: frame.jpeg.byteLength })) })) }
       ]
       for (const frame of frames) {
         if (frame.jpeg.byteLength <= PROJECT_PREVIEW_LIMITS.inlineBytes) {
@@ -730,8 +917,8 @@ export class VectCutProjectServer {
       const durationSeconds = seconds(project.duration)
       if (durationSeconds <= 0) throw new Error('剪辑工程时间线为空，先添加片段再录屏')
       const from = Number(body.from ?? 0)
-      const to = Number(body.to ?? durationSeconds)
-      if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to > durationSeconds + 0.001) {
+      const to = Number(body.to ?? Math.min(durationSeconds, from + PROJECT_PREVIEW_LIMITS.defaultClipSeconds))
+      if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from || to > durationSeconds + 0.001) {
         throw new Error(`录屏区间必须落在 [0, ${durationSeconds.toFixed(3)}] 秒内`)
       }
       const fps = Number(body.fps ?? project.fps)
@@ -741,9 +928,19 @@ export class VectCutProjectServer {
       const outputPath = typeof body.output_path === 'string' && body.output_path.trim()
         ? body.output_path.trim()
         : path.join('previews', `record-${Date.now()}.mp4`)
-      const { recordPreview } = await import('./vectcut-project/previewTab')
-      const recording = await recordPreview(this.store.projectPath(project.id), this.workspacePath, this.requireSession(), { from, to, fps, rate, outputPath })
-      return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, { project_id: project.id, ...recording })) }] }
+      const output = await validatePath(outputPath, this.workspacePath)
+      if (!output.toLowerCase().endsWith('.mp4')) throw new Error('预览片段输出必须是 .mp4')
+      if (await fs.lstat(output).then(() => true, (error) => {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      })) throw new Error(`输出文件已存在，拒绝覆盖：${output}`)
+      const { recordForegroundPreview } = await import('./vectcut-project/previewTab')
+      const foreground = await recordForegroundPreview(this.store.projectPath(project.id), this.workspacePath, { from, to, fps, rate, outputPath: output }, signal)
+      const { renderProjectPreviewClip } = await import('./vectcut-project/render')
+      const preview = foreground ?? await renderProjectPreviewClip(project, this.workspacePath, output, signal, { from, to, fps, rate })
+      return { content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, {
+        project_id: project.id, source: foreground ? 'window' : 'offscreen', from, to, fps, rate, ...preview
+      })) }] }
     }
 
     if (name === 'control_project_preview') {
@@ -772,7 +969,6 @@ export class VectCutProjectServer {
         return applyMutation(current, name, body, { resolver: this.resolver, signal, workspaceRoot: this.workspacePath })
       })
       await this.registerProjectArtifact(project)
-      await this.ensurePreview(project.id)
       return {
         content: [{ type: 'text' as const, text: JSON.stringify(envelope(name, {
           project_id: project.id,

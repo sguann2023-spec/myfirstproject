@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import sharp from 'sharp'
@@ -18,6 +20,16 @@ import LocalVisionServer from '../local-vision'
 const python = process.platform === 'win32' ? path.resolve('resources/python/x64/python/python.exe')
   : path.resolve(`resources/python/darwin/${process.arch}/python/bin/python3`)
 const prepared = existsSync(python)
+const exec = promisify(execFile)
+const mediaDir = path.resolve('resources/ffmpeg', process.platform, process.arch)
+const executable = (name: string) => path.join(mediaDir, process.platform === 'win32' ? `${name}.exe` : name)
+const ffmpeg = executable('ffmpeg')
+const ffprobe = executable('ffprobe')
+const videoReady = prepared && existsSync(ffmpeg) && existsSync(ffprobe)
+if (process.env.BEAUTY_REQUIRE_BUNDLED === '1' && !videoReady) {
+  throw new Error(`Missing bundled beauty test runtime: ${[python, ffmpeg, ffprobe].filter(file => !existsSync(file)).join(', ')}`)
+}
+const portrait = path.resolve('src/main/mcpServers/__tests__/fixtures/beauty-astronaut.jpg')
 let root: string
 let workspace: string
 let server: LocalVisionServer
@@ -51,14 +63,14 @@ afterEach(async () => {
 })
 
 describe('local vision MCP', () => {
-  it('discovers all five closed schemas over a real MCP transport', async () => {
+  it('discovers closed schemas over a real MCP transport', async () => {
     const client = new Client({ name: 'local-vision-test', version: '1.0.0' })
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
     await server.mcpServer.connect(serverTransport)
     await client.connect(clientTransport)
     const result = await client.listTools()
     expect(result.tools.map(tool => tool.name)).toEqual([
-      'segment_image_local', 'refine_image_mask', 'apply_image_mask', 'transform_image_local', 'match_image_template'
+      'segment_image_local', 'refine_image_mask', 'apply_image_mask', 'transform_image_local', 'match_image_template', 'retouch_video_local'
     ])
     for (const tool of result.tools) {
       expect(tool.inputSchema.additionalProperties).toBe(false)
@@ -95,6 +107,71 @@ describe('local vision MCP', () => {
     expect(await fs.readFile(path.join(root, 'outside.png'), 'utf8')).toBe('unchanged')
   })
 
+  it('rejects remote paths and cannot overwrite an original video', async () => {
+    await fs.writeFile(path.join(workspace, 'clip.mp4'), 'original')
+    expect((await call('retouch_video_local', { video_path: 'https://example.com/clip.mp4', output_path: 'out.mp4' })).isError).toBe(true)
+    expect((await call('retouch_video_local', { video_path: 'clip.mp4', output_path: 'clip.mp4' })).isError).toBe(true)
+    expect((await call('retouch_video_local', { video_path: 'clip.mp4', output_path: '../out.mp4' })).isError).toBe(true)
+    expect(await fs.readFile(path.join(workspace, 'clip.mp4'), 'utf8')).toBe('original')
+  })
+
+  it.skipIf(!videoReady)('passes through a video without faces, without leaving a derivative', async () => {
+    const input = path.join(workspace, '空镜.mp4')
+    await exec(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0xc79a88:s=192x128:r=12:d=0.5', '-c:v', 'libx264', input])
+    const result = await call('retouch_video_local', { video_path: input, output_path: 'beauty.mp4' })
+    expect(result.value).toMatchObject({ ok: true, applied: false, output_path: input, retouched_frames: 0, frames: 6 })
+    expect((await fs.readdir(workspace)).sort()).toEqual(['image.png', 'mask.png', '空镜.mp4'])
+  })
+
+  it.skipIf(!videoReady)('leaves background pixels intact before encoding while changing the face', async () => {
+    const frame = await sharp(portrait).removeAlpha().raw().toBuffer()
+    const bgr = Buffer.from(frame)
+    for (let i = 0; i < bgr.length; i += 3) [bgr[i], bgr[i + 2]] = [bgr[i + 2], bgr[i]]
+    const { spawnSync } = await import('node:child_process')
+    const result = spawnSync(python, ['-I', path.resolve('resources/opencv/beauty/retouch.py'), '384', '384', '0.32', '0.18'], {
+      input: bgr, timeout: 10_000, windowsHide: true
+    })
+    expect(result.status, result.stderr.toString()).toBe(0)
+    expect(result.stdout.length).toBe(bgr.length)
+    expect(result.stdout).not.toEqual(bgr)
+    expect(result.stdout.subarray(0, 384 * 3 * 12)).toEqual(bgr.subarray(0, 384 * 3 * 12))
+    expect(result.stdout.subarray(384 * 3 * 224)).toEqual(bgr.subarray(384 * 3 * 224))
+  })
+
+  it.skipIf(!videoReady)('retouches a local face, preserves rational FPS, audio and rotation, and does not change the source', async () => {
+    const base = path.join(workspace, 'base.mp4')
+    const input = path.join(workspace, '带音频.mp4')
+    await exec(ffmpeg, ['-v', 'error', '-loop', '1', '-framerate', '30000/1001', '-i', portrait,
+      '-f', 'lavfi', '-i', 'sine=frequency=880:duration=0.6', '-t', '0.6', '-vf', 'scale=384:400,setsar=1,transpose=cclock',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', base])
+    await exec(ffmpeg, ['-v', 'error', '-display_rotation', '-90', '-i', base, '-map', '0', '-c', 'copy', input])
+    const original = await fs.readFile(input)
+    const result = await call('retouch_video_local', { video_path: input, output_path: '美颜.mp4' })
+    const output = path.join(workspace, '美颜.mp4')
+    expect(result.value, JSON.stringify(result.value)).toMatchObject({ ok: true, applied: true, output_path: output, retouched_frames: 18, frames: 18 })
+    expect(await fs.readFile(input)).toEqual(original)
+    const { stdout } = await exec(ffprobe, ['-v', 'error', '-show_streams', '-of', 'json', output])
+    const { streams } = JSON.parse(stdout)
+    expect(streams).toEqual([
+      expect.objectContaining({ codec_name: 'h264', width: 384, height: 400, avg_frame_rate: '30000/1001' }),
+      expect.objectContaining({ codec_name: 'aac' })
+    ])
+    expect(streams[0].side_data_list?.some((entry: { rotation?: number }) => entry.rotation !== undefined)).toBeFalsy()
+    expect(Math.abs(Number(streams[0].duration) - Number(streams[1].duration))).toBeLessThan(0.06)
+  })
+
+  it.skipIf(!videoReady)('cancels active video work without leaving an output or staging directory', async () => {
+    const input = path.join(workspace, 'long.mp4')
+    await exec(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=720x480:r=30:d=5', '-c:v', 'libx264', input])
+    const controller = new AbortController()
+    controllers.push(controller)
+    const task = call('retouch_video_local', { video_path: input, output_path: 'out.mp4' }, controller.signal)
+    await vi.waitFor(async () => expect((await fs.readdir(workspace)).some(name => name.startsWith('.vectcut-beauty-'))).toBe(true))
+    controller.abort(new Error('cancel video test'))
+    expect((await task).isError).toBe(true)
+    expect((await fs.readdir(workspace)).sort()).toEqual(['image.png', 'long.mp4', 'mask.png'])
+  })
+
   it('fails clearly without a bundled interpreter', async () => {
     mocks.python = ''
     const result = await call('transform_image_local', { image_path: 'image.png', output_path: 'out.png' })
@@ -105,7 +182,7 @@ describe('local vision MCP', () => {
   it('does not overwrite a concurrently created output', async () => {
     const open = fs.open.bind(fs)
     vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-      if (String(args[0]).endsWith('/race.png') && args[1] === 'wx') await fs.writeFile(args[0], 'other writer')
+      if (path.basename(String(args[0])) === 'race.png' && args[1] === 'wx') await fs.writeFile(args[0], 'other writer')
       return open(...args)
     })
     expect((await call('transform_image_local', { image_path: 'image.png', output_path: 'race.png' })).isError).toBe(true)

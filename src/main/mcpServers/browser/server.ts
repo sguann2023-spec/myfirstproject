@@ -5,12 +5,15 @@ import { app } from 'electron'
 
 import { CdpBrowserController } from './controller'
 import { toolDefinitions, toolHandlers } from './tools'
+import { logger } from './types'
 
 export class BrowserServer {
   public mcpServer: McpServer
   private controller = new CdpBrowserController()
   private readonly handleBeforeQuit = () => {
-    void this.controller.reset()
+    void this.controller.reset().catch((error: unknown) => {
+      logger.warn('Failed to reset browser controller on quit', error as Error)
+    })
   }
 
   /** Low-level Server instance (used by factory / InMemoryTransport) */

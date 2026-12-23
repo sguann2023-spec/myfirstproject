@@ -4,7 +4,7 @@ import { loggerService } from '@logger'
 import { IpcChannel } from '@shared/IpcChannel'
 import {
   answerError, askUserQuestionInputError, normalizeAskUserQuestionInput, questionId, resolveQuestionOptions, summarizeAnswer,
-  type Question, type QuestionAnswer
+  type Question, type QuestionAnswer, type VideoAudioReviewPresentation
 } from '@shared/askUserQuestion'
 import { ipcMain } from 'electron'
 
@@ -17,6 +17,7 @@ const logger = loggerService.withContext('UserQuestions')
 type PendingQuestion = {
   input: Record<string, unknown>
   toolCallId: string
+  reviewSender?: Electron.WebContents
   resolve: (input: Record<string, unknown>) => void
   reject: (error: Error) => void
   dispose: () => void
@@ -29,11 +30,16 @@ function finishQuestion(requestId: string, input?: Record<string, unknown>, mess
   if (!pending) return
   pendingQuestions.delete(requestId)
   pending.dispose()
-  windowService.getMainWindow()?.webContents.send(IpcChannel.UserQuestion_Result, {
-    requestId, toolCallId: pending.toolCallId,
-    status: input ? 'answered' : 'cancelled', reason: input ? 'response' : 'aborted',
-    updatedInput: input, message
-  })
+  const recipient = pending.reviewSender ?? windowService.getMainWindow()?.webContents
+  try {
+    if (recipient && !recipient.isDestroyed?.()) recipient.send(IpcChannel.UserQuestion_Result, {
+      requestId, toolCallId: pending.toolCallId,
+      status: input ? 'answered' : 'cancelled', reason: input ? 'response' : 'aborted',
+      updatedInput: input, message
+    })
+  } catch (error) {
+    logger.warn('Unable to deliver user question result', { requestId, error: String(error) })
+  }
   if (input) pending.resolve(input)
   else pending.reject(new Error(message || 'User question cancelled'))
 }
@@ -47,27 +53,39 @@ function registerAnswerHandler() {
   }) => {
     const pending = pendingQuestions.get(payload?.requestId)
     if (!pending) return { success: false, error: 'unknown-request' }
+    if (pending.reviewSender && _event.sender !== pending.reviewSender) return { success: false, error: 'invalid-sender' }
+    const reject = (reason: string) => {
+      logger.warn('Rejected user question answer', {
+        requestId: payload?.requestId, toolCallId: pending.toolCallId, reason
+      })
+      return { success: false, error: 'invalid-answers', reason }
+    }
     const submitted = payload.updatedInput ?? {}
     const questions = pending.input.questions as Question[]
     const structured = submitted.structuredAnswers as Record<string, QuestionAnswer> | undefined
+    if (pending.reviewSender && structured?.confirm?.selectedIds?.length !== 1)
+      return reject('missing review confirmation')
     if (!Array.isArray(questions)) return { success: false, error: 'invalid-questions' }
     if (new Set(questions.map(questionId)).size !== questions.length)
       return { success: false, error: 'duplicate-question-id' }
     try {
       if (structured) {
-        if (Object.keys(structured).some(id => !questions.some((q, i) => questionId(q, i) === id)) ||
-          questions.some((q, i) => answerError(
+        const unknown = Object.keys(structured).find((id) => !questions.some((q, i) => questionId(q, i) === id))
+        if (unknown) return reject(`unknown question id ${unknown}`)
+        for (const [i, q] of questions.entries()) {
+          const error = answerError(
             q.optionsBy ? { ...q, options: resolveQuestionOptions(q, questions, structured) } : q,
             structured[questionId(q, i)]
-          )))
-          return { success: false, error: 'invalid-answers' }
+          )
+          if (error) return reject(`${questionId(q, i)}: ${error}`)
+        }
       } else if (questions.some(q => q.type || (q.required !== false &&
         (typeof (submitted.answers as Record<string, unknown>)?.[q.question] !== 'string' ||
           !(submitted.answers as Record<string, string>)[q.question].trim())))) {
-        return { success: false, error: 'invalid-answers' }
+        return reject('missing answer text')
       }
-    } catch {
-      return { success: false, error: 'invalid-answers' }
+    } catch (error) {
+      return reject(String(error))
     }
     // The renderer supplies answers, never replacements for the authoritative questions/constraints.
     const answers = structured
@@ -85,6 +103,7 @@ export async function askUserQuestion(input: Record<string, unknown>, options: {
   toolName: string
   toolCallId: string
   rawToolCallId?: string
+  presentation?: VideoAudioReviewPresentation
   onQuestionReceived?: AgentPersistenceHooks['onQuestionReceived']
 }): Promise<Record<string, unknown>> {
   options.signal?.throwIfAborted()
@@ -132,15 +151,21 @@ export async function askUserQuestion(input: Record<string, unknown>, options: {
   options.signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
     const onAbort = () => finishQuestion(requestId, undefined, 'User question cancelled')
-    pendingQuestions.set(requestId, { input: normalized, toolCallId: options.toolCallId, resolve, reject,
-      dispose: () => options.signal?.removeEventListener('abort', onAbort) })
+    const reviewSender = options.presentation ? mainWindow.webContents : undefined
+    pendingQuestions.set(requestId, { input: normalized, toolCallId: options.toolCallId, resolve, reject, reviewSender,
+      dispose: () => {
+        options.signal?.removeEventListener('abort', onAbort)
+        reviewSender?.removeListener('destroyed', onAbort)
+      } })
+    reviewSender?.once('destroyed', onAbort)
     options.signal?.addEventListener('abort', onAbort, { once: true })
     if (options.signal?.aborted) { onAbort(); return }
     try {
       mainWindow.webContents.send(IpcChannel.UserQuestion_Request, {
         requestId, toolName: options.toolName, toolId: options.toolName,
         toolCallId: options.toolCallId, toolCallIdAliases: aliases, input: normalized,
-        inputPreview: JSON.stringify(normalized, null, 2).slice(0, 2000), createdAt: Date.now()
+        inputPreview: JSON.stringify(normalized, null, 2).slice(0, 2000), createdAt: Date.now(),
+        ...(options.presentation ? { presentation: options.presentation } : {})
       })
     } catch (error) {
       finishQuestion(requestId, undefined, `Unable to ask user: ${String(error)}`)

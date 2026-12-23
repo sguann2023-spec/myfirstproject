@@ -1,9 +1,10 @@
 import React from 'react';
 import { BarChart3, FolderOpen, Globe, Package } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import EditingMemoryCard from './EditingMemoryCard';
 import './ArtifactPreview.css';
 
-const NewPreviewTab = ({ onOpenWorkspace, onCreateWorkspace, hasWorkspace = false, onOpenBrowser, onOpenArtifacts, onOpenStats, workspaceBusy = false, error = '', renderSkillMembers }) => {
+const NewPreviewTab = ({ onOpenWorkspace, onCreateWorkspace, hasWorkspace = false, onOpenBrowser, onOpenArtifacts, onOpenStats, workspaceBusy = false, error = '', editingMemoryScope = null, editingMemoryActive = true, renderSkillMembers }) => {
   const { t } = useTranslation();
   const entries = [
     { key: 'workspace', Icon: FolderOpen, onOpen: onOpenWorkspace, busy: workspaceBusy },
@@ -72,6 +73,9 @@ const NewPreviewTab = ({ onOpenWorkspace, onCreateWorkspace, hasWorkspace = fals
           })}
         </div>
         {error ? <p className="chat-preview-start__error" role="alert">{error}</p> : null}
+        {editingMemoryActive && editingMemoryScope ? (
+          <EditingMemoryCard key={JSON.stringify(editingMemoryScope)} scope={editingMemoryScope} />
+        ) : null}
         {renderSkillMembers ? (
           <>
             <hr className="chat-preview-start__divider" />

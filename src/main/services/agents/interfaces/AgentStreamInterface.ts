@@ -40,6 +40,7 @@ export interface AgentInvocationIds {
 }
 
 export interface AgentPersistenceHooks {
+  desktopVideoAudioReview?: boolean
   onQuestionReceived?: (question: {
     toolName: string
     toolCallId: string

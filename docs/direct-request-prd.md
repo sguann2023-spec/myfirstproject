@@ -453,13 +453,15 @@ curl --location 'https://open.vectcut.com/cut_jianying/generate_speech' \
 | `Agent` 是否可展示 | 外部链接已连接时可展示 |
 | `API` 是否可展示 | 是，API 文档为 `https://docs.vectcut.com/482521762e0` |
 | 前端发送条件 | 输入音频描述；可选参考音频、参考图片、音色 ID |
-| 点数 | 发送前只展示后台下发单价；实际消耗按生成结果时长结算，并以后台返回的 `billing.consume` 为准 |
+| 点数 | 发送前展示 1.5 的后台报价；按后台计费用量结算，实际点数以 `billing.consume` 为准 |
+
+新版客户端的桌面直发、内置 Agent 和外部 MCP `submit` 都显式提交 `seed-audio-1.5`。旧模板传入 `seed-audio-1.0` 时在提交前归一到 1.5；生成失败不回退。历史消息的 API 预览仍保留原版本。
 
 典型 payload：
 
 ```json
 {
-  "model": "seed-audio-1.0",
+  "model": "seed-audio-1.5",
   "text_prompt": "生成一段 15 秒科技感产品开场音频，包含轻快电子背景音乐、清脆提示音和收尾上扬音效。",
   "references": [
     {
@@ -476,7 +478,7 @@ curl --location 'https://open.vectcut.com/llm/tts/seed_audio/generate' \
   --header 'Authorization: Bearer <token>' \
   --header 'Content-Type: application/json' \
   --data-raw '{
-    "model": "seed-audio-1.0",
+    "model": "seed-audio-1.5",
     "text_prompt": "生成一段 15 秒科技感产品开场音频，包含轻快电子背景音乐、清脆提示音和收尾上扬音效。",
     "references": [
       {
