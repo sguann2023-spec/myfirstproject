@@ -1,5 +1,6 @@
 import React from 'react';
 import { Provider } from 'react-redux';
+import { message } from 'antd';
 import { loggerService } from '@logger';
 import PinnedArtifactPannel from '@renderer/pages/home/Inputbar/components/PinnedArtifactPannel/PinnedArtifactPannel';
 import { PinnedTodoPanel } from '@renderer/pages/home/Inputbar/components/PinnedTodoPanel';
@@ -349,6 +350,11 @@ const Chat = ({
   const agentId = agentIdProp || session?.agentId || session?.agent_id;
   const chatTopicId = React.useMemo(() => buildHomeChatTopicId(session?.id), [session?.id]);
   const currentWorkspacePath = React.useMemo(() => getSessionWorkspacePath(session), [session]);
+  const localWorkspaceBound = React.useMemo(() => {
+    if (!currentWorkspacePath) return false;
+    const configuration = session?.configuration && typeof session.configuration === 'object' ? session.configuration : {};
+    return !configuration.wechat_channel && !configuration.wechat_channel_id;
+  }, [session, currentWorkspacePath]);
   const currentModelMeta = React.useMemo(() => {
     const selectedModel = String(model || '').trim();
     const matchedOption = (Array.isArray(modelOptions) ? modelOptions : []).find((item) => {
@@ -485,6 +491,15 @@ const Chat = ({
   const [, refreshQueue] = React.useReducer(x => x + 1, 0);
   const onSendMessageRef = React.useRef(onSendMessage);
   onSendMessageRef.current = onSendMessage;
+  // 请求没被模型接受时内容并未送达：把草稿（含附件与工具参数）退回输入框，避免用户重打一遍。
+  const restoreUnsentDraft = React.useCallback((text, options) => {
+    const draftOptions = Object.fromEntries(
+      Object.entries(options || {}).filter(([key, value]) => key !== 'queueSessionId' && typeof value !== 'function')
+    );
+    const restored = restoreQueuedDraftRef.current?.({ id: 'unsent', text, options: draftOptions });
+    if (restored === undefined) setInput(text);
+    message.error('网络错误，消息未发送，请稍后重试');
+  }, [setInput]);
   React.useEffect(() => {
     sendQueue.listeners.add(refreshQueue);
     return () => sendQueue.listeners.delete(refreshQueue);
@@ -498,7 +513,8 @@ const Chat = ({
         onQueueSession: (id) => {
           sendQueue.relocate(dispatchSessionId, id);
           dispatchSessionId = id;
-        }
+        },
+        onSendUndelivered: () => restoreUnsentDraft(text, options)
       }), sessionSending);
     }
   });
@@ -556,6 +572,7 @@ const Chat = ({
       agentId={agentId}
       chatSessionId={chatSessionId || session?.id || ''}
       runtimeSessionId={runtimeSessionId}
+      localWorkspaceBound={localWorkspaceBound}
       historyVisible={historyVisible}
       onToggleHistory={onToggleHistory}
       onCreateSession={onCreateSession}

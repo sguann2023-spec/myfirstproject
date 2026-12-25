@@ -78,6 +78,7 @@ import { openClawService } from './services/OpenClawService'
 import { isOvmsSupported } from './services/OvmsManager'
 import powerMonitorService from './services/PowerMonitorService'
 import { proxyManager } from './services/ProxyManager'
+import { getReferenceCatalog } from './services/ReferenceCatalogService'
 import { runNetworkCheck, withNetworkCheckDeadline } from './services/NetworkCheckService'
 import { getNodeProxyConfigFromEnvironment, normalizeProxyBypassRules, ProxyBypassRuleMatcher } from './services/proxy/nodeProxy'
 import { validateModelId } from './apiServer/utils'
@@ -2074,6 +2075,9 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   ipcMain.handle(IpcChannel.OpenClaw_GetChannels, openClawService.getChannelStatus)
   ipcMain.handle(IpcChannel.OpenClaw_CheckUpdate, openClawService.checkUpdate)
   ipcMain.handle(IpcChannel.OpenClaw_PerformUpdate, openClawService.performUpdate)
+
+  // # 引用面板的可选预设目录
+  ipcMain.handle(IpcChannel.Reference_GetCatalog, () => getReferenceCatalog())
 
   // WeChat
   ipcMain.handle(IpcChannel.WeChat_HasCredentials, async (_, channelId: string) => {

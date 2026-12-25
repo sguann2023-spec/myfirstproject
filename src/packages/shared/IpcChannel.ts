@@ -157,6 +157,7 @@ export enum IpcChannel {
   CherryChatStream_SessionGet = 'cherry-chat-stream:session:get',
   CherryChatStream_TokenStats = 'cherry-chat-stream:token-stats',
   CherryChatStream_EditingMemoryGet = 'cherry-chat-stream:editing-memory:get',
+  CherryChatStream_EditingMemorySave = 'cherry-chat-stream:editing-memory:save',
   CherryChatStream_EditingMemoryChanged = 'cherry-chat-stream:editing-memory:changed',
   CherryChatStream_SessionUpdate = 'cherry-chat-stream:session:update',
   CherryChatStream_SessionDelete = 'cherry-chat-stream:session:delete',
@@ -187,6 +188,9 @@ export enum IpcChannel {
   // WeChat channel
   WeChat_QrLogin = 'wechat:qr-login',
   WeChat_HasCredentials = 'wechat:has-credentials',
+
+  // # 引用面板的可选预设目录
+  Reference_GetCatalog = 'reference:get-catalog',
 
   // Feishu channel
   Feishu_QrLogin = 'feishu:qr-login',

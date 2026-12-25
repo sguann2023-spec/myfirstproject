@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "presets": [
+    { "id": "natural", "name_zh": "自然", "name_en": "Natural", "smooth": 0.32, "brighten": 0.18 },
+    { "id": "smooth-light", "name_zh": "轻度磨皮", "name_en": "Light smoothing", "smooth": 0.25, "brighten": 0 },
+    { "id": "smooth-strong", "name_zh": "强效磨皮", "name_en": "Strong smoothing", "smooth": 0.8, "brighten": 0 },
+    { "id": "brighten", "name_zh": "提亮", "name_en": "Brighten", "smooth": 0, "brighten": 0.5 },
+    { "id": "smooth-brighten", "name_zh": "磨皮提亮", "name_en": "Smooth and brighten", "smooth": 0.6, "brighten": 0.45 },
+    { "id": "glam", "name_zh": "精致美颜", "name_en": "Full glam", "smooth": 0.9, "brighten": 0.7 }
+  ]
+}

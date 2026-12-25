@@ -34,6 +34,7 @@ export class DurableAgentAdapter {
     tools?: AgentTool<any>[]
     activeToolNames?: string[]
     resources?: { skills?: AgentResource[]; promptTemplates?: AgentResource[] }
+    beforePrompt?: (messages: AgentMessage[]) => Promise<{ customType: string; content: string } | undefined>
   }) { this.activeNames = options.activeToolNames ?? options.tools?.map(tool => tool.name) ?? [] }
   getModel() { return this.options.model }
   getActiveTools() {
@@ -154,6 +155,12 @@ export class DurableAgentAdapter {
       if (!this.agent) await this.initialize()
       else this.restoreHistory((await this.options.session.buildContext()).messages)
       if (this.cancelled) throw new DOMException('Request was aborted', 'AbortError')
+      // Appended context stays at a fixed transcript position so it stays inside the cached prefix.
+      const injected = await this.options.beforePrompt?.(this.agent!.state.messages)
+      if (injected) {
+        await this.options.session.appendCustomMessageEntry(injected.customType, injected.content, false)
+        this.agent!.state.messages.push({ role: 'custom', customType: injected.customType, content: injected.content, display: false, timestamp: Date.now() })
+      }
       const start = this.agent!.state.messages.length
       await this.agent!.prompt(text, options?.images)
       if (this.persistenceFailure) throw this.persistenceFailure

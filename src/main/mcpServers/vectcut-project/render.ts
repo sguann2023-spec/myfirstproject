@@ -22,6 +22,7 @@ import { getFlowerTextPreset } from '../flower-text/model'
 import { getTitleTemplatePreset } from '../title-templates/model'
 import { captureWindow } from './capture-window.cjs'
 import { compileCodeLayer } from './codeLayer'
+import { normalizeHdrSources } from './hdrProxy'
 import { TITLE_TEMPLATE_FONT_PATHS } from '../title-templates/fonts'
 import type { CaptionLayerInput, Project, ProjectRenderProps, RegistryFontFace, TextAnimationLayerInput } from './model'
 import { findSegment, normalizeLayerAssetPath, seconds } from './model'
@@ -63,7 +64,12 @@ export async function buildProps(project: Project, options: { allowEmpty?: boole
 
   const files: Record<string, string> = {}
   const assets: Record<string, string> = {}
-  for (const material of [...project.materials.videos, ...project.materials.audios]) {
+  const videoPaths = await normalizeHdrSources(project.materials.videos.map((material) => material.path))
+  project.materials.videos.forEach((material, index) => {
+    assets[material.id] = videoPaths[index]
+    files[`asset-${material.id}`] = videoPaths[index]
+  })
+  for (const material of project.materials.audios) {
     assets[material.id] = material.path
     files[`asset-${material.id}`] = material.path
   }

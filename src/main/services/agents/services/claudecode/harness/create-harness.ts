@@ -1,4 +1,4 @@
-import { buildEditingMemoryPrompt } from '../runtime/build-editing-memory-prompt'
+import { buildEditingMemoryBlock, readEditingMemoryVersion, EDITING_MEMORY_CUSTOM_TYPE } from '../runtime/build-editing-memory-prompt'
 import { DurableSession, buildSessionContext, createCompactionSummaryMessage, convertToLlm } from './durable-session'
 import * as durableSession from './durable-session'
 import { DurableAgentAdapter, formatSkillInvocation, configureAgentRuntime } from './durable-agent'
@@ -44,6 +44,7 @@ import { createTokenTelemetryCollector, type TokenTelemetryCollector } from './t
 import { getPromptTokenSources } from '../runtime/prompt-provenance'
 import { resolvePiFetch } from './pi-fetch'
 import { isPromptCacheOptimizationEnabled, isPromptCacheLoggingEnabled, normalizePromptCachePayload, promptCachePayloadSummary, promptCacheUsageSummary } from './prompt-cache'
+import { WORKSPACE_MEMORY_MCP_GUIDANCE } from '../../cherryclaw/prompt'
 
 const logger = loggerService.withContext('ClaudeCodeHarness')
 
@@ -1343,10 +1344,12 @@ export async function buildPiRuntimeBridge(input: {
   try {
     throwIfCancelled(input.signal)
     const { editingMemoryWorkspace } = invokeContext
-    const editingMemoryPrompt = editingMemoryWorkspace && mcpTools.tools.some(tool => tool.name === 'mcp__vectcut__agent-memory__memory')
-      ? await runBootstrapStep(input.signal, () => buildEditingMemoryPrompt(editingMemoryWorkspace))
+    const editingMemoryScope = editingMemoryWorkspace && mcpTools.tools.some(tool => tool.name === 'mcp__vectcut__agent-memory__memory')
+      ? editingMemoryWorkspace
       : undefined
-    const invocationSystemPromptTail = [invokeContext.prompt?.invocationSystemPromptTail, editingMemoryPrompt].filter(Boolean).join('\n\n') || undefined
+    // Only the static tool guidance belongs in the cached system prefix; the saved memory
+    // is appended to the transcript by beforePrompt whenever its version changes.
+    const invocationSystemPromptTail = [invokeContext.prompt?.invocationSystemPromptTail, editingMemoryScope ? WORKSPACE_MEMORY_MCP_GUIDANCE : undefined].filter(Boolean).join('\n\n') || undefined
     const tokenProvenance = [
       ...getPromptTokenSources(invokeContext.prompt?.systemPrompt),
       ...(invocationSystemPromptTail ? [{ text: invocationSystemPromptTail, category: 'injections' as const, role: 'system' as const }] : []),
@@ -1482,7 +1485,12 @@ export async function buildPiRuntimeBridge(input: {
           description: template.description,
           content: template.content
         }))
-      }
+      },
+      beforePrompt: editingMemoryScope ? async (messages) => {
+        const block = await buildEditingMemoryBlock(editingMemoryScope)
+        if (!block || readEditingMemoryVersion(messages) === block.version) return undefined
+        return { customType: EDITING_MEMORY_CUSTOM_TYPE, content: block.text }
+      } : undefined
     })
 
     const mcpToolNames = new Set([...mcpTools.tools.map((tool) => tool.name), codemodeTool.name])

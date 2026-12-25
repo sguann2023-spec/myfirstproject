@@ -329,7 +329,7 @@
 
 .chat-preview-start__content {
   margin: 0 auto;
-  padding: 24px;
+  padding: 24px 12px 24px 24px;
 }
 
 .chat-preview-start h1 {
@@ -394,14 +394,32 @@
   cursor: default;
 }
 
-.chat-editing-memory {
-  --memory-muted: #595959;
-  --memory-border: #e6e6e6;
-  --memory-timestamp: #333333;
+.chat-editing-memory-wrap {
   margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--memory-border);
+}
+
+/* No shadow on the wrapper: it would show through the masked area and darken the start of the fade. */
+.chat-editing-memory {
+  box-sizing: border-box;
+  height: 120px;
+  padding: 10px 12px;
+  border: 1px solid #eeeeee;
+  border-radius: 8px;
+  background: #f7f7f7;
+  overflow: hidden;
+  cursor: pointer;
   overflow-wrap: anywhere;
+  mask-image: linear-gradient(to bottom, #000 76px, transparent calc(100% - 11px));
+}
+
+.chat-editing-memory:focus-visible {
+  outline: 2px solid #888888;
+  outline-offset: 2px;
+}
+
+.chat-editing-memory__body {
+  height: 100%;
+  overflow: hidden;
 }
 
 .chat-editing-memory__header {
@@ -428,58 +446,170 @@
 .chat-editing-memory__updated-at {
   display: block;
   margin-top: 4px;
-  color: var(--memory-timestamp);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-.chat-editing-memory__summary,
-.chat-editing-memory__more {
-  color: var(--memory-muted);
+  color: #9e9d9c;
   font-size: 12px;
   line-height: 1.5;
 }
 
 .chat-editing-memory__summary {
   margin: 8px 0 0;
-}
-
-.chat-editing-memory__summary--excerpt {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 7;
-  overflow: hidden;
-  mask-image: linear-gradient(to bottom, #000 8.25em, transparent 10.5em);
-}
-
-.chat-editing-memory__more {
-  display: block;
-  margin-top: 3px;
-}
-
-.chat-editing-memory__entries {
-  list-style: none;
-  padding: 0;
-  margin: 8px 0 0;
-  font-size: 13px;
+  color: #888;
+  font-size: 12px;
   line-height: 1.5;
 }
 
-.chat-editing-memory__entries li {
-  padding-top: 8px;
-  margin-top: 8px;
-  border-top: 1px solid var(--memory-border);
-}
-
-.chat-editing-memory__entries p {
-  margin: 3px 0 0;
-  white-space: pre-wrap;
-}
-
 [theme-mode='dark'] .chat-editing-memory {
-  --memory-muted: var(--color-text-secondary, #aaa);
-  --memory-border: #333;
-  --memory-timestamp: var(--color-text-secondary, #aaa);
+  background: #292929;
+}
+
+.chat-editing-memory-dialog__mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.chat-editing-memory-dialog {
+  position: relative;
+  width: min(440px, calc(100vw - 40px));
+  border-radius: 6px;
+  background: #f2f2f2;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.2);
+  box-sizing: border-box;
+}
+
+.chat-editing-memory-dialog__header {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 8px 8px 8px;
+}
+
+.chat-editing-memory-dialog__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
+  color: #000;
+  line-height: 1.4;
+}
+
+.chat-editing-memory-dialog__hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #888888;
+  text-align: center;
+}
+
+.chat-editing-memory-dialog__close {
+  position: absolute;
+  top: 12px;
+  z-index: 1;
+}
+
+.chat-editing-memory-dialog__close--mac {
+  left: 12px;
+}
+
+.chat-editing-memory-dialog__close--win {
+  right: 12px;
+}
+
+.chat-editing-memory-dialog__body {
+  padding: 0px 24px 0;
+}
+
+.chat-editing-memory-dialog__field {
+  position: relative;
+  margin: 0 0 34px;
+}
+
+/* The memory field keeps the same border in every state; focusing must not recolor it. */
+.chat-editing-memory-dialog__field .ant-input,
+.chat-editing-memory-dialog__field .ant-input:hover,
+.chat-editing-memory-dialog__field .ant-input:focus,
+.chat-editing-memory-dialog__field .ant-input-focused {
+  border-color: #d9d9d9;
+  box-shadow: none;
+}
+
+.chat-editing-memory-dialog__reference-panel {
+  position: fixed;
+  transform: none;
+  z-index: 1400;
+}
+
+.chat-editing-memory-dialog__reference-panel--above {
+  transform: translateY(-100%);
+}
+
+.chat-editing-memory-dialog__close:focus,
+.chat-editing-memory-dialog__close:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.chat-editing-memory-dialog__status {
+  margin: 20px 0 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #666666;
+  text-align: center;
+}
+
+.chat-editing-memory-dialog__error {
+  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #c23934;
+}
+
+.chat-editing-memory-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 4px 24px 20px;
+}
+
+.chat-editing-memory-dialog__cancel,
+.chat-editing-memory-dialog__save {
+  min-width: 66px;
+  height: 30px;
+  padding: 0 22px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.chat-editing-memory-dialog__cancel {
+  border: 1px solid #aaaaaa;
+  border-radius: 10px;
+  background: transparent;
+  color: #000000;
+  cursor: pointer;
+}
+
+.chat-editing-memory-dialog__cancel:disabled {
+  color: #999999;
+  cursor: not-allowed;
+}
+
+.chat-editing-memory-dialog__save {
+  border: none;
+  background: #e5e7eb;
+  color: #ffffff;
+  cursor: not-allowed;
+}
+
+.chat-editing-memory-dialog__save--enabled {
+  background: #0099ff;
+  cursor: pointer;
 }
 
 .chat-preview-start__divider {

@@ -1,14 +1,14 @@
 import React from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
+import EditingMemoryDialog from './EditingMemoryDialog';
 import writePenIcon from './write-pen.svg';
 
-const EditingMemoryCard = ({ scope }) => {
+const EditingMemoryCard = ({ scope, pending = false }) => {
   const { t } = useTranslation();
   const titleId = React.useId();
-  const entriesId = React.useId();
   const [result, setResult] = React.useState(null);
-  const [expanded, setExpanded] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
   const { agentId, sessionId } = scope || {};
 
   React.useEffect(() => {
@@ -37,10 +37,7 @@ const EditingMemoryCard = ({ scope }) => {
         } catch {
           next = { ok: false };
         }
-        if (active && !refreshPending) {
-          setResult(next ?? { ok: false });
-          if (!next?.ok || !next.snapshot?.entries?.length) setExpanded(false);
-        }
+        if (active && !refreshPending) setResult(next ?? { ok: false });
       } while (active && refreshPending);
       reading = false;
     };
@@ -55,51 +52,51 @@ const EditingMemoryCard = ({ scope }) => {
   }, [agentId, sessionId]);
 
   const snapshot = result?.ok ? result.snapshot : null;
-  const entries = snapshot?.entries ?? [];
-  const emptyState = !scope || (result?.ok && !snapshot) ? 'unbound'
-    : !result ? 'loading' : !result.ok ? 'error' : 'empty';
+  const text = snapshot?.text ?? '';
+  const status = !scope || (result?.ok && !snapshot) ? (pending ? 'loading' : 'unbound')
+    : !result ? 'loading' : !result.ok ? 'error' : text ? 'ready' : 'empty';
   const updatedAt = snapshot?.updatedAt ? dayjs(snapshot.updatedAt) : null;
 
+  const openDialog = () => setOpen(true);
+
   return (
-    <section className="chat-editing-memory" aria-labelledby={titleId}>
-      <div className="chat-editing-memory__header">
-        <span className="chat-editing-memory__icon" aria-hidden="true"><img src={writePenIcon} alt="" width="22" height="22" /></span>
-        <h2 id={titleId}>{t('previewTab.editingMemory.title')}</h2>
-        {entries.length > 0 ? (
-          <button type="button" className="chat-preview-start__open artifact-preview__export"
-            aria-expanded={expanded} aria-controls={entriesId} onClick={() => setExpanded(!expanded)}>
-            {t(`previewTab.editingMemory.${expanded ? 'collapse' : 'expand'}`)}
-          </button>
-        ) : null}
+    <>
+      <div className="chat-editing-memory-wrap">
+        <div
+          className="chat-editing-memory"
+          role="button"
+          tabIndex={0}
+          aria-labelledby={titleId}
+          aria-haspopup="dialog"
+          onClick={openDialog}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openDialog();
+            }
+          }}
+        >
+          <div className="chat-editing-memory__body">
+            <div className="chat-editing-memory__header">
+              <span className="chat-editing-memory__icon" aria-hidden="true"><img src={writePenIcon} alt="" width="22" height="22" /></span>
+              <h2 id={titleId}>{t('previewTab.editingMemory.title')}</h2>
+            </div>
+            {updatedAt?.isValid() ? (
+              <time className="chat-editing-memory__updated-at" dateTime={snapshot.updatedAt}>
+                {t('previewTab.editingMemory.updatedAt', { time: updatedAt.format('YYYY-MM-DD HH:mm') })}
+              </time>
+            ) : null}
+            {status === 'ready' ? (
+              <p className="chat-editing-memory__summary">{text}</p>
+            ) : (
+              <p className="chat-editing-memory__summary" role="status">{t(`previewTab.editingMemory.${status}`)}</p>
+            )}
+          </div>
+        </div>
       </div>
-      {updatedAt?.isValid() ? (
-        <time className="chat-editing-memory__updated-at" dateTime={snapshot.updatedAt}>
-          {t('previewTab.editingMemory.updatedAt', { time: updatedAt.format('YYYY-MM-DD HH:mm') })}
-        </time>
-      ) : null}
-      {!entries.length ? (
-        <p className="chat-editing-memory__summary" role="status">{t(`previewTab.editingMemory.${emptyState}`)}</p>
-      ) : !expanded ? (
-        <>
-          <p className="chat-editing-memory__summary chat-editing-memory__summary--excerpt">{entries[0].text}</p>
-          {entries.length > 1 ? (
-            <span className="chat-editing-memory__more">{t('previewTab.editingMemory.more', { count: entries.length - 1 })}</span>
-          ) : null}
-        </>
-      ) : null}
-      <div id={entriesId} hidden={!expanded}>
-        {expanded ? (
-          <ul className="chat-editing-memory__entries">
-            {entries.map(({ id, category, text }) => (
-              <li key={id}>
-                <strong>{t(`previewTab.editingMemory.categories.${category}`, { defaultValue: category })}</strong>
-                <p>{text}</p>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
-    </section>
+      <EditingMemoryDialog open={open} onClose={() => setOpen(false)} scope={scope} status={status} memory={snapshot} />
+    </>
   );
 };
 

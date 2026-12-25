@@ -282,6 +282,7 @@ const ChatShell = ({
   agentId,
   chatSessionId = '',
   runtimeSessionId,
+  localWorkspaceBound = false,
   historyVisible = true,
   onToggleHistory,
   sessionTitle = '新对话',
@@ -411,6 +412,16 @@ const ChatShell = ({
     && !getConfigObject(runtimeSession.configuration).wechat_channel
     ? { agentId, sessionId: resolvedSessionId, workspacePath: currentWorkspacePath }
     : null;
+  // The card reads memory through the runtime session, which a new chat only gets after prewarm.
+  const editingMemoryPending = Boolean(localWorkspaceBound) && !editingMemoryScope && (!resolvedSessionId || !runtimeSession);
+  const [editingMemoryPendingExpired, setEditingMemoryPendingExpired] = React.useState(false);
+  React.useEffect(() => {
+    setEditingMemoryPendingExpired(false);
+    if (!editingMemoryPending) return undefined;
+    // A session that never arrives must not leave the card spinning forever.
+    const timer = setTimeout(() => setEditingMemoryPendingExpired(true), 15000);
+    return () => clearTimeout(timer);
+  }, [editingMemoryPending, chatSessionId]);
   const previewRequested = Boolean(panePreview) && !inlinePreviewCollapsed;
   const showTrailingWebPreview = previewRequested && previewWindowReady;
   const isResizingAnyPanel = isResizingWebPreview;
@@ -1653,6 +1664,7 @@ const ChatShell = ({
             sessionId={chatSessionId}
             runtimeSessionId={resolvedSessionId}
             editingMemoryScope={editingMemoryScope}
+            editingMemoryPending={editingMemoryPending && !editingMemoryPendingExpired}
             sessionMessages={sessionMessages}
             workspaceController={workspaceController}
             renderWorkspaceTreeNodes={renderTreeNodes}

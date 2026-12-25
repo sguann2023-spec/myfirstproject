@@ -44,7 +44,7 @@ vi.mock('antd', () => ({
   Image: {
     PreviewGroup: ({ children, items, preview }) => <>
       {children}
-      {preview.visible && <img data-preview alt={items[preview.current].alt} src={items[preview.current].src} />}
+      {preview.visible && preview.imageRender(<img data-preview src={items[preview.current]} />, { current: preview.current })}
     </>,
   },
 }));

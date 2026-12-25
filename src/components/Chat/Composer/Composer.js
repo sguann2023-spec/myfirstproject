@@ -9,6 +9,7 @@ import { thinkingSendOptions } from './thinkingLevels';
 import { useAgent } from '@renderer/hooks/agents/useAgent';
 import { CloseOutlined } from '@ant-design/icons';
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { mergeRestoredQueueOptions, restoreQueueComposerDraft } from '../sendQueue';
 import { buildTextStyleRanges } from '../../../shared/textTypography';
 import { buildTextEffectParams } from '../../../shared/textEffects';
@@ -22,7 +23,7 @@ import { TextSelection } from '@tiptap/pm/state';
 import { StarterKit } from '@tiptap/starter-kit';
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor } from '@tiptap/react';
 import { Button, Empty, Popover, Select, Tooltip, Upload as AntUpload, message } from 'antd';
-import { ArrowUp, Check, ChevronLeft, ChevronRight, CirclePause, File, FileAudio, FileVideo, Flame, Folder, FolderOpen, Plus, Upload as UploadIcon } from 'lucide-react';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, CirclePause, File, FileAudio, FileVideo, Flame, Folder, FolderOpen, Loader2, Plus, Upload as UploadIcon } from 'lucide-react';
 import './Composer.css';
 import { ProviderLogo } from '../../ProviderLogo.jsx';
 import { getVideoGenerationCapabilities } from '../../../api/chat';
@@ -49,7 +50,24 @@ import DigitalHumanToolDetail from './DigitalHumanToolDetail/index';
 import ImagePanToolDetail from './ImagePanToolDetail/index';
 import LocalFilePreviewList from './LocalFilePreviewList/index';
 import { usePresetReferences } from './usePresetReferences';
-import { filterTreeNodesByQuery, replaceLazyTreeChildren, scheduleReferenceRoots, collectVisibleReferenceNodes, flatReferencePathsToTree } from './referenceTree';
+import { filterTreeNodesByQuery, replaceLazyTreeChildren, scheduleReferenceRoots, loadLocalReferenceTree } from './referenceTree';
+import {
+  collectVisibleTreeFiles,
+  createLocalReferenceFile,
+  getBaseName,
+  getFileExtension,
+  guessFileTypeFromName,
+  normalizePath,
+  resolveListedEntryPath,
+  tryGetNativeFilePath
+} from './referenceFiles';
+import { ReferenceCategoryList, ReferenceTabBar } from './ReferenceCategoryPanel';
+import {
+  filterReferenceItems,
+  getReferenceItems,
+  toReferenceItem,
+  useReferenceCatalog
+} from './referenceCatalog';
 import {
   SKILL_EXAMPLE_APPLY_EVENT,
   SKILL_EXAMPLE_RESET_EVENT,
@@ -152,30 +170,8 @@ const TOOL_BAR_SCROLL_STEP = 220;
 const TOOL_BAR_MIN_RIGHT_GAP = 32;
 const TOOL_BAR_NAV_VISIBILITY_THRESHOLD = 24;
 const AI_WRITE_TOOL_PREFIX = 'ai-write:';
-const TREE_LIST_MAX_ENTRIES = 20000;
 const VOICE_CONVERSION_AUDIO_PROJECT_ID = '99';
 const VOICE_CONVERSION_VIDEO_PROJECT_ID = '100';
-const IMAGE_FILE_EXTENSIONS = new Set(['avif', 'bmp', 'gif', 'ico', 'jpeg', 'jpg', 'png', 'svg', 'webp']);
-const VIDEO_FILE_EXTENSIONS = new Set(['avi', 'm4v', 'mov', 'mp4', 'mkv', 'webm']);
-const AUDIO_FILE_EXTENSIONS = new Set(['aac', 'flac', 'm4a', 'mp3', 'ogg', 'wav', 'wma', 'pcm', 'opus', 'ogg_opus']);
-const normalizePath = (value) => String(value || '').replace(/\\/g, '/');
-const isAbsoluteEntryPath = (value) => (
-  value.startsWith('/') ||
-  /^[a-zA-Z]:\//.test(value) ||
-  value.startsWith('//')
-);
-const resolveListedEntryPath = (rootPath, entryPath) => {
-  const normalizedRoot = normalizePath(rootPath).replace(/\/$/, '');
-  const normalizedEntry = normalizePath(entryPath).trim();
-  if (!normalizedEntry) return '';
-  if (isAbsoluteEntryPath(normalizedEntry)) return normalizedEntry;
-  return `${normalizedRoot}/${normalizedEntry}`.replace(/\/+/g, '/');
-};
-const getBaseName = (value) => {
-  const normalized = normalizePath(value).replace(/\/$/, '');
-  const segments = normalized.split('/').filter(Boolean);
-  return segments[segments.length - 1] || normalized;
-};
 const getWorkspaceConfig = (session) => {
   const config = session?.configuration && typeof session.configuration === 'object'
     ? session.configuration
@@ -219,56 +215,6 @@ const isFileLike = (value) => (
   isBlobLike(value)
   && typeof value.name === 'string'
 );
-const getFileExtension = (fileName = '') => {
-  const normalized = String(fileName || '').trim().toLowerCase();
-  if (!normalized) return '';
-  if (normalized.startsWith('.') && !normalized.slice(1).includes('.')) return normalized.slice(1);
-  const segments = normalized.split('.');
-  return segments.length > 1 ? segments.pop() || '' : '';
-};
-const createLocalFileUrl = (filePath = '') => {
-  const normalizedPath = normalizePath(filePath).trim();
-  if (!normalizedPath) return '';
-  const pathname = normalizedPath.startsWith('/') ? normalizedPath : `/${normalizedPath}`;
-  return encodeURI(`file://${pathname}`);
-};
-const guessFileTypeFromName = (fileName = '') => {
-  const extension = getFileExtension(fileName);
-  if (IMAGE_FILE_EXTENSIONS.has(extension)) return extension === 'svg' ? 'image/svg+xml' : 'image/png';
-  if (VIDEO_FILE_EXTENSIONS.has(extension)) return 'video/mp4';
-  if (AUDIO_FILE_EXTENSIONS.has(extension)) return 'audio/mpeg';
-  return 'text/plain';
-};
-const createLocalReferenceFile = ({ rootPath, node, sourceType = 'workspace', sourceLabel = '' }) => {
-  const sourcePath = node?.path ? resolveListedEntryPath(rootPath, node.path) : normalizePath(rootPath).replace(/\/$/, '');
-  const fileUrl = createLocalFileUrl(sourcePath);
-  const fileType = node?.type === 'directory' ? 'inode/directory' : guessFileTypeFromName(node?.name || '');
-  const isMediaFile = /^image\/|^video\/|^audio\//.test(fileType);
-
-  return {
-    uid: `local:${sourcePath}`,
-    name: node?.name || getBaseName(sourcePath) || '文件',
-    url: fileUrl,
-    fileType,
-    thumbnailUrl: isMediaFile ? fileUrl : '',
-    previewUrl: isMediaFile ? fileUrl : '',
-    localThumbUrl: isMediaFile ? fileUrl : '',
-    localPreviewUrl: isMediaFile ? fileUrl : '',
-    sourcePath,
-    sourceType,
-    sourceLabel,
-  };
-};
-const collectVisibleTreeFiles = (
-  nodes,
-  rootPath,
-  scopeKey,
-  expandedKeys,
-  { forceExpanded = false, sourceType = 'workspace', sourceLabel = '' } = {}
-) => {
-  return collectVisibleReferenceNodes(nodes, scopeKey, expandedKeys, forceExpanded)
-    .map((node) => createLocalReferenceFile({ rootPath, node, sourceType, sourceLabel }));
-};
 const DIGITAL_HUMAN_VIDEO_SLOT_ID = 'digital-human-video';
 const DIGITAL_HUMAN_SELECTED_VOICE_ID_SLOT_ID = 'digital-human-selected-voice-id';
 const VOICE_SQUARE_SELECTED_VOICE_ID_SLOT_ID = 'voice-square-selected-voice-id';
@@ -1111,17 +1057,6 @@ const getFileKindFromType = (fileType = '') => {
   if (String(fileType).startsWith('audio/')) return 'audio';
   return 'file';
 };
-const tryGetNativeFilePath = (value) => {
-  const getter = window?.api?.file?.getPathForFile;
-  if (typeof getter !== 'function') return '';
-  const FileCtor = globalThis?.File;
-  if (typeof FileCtor !== 'function' || !(value instanceof FileCtor)) return '';
-  try {
-    return normalizePath(getter(value)).trim();
-  } catch (error) {
-    return '';
-  }
-};
 const createLocalAttachmentEntry = async (rawFile = {}, { validateMusicAudio = false, purpose = '', allowDirectories = false } = {}) => {
   const targetFile = isFileLike(rawFile) || isDirectoryUpload(rawFile) ? rawFile : rawFile?.originFileObj;
   const uid = rawFile?.uid || targetFile?.uid || `${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -1890,6 +1825,20 @@ const insertFileReferenceAtView = (view, activeMentionState, file) => {
   return insertInlineNodeAtView(view, activeMentionState, 'fileReference', createFileReferenceAttrs(file));
 };
 
+// 预设条目只插入纯文本（中文名 + ID），不生成引用节点。
+const insertTextAtView = (view, activeMentionState, text) => {
+  if (!view || !activeMentionState || !text) return false;
+
+  const fragment = Fragment.fromArray([view.state.schema.text(`${text} `)]);
+  const cursorPosition = activeMentionState.start + fragment.size;
+  const transaction = view.state.tr.replaceWith(activeMentionState.start, activeMentionState.end, fragment);
+  transaction.setSelection(TextSelection.create(transaction.doc, cursorPosition));
+
+  view.dispatch(transaction.scrollIntoView());
+  view.focus();
+  return true;
+};
+
 const serializeEditorBlock = (node, buildMarkdownLink, referencedFileUids) => {
   if (!node) return '';
 
@@ -2375,6 +2324,9 @@ const Composer = ({
     end: -1,
     activeIndex: 0,
   });
+  const { t } = useTranslation();
+  const [referenceTab, setReferenceTab] = React.useState('files');
+  const referencePresetTab = referenceTab !== 'files';
   React.useEffect(() => {
     const invalidate = () => {
       setWorkspaceReferenceTrees({});
@@ -2398,6 +2350,8 @@ const Composer = ({
   const latestSkillsRef = React.useRef(skills);
   const latestUploadedFileMetaRef = React.useRef(uploadedFileMeta);
   const latestReferenceSuggestionItemsRef = React.useRef([]);
+  const latestReferencePresetItemsRef = React.useRef([]);
+  const latestReferenceTabRef = React.useRef('files');
   // 会话草稿缓存需要读取最新的工具/附件状态，统一走 ref 快照，避免闭包过期。
   const draftStateRef = React.useRef({});
   const draftSessionIdRef = React.useRef(String(sessionProp?.id || '').trim());
@@ -2852,22 +2806,6 @@ const Composer = ({
     hasRestoredQueueDraft,
   };
 
-  const loadLocalReferenceTree = React.useCallback(async (rootPath, options = {}) => {
-    if (!rootPath || !window?.api?.file?.listDirectory) return [];
-    if (options.query) {
-      const paths = await window.api.file.listDirectory(rootPath, {
-        referenceSearch: true, searchPattern: options.query, maxEntries: TREE_LIST_MAX_ENTRIES,
-      });
-      return flatReferencePathsToTree(paths);
-    }
-    const entries = await window.api.file.listDirectory(rootPath, {
-      recursive: false, includeHidden: false, includeFiles: true,
-      includeDirectories: true, typed: true, maxEntries: TREE_LIST_MAX_ENTRIES,
-    });
-    return (entries || []).filter((entry) => !options.excludeClaude || entry.name !== '.claude')
-      .map((entry) => ({ ...entry, path: entry.path, children: entry.type === 'directory' ? undefined : entry.children }));
-  }, []);
-
   React.useEffect(() => {
     const generation = ++referenceGeneration.current;
     pendingReferenceFolders.current.clear();
@@ -2902,7 +2840,7 @@ const Composer = ({
       complete: () => setReferenceTreesLoading(false),
     }, query ? 200 : 0);
     return () => { cancel(); referenceGeneration.current += 1; };
-  }, [loadLocalReferenceTree, mentionState.open, mentionState.symbol, mentionState.query, primarySkillWorkdir]);
+  }, [mentionState.open, mentionState.symbol, mentionState.query, primarySkillWorkdir]);
 
   const loadReferenceFolder = React.useCallback(async (node, rootPath, key) => {
     if (node.children !== undefined || pendingReferenceFolders.current.has(key)) return;
@@ -2921,7 +2859,7 @@ const Composer = ({
     } finally {
       if (generation === referenceGeneration.current) pendingReferenceFolders.current.delete(key);
     }
-  }, [loadLocalReferenceTree]);
+  }, []);
 
   const updateToolContentScrollState = React.useCallback(() => {
     const element = toolContentScrollRef.current;
@@ -3089,13 +3027,29 @@ const Composer = ({
     referenceQuery,
     workspaceReferenceRootLabel,
   ]);
+  const { catalog: referenceCatalog } = useReferenceCatalog(
+    mentionState.open && mentionState.symbol === '#' && referencePresetTab
+  );
+  const referencePresetItems = React.useMemo(() => (
+    referencePresetTab
+      ? filterReferenceItems(getReferenceItems(referenceCatalog, referenceTab), referenceQuery)
+        .map((item) => toReferenceItem(referenceTab, item, t(`referencePanel.tabs.${referenceTab}`)))
+      : []
+  ), [referenceCatalog, referencePresetTab, referenceQuery, referenceTab, t]);
   const activeSuggestionItems = mentionState.symbol === '#'
-    ? [...filteredUploadedFiles, ...filteredLocalReferenceFiles]
+    ? (referencePresetTab
+      ? referencePresetItems
+      : [...filteredUploadedFiles, ...filteredLocalReferenceFiles])
     : filteredSkills;
 
   React.useEffect(() => {
     latestReferenceSuggestionItemsRef.current = filteredLocalReferenceFiles;
   }, [filteredLocalReferenceFiles]);
+
+  React.useEffect(() => {
+    latestReferencePresetItemsRef.current = referencePresetItems;
+    latestReferenceTabRef.current = referenceTab;
+  }, [referencePresetItems, referenceTab]);
 
   React.useEffect(() => {
     if (!mentionState.open) return;
@@ -3158,11 +3112,13 @@ const Composer = ({
           })
           : [];
         const liveSuggestionItems = liveMentionState?.symbol === '#'
-          ? [...latestUploadedFileMetaRef.current.filter((file) => {
-            const liveQuery = String(liveMentionState.query || '').trim().toLowerCase();
-            if (!liveQuery) return true;
-            return String(file?.name || '').toLowerCase().includes(liveQuery);
-          }), ...latestReferenceSuggestionItemsRef.current]
+          ? (latestReferenceTabRef.current !== 'files'
+            ? latestReferencePresetItemsRef.current
+            : [...latestUploadedFileMetaRef.current.filter((file) => {
+              const liveQuery = String(liveMentionState.query || '').trim().toLowerCase();
+              if (!liveQuery) return true;
+              return String(file?.name || '').toLowerCase().includes(liveQuery);
+            }), ...latestReferenceSuggestionItemsRef.current])
           : liveFilteredSkills;
 
         if (liveMentionState?.open) {
@@ -3197,7 +3153,12 @@ const Composer = ({
             }
 
             if (liveMentionState.symbol === '#') {
-              if (insertFileReferenceAtView(view, liveMentionState, activeItem)) {
+              if (latestReferenceTabRef.current !== 'files') {
+                if (insertTextAtView(view, liveMentionState, activeItem?.insertText)) {
+                  closeMentionPanel();
+                  return true;
+                }
+              } else if (insertFileReferenceAtView(view, liveMentionState, activeItem)) {
                 closeMentionPanel();
                 return true;
               }
@@ -3272,6 +3233,12 @@ const Composer = ({
     editor.on('transaction', syncSkillUsage);
     return () => editor.off('transaction', syncSkillUsage);
   }, [editor]);
+
+  // 切换标签会改变面板宽度，需要重新夹紧左右位置。
+  React.useEffect(() => {
+    if (!editor || editor.isDestroyed || !mentionState.open || mentionState.symbol !== '#') return;
+    updateMentionPanelPosition(editor);
+  }, [editor, mentionState.open, mentionState.symbol, referenceTab, updateMentionPanelPosition]);
 
   const captureComposerDraft = React.useCallback(() => {
     const state = draftStateRef.current;
@@ -3512,6 +3479,18 @@ const Composer = ({
       .run();
     closeMentionPanel();
   }, [closeMentionPanel, dismissUploadCards, editor, mentionState.end, mentionState.start]);
+
+  const insertReferencePresetText = React.useCallback((item) => {
+    const text = String(item?.insertText || '').trim();
+    if (!editor || editor.isDestroyed || !text || mentionState.start < 0 || mentionState.end < mentionState.start) return;
+
+    editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: mentionState.start, to: mentionState.end }, [{ type: 'text', text: `${text} ` }])
+      .run();
+    closeMentionPanel();
+  }, [closeMentionPanel, editor, mentionState.end, mentionState.start]);
 
   const insertFileReference = React.useCallback((file) => {
     if (!editor || editor.isDestroyed || !file?.uid || mentionState.start < 0 || mentionState.end < mentionState.start) return;
@@ -6189,10 +6168,14 @@ const Composer = ({
                   className={`chat-panel__send-btn ${isSendDisabled && !(sessionSending && !canSend) ? 'disabled' : ''} ${sessionSending && !canSend ? 'stopping' : ''}`}
                   onClick={sessionSending && !canSend ? handleStop : attemptSendWithAttachments}
                   disabled={modelListLoading && !sessionSending}
-                  aria-label={sessionSending && !canSend ? '停止生成' : sessionSending ? '加入待发送队列' : '发送消息'}
+                  aria-label={sessionSending && !canSend ? '停止生成' : modelListLoading ? '正在获取可用模型' : sessionSending ? '加入待发送队列' : '发送消息'}
                   aria-disabled={sessionSending ? false : isSendDisabled}
                 >
-                  {sessionSending && !canSend ? <CirclePause className="chat-panel__send-icon stop" /> : <ArrowUp className="chat-panel__send-icon" />}
+                  {sessionSending && !canSend
+                    ? <CirclePause className="chat-panel__send-icon stop" />
+                    : modelListLoading
+                      ? <Loader2 className="chat-panel__send-icon loading" />
+                      : <ArrowUp className="chat-panel__send-icon" />}
                 </button>
               </span>
             </Tooltip>
@@ -6215,7 +6198,7 @@ const Composer = ({
               ref={mentionPanelRef}
               className={`chat-panel__skill-mention-panel ${
                 mentionState.symbol === '#'
-                  ? 'chat-panel__skill-mention-panel--file-tree'
+                  ? `chat-panel__skill-mention-panel--file-tree ${referencePresetTab ? 'chat-panel__skill-mention-panel--presets' : ''}`
                   : ''
               }`}
               style={{
@@ -6230,6 +6213,9 @@ const Composer = ({
                 }, 0);
               }}
             >
+              {mentionState.symbol === '#' ? (
+                <ReferenceTabBar activeTab={referenceTab} onChange={setReferenceTab} />
+              ) : null}
               <div className="chat-panel__skill-mention-list">
                 {mentionState.symbol === '@' && skillsLoading ? <div className="chat-panel__skill-mention-empty">加载技能中...</div> : null}
                 {mentionState.symbol === '@' && !skillsLoading && skillsError ? (
@@ -6256,6 +6242,14 @@ const Composer = ({
                   );
                 })}
                 {mentionState.symbol === '#' && (
+                  referencePresetTab ? (
+                    <ReferenceCategoryList
+                      category={referenceTab}
+                      query={referenceQuery}
+                      activeUid={activeSuggestionUid}
+                      onSelect={insertReferencePresetText}
+                    />
+                  ) : (
                   <>
                     {referenceTreesLoading ? <div className="chat-panel__skill-mention-empty">加载文件中...</div> : null}
                     {!referenceTreesLoading && referenceTreesError ? (
@@ -6372,6 +6366,7 @@ const Composer = ({
                       </div>
                       ) : null}
                   </>
+                  )
                 )}
               </div>
             </div>

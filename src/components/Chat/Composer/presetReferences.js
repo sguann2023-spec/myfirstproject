@@ -1,7 +1,7 @@
 export const PRESET_PAGE_SIZE = 10;
 
 export function getPresetReferenceRoot(folder, path) {
-  if (typeof folder !== 'string' || !folder.trim() || !path.isAbsolute(folder)) return '';
+  if (!path || typeof folder !== 'string' || !folder.trim() || !path.isAbsolute(folder)) return '';
   return path.join(folder, 'Combination', 'Presets');
 }
 

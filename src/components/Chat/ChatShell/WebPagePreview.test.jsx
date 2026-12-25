@@ -14,6 +14,8 @@ i18next.use(initReactI18next).init({ lng: 'zh-CN', resources: { 'zh-CN': { trans
 
 vi.mock('@logger', () => ({ loggerService: { withContext: () => ({ info: vi.fn(), warn: vi.fn() }) } }));
 vi.mock('@renderer/utils/download', () => ({ download: vi.fn() }));
+const presetStore = vi.hoisted(() => ({ get: vi.fn(() => ''), onDidChange: vi.fn(() => () => {}) }));
+vi.mock('../../../shared/electronStore', () => ({ electronStore: presetStore }));
 vi.mock('./ImageContextMenu', () => ({ default: () => null }));
 vi.mock('./WorkspacePreview', () => ({ default: ({ controller }) => <div data-testid="workspace-pane">{controller?.currentWorkspacePath}</div> }));
 vi.mock('./SessionTokenStats', () => ({ default: ({ messages = [] }) => <div data-testid="stats-pane">{messages.length} messages</div> }));
@@ -28,6 +30,7 @@ beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('requestAnimationFrame', (callback) => { callback(); return 0; });
   Element.prototype.scrollTo = vi.fn();
+  Element.prototype.scrollIntoView = vi.fn();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -93,23 +96,27 @@ describe('launcher item interactions', () => {
 
 describe('workspace editing memory on the launcher', () => {
   const memoryCard = () => container.querySelector('.chat-editing-memory');
+  const dialog = () => document.querySelector('.chat-editing-memory-dialog');
   const scope = { agentId: 'agent-a', sessionId: 'runtime-a', workspacePath: '/workspace-a' };
   const render = (editingMemoryScope = null, props = {}) => act(async () => root.render(
     <WebPagePreview preview={{ previewType: 'new-tab' }} sessionId="chat-a" editingMemoryScope={editingMemoryScope}
       renderSkillMembers={() => <h1>我的技能</h1>} {...props} />
   ));
   const timestamp = new Date(2026, 11, 22, 8, 4).toISOString();
-  const snapshot = (...texts) => ({ ok: true, snapshot: {
-    updatedAt: texts.length ? timestamp : null,
-    entries: texts.map((text, index) => ({ id: String(index), category: 'pacing', text, updatedAt: timestamp }))
-  } });
+  const snapshot = (text = '') => ({ ok: true, snapshot: { updatedAt: text ? timestamp : null, text } });
   const deferred = () => {
     let resolve;
     const promise = new Promise((done) => { resolve = done; });
     return { promise, resolve };
   };
+  const setValue = (element, value) => {
+    Object.getOwnPropertyDescriptor(element.constructor.prototype, 'value').set.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  const saveButton = () => [...dialog().querySelectorAll('.chat-editing-memory-dialog__actions button')].at(-1);
   let getEditingMemory;
   let onEditingMemoryChanged;
+  let saveEditingMemory;
   let listeners;
   const invalidate = () => act(async () => { for (const listener of listeners) listener(); });
 
@@ -120,11 +127,12 @@ describe('workspace editing memory on the launcher', () => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     });
-    vi.stubGlobal('electronAPI', { cherryChatStream: { getEditingMemory, onEditingMemoryChanged } });
+    saveEditingMemory = vi.fn().mockResolvedValue({ ok: true, changed: true });
+    vi.stubGlobal('electronAPI', { cherryChatStream: { getEditingMemory, onEditingMemoryChanged, saveEditingMemory } });
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('keeps the feather-pen card after statistics and before skills, without fetching an unbound or hidden scope', async () => {
+  it('keeps the always-clickable feather-pen card after statistics and before skills, without fetching an unbound or hidden scope', async () => {
     await render();
     const stats = container.querySelector('[data-preview-entry="stats"]');
     const skills = container.querySelector('.chat-preview-start__skills');
@@ -132,14 +140,26 @@ describe('workspace editing memory on the launcher', () => {
     expect(memoryCard().compareDocumentPosition(skills) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(memoryCard().querySelector('h2').textContent).toBe('记忆与进化');
     expect(memoryCard().querySelector('img').getAttribute('src')).toBe(writePenIcon);
+    expect(memoryCard().getAttribute('role')).toBe('button');
+    expect(memoryCard().getAttribute('aria-haspopup')).toBe('dialog');
+    expect(memoryCard().querySelector('button')).toBeNull();
     expect(memoryCard().textContent).toContain('绑定工作空间后');
+    expect(dialog()).toBeNull();
     await render(scope, { visible: false });
     expect(memoryCard()).toBeNull();
     expect(getEditingMemory).not.toHaveBeenCalled();
     expect(onEditingMemoryChanged).not.toHaveBeenCalled();
   });
 
-  it('shows the empty card before the first save and after the last entry is forgotten', async () => {
+  it('shows the loading state while a bound workspace still waits for its runtime session', async () => {
+    await render(null, { editingMemoryPending: true });
+    expect(memoryCard().textContent).toContain('正在加载记忆');
+    expect(getEditingMemory).not.toHaveBeenCalled();
+    await render(null, { editingMemoryPending: false });
+    expect(memoryCard().textContent).toContain('绑定工作空间后');
+  });
+
+  it('shows the empty card before the first save and after the memory is cleared', async () => {
     const initial = deferred();
     getEditingMemory.mockReturnValueOnce(initial.promise);
     await render(scope);
@@ -148,7 +168,6 @@ describe('workspace editing memory on the launcher', () => {
     const card = memoryCard();
     expect(card.textContent).toContain('暂无记忆');
     expect(card.querySelector('time')).toBeNull();
-    expect(card.querySelector('.chat-editing-memory__summary--excerpt')).toBeNull();
     expect(card.querySelector('button')).toBeNull();
     getEditingMemory.mockResolvedValueOnce({ ok: true, snapshot: null });
     await invalidate();
@@ -161,7 +180,6 @@ describe('workspace editing memory on the launcher', () => {
     await invalidate();
     expect(memoryCard()).toBe(card);
     expect(card.textContent).toContain('第一条记忆');
-    await act(async () => card.querySelector('button').click());
     const empty = snapshot();
     empty.snapshot.updatedAt = timestamp;
     getEditingMemory.mockResolvedValueOnce(empty);
@@ -169,38 +187,127 @@ describe('workspace editing memory on the launcher', () => {
     expect(memoryCard()).toBe(card);
     expect(card.textContent).toContain('暂无记忆');
     expect(card.querySelector('time')?.textContent.trim()).toBe('更新于 2026-12-22 08:04');
-    getEditingMemory.mockResolvedValueOnce(snapshot('另一条记忆'));
-    await invalidate();
-    expect(card.querySelector('button').getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('shows a timestamp and compact summary; expands full entries and refreshes on a write', async () => {
+  it('shows a timestamp and summary, then edits the memory through the dialog opened by clicking the card', async () => {
     const text = `${'保持节奏。'.repeat(26)}最后一句`;
-    getEditingMemory.mockResolvedValueOnce(snapshot(text, '第二条剪辑记忆'));
+    getEditingMemory.mockResolvedValueOnce(snapshot(text));
     await render(scope);
     expect(getEditingMemory).toHaveBeenCalledExactlyOnceWith('agent-a', 'runtime-a');
-    const time = memoryCard().querySelector('time');
-    const excerpt = memoryCard().querySelector('.chat-editing-memory__summary--excerpt');
+    const card = memoryCard();
+    const time = card.querySelector('time');
+    const summary = card.querySelector('.chat-editing-memory__summary');
     expect(time.dateTime).toBe(timestamp);
     expect(time.textContent.trim()).toBe('更新于 2026-12-22 08:04');
-    expect(time.nextElementSibling).toBe(excerpt);
-    expect(excerpt.textContent).toBe(text);
-    expect(excerpt.nextElementSibling.textContent).toContain('另有 1 条记忆');
-    const expand = memoryCard().querySelector('button');
-    expect(expand.textContent).toBe('展开');
-    await act(async () => expand.click());
-    expect(expand.getAttribute('aria-expanded')).toBe('true');
-    expect(expand.textContent).toBe('收起');
-    expect(memoryCard().querySelector('.chat-editing-memory__summary--excerpt')).toBeNull();
-    expect([...memoryCard().querySelectorAll('li p')].map((item) => item.textContent)).toEqual([text, '第二条剪辑记忆']);
-    expect(memoryCard().querySelector('li strong').textContent).toBe('节奏');
-    getEditingMemory.mockResolvedValueOnce(snapshot('更新后的剪辑记忆'));
+    expect(time.nextElementSibling).toBe(summary);
+    expect(summary.textContent).toBe(text);
+    expect(card.querySelector('button')).toBeNull();
+
+    expect(dialog()).toBeNull();
+    await act(async () => card.click());
+    const textarea = dialog().querySelector('textarea');
+    expect(textarea.value).toBe(text);
+    expect(saveButton().disabled).toBe(false);
+    await act(async () => setValue(textarea, '  改写后的记忆  '));
+    await act(async () => saveButton().click());
+    expect(saveEditingMemory).toHaveBeenCalledExactlyOnceWith('agent-a', 'runtime-a', '改写后的记忆');
+    expect(dialog()).toBeNull();
+
+    getEditingMemory.mockResolvedValueOnce(snapshot('改写后的记忆'));
     await invalidate();
-    expect(getEditingMemory).toHaveBeenCalledTimes(2);
-    expect(memoryCard().querySelector('li p').textContent).toBe('更新后的剪辑记忆');
-    await act(async () => expand.click());
-    expect(expand.getAttribute('aria-expanded')).toBe('false');
-    expect(memoryCard().querySelector('li')).toBeNull();
+    expect(card.querySelector('.chat-editing-memory__summary').textContent).toBe('改写后的记忆');
+  });
+
+  it('opens an editable dialog without content and keeps the draft when saving fails', async () => {
+    await render(scope);
+    const card = memoryCard();
+    expect(card.textContent).toContain('暂无记忆');
+    await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(dialog().querySelector('textarea').placeholder).toContain('暂无记忆');
+    expect(saveButton().disabled).toBe(true);
+    await act(async () => setValue(dialog().querySelector('textarea'), '新的剪辑习惯'));
+
+    saveEditingMemory.mockResolvedValueOnce({ ok: false, error: 'invalid' });
+    await act(async () => saveButton().click());
+    expect(saveEditingMemory).toHaveBeenCalledExactlyOnceWith('agent-a', 'runtime-a', '新的剪辑习惯');
+    expect(dialog().querySelector('.chat-editing-memory-dialog__error').textContent).toBe('内容不符合要求：不能为空或过长，也不能包含链接。');
+    expect(dialog().querySelector('textarea').value).toBe('新的剪辑习惯');
+
+    saveEditingMemory.mockResolvedValueOnce({ ok: true, changed: true });
+    await act(async () => saveButton().click());
+    expect(saveEditingMemory).toHaveBeenCalledTimes(2);
+    expect(dialog()).toBeNull();
+  });
+
+  it('opens the # reference panel and inserts the selected full path', async () => {
+    const listDirectory = vi.fn(async (_root, options) => (
+      options?.referenceSearch ? ['music.wav'] : [{ name: 'music.wav', path: 'music.wav', type: 'file' }]
+    ));
+    window.api = { file: { listDirectory } };
+    try {
+      await render(scope);
+      await act(async () => memoryCard().click());
+      const textarea = dialog().querySelector('textarea');
+      await act(async () => setValue(textarea, '@skill'));
+      expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
+
+      await act(async () => setValue(textarea, '#music'));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+      const panel = document.querySelector('.chat-editing-memory-dialog__reference-panel');
+      expect(panel).not.toBeNull();
+      expect(panel.textContent).toContain('工作空间');
+      expect(panel.textContent).toContain('music.wav');
+
+      await act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+      await act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+      expect(textarea.value).toBe('/workspace-a/music.wav ');
+      expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
+
+      await act(async () => saveButton().click());
+      expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', '/workspace-a/music.wav');
+    } finally {
+      delete window.api;
+    }
+  });
+
+  it('switches the # panel to a preset tab and inserts the preset text', async () => {
+    const getCatalog = vi.fn(async () => ({ font: [{ id: 'huninn', name: 'Huninn 粉圆' }] }));
+    window.api = { file: { listDirectory: vi.fn(async () => []) }, reference: { getCatalog } };
+    try {
+      await render(scope);
+      await act(async () => memoryCard().click());
+      const textarea = dialog().querySelector('textarea');
+      await act(async () => setValue(textarea, '#'));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+      const panel = document.querySelector('.chat-editing-memory-dialog__reference-panel');
+      expect(panel).not.toBeNull();
+      expect(panel.textContent).toContain('本地文件');
+
+      const fontTab = [...panel.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === '字体');
+      await act(async () => fontTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+      expect(getCatalog).toHaveBeenCalled();
+      expect(panel.textContent).not.toContain('本地文件');
+      expect(panel.textContent).toContain('Huninn 粉圆');
+
+      const row = panel.querySelector('.chat-panel__reference-preset-item');
+      await act(async () => row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+      expect(textarea.value).toBe('字体 Huninn 粉圆（huninn） ');
+      expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
+
+      await act(async () => saveButton().click());
+      expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', '字体 Huninn 粉圆（huninn）');
+    } finally {
+      delete window.api;
+    }
+  });
+
+  it('explains unavailable states in the dialog without offering edits', async () => {
+    await render();
+    await act(async () => memoryCard().click());
+    expect(dialog().textContent).toContain('绑定工作空间后');
+    expect(dialog().querySelector('textarea')).toBeNull();
+    expect(saveEditingMemory).not.toHaveBeenCalled();
   });
 
   it('drops late results and subscriptions when the workspace or session changes', async () => {

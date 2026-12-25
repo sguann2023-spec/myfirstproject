@@ -8,7 +8,7 @@ export function usePresetReferences(open, query) {
   const generation = useRef(0);
   const pending = useRef(false);
   const offset = useRef(0);
-  const root = getPresetReferenceRoot(folder, window.require('path'));
+  const root = getPresetReferenceRoot(folder, typeof window?.require === 'function' ? window.require('path') : null);
 
   useEffect(() => electronStore.onDidChange('presetFolder', (value) => setFolder(value)), []);
 

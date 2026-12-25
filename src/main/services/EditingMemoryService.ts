@@ -3,56 +3,60 @@ import { lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } fro
 import path from 'node:path'
 
 import { getDataPath } from '@main/utils'
+import {
+  EDITING_MEMORY_MAX_ESCAPED_BYTES,
+  EDITING_MEMORY_MAX_TEXT_LENGTH,
+  escapeEditingMemoryText
+} from '@shared/editingMemory'
 import { z } from 'zod'
 
 import { OrderedTaskQueue } from './agents/database/orderedTaskQueue'
 import { hasWechatWorkspaceBinding, overlapsWechatWorkspace } from './agents/services/wechatWorkspaceProtection'
 import { resolveWorkspaceCwd } from './agents/services/workspaceCwd'
 
-export const EDITING_MEMORY_CATEGORIES = [
-  'hook', 'structure', 'pacing', 'captions', 'visuals', 'audio', 'workflow',
-  'style', 'config', 'script', 'copy', 'keywords', 'blocked_words'
-] as const
-const EXACT_TEXT_CATEGORIES = new Set<string>(['config', 'script', 'copy', 'keywords', 'blocked_words'])
-const MAX_ENTRIES = 32
-const MAX_TEXT_LENGTH = 450
-const MAX_TEXT_BYTES = 1000
 const MEMORIES_DIRECTORY = 'EditingMemory'
 
-const categorySchema = z.enum(EDITING_MEMORY_CATEGORIES)
-const entryIdSchema = z.uuid()
-const textSchema = z.string().trim().min(1).max(MAX_TEXT_LENGTH)
-  .refine((value) => Buffer.byteLength(value, 'utf8') <= MAX_TEXT_BYTES && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value),
+const textSchema = z.string().trim().min(1).max(EDITING_MEMORY_MAX_TEXT_LENGTH)
+  .refine((value) => !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value),
     { message: 'Use concise editing content without unsupported control characters.' })
-  .refine((value) => !/(?:https?:\/\/|file:\/\/|(?:^|[\s`"(])(?:[a-z]:[\\/]|\\\\|~?\/(?!\/))[^\s])/iu.test(value),
-    { message: 'Do not include links or file paths in an editing memory.' })
-const entrySchema = z.strictObject({
-  id: entryIdSchema,
-  category: categorySchema,
-  text: textSchema,
-  updatedAt: z.iso.datetime()
+  .refine((value) => !/(?:https?:\/\/|file:\/\/)/iu.test(value),
+    { message: 'Do not include links in an editing memory.' })
+  .refine((value) => Buffer.byteLength(escapeEditingMemoryText(value), 'utf8') <= EDITING_MEMORY_MAX_ESCAPED_BYTES,
+    { message: `Keep the editing memory within ${EDITING_MEMORY_MAX_ESCAPED_BYTES} bytes.` })
+
+const fileSchema = z.strictObject({ version: z.literal(2), updatedAt: z.iso.datetime(), text: z.string() })
+const retiredFileSchema = z.strictObject({
+  version: z.literal(1),
+  updatedAt: z.iso.datetime(),
+  entries: z.array(z.object({ text: z.string() }))
 })
-const fileSchema = z.strictObject({ version: z.literal(1), updatedAt: z.iso.datetime(), entries: z.array(entrySchema).max(MAX_ENTRIES) })
-const saveSchema = z.strictObject({ id: entryIdSchema.optional(), category: categorySchema, text: textSchema })
 
 export const editingMemoryActionSchema = z.discriminatedUnion('action', [
-  z.strictObject({
-    action: z.literal('list'),
-    category: categorySchema.optional(),
-    limit: z.number().int().min(1).max(8).optional(),
-    offset: z.number().int().min(0).max(MAX_ENTRIES - 1).optional()
-  }),
-  saveSchema.extend({ action: z.literal('save') }),
-  z.strictObject({ action: z.literal('forget'), id: entryIdSchema })
+  z.strictObject({ action: z.literal('read') }),
+  z.strictObject({ action: z.literal('write'), text: textSchema }),
+  z.strictObject({ action: z.literal('clear') })
 ])
 
-export type EditingMemoryEntry = z.infer<typeof entrySchema>
-export type EditingMemorySnapshot = { updatedAt: string | null; entries: EditingMemoryEntry[] }
+export type EditingMemorySnapshot = { updatedAt: string | null; text: string }
 export type EditingMemoryWorkspace = Readonly<{ key: string }>
 
 type WorkspaceSession = Parameters<typeof resolveWorkspaceCwd>[0]
 
 const isMissing = (error: unknown) => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException)?.code || '')
+
+const fitsMemoryLimits = (text: string) => text.length <= EDITING_MEMORY_MAX_TEXT_LENGTH
+  && Buffer.byteLength(escapeEditingMemoryText(text), 'utf8') <= EDITING_MEMORY_MAX_ESCAPED_BYTES
+
+/** The retired per-entry format collapses into one memory, dropping what no longer fits. */
+function collapseRetiredEntries(texts: string[]): string {
+  const lines: string[] = []
+  for (const text of texts) {
+    const candidate = [...lines, text].join('\n')
+    if (!fitsMemoryLimits(candidate)) break
+    lines.push(text)
+  }
+  return lines.join('\n')
+}
 
 async function identifyDirectory(directory: string): Promise<{ realPath: string; key: string } | null> {
   if (!path.isAbsolute(directory)) return null
@@ -83,8 +87,6 @@ export async function resolveEditingMemoryWorkspace(session: WorkspaceSession): 
   return null
 }
 
-export class EditingMemoryError extends Error {}
-
 export class EditingMemoryStore {
   private readonly writes = new OrderedTaskQueue()
   private readonly listeners = new Set<(workspaceKey: string) => void>()
@@ -101,7 +103,7 @@ export class EditingMemoryStore {
     return path.join(this.root(), `${workspace.key}.json`)
   }
 
-  async getSnapshot(workspace: EditingMemoryWorkspace): Promise<EditingMemorySnapshot> {
+  private async read(workspace: EditingMemoryWorkspace): Promise<EditingMemorySnapshot> {
     const filePath = this.filePath(workspace)
     let raw: string
     try {
@@ -109,19 +111,26 @@ export class EditingMemoryStore {
       if (!file.isFile() || file.size > 80 * 1024) throw new Error('Invalid editing memory file')
       raw = await readFile(filePath, 'utf8')
     } catch (error) {
-      if (isMissing(error)) return { updatedAt: null, entries: [] }
+      if (isMissing(error)) return { updatedAt: null, text: '' }
       throw error
     }
-    const { updatedAt, entries } = fileSchema.parse(JSON.parse(raw))
-    return { updatedAt, entries }
+    const parsed = JSON.parse(raw) as unknown
+    const current = fileSchema.safeParse(parsed)
+    if (current.success) return { updatedAt: current.data.updatedAt, text: current.data.text }
+    const retired = retiredFileSchema.safeParse(parsed)
+    if (!retired.success) throw current.error
+    return {
+      updatedAt: retired.data.updatedAt,
+      text: collapseRetiredEntries(retired.data.entries.map((entry) => entry.text))
+    }
   }
 
-  private async commit(workspace: EditingMemoryWorkspace, updatedAt: string, entries: EditingMemoryEntry[]): Promise<void> {
+  private async commit(workspace: EditingMemoryWorkspace, updatedAt: string, text: string): Promise<void> {
     const target = this.filePath(workspace)
     await mkdir(path.dirname(target), { recursive: true, mode: 0o700 })
     const temp = `${target}.${randomUUID()}.tmp`
     try {
-      await writeFile(temp, JSON.stringify({ version: 1, updatedAt, entries }), { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+      await writeFile(temp, JSON.stringify({ version: 2, updatedAt, text }), { encoding: 'utf8', flag: 'wx', mode: 0o600 })
       await rename(temp, target)
     } finally {
       await unlink(temp).catch(() => {})
@@ -132,35 +141,27 @@ export class EditingMemoryStore {
     }
   }
 
-  save(workspace: EditingMemoryWorkspace, input: Pick<EditingMemoryEntry, 'category' | 'text'> & { id?: string }) {
-    return this.writes.run(async () => {
-      const { id, category, text } = saveSchema.parse(input)
-      const { entries } = await this.getSnapshot(workspace)
-      const normalized = (value: string) => value.normalize('NFKC').replace(/\s+/gu, ' ').toLowerCase()
-      const existing = id ? entries.find((entry) => entry.id === id) : undefined
-      if (id && !existing) throw new EditingMemoryError('Editing idea not found in this workspace.')
-      const sameText = (value: string) => EXACT_TEXT_CATEGORIES.has(category) ? value === text : normalized(value) === normalized(text)
-      const duplicate = entries.find((entry) => entry.category === category && sameText(entry.text))
-      if (duplicate && !id) return { id: duplicate.id, changed: false }
-      if (duplicate && duplicate.id !== id) throw new EditingMemoryError('This editing idea is already saved in another entry.')
-      if (existing?.category === category && existing.text === text) return { id: existing.id, changed: false }
-      if (!existing && entries.length >= MAX_ENTRIES) throw new EditingMemoryError('Editing memory is full. Update an existing idea or ask which idea to forget.')
+  getMemory(workspace: EditingMemoryWorkspace): Promise<EditingMemorySnapshot> {
+    return this.read(workspace)
+  }
 
-      const updatedAt = new Date().toISOString()
-      const entry = { id: id || randomUUID(), category, text, updatedAt }
-      await this.commit(workspace, updatedAt, [entry, ...entries.filter((item) => item.id !== id)])
-      return { id: entry.id, changed: true }
+  /** Replaces the whole memory; the caller merges the previous state into the new text. */
+  write(workspace: EditingMemoryWorkspace, text: string) {
+    return this.writes.run(async () => {
+      const value = textSchema.parse(text)
+      const current = await this.read(workspace)
+      if (current.text === value) return { changed: false }
+      await this.commit(workspace, new Date().toISOString(), value)
+      return { changed: true }
     })
   }
 
-  forget(workspace: EditingMemoryWorkspace, id: string) {
+  clear(workspace: EditingMemoryWorkspace) {
     return this.writes.run(async () => {
-      entryIdSchema.parse(id)
-      const { entries } = await this.getSnapshot(workspace)
-      const remaining = entries.filter((entry) => entry.id !== id)
-      if (remaining.length === entries.length) return { id, changed: false }
-      await this.commit(workspace, new Date().toISOString(), remaining)
-      return { id, changed: true }
+      const current = await this.read(workspace)
+      if (!current.text) return { changed: false }
+      await this.commit(workspace, new Date().toISOString(), '')
+      return { changed: true }
     })
   }
 }

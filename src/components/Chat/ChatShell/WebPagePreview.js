@@ -164,6 +164,7 @@ const WebPagePreview = ({
   sessionId = '',
   runtimeSessionId = '',
   editingMemoryScope = null,
+  editingMemoryPending = false,
   sessionMessages = [],
   submittingComment = false
 }) => {
@@ -1274,6 +1275,7 @@ const WebPagePreview = ({
             workspaceBusy={openingWorkspace || Boolean(workspaceController?.busy)}
             error={workspaceError}
             editingMemoryScope={editingMemoryScope}
+            editingMemoryPending={editingMemoryPending}
             editingMemoryActive={visible}
             renderSkillMembers={renderSkillMembers}
           />

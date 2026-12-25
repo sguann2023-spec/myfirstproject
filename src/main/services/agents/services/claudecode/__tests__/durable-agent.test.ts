@@ -227,3 +227,35 @@ it('surfaces a session append failure instead of letting Agent return success', 
   await expect(agent.prompt('retry')).rejects.toThrow('PERSISTENCE_FAILURE')
   await agent.abort()
 })
+
+it('appends injected context once per version and keeps it in the durable transcript', async () => {
+  const storage = new InMemorySessionStorage()
+  const session = new DurableSession(storage)
+  const requests: any[] = []
+  const harness = new DurableAgentAdapter({
+    session, model, systemPrompt: 'SYSTEM_INSTRUCTION',
+    models: { streamSimple: async (_model: unknown, context: any) => {
+      requests.push(structuredClone(context))
+      const message = fauxAssistantMessage('done')
+      return { async *[Symbol.asyncIterator]() { yield { type: 'done' as const, reason: message.stopReason, message } }, result: async () => message }
+    } } as any,
+    beforePrompt: async (messages) => {
+      const content = messages.some(message => (message as any).role === 'custom' && (message as any).content === block) ? undefined : block
+      return content ? { customType: 'editing-memory', content } : undefined
+    }
+  })
+  let block = 'MEMORY_BLOCK_V1'
+  await harness.prompt('first')
+  await harness.prompt('second')
+  block = 'MEMORY_BLOCK_V2'
+  await harness.prompt('third')
+  const injected = (index: number) => requests[index].messages.filter((message: any) => message.role === 'custom').map((message: any) => message.content)
+  expect(injected(0)).toEqual(['MEMORY_BLOCK_V1'])
+  expect(injected(1)).toEqual(['MEMORY_BLOCK_V1'])
+  expect(injected(2)).toEqual(['MEMORY_BLOCK_V1', 'MEMORY_BLOCK_V2'])
+  expect((await storage.findEntries('custom_message')).map(entry => ({ customType: entry.customType, content: entry.content, display: entry.display })))
+    .toEqual([
+      { customType: 'editing-memory', content: 'MEMORY_BLOCK_V1', display: false },
+      { customType: 'editing-memory', content: 'MEMORY_BLOCK_V2', display: false }
+    ])
+})

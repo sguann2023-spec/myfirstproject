@@ -3397,7 +3397,9 @@ const HomePage = () => {
             ? resolvedActiveId
             : nextSessions[0].id;
 
-          if (shouldRestoreBeginnerGuideInFreshChat()) {
+          const restoredActiveSession = nextSessions.find((item) => item.id === nextActiveChatId) || null;
+          // 新手引导只接管空白会话，不能把用户上次的真实对话顶掉。
+          if (shouldRestoreBeginnerGuideInFreshChat() && isFreshBeginnerGuideChatSession(restoredActiveSession)) {
             const freshGuideSession = nextSessions.find((item) => isFreshBeginnerGuideChatSession(item));
             if (freshGuideSession) {
               nextActiveChatId = freshGuideSession.id;
@@ -6347,9 +6349,27 @@ const HomePage = () => {
 
     applyImmediateChatTitleFromFirstUserMessage(targetSessionId, text);
 
+    // 工具面板请求自带任务态与错误气泡，失败后按原有流程展示，不把内容退回输入框。
+    const isToolPanelRequest = Boolean(
+      reversePromptRequest || subtitleRecognitionRequest || videoUnderstandRequest
+      || digitalHumanRequest || voiceConversionRequest || seedAudioRequest || aiVideoRequest
+      || imageGenerateRequest || draftRequest || draftModifyRequest || textAddRequest
+      || presetAddRequest || audioAddRequest || imageAddRequest || speechRequest
+      || draftExportRequest || draftDownloadRequest
+    );
+    // 只有失败会话仍是当前展示的会话，输入框才 mounted，退回草稿才安全。
+    const canRestoreToComposer = typeof options.onSendUndelivered === 'function'
+      && targetSessionId === activeChatIdRef.current;
+
     if (!canUseAgentRuntime) {
       recordTaskFinished(targetSessionId, 'error', requestId);
       finishQueuedRequest(requestId, 'error');
+      if (!isToolPanelRequest && canRestoreToComposer) {
+        // 运行时不可用同样意味着请求没有被接受：内容退回输入框，由渲染层提示网络错误。
+        logger.error('Chat send failed: agent runtime unavailable');
+        options.onSendUndelivered();
+        return;
+      }
       const normalizedError = normalizeChatError(new Error('agent runtime unavailable'));
       const assistantMessageId = createMessageId();
       const userMessage = {
@@ -6415,6 +6435,7 @@ const HomePage = () => {
 
     const assistantMessageId = createMessageId();
     let userMessage = null;
+    let requestAccepted = false;
     try {
       setChatSessionSending(targetSessionId, true, 'send-start');
       setChatSessionInFlight(targetSessionId, true, 'send-start');
@@ -7410,15 +7431,29 @@ const HomePage = () => {
       if (!result?.ok) {
         throw Object.assign(new Error(result?.error || 'agent createMessage failed'), { code: result?.code });
       }
+      requestAccepted = true;
     } catch (error) {
       const normalizedError = normalizeChatError(error);
-      finishQueuedRequest(requestId, String(error?.code || '').toUpperCase() === 'ABORTED' || error?.name === 'AbortError' ? 'aborted' : 'error');
+      const isAborted = String(error?.code || '').toUpperCase() === 'ABORTED' || error?.name === 'AbortError';
+      finishQueuedRequest(requestId, isAborted ? 'aborted' : 'error');
       logger.error('Chat send failed', normalizedError?.detail || error?.message || String(error));
       chatPendingByRequestIdRef.current.delete(requestId);
       setChatWorkspaceStatus(targetSessionId, '');
       setChatSessionSending(targetSessionId, false, 'send-catch');
       setChatSessionInFlight(targetSessionId, false, 'send-catch');
-      recordTaskFinished(targetSessionId, String(error?.code || '').toUpperCase() === 'ABORTED' || error?.name === 'AbortError' ? 'cancelled' : 'error', requestId);
+      recordTaskFinished(targetSessionId, isAborted ? 'cancelled' : 'error', requestId);
+      if (!requestAccepted && !isToolPanelRequest && !isAborted && canRestoreToComposer) {
+        // 请求没被模型接受：撤回本轮乐观消息，把草稿退回输入框，由渲染层提示网络错误。
+        const rollbackIds = new Set([assistantMessageId, userMessage?.id].filter(Boolean));
+        setChatSessions((prev) => prev.map((item) => (
+          item.id !== targetSessionId
+            ? item
+            : { ...item, messages: item.messages.filter((message) => !rollbackIds.has(message?.id)) }
+        )));
+        options.onSendUndelivered();
+        setChatSending(false);
+        return;
+      }
       if (!userMessage) {
         const failedUserMessage = {
           id: createMessageId(),

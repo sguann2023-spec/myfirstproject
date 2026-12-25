@@ -44,6 +44,25 @@ export const replaceLazyTreeChildren = (nodes, parentPath, children) => (nodes |
   return node.children ? { ...node, children: replaceLazyTreeChildren(node.children, parentPath, children) } : node;
 });
 
+const TREE_LIST_MAX_ENTRIES = 20000;
+
+// Browsing lists one level; a query asks the main process for matching paths instead.
+export const loadLocalReferenceTree = async (rootPath, { query = '', excludeClaude = false } = {}) => {
+  if (!rootPath || !window?.api?.file?.listDirectory) return [];
+  if (query) {
+    const paths = await window.api.file.listDirectory(rootPath, {
+      referenceSearch: true, searchPattern: query, maxEntries: TREE_LIST_MAX_ENTRIES,
+    });
+    return flatReferencePathsToTree(paths);
+  }
+  const entries = await window.api.file.listDirectory(rootPath, {
+    recursive: false, includeHidden: false, includeFiles: true,
+    includeDirectories: true, typed: true, maxEntries: TREE_LIST_MAX_ENTRIES,
+  });
+  return (entries || []).filter((entry) => !excludeClaude || entry.name !== '.claude')
+    .map((entry) => ({ ...entry, path: entry.path, children: entry.type === 'directory' ? undefined : entry.children }));
+};
+
 const normalizeReferencePath = (value) => String(value || '').replace(/\\/g, '/');
 
 // Materialize only matching files and their ancestors, not the shallow browse cache.

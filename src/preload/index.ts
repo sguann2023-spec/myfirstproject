@@ -145,6 +145,9 @@ const api = {
     }
   },
   getAppInfo: () => appInfoRequests.get(),
+  reference: {
+    getCatalog: (): Promise<Record<string, unknown[]>> => ipcRenderer.invoke(IpcChannel.Reference_GetCatalog)
+  },
   getVectcutApiKey: (): Promise<string> => ipcRenderer.invoke(IpcChannel.App_GetVectcutApiKey),
   getDiskInfo: (directoryPath: string): Promise<{ free: number; size: number } | null> =>
     ipcRenderer.invoke(IpcChannel.App_GetDiskInfo, directoryPath),
@@ -961,6 +964,12 @@ const legacyElectronAPI = {
       ipcRenderer.on(IpcChannel.CherryChatStream_EditingMemoryChanged, listener)
       return () => ipcRenderer.off(IpcChannel.CherryChatStream_EditingMemoryChanged, listener)
     },
+    saveEditingMemory: (
+      agentId: string,
+      sessionId: string,
+      text: string
+    ): Promise<import('../main/services/agents/services/channels/sessionStreamIpc').EditingMemorySaveResponse> =>
+      ipcRenderer.invoke(IpcChannel.CherryChatStream_EditingMemorySave, { agentId, sessionId, text }),
     updateSession: (payload: any) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionUpdate, payload),
     deleteSession: (payload: { sessionId: string; agent_id?: string }) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionDelete, payload),
     listSessions: (payload: any = {}) => ipcRenderer.invoke(IpcChannel.CherryChatStream_SessionList, payload),

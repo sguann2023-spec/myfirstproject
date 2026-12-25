@@ -434,8 +434,8 @@ describe('production Pi bridge pre-request context compaction', () => {
     const workspace = (await resolveEditingMemoryWorkspace({ accessible_paths: [directory] }))!
     const store = new EditingMemoryStore(() => path.join(directory, 'memory-test-data'))
     const server = new WorkspaceMemoryServer(async () => workspace, store).mcpServer
-    const snapshot = vi.spyOn(editingMemoryStore, 'getSnapshot').mockImplementation(scope => store.getSnapshot(scope))
-    const code = 'return await tools["mcp__vectcut__agent-memory__memory"]({ action: "save", category: "pacing", text: "剪口播时保留转折前的停顿。" })'
+    const read = vi.spyOn(editingMemoryStore, 'getMemory').mockImplementation(scope => store.getMemory(scope))
+    const code = 'return await tools["mcp__vectcut__agent-memory__memory"]({ action: "write", text: "剪口播时保留转折前的停顿。" })'
     let local: Awaited<ReturnType<typeof fixture>> | undefined
     try {
       local = await fixture({ mode: 'codemode', code, editingMemoryWorkspace: workspace,
@@ -444,13 +444,13 @@ describe('production Pi bridge pre-request context compaction', () => {
       expect(result.stopReason).toBe('stop')
       expect(local.requests[0].body.messages).toContainEqual(expect.objectContaining({ role: 'system',
         content: expect.stringContaining('## workspaceMemory MCP') }))
-      expect(snapshot).toHaveBeenCalledExactlyOnceWith(workspace)
-      expect(await store.getSnapshot(workspace)).toMatchObject({ entries: [{ category: 'pacing', text: '剪口播时保留转折前的停顿。' }] })
+      expect(read).toHaveBeenCalledExactlyOnceWith(workspace)
+      expect(await store.getMemory(workspace)).toMatchObject({ text: '剪口播时保留转折前的停顿。' })
       const messages = await local.storage.findEntries('message')
       expect(messages.find(entry => entry.message.role === 'toolResult')?.message).toMatchObject({ isError: false,
         nestedCalls: { complete: true, calls: [{ name: 'mcp__vectcut__agent-memory__memory', status: 'ok' }] } })
     } finally {
-      snapshot.mockRestore()
+      read.mockRestore()
       await local?.cleanup()
       await server.close()
       await rm(directory, { recursive: true, force: true })
@@ -460,16 +460,16 @@ describe('production Pi bridge pre-request context compaction', () => {
   it('does not advertise or read workspaceMemory when tool discovery fails', async () => {
     const server = new McpServer({ name: 'agent-memory', version: '1' }, { capabilities: { tools: {} } })
     server.server.setRequestHandler(ListToolsRequestSchema, async () => { throw new Error('Tool list unavailable') })
-    const snapshot = vi.spyOn(editingMemoryStore, 'getSnapshot')
+    const read = vi.spyOn(editingMemoryStore, 'getMemory')
     let local: Awaited<ReturnType<typeof fixture>> | undefined
     try {
       local = await fixture({ mode: 'codemode', editingMemoryWorkspace: { key: '1_2_3' },
         mcpServers: { 'agent-memory': { type: 'sdk', name: 'agent-memory', instance: server } } })
       await local.bridge.harness.prompt('Run the local script.')
       expect(JSON.stringify(local.requests[0].body.messages)).not.toContain('workspaceMemory')
-      expect(snapshot).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
     } finally {
-      snapshot.mockRestore()
+      read.mockRestore()
       await local?.cleanup()
       await server.close()
     }

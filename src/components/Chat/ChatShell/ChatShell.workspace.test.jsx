@@ -276,6 +276,17 @@ describe('ChatShell workspace integration', () => {
     expect(probe.preview.editingMemoryScope).toBeNull();
   });
 
+  it('keeps the editing memory card pending until the bound workspace has a runtime session', async () => {
+    await render({ runtimeSessionId: '', localWorkspaceBound: true });
+    expect(probe.preview.editingMemoryScope).toBeNull();
+    expect(probe.preview.editingMemoryPending).toBe(true);
+
+    getSession.mockResolvedValue(sessionResult('runtime-a', '/workspace'));
+    await render({ runtimeSessionId: 'runtime-a' });
+    expect(probe.preview.editingMemoryScope).toEqual({ agentId: 'agent-a', sessionId: 'runtime-a', workspacePath: '/workspace' });
+    expect(probe.preview.editingMemoryPending).toBe(false);
+  });
+
   it('opens skill source using its own root without binding or changing the workspace', async () => {
     getSession.mockImplementation(async (id) => sessionResult(id, '/workspace'));
     window.api.file.listDirectory = vi.fn().mockResolvedValue(['/skills/demo/SKILL.md']);

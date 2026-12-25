@@ -22,15 +22,29 @@ describe('reference menu group order', () => {
     const references = [{ uid: 'workspace' }, { uid: 'skill' }];
     const activeStart = source.indexOf('  const activeSuggestionItems =');
     const activeEnd = source.indexOf(';', activeStart);
-    const active = new Function('mentionState', 'filteredUploadedFiles', 'filteredLocalReferenceFiles', 'filteredSkills',
+    const active = new Function('mentionState', 'filteredUploadedFiles', 'filteredLocalReferenceFiles', 'filteredSkills', 'referencePresetTab', 'referencePresetItems',
       `${source.slice(activeStart, activeEnd + 1)} return activeSuggestionItems;`);
     const liveStart = source.indexOf('        const liveSuggestionItems =');
     const liveEnd = source.indexOf(';\n\n', liveStart);
-    const live = new Function('liveMentionState', 'latestUploadedFileMetaRef', 'latestReferenceSuggestionItemsRef', 'liveFilteredSkills',
+    const live = new Function('liveMentionState', 'latestUploadedFileMetaRef', 'latestReferenceSuggestionItemsRef', 'liveFilteredSkills', 'latestReferenceTabRef', 'latestReferencePresetItemsRef',
       `${source.slice(liveStart, liveEnd + 1)} return liveSuggestionItems;`);
     const expected = [...local, ...references];
-    expect(active({ symbol: '#' }, local, references, [])).toEqual(expected);
-    expect(live({ symbol: '#', query: '' }, { current: local }, { current: references }, [])).toEqual(expected);
+    expect(active({ symbol: '#' }, local, references, [], false, [])).toEqual(expected);
+    expect(live({ symbol: '#', query: '' }, { current: local }, { current: references }, [], { current: 'files' }, { current: [] })).toEqual(expected);
+  });
+
+  it('switches the suggestion list to preset items on a preset tab', () => {
+    const presets = [{ uid: 'reference:font:huninn' }];
+    const activeStart = source.indexOf('  const activeSuggestionItems =');
+    const activeEnd = source.indexOf(';', activeStart);
+    const active = new Function('mentionState', 'filteredUploadedFiles', 'filteredLocalReferenceFiles', 'filteredSkills', 'referencePresetTab', 'referencePresetItems',
+      `${source.slice(activeStart, activeEnd + 1)} return activeSuggestionItems;`);
+    const liveStart = source.indexOf('        const liveSuggestionItems =');
+    const liveEnd = source.indexOf(';\n\n', liveStart);
+    const live = new Function('liveMentionState', 'latestUploadedFileMetaRef', 'latestReferenceSuggestionItemsRef', 'liveFilteredSkills', 'latestReferenceTabRef', 'latestReferencePresetItemsRef',
+      `${source.slice(liveStart, liveEnd + 1)} return liveSuggestionItems;`);
+    expect(active({ symbol: '#' }, [{ uid: 'local' }], [{ uid: 'workspace' }], [], true, presets)).toEqual(presets);
+    expect(live({ symbol: '#', query: '' }, { current: [{ uid: 'local' }] }, { current: [{ uid: 'workspace' }] }, [], { current: 'font' }, { current: presets })).toEqual(presets);
   });
 });
 

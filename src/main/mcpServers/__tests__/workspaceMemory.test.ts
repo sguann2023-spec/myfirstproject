@@ -56,24 +56,25 @@ describe('workspace editing memory', () => {
     }
   }
 
-  it('keeps the MCP name and shares only among sessions using the same directory', async () => {
+  it('keeps the MCP name and shares one memory among sessions using the same directory', async () => {
     const a = await connect(() => bind(first))
     const b = await connect(() => bind(first))
     const c = await connect(() => bind(other))
     const update = vi.fn()
     store.subscribe(update)
     expect((await a.client.listTools()).tools.map((tool) => tool.name)).toEqual(['memory'])
-    const { id } = await a.call({ action: 'save', category: 'pacing', text: '压缩口播停顿，保留转折前的呼吸' })
-    expect(await b.call({ action: 'list' })).toMatchObject({ entries: [{ id, category: 'pacing', text: '压缩口播停顿，保留转折前的呼吸' }] })
-    expect(await c.call({ action: 'list' })).toEqual({ updatedAt: null, entries: [] })
-    expect((await c.call({ action: 'save', id, category: 'visuals', text: 'Match cuts on motion' })).error).toContain('not found')
-    expect(update).toHaveBeenCalledOnce()
-    expect(update).toHaveBeenCalledWith((await resolveEditingMemoryWorkspace(bind(first)))!.key)
+    expect(await a.call({ action: 'write', text: '压缩口播停顿，保留转折前的呼吸' })).toEqual({ changed: true })
+    expect(await b.call({ action: 'read' })).toMatchObject({ text: '压缩口播停顿，保留转折前的呼吸' })
+    expect(await c.call({ action: 'read' })).toEqual({ updatedAt: null, text: '' })
+    expect(await c.call({ action: 'write', text: 'Match cuts on motion' })).toEqual({ changed: true })
+    expect(await a.call({ action: 'read' })).toMatchObject({ text: '压缩口播停顿，保留转折前的呼吸' })
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(update).toHaveBeenLastCalledWith((await resolveEditingMemoryWorkspace(bind(other)))!.key)
   })
 
   it('rejects unbound, stale, arbitrary and protected workspace paths', async () => {
     const unbound = await connect(() => ({ accessible_paths: [] }))
-    expect((await unbound.call({ action: 'list' })).error).toContain('not available')
+    expect((await unbound.call({ action: 'read' })).error).toContain('not available')
     const selected = { accessible_paths: [first, other], configuration: { selected_workspace_path: other } }
     expect(await resolveEditingMemoryWorkspace(selected)).toEqual(await resolveEditingMemoryWorkspace(bind(other)))
     expect(await resolveEditingMemoryWorkspace({ ...selected, accessible_paths: [first] })).toBeNull()
@@ -84,82 +85,98 @@ describe('workspace editing memory', () => {
 
     let active = first
     const running = await connect(() => bind(active))
-    expect((await running.call({ action: 'list', workspacePath: other })).error).toContain('Invalid editing memory arguments')
+    expect((await running.call({ action: 'read', workspacePath: other })).error).toContain('Invalid editing memory arguments')
     active = other
-    expect((await running.call({ action: 'save', category: 'hook', text: 'Open with the result' })).error).toContain('not available')
+    expect((await running.call({ action: 'write', text: 'Open with the result' })).error).toContain('not available')
     expect(await resolveEditingMemoryWorkspace(bind(path.join(root, 'does-not-exist')))).toBeNull()
   })
 
-  it('preserves memories across aliases and renames and leaves old files untouched', async () => {
+  it('preserves the memory across aliases and renames and leaves old files untouched', async () => {
     const alias = path.join(root, 'alias')
     await symlink(first, alias, 'junction')
     await mkdir(path.join(first, 'memory'))
     const oldFacts = 'Unrelated old facts'
     await writeFile(path.join(first, 'memory', 'FACT.md'), oldFacts)
     const source = await connect(() => bind(first))
-    expect(await source.call({ action: 'list' })).toEqual({ updatedAt: null, entries: [] })
-    await source.call({ action: 'save', category: 'hook', text: 'Open with a before-and-after' })
+    expect(await source.call({ action: 'read' })).toEqual({ updatedAt: null, text: '' })
+    await source.call({ action: 'write', text: 'Open with a before-and-after' })
     const fromAlias = await connect(() => bind(alias))
-    const snapshot = await fromAlias.call({ action: 'list' })
-    expect(snapshot.entries).toHaveLength(1)
+    const snapshot = await fromAlias.call({ action: 'read' })
+    expect(snapshot.text).toBe('Open with a before-and-after')
     const renamed = path.join(root, 'renamed')
     await rename(first, renamed)
     const moved = await connect(() => bind(renamed))
-    expect(await moved.call({ action: 'list' })).toEqual(snapshot)
+    expect(await moved.call({ action: 'read' })).toEqual(snapshot)
     expect(await readFile(path.join(renamed, 'memory', 'FACT.md'), 'utf8')).toBe(oldFacts)
     await mkdir(first)
     const replacement = await connect(() => bind(first))
-    expect(await replacement.call({ action: 'list' })).toEqual({ updatedAt: null, entries: [] })
+    expect(await replacement.call({ action: 'read' })).toEqual({ updatedAt: null, text: '' })
   })
 
-  it('serializes commits, deduplicates, updates in place and forgets by ID', async () => {
+  it('serializes commits, replaces the whole memory and clears it', async () => {
     const workspace = (await resolveEditingMemoryWorkspace(bind(first)))!
     const notices = vi.fn()
     store.subscribe(notices)
-    const ids = await Promise.all(Array.from({ length: 12 }, (_, i) =>
-      store.save(workspace, { category: 'captions', text: `Use the caption rule ${i}` })))
-    expect((await store.getSnapshot(workspace)).entries).toHaveLength(12)
-    expect(await store.save(workspace, { category: 'captions', text: 'USE  THE CAPTION RULE 0' })).toEqual({ id: ids[0].id, changed: false })
-    expect(await store.save(workspace, { category: 'captions', id: ids[0].id, text: 'Highlight key words only' })).toEqual({ id: ids[0].id, changed: true })
-    expect(await store.forget(workspace, ids[1].id)).toEqual({ id: ids[1].id, changed: true })
-    expect(await store.forget(workspace, ids[1].id)).toEqual({ id: ids[1].id, changed: false })
-    const persisted = await new EditingMemoryStore(() => path.join(getDataPath(), 'EditingMemory')).getSnapshot(workspace)
-    expect(persisted.entries).toHaveLength(11)
-    expect(persisted.entries[0]).toMatchObject({ id: ids[0].id, text: 'Highlight key words only' })
+    const writes = await Promise.all(Array.from({ length: 12 }, (_, i) => store.write(workspace, `Use the caption rule ${i}`)))
+    expect(writes.every((write) => write.changed)).toBe(true)
+    const current = await store.getMemory(workspace)
+    expect(current.text).toMatch(/^Use the caption rule \d+$/)
+    expect(await store.write(workspace, current.text)).toEqual({ changed: false })
+    expect(await store.write(workspace, '  Highlight key words only  ')).toEqual({ changed: true })
+    expect(await store.clear(workspace)).toEqual({ changed: true })
+    expect(await store.clear(workspace)).toEqual({ changed: false })
+    const persisted = await new EditingMemoryStore(() => path.join(getDataPath(), 'EditingMemory')).getMemory(workspace)
+    expect(persisted).toEqual({ updatedAt: expect.any(String), text: '' })
     expect(notices).toHaveBeenCalledTimes(14)
   })
 
-  it('stores project parameters and preserves exact script, copy, and vocabulary text', async () => {
+  it('stores project parameters and preserves exact script, copy and vocabulary text', async () => {
     const a = await connect(() => bind(first))
-    const entries = [
-      { category: 'style', text: 'Use pale green subtitles' },
-      { category: 'workflow', text: 'Trim the dialogue, then add captions' },
-      { category: 'config', text: 'This video: 30 fps, 1080×1920, BGM -18 dB' },
-      { category: 'script', text: '// title cue\nif (pause) {\n  showTitle();\n}' },
-      { category: 'copy', text: '开场：现在出发。\n收尾：下次见。' },
-      { category: 'keywords', text: 'Vlog, Travel' },
-      { category: 'keywords', text: 'vlog, Travel' },
-      { category: 'blocked_words', text: '绝对保证、史上第一' }
-    ]
-    for (const entry of entries) expect(await a.call({ action: 'save', ...entry })).toMatchObject({ changed: true })
-    expect((await a.call({ action: 'list' })).entries).toMatchObject([...entries].reverse())
+    const text = [
+      '字幕用浅绿色',
+      '工作流程：先剪对白，再加字幕',
+      '本条视频：30 fps，1080×1920，BGM -18 dB',
+      '// title cue\nif (pause) {\n  showTitle();\n}',
+      '开场：现在出发。\n收尾：下次见。',
+      '关键词：Vlog, Travel',
+      '屏蔽词：绝对保证、史上第一'
+    ].join('\n')
+    expect(await a.call({ action: 'write', text })).toEqual({ changed: true })
+    expect((await a.call({ action: 'read' })).text).toBe(text)
+    expect(await a.call({ action: 'write', text: `  ${text}  ` })).toEqual({ changed: false })
   })
 
-  it('rejects old or invalid actions and bounds model reads', async () => {
+  it('rejects retired or invalid actions and bounds the memory', async () => {
     const a = await connect(() => bind(first))
     for (const args of [
-      { action: 'append', text: 'Status log' },
-      { action: 'save', category: 'status', text: 'Status log' },
-      { action: 'save', category: 'audio', text: 'Use /tmp/music.wav' },
-      { action: 'save', category: 'audio', text: 'x'.repeat(451) },
-      { action: 'list', limit: 9 }
+      { action: 'list' },
+      { action: 'save', category: 'pacing', text: 'Status log' },
+      { action: 'write' },
+      { action: 'write', text: '   ' },
+      { action: 'write', text: 'See https://example.com' },
+      { action: 'write', text: 'x'.repeat(2001) }
     ]) expect((await a.call(args)).error).toContain('Invalid editing memory arguments')
-    expect((await a.call({ action: 'list' })).entries).toEqual([])
-    await a.call({ action: 'save', category: 'audio', text: 'Fade music under the spoken hook' })
-    await a.call({ action: 'save', category: 'visuals', text: 'Cut on action' })
-    expect((await a.call({ action: 'list', category: 'audio', limit: 1 })).entries).toMatchObject([{ category: 'audio' }])
-    const page = await a.call({ action: 'list', limit: 1 })
-    expect(page).toMatchObject({ entries: [{ category: 'visuals' }], nextOffset: 1 })
-    expect((await a.call({ action: 'list', offset: page.nextOffset })).entries).toMatchObject([{ category: 'audio' }])
+    expect((await a.call({ action: 'read' })).text).toBe('')
+    expect(await a.call({ action: 'write', text: 'BGM 用 /tmp/music.wav' })).toEqual({ changed: true })
+    await a.call({ action: 'write', text: 'Fade music under the spoken hook' })
+    expect((await a.call({ action: 'read' })).text).toBe('Fade music under the spoken hook')
+    await a.call({ action: 'clear' })
+    expect((await a.call({ action: 'read' })).text).toBe('')
+  })
+
+  it('collapses the retired per-entry file into one memory', async () => {
+    const workspace = (await resolveEditingMemoryWorkspace(bind(first)))!
+    const file = path.join(getDataPath(), 'EditingMemory', `${workspace.key}.json`)
+    await mkdir(path.dirname(file), { recursive: true })
+    const updatedAt = '2026-12-22T12:00:00.000Z'
+    await writeFile(file, JSON.stringify({
+      version: 1,
+      updatedAt,
+      entries: [
+        { id: 'a', category: 'pacing', text: '第一条', updatedAt },
+        { id: 'b', category: 'style', text: '第二条', updatedAt }
+      ]
+    }))
+    expect(await store.getMemory(workspace)).toEqual({ updatedAt, text: '第一条\n第二条' })
   })
 })

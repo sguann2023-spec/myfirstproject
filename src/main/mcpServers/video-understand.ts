@@ -32,7 +32,7 @@ const CHAT_COMPLETIONS_ENDPOINT = '/llm/chat/v1/chat/completions'
 const OAUTH_TOKEN_URL = 'https://mlbd8l6vgi13-demo.authing.cn/oidc/token'
 const OAUTH_CLIENT_ID = '6901dd145dafc6f1f3143938'
 const OAUTH_CLIENT_SECRET = '16a94e467e927cc09b3c8dc7ec92d420'
-const VIDEO_UNDERSTAND_MODEL = 'qwen3.8-flash'
+const VIDEO_UNDERSTAND_MODEL = 'gpt-6-luna'
 const VIDEO_OBSERVATION_MODEL = 'gemini-3.8-flash'
 const VIDEO_OBSERVATION_FPS = 24
 const DEFAULT_OMNI_OBSERVATION_PROMPT = [
@@ -96,14 +96,14 @@ class VideoTaskQueue {
 const SUBMIT_VIDEO_DETAIL_TASK_TOOL: Tool = {
   name: 'submit_video_detail_task',
   description:
-    SOCIAL_MEDIA_SOURCE_ROUTING + 'Video understanding / reference video recreation, imitation and breakdown: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues. Accepts video URLs, file URLs, absolute local paths and workspace-relative paths. Prefer this tool over manually extracting frames for whole-video analysis; use prompt to specify the analysis needed. Handles frame extraction and batched visual analysis internally (at most 30 frames per batch, compressed to 480p) with qwen3.8-flash, plus basic speech recognition without sentence splitting. Videos without audio or detected speech are marked explicitly. Full visual analysis, spoken subtitles and timestamps are saved into workspace files. For videos under 10 minutes, also call audio-understand (submit_audio_understanding_task) in parallel: this tool only analyzes frames plus basic speech, while background music, sound effects and music/beat rhythm must come from audio-understand. Routing to inspect_video_omni: for videos under 60 seconds, when the analysis concerns pacing/rhythm, emotion, lip-sync accuracy, visual goofs or continuity errors, person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, or clothing/hairstyle/accessory consistency across shots, you MUST additionally call inspect_video_omni (gemini-3.8-flash video-and-audio observation) as supplementary observation; frame batches alone cannot judge these reliably. When the only concern is audiovisual sync or beat matching, this tool plus audio-understand is sufficient and inspect_video_omni is optional.',
+    SOCIAL_MEDIA_SOURCE_ROUTING + 'Video understanding / reference video recreation, imitation and breakdown: analyze reference videos before recreation or cloning, including shots, editing rhythm, visual style, captions, transitions and audio cues. Accepts video URLs, file URLs, absolute local paths and workspace-relative paths. Prefer this tool over manually extracting frames for whole-video analysis; use prompt to specify the analysis needed. Handles frame extraction and batched visual analysis internally (at most 30 frames per batch, compressed to 480p) with gpt-6-luna, plus basic speech recognition without sentence splitting. Videos without audio or detected speech are marked explicitly. Full visual analysis, spoken subtitles and timestamps are saved into workspace files. For videos under 10 minutes, also call audio-understand (submit_audio_understanding_task) in parallel: this tool only analyzes frames plus basic speech, while background music, sound effects and music/beat rhythm must come from audio-understand. Routing to inspect_video_omni: for videos under 60 seconds, when the analysis concerns pacing/rhythm, emotion, lip-sync accuracy, visual goofs or continuity errors, person deformation, oily/plasticky look, visual realism, skin texture, lighting quality, physical plausibility, multi-person spatial relationships, voice-to-person matching, or clothing/hairstyle/accessory consistency across shots, you MUST additionally call inspect_video_omni (gemini-3.8-flash video-and-audio observation) as supplementary observation; frame batches alone cannot judge these reliably. When the only concern is audiovisual sync or beat matching, this tool plus audio-understand is sufficient and inspect_video_omni is optional.',
   inputSchema: {
     type: 'object',
     properties: {
       model: {
         type: 'string',
         enum: [VIDEO_UNDERSTAND_MODEL],
-        description: 'Optional model. Always uses qwen3.8-flash.'
+        description: 'Optional model. Always uses gpt-6-luna.'
       },
       prompt: {
         type: 'string',
@@ -274,6 +274,9 @@ type FfprobeStream = {
   duration?: number | string
   height?: number
   width?: number
+  pix_fmt?: string
+  color_transfer?: string
+  color_space?: string
 }
 
 type FfprobeResult = {
@@ -357,6 +360,7 @@ type VideoAnalysisResult = {
   originalInput: string
   absolutePath: string | null
   sourceKind: 'remote_video' | 'local_video'
+  hdr: boolean
   fps: number
   durationSeconds: number
   totalFrames: number
@@ -438,6 +442,23 @@ const getProbeDurationSeconds = (probe: FfprobeResult) => {
 }
 
 const hasVideoStream = (probe: FfprobeResult) => (probe.streams || []).some((stream) => stream.codec_type === 'video')
+
+// Phone HDR (HLG/PQ, BT.2020, 10-bit) decoded straight to 8-bit JPEG looks washed out and overexposed.
+const HDR_TONEMAP_FILTER =
+  'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p'
+
+const isHdrStream = (stream: FfprobeStream) =>
+  ['arib-std-b67', 'smpte2084'].includes(String(stream.color_transfer || '')) ||
+  String(stream.color_space || '').startsWith('bt2020') ||
+  /p1[02]/.test(String(stream.pix_fmt || ''))
+
+const isHdrVideo = (probe: FfprobeResult) =>
+  (probe.streams || []).some((stream) => stream.codec_type === 'video' && isHdrStream(stream))
+
+const sourceColorLine = (hdr: boolean) =>
+  hdr
+    ? '- 源色彩：HDR（HLG/PQ），本次抽帧已做色调映射；后续用 ffmpeg 处理该素材时必须加色调映射滤镜，否则成片发灰过曝'
+    : '- 源色彩：SDR'
 
 const clampSeconds = (value: number, max: number) => {
   if (!Number.isFinite(value)) return 0
@@ -1177,7 +1198,7 @@ class VideoUnderstandServer {
     try {
       const { stdout, stderr } = await execFileAsync(
         ffprobePath,
-        ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,width,height,duration:format=duration,format_name,bit_rate', '-of', 'json', source],
+        ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,width,height,duration,pix_fmt,color_transfer,color_space:format=duration,format_name,bit_rate', '-of', 'json', source],
         {
           windowsHide: true,
           timeout: FFPROBE_TIMEOUT_MS,
@@ -1362,18 +1383,19 @@ class VideoUnderstandServer {
     }
   }
 
-  private async extractFrames(videoPath: string, fps: number, outputDir: string) {
+  private async extractFrames(videoPath: string, fps: number, outputDir: string, hdr: boolean) {
     await fsPromises.mkdir(outputDir, { recursive: true })
-    await this.runFfmpeg([
-      '-y',
-      '-i',
-      videoPath,
-      '-vf',
-      `fps=${fps}`,
-      '-q:v',
-      '2',
-      path.join(outputDir, 'frame-%06d.jpg')
-    ])
+    // fps first so only sampled frames pay for tone mapping.
+    const filters = hdr ? `fps=${fps},${HDR_TONEMAP_FILTER}` : `fps=${fps}`
+    const args = ['-y', '-i', videoPath, '-vf', filters, '-q:v', '2', path.join(outputDir, 'frame-%06d.jpg')]
+    try {
+      await this.runFfmpeg(args)
+    } catch (error) {
+      if (!hdr) throw error
+      // A PATH ffmpeg without zscale must not break understanding; fall back to the washed-out frames.
+      logger.warn('HDR tone mapping failed, falling back to plain frame extraction', { error: toErrorMessage(error) })
+      await this.runFfmpeg(['-y', '-i', videoPath, '-vf', `fps=${fps}`, '-q:v', '2', path.join(outputDir, 'frame-%06d.jpg')])
+    }
 
     const frameFiles = (await fsPromises.readdir(outputDir))
       .filter((name) => /^frame-\d+\.(jpg|jpeg|png)$/i.test(name))
@@ -1621,6 +1643,8 @@ class VideoUnderstandServer {
         throw new Error('The source does not contain a video stream')
       }
 
+      const hdr = isHdrVideo(probe)
+
       const durationSeconds = getProbeDurationSeconds(probe)
       if (durationSeconds === null) {
         throw new Error('Could not determine video duration from ffprobe output')
@@ -1634,7 +1658,7 @@ class VideoUnderstandServer {
       try {
         const visualTask = (async () => {
           await options.report(options.videoIndex, 0.15, '进度')
-          const extractedFrames = await this.extractFrames(localPath, options.fps, extractedFramesDir)
+          const extractedFrames = await this.extractFrames(localPath, options.fps, extractedFramesDir, hdr)
 
           options.signal?.throwIfAborted()
           await options.report(options.videoIndex, 0.4, '进度')
@@ -1741,6 +1765,7 @@ class VideoUnderstandServer {
           originalInput: preparedSource.originalInput,
           absolutePath: preparedSource.sourceKind === 'local_video' ? preparedSource.localPath : null,
           sourceKind: preparedSource.sourceKind,
+          hdr,
           fps: options.fps,
           durationSeconds,
           totalFrames: extractedFrames.length,
@@ -1902,6 +1927,7 @@ class VideoUnderstandServer {
       lines.push(`- 输入：${video.originalInput}`)
       lines.push(`- 绝对路径：${video.absolutePath || '无（远端视频）'}`)
       lines.push(`- 来源：${video.sourceKind === 'remote_video' ? '远端视频' : '本地视频'}`)
+      lines.push(sourceColorLine(video.hdr))
       lines.push(`- 采样率：${video.fps} fps`)
       lines.push(`- 时长：${formatSeconds(video.durationSeconds)}秒`)
       lines.push(`- 抽帧数：${video.totalFrames}`)
@@ -1925,6 +1951,7 @@ class VideoUnderstandServer {
 
     lines.push(`- 输入：${video.originalInput}`)
     lines.push(`- 来源：${video.sourceKind === 'remote_video' ? '远端视频' : '本地视频'}`)
+    lines.push(sourceColorLine(video.hdr))
     lines.push(`- 采样率：${video.fps} fps`)
     lines.push(`- 时长：${formatSeconds(video.durationSeconds)}秒`)
     lines.push(`- 抽帧数：${video.totalFrames}`)

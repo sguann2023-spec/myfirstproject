@@ -35,6 +35,11 @@ declare global {
         getTokenStats: (sessionId: string) => Promise<import('../main/services/agents/services/SessionService').SessionTokenStatsResponse>
         getEditingMemory: (agentId: string, sessionId: string) => Promise<import('../main/services/agents/services/channels/sessionStreamIpc').EditingMemoryResponse>
         onEditingMemoryChanged: (callback: () => void) => () => void
+        saveEditingMemory: (
+          agentId: string,
+          sessionId: string,
+          text: string
+        ) => Promise<import('../main/services/agents/services/channels/sessionStreamIpc').EditingMemorySaveResponse>
         updateSession: (payload: any) => Promise<any>
         deleteSession: (payload: { sessionId: string; agent_id?: string }) => Promise<any>
         listSessions: (payload?: any) => Promise<any>

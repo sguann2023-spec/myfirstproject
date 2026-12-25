@@ -44,6 +44,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { EOL } from 'node:os'
 import path from 'node:path'
+import { z } from 'zod'
 
 import { windowService } from '../../../WindowService'
 import { agentsTable } from '../../database/schema'
@@ -76,8 +77,11 @@ const DIRECT_DRAFT_SYSTEM_PROMPT_VERSION = 'draft-request-v1'
 const DIRECT_DRAFT_SYSTEM_PROMPT_HASH = 'draft-request'
 
 export type EditingMemoryResponse =
-  | { ok: true; snapshot: { updatedAt: string | null; entries: Array<{ id: string; category: string; text: string; updatedAt: string }> } | null }
+  | { ok: true; snapshot: { updatedAt: string | null; text: string } | null }
   | { ok: false; error: string }
+
+export type EditingMemorySaveError = 'untrusted' | 'invalid' | 'unavailable' | 'failed'
+export type EditingMemorySaveResponse = { ok: true; changed: boolean } | { ok: false; error: EditingMemorySaveError }
 
 type DirectDraftRequestPayload = {
   sessionId: string
@@ -2694,11 +2698,41 @@ export function registerSessionStreamIpc(): void {
       if (!session || session.agent_id !== agentId || session.id !== sessionId) return { ok: false, error: 'session not found' }
       const workspace = await resolveEditingMemoryWorkspace(session)
       if (!workspace) return { ok: true, snapshot: null }
-      const { updatedAt, entries } = await editingMemoryStore.getSnapshot(workspace)
-      return { ok: true, snapshot: { updatedAt, entries: entries.map(({ id, category, text, updatedAt }) => ({ id, category, text, updatedAt })) } }
+      const { updatedAt, text } = await editingMemoryStore.getMemory(workspace)
+      return { ok: true, snapshot: { updatedAt, text } }
     } catch {
       // The renderer only needs the status, not internal paths or storage errors.
       return { ok: false, error: 'Unable to read editing memory' }
+    }
+  }
+
+  const handleEditingMemorySave = async (
+    event: IpcMainInvokeEvent,
+    payload?: { agentId?: unknown; sessionId?: unknown; text?: unknown }
+  ): Promise<EditingMemorySaveResponse> => {
+    const mainWindow = windowService.getMainWindow()
+    if (!mainWindow || mainWindow.isDestroyed() || event?.sender !== mainWindow.webContents) {
+      return { ok: false, error: 'untrusted' }
+    }
+    if (!event.senderFrame || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      return { ok: false, error: 'untrusted' }
+    }
+    const agentId = typeof payload?.agentId === 'string' ? payload.agentId.trim() : ''
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : ''
+    const text = typeof payload?.text === 'string' ? payload.text : ''
+    if (!agentId || !sessionId || !text.trim()) return { ok: false, error: 'invalid' }
+
+    try {
+      const session = await sessionService.getSession(agentId, sessionId)
+      if (!session || session.agent_id !== agentId || session.id !== sessionId) return { ok: false, error: 'unavailable' }
+      const workspace = await resolveEditingMemoryWorkspace(session)
+      if (!workspace) return { ok: false, error: 'unavailable' }
+      const { changed } = await editingMemoryStore.write(workspace, text)
+      return { ok: true, changed }
+    } catch (error) {
+      // The renderer maps stable codes to localized messages instead of surfacing storage details.
+      if (error instanceof z.ZodError) return { ok: false, error: 'invalid' }
+      return { ok: false, error: 'failed' }
     }
   }
 
@@ -5350,6 +5384,7 @@ export function registerSessionStreamIpc(): void {
   ipcMain.handle(CherryChannels.SessionGet, guardWorkspaceRequest(handleSessionGet, false))
   ipcMain.handle(IpcChannel.CherryChatStream_TokenStats, guardWorkspaceRequest(handleTokenStats, false))
   ipcMain.handle(IpcChannel.CherryChatStream_EditingMemoryGet, handleEditingMemoryGet)
+  ipcMain.handle(IpcChannel.CherryChatStream_EditingMemorySave, handleEditingMemorySave)
   ipcMain.handle(CherryChannels.SessionUpdate, guardWorkspaceRequest(handleSessionUpdate))
   ipcMain.handle(CherryChannels.SessionDelete, guardWorkspaceRequest(handleSessionDelete))
   ipcMain.handle(CherryChannels.SessionList, guardWorkspaceRequest(handleSessionList))

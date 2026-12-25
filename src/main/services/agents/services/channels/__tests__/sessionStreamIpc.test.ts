@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { getEventListeners } from 'node:events'
 import { runInNewContext } from 'node:vm'
 import { transpileModule } from 'typescript'
+import { z } from 'zod'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { handleMock, publishMock, getSessionMock, listSessionsMock, createSessionMessageMock, sessionChangedMock, loggerError } = vi.hoisted(() => ({
@@ -18,14 +19,15 @@ const { updateContextMock, tokenStatsMock, contextGenerationMock, mainWebContent
   updateContextMock: vi.fn(), tokenStatsMock: vi.fn(), contextGenerationMock: vi.fn(async () => 0),
   mainWebContents: { send: vi.fn(), mainFrame: {}, isDestroyed: vi.fn(() => false) }
 }))
-const { resolveMemoryWorkspace, getMemorySnapshot, subscribeMemory } = vi.hoisted(() => ({
+const { resolveMemoryWorkspace, getMemorySnapshot, subscribeMemory, saveMemory } = vi.hoisted(() => ({
   resolveMemoryWorkspace: vi.fn(), getMemorySnapshot: vi.fn(),
-  subscribeMemory: vi.fn((_listener: (workspaceKey: string) => void) => () => undefined)
+  subscribeMemory: vi.fn((_listener: (workspaceKey: string) => void) => () => undefined),
+  saveMemory: vi.fn()
 }))
 
 vi.mock('@main/services/EditingMemoryService', () => ({
   resolveEditingMemoryWorkspace: resolveMemoryWorkspace,
-  editingMemoryStore: { getSnapshot: getMemorySnapshot, subscribe: subscribeMemory }
+  editingMemoryStore: { getMemory: getMemorySnapshot, subscribe: subscribeMemory, write: saveMemory }
 }))
 const { digitalHumanCall, packagingCall, exportCall, seedAudioCall, persistDirect, saveTurn } = vi.hoisted(() => ({
   digitalHumanCall: vi.fn(), packagingCall: vi.fn(), exportCall: vi.fn(), seedAudioCall: vi.fn(),
@@ -60,6 +62,7 @@ vi.mock('@shared/IpcChannel', () => ({
     CherryChatStream_SessionGet: 'CherryChatStream_SessionGet',
     CherryChatStream_TokenStats: 'CherryChatStream_TokenStats',
     CherryChatStream_EditingMemoryGet: 'CherryChatStream_EditingMemoryGet',
+    CherryChatStream_EditingMemorySave: 'CherryChatStream_EditingMemorySave',
     CherryChatStream_EditingMemoryChanged: 'CherryChatStream_EditingMemoryChanged',
     CherryChatStream_SessionUpdate: 'CherryChatStream_SessionUpdate',
     CherryChatStream_SessionDelete: 'CherryChatStream_SessionDelete',
@@ -288,11 +291,11 @@ describe('sessionStreamIpc abort handling', () => {
 
     const session = { id: 'session-1', agent_id: 'agent-1', configuration: { selected_workspace_path: '/trusted' } }
     const workspace = { key: 'from-db' }
-    const entry = { id: 'entry', category: 'pacing', text: 'Start quickly', updatedAt: '2026-12-22T12:00:00Z' }
+    const updatedAt = '2026-12-22T12:00:00Z'
     getSessionMock.mockResolvedValueOnce(session)
     resolveMemoryWorkspace.mockResolvedValueOnce(workspace)
-    getMemorySnapshot.mockResolvedValueOnce({ updatedAt: entry.updatedAt, entries: [{ ...entry, key: workspace.key }], workspacePath: '/trusted' })
-    expect(await get(event, payload)).toEqual({ ok: true, snapshot: { updatedAt: entry.updatedAt, entries: [entry] } })
+    getMemorySnapshot.mockResolvedValueOnce({ updatedAt, text: 'Start quickly', key: workspace.key, workspacePath: '/trusted' })
+    expect(await get(event, payload)).toEqual({ ok: true, snapshot: { updatedAt, text: 'Start quickly' } })
     expect(getSessionMock).toHaveBeenLastCalledWith('agent-1', 'session-1')
     expect(resolveMemoryWorkspace).toHaveBeenCalledExactlyOnceWith(session)
     expect(getMemorySnapshot).toHaveBeenCalledExactlyOnceWith(workspace)
@@ -313,6 +316,57 @@ describe('sessionStreamIpc abort handling', () => {
     resolveMemoryWorkspace.mockResolvedValueOnce({ key: 'private' })
     getMemorySnapshot.mockRejectedValueOnce(new Error('Unable to read /private/workspace'))
     expect(await get(event, payload)).toEqual({ ok: false, error: 'Unable to read editing memory' })
+  })
+
+  it('bridges editing memory saves with session IDs and the memory text', () => {
+    const preload = readFileSync(new URL('../../../../../../preload/index.ts', import.meta.url), 'utf8')
+    const start = preload.indexOf('    saveEditingMemory:')
+    const end = preload.indexOf('\n    updateSession:', start)
+    expect(start).toBeGreaterThan(-1)
+    const invoke = vi.fn()
+    const source = `const bridge = { ${preload.slice(start, end)} }; bridge.saveEditingMemory('agent', 'session', 'Start quickly')`
+    runInNewContext(transpileModule(source, { compilerOptions: { target: 99 } }).outputText, {
+      ipcRenderer: { invoke }, IpcChannel: { CherryChatStream_EditingMemorySave: 'memory:save' }
+    })
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('memory:save', {
+      agentId: 'agent', sessionId: 'session', text: 'Start quickly'
+    })
+  })
+
+  it('authorizes the top-level main window before saving editing memory and maps failures to stable codes', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const save = handlers.get('CherryChatStream_EditingMemorySave')
+    const event = { sender: mainWebContents, senderFrame: mainWebContents.mainFrame }
+    const payload = { agentId: 'agent-1', sessionId: 'session-1', text: 'Start quickly' }
+    expect(await save({ ...event, sender: {} }, payload)).toEqual({ ok: false, error: 'untrusted' })
+    expect(await save({ ...event, senderFrame: {} }, payload)).toEqual({ ok: false, error: 'untrusted' })
+    expect(await save(event, { ...payload, text: '   ' })).toEqual({ ok: false, error: 'invalid' })
+    expect(getSessionMock).not.toHaveBeenCalled()
+    expect(saveMemory).not.toHaveBeenCalled()
+
+    const session = { id: 'session-1', agent_id: 'agent-1', configuration: { selected_workspace_path: '/trusted' } }
+    getSessionMock.mockResolvedValueOnce(session)
+    resolveMemoryWorkspace.mockResolvedValueOnce(null)
+    expect(await save(event, payload)).toEqual({ ok: false, error: 'unavailable' })
+    expect(saveMemory).not.toHaveBeenCalled()
+
+    const workspace = { key: 'from-db' }
+    getSessionMock.mockResolvedValueOnce(session)
+    resolveMemoryWorkspace.mockResolvedValueOnce(workspace)
+    saveMemory.mockResolvedValueOnce({ changed: true })
+    expect(await save(event, { ...payload, workspacePath: '/forged' })).toEqual({ ok: true, changed: true })
+    expect(saveMemory).toHaveBeenCalledExactlyOnceWith(workspace, 'Start quickly')
+
+    getSessionMock.mockResolvedValue(session)
+    resolveMemoryWorkspace.mockResolvedValue(workspace)
+    const invalid = (() => { try { z.string().min(1).parse('') } catch (error) { return error } })()
+    saveMemory.mockRejectedValueOnce(invalid)
+    expect(await save(event, payload)).toEqual({ ok: false, error: 'invalid' })
+    saveMemory.mockRejectedValueOnce(new Error('Unable to write /private/workspace'))
+    expect(await save(event, payload)).toEqual({ ok: false, error: 'failed' })
   })
 
   it('coalesces writes into one payload-free notification to the live main window', async () => {

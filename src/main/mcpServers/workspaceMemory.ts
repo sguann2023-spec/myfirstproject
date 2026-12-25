@@ -1,12 +1,11 @@
 import { loggerService } from '@logger'
 import {
-  EDITING_MEMORY_CATEGORIES,
-  EditingMemoryError,
   type EditingMemoryWorkspace,
   editingMemoryActionSchema,
   editingMemoryStore,
   type EditingMemoryStore
 } from '@main/services/EditingMemoryService'
+import { EDITING_MEMORY_MAX_TEXT_LENGTH } from '@shared/editingMemory'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
@@ -17,21 +16,19 @@ const logger = loggerService.withContext('MCPServer:WorkspaceMemory')
 const MEMORY_TOOL: Tool = {
   name: 'memory',
   description: [
-    'Read and save editing details shared across this workspace.',
-    '`list` returns the most recently updated ideas (optionally filter by category). `save` stores a short idea or corrects it by ID. `forget` removes one idea by ID only at the user’s request.',
-    'Save styles, workflows, steps, parameters, scripts, copy, keywords and blocked words supplied by the user or adopted in the edit, including project-specific choices. Exclude secrets, file paths and unrelated content.'
+    'Read and update the single editing memory shared across this workspace: the reusable editing strategy for future videos, not a record of the current one.',
+    '`read` returns the current memory. `write` replaces the whole memory: start from the current memory, merge the new or corrected detail, and drop what the user retracted. `clear` empties it when the user asks to forget everything.',
+    `Write one line per aspect as a reusable rule with its exact values (fonts, sizes, colors, thresholds, gains, template ids, placement, workflow steps, local asset file names), and keep it concise and de-duplicated within ${EDITING_MEMORY_MAX_TEXT_LENGTH} characters.`,
+    'Drop what only describes the current video, such as its copy, the list of title cards made for it, or its file names.',
+    'Exclude secrets, links and unrelated content.'
   ].join(' '),
   // The outer object keeps the tool schema compatible with providers that require
   // a top-level object. Strict action-specific validation happens below.
   inputSchema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['list', 'save', 'forget'] },
-      category: { type: 'string', enum: [...EDITING_MEMORY_CATEGORIES] },
-      id: { type: 'string', description: 'Entry ID for correction or deletion' },
-      text: { type: 'string', description: 'A concise editing detail. Keep exact values and wording; split long scripts into entries.' },
-      limit: { type: 'integer', minimum: 1, maximum: 8 },
-      offset: { type: 'integer', minimum: 0, maximum: 31, description: 'Start at this index when listing older entries' }
+      action: { type: 'string', enum: ['read', 'write', 'clear'] },
+      text: { type: 'string', description: 'The complete memory after this update' }
     },
     required: ['action'],
     additionalProperties: false
@@ -57,20 +54,12 @@ export default class WorkspaceMemoryServer {
       try {
         const workspace = await this.resolveWorkspace()
         if (!workspace) return this.result('Editing memory is not available for this workspace.', true)
-        if (action.action === 'save') {
-          const { category, text, id } = action
-          return this.result(await this.store.save(workspace, { category, text, id }))
-        }
-        if (action.action === 'forget') return this.result(await this.store.forget(workspace, action.id))
-
-        const snapshot = await this.store.getSnapshot(workspace)
-        const entries = action.category ? snapshot.entries.filter((entry) => entry.category === action.category) : snapshot.entries
-        const offset = action.offset ?? 0
-        const end = offset + (action.limit ?? 8)
-        const nextOffset = end < entries.length ? end : undefined
-        return this.result({ updatedAt: snapshot.updatedAt, entries: entries.slice(offset, end), nextOffset })
+        if (action.action === 'write') return this.result(await this.store.write(workspace, action.text))
+        if (action.action === 'clear') return this.result(await this.store.clear(workspace))
+        return this.result(await this.store.getMemory(workspace))
       } catch (error) {
-        if (error instanceof EditingMemoryError) return this.result(error.message, true)
+        // The model must see why a write was rejected so it can shorten the memory.
+        if (error instanceof z.ZodError) return this.result(`Invalid editing memory text: ${z.prettifyError(error)}`, true)
         logger.warn('Editing memory operation failed', { action: action.action })
         return this.result('Editing memory could not be accessed.', true)
       }

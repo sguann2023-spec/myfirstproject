@@ -100,11 +100,18 @@ const UserImageAttachments = React.memo(({ attachments }) => {
       ? '' : toMediaSrc(attachment.thumbnailUrl);
     return [{ attachment, src, thumbnailSrc: thumbnailSrc === src ? '' : thumbnailSrc, name: attachment.name || `图片 ${index + 1}` }];
   }), [attachments]);
-  const previewItems = React.useMemo(() => images.map(({ src, name }) => ({ src, alt: name })), [images]);
+  const previewItems = React.useMemo(() => images.map(({ src }) => src), [images]);
   if (images.length === 0) return null;
   const label = t('common.preview', { defaultValue: '预览' });
   return (
-    <Image.PreviewGroup items={previewItems} preview={{ visible, current: Math.min(current, images.length - 1), onVisibleChange: setVisible, onChange: setCurrent }}>
+    <Image.PreviewGroup items={previewItems} preview={{
+      visible,
+      current: Math.min(current, images.length - 1),
+      onVisibleChange: setVisible,
+      onChange: setCurrent,
+      destroyOnClose: true,
+      imageRender: (image, { current: index }) => React.cloneElement(image, { alt: images[index]?.name }),
+    }}>
       <div className="chat-message-user-attachments" aria-label="图片附件">
         {images.map(({ attachment, src, thumbnailSrc, name }, index) => (
           <UserImageAttachmentTile key={attachment.uid || `${name}-${index}`} attachment={attachment} src={src} thumbnailSrc={thumbnailSrc}
