@@ -15,6 +15,8 @@ export default defineConfig({
     environment: 'node',
     include: [
       'src/main/services/agents/services/channels/__tests__/ChannelMessageHandler.test.ts',
+      'src/main/services/agents/services/channels/adapters/__tests__/WeChatAdapter.test.ts',
+      'src/main/services/agents/services/channels/adapters/__tests__/WeChatProtocol.test.ts',
       'src/main/services/agents/services/channels/__tests__/wechatSessionBinding.test.ts',
       'src/main/services/agents/services/channels/__tests__/slashCommands.test.ts',
       'src/main/services/agents/services/__tests__/wechatWorkspaceProtection.test.ts',

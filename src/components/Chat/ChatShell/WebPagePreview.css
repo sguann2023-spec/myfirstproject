@@ -539,14 +539,9 @@
   box-shadow: none;
 }
 
-.chat-editing-memory-dialog__reference-panel {
+.chat-editing-memory-dialog__reference-panel.chat-panel__skill-mention-panel {
   position: fixed;
-  transform: none;
   z-index: 1400;
-}
-
-.chat-editing-memory-dialog__reference-panel--above {
-  transform: translateY(-100%);
 }
 
 .chat-editing-memory-dialog__close:focus,

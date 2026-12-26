@@ -2077,7 +2077,7 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   ipcMain.handle(IpcChannel.OpenClaw_PerformUpdate, openClawService.performUpdate)
 
   // # 引用面板的可选预设目录
-  ipcMain.handle(IpcChannel.Reference_GetCatalog, () => getReferenceCatalog())
+  ipcMain.handle(IpcChannel.Reference_GetCatalog, (_, request) => getReferenceCatalog(request))
 
   // WeChat
   ipcMain.handle(IpcChannel.WeChat_HasCredentials, async (_, channelId: string) => {

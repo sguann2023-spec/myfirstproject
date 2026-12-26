@@ -49,6 +49,7 @@ import TemplatePickerDialog from '../../../page/TemplateEditPage/TemplatePickerD
 import DigitalHumanToolDetail from './DigitalHumanToolDetail/index';
 import ImagePanToolDetail from './ImagePanToolDetail/index';
 import LocalFilePreviewList from './LocalFilePreviewList/index';
+import FileReferenceImagePreview, { isReferenceImage, ReferenceImage } from './FileReferenceImagePreview';
 import { usePresetReferences } from './usePresetReferences';
 import { filterTreeNodesByQuery, replaceLazyTreeChildren, scheduleReferenceRoots, loadLocalReferenceTree } from './referenceTree';
 import {
@@ -61,13 +62,9 @@ import {
   resolveListedEntryPath,
   tryGetNativeFilePath
 } from './referenceFiles';
-import { ReferenceCategoryList, ReferenceTabBar } from './ReferenceCategoryPanel';
-import {
-  filterReferenceItems,
-  getReferenceItems,
-  toReferenceItem,
-  useReferenceCatalog
-} from './referenceCatalog';
+import { ReferencePanelContent } from './ReferenceCategoryPanel';
+import { getReferencePanelPosition } from './referencePanelPosition';
+import { useReferenceCatalog } from './referenceCatalog';
 import {
   SKILL_EXAMPLE_APPLY_EVENT,
   SKILL_EXAMPLE_RESET_EVENT,
@@ -1395,6 +1392,8 @@ const createSkillExampleAttachmentEntries = async (detail = {}, onInitialEntries
   return entries.filter(Boolean);
 };
 const renderFilePreviewContent = (file = {}, className = '') => {
+  if (isReferenceImage(file)) return <ReferenceImage file={file} className={className} />;
+
   const previewUrl = file.localPreviewUrl || file.localThumbUrl || file.previewUrl || file.thumbnailUrl || file.url;
   const kind = getFileKindFromType(file.fileType);
 
@@ -1402,15 +1401,6 @@ const renderFilePreviewContent = (file = {}, className = '') => {
     return (
       <div className={`chat-panel__file-ref-preview chat-panel__file-ref-preview--empty ${className}`.trim()}>
         暂无预览
-      </div>
-    );
-  }
-
-  if (kind === 'image') {
-    return (
-      <div className={`chat-panel__file-ref-preview ${className}`.trim()}>
-        <div className="chat-panel__file-ref-preview-title">{getFileDisplayName(file)}</div>
-        <img className="chat-panel__file-ref-preview-image" src={previewUrl} alt={getFileDisplayName(file)} />
       </div>
     );
   }
@@ -1438,6 +1428,14 @@ const renderFilePreviewContent = (file = {}, className = '') => {
       暂不支持预览
     </div>
   );
+};
+const FileReferenceButton = ({ file, ...props }) => {
+  const button = <button type="button" {...props} />;
+  return isReferenceImage(file) ? (
+    <FileReferenceImagePreview file={file} renderPreview={renderFilePreviewContent}>
+      {button}
+    </FileReferenceImagePreview>
+  ) : button;
 };
 const renderFileThumb = (file = {}, options = {}) => {
   const previewUrl = file.localThumbUrl || file.localPreviewUrl || file.thumbnailUrl || file.previewUrl || file.url;
@@ -1662,7 +1660,11 @@ const createFileReferenceExtension = ({ uploadedFilesRef, requestUploadPickerRef
         contentEditable={false}
         className={`chat-panel__file-ref-node ${selected ? 'is-selected' : ''}`}
       >
-        {isPinnedVoiceReference ? nodeContent : (
+        {isPinnedVoiceReference ? nodeContent : !isTemplateSlot && isReferenceImage(file) ? (
+          <FileReferenceImagePreview file={file} renderPreview={renderFilePreviewContent} placement="top">
+            {nodeContent}
+          </FileReferenceImagePreview>
+        ) : (
           <Popover
             trigger="hover"
             placement="topLeft"
@@ -1762,7 +1764,7 @@ const getActiveMentionState = (editorInstance) => {
   return getActiveMentionStateFromSelection(editorInstance.state.selection);
 };
 
-const getMentionPanelPosition = (editorInstance, containerElement, panelElement) => {
+const getMentionPanelPosition = (editorInstance, containerElement, panelElement, symbol) => {
   if (!editorInstance || editorInstance.isDestroyed || !containerElement) {
     return {
       left: MENTION_PANEL_EDGE_OFFSET,
@@ -1774,6 +1776,16 @@ const getMentionPanelPosition = (editorInstance, containerElement, panelElement)
     const { from } = editorInstance.state.selection;
     const caretCoordinates = editorInstance.view.coordsAtPos(from);
     const containerRect = containerElement.getBoundingClientRect();
+    if (symbol === '#') {
+      const chat = containerElement.closest('.chat-panel__content')?.getBoundingClientRect();
+      const position = getReferencePanelPosition(caretCoordinates, {
+        left: Math.max(0, containerRect.left) + MENTION_PANEL_EDGE_OFFSET,
+        right: Math.min(window.innerWidth, containerRect.right) - MENTION_PANEL_EDGE_OFFSET,
+        top: Math.max(0, chat?.top ?? 0) + 8,
+        bottom: Math.min(window.innerHeight, chat?.bottom ?? window.innerHeight) - 8,
+      });
+      return { ...position, left: position.left - containerRect.left, top: position.top - containerRect.top };
+    }
     const panelWidth = panelElement?.offsetWidth || MENTION_PANEL_DEFAULT_WIDTH;
     const maxLeft = Math.max(
       MENTION_PANEL_EDGE_OFFSET,
@@ -2697,17 +2709,17 @@ const Composer = ({
     ]);
   }, [skills, skillExample?.skillName]);
 
-  const updateMentionPanelPosition = React.useCallback((editorInstance) => {
-    const nextPosition = getMentionPanelPosition(
-      editorInstance,
-      inputWrapRef.current,
-      mentionPanelRef.current
-    );
+  const updateMentionPanelPosition = React.useCallback((editorInstance, symbol) => {
+    const next = getMentionPanelPosition(editorInstance, inputWrapRef.current, mentionPanelRef.current, symbol);
     setMentionPanelPosition((prev) => (
-      prev.left === nextPosition.left && prev.top === nextPosition.top
+      prev.left === next.left && prev.top === next.top && prev.width === next.width && prev.height === next.height
         ? prev
-        : nextPosition
+        : next
     ));
+  }, []);
+
+  const setReferenceIndex = React.useCallback((activeIndex) => {
+    setMentionState((previous) => ({ ...previous, activeIndex }));
   }, []);
 
   const syncMentionState = React.useCallback((editorInstance) => {
@@ -2717,11 +2729,11 @@ const Composer = ({
       return;
     }
 
-    updateMentionPanelPosition(editorInstance);
+    updateMentionPanelPosition(editorInstance, nextMentionState.symbol);
     setMentionState((prev) => ({
       ...prev,
       ...nextMentionState,
-      activeIndex: prev.open && prev.query === nextMentionState.query ? prev.activeIndex : 0,
+      activeIndex: prev.open && prev.symbol === nextMentionState.symbol && prev.query === nextMentionState.query ? prev.activeIndex : 0,
     }));
   }, [closeMentionPanel, updateMentionPanelPosition]);
 
@@ -2742,7 +2754,7 @@ const Composer = ({
     ));
   }, [mentionState.query, mentionState.symbol, uploadedFileMeta]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     latestMentionStateRef.current = mentionState;
   }, [mentionState]);
 
@@ -3027,26 +3039,21 @@ const Composer = ({
     referenceQuery,
     workspaceReferenceRootLabel,
   ]);
-  const { catalog: referenceCatalog } = useReferenceCatalog(
-    mentionState.open && mentionState.symbol === '#' && referencePresetTab
+  const referenceCatalog = useReferenceCatalog(
+    mentionState.open && mentionState.symbol === '#', referenceTab, referenceQuery, t
   );
-  const referencePresetItems = React.useMemo(() => (
-    referencePresetTab
-      ? filterReferenceItems(getReferenceItems(referenceCatalog, referenceTab), referenceQuery)
-        .map((item) => toReferenceItem(referenceTab, item, t(`referencePanel.tabs.${referenceTab}`)))
-      : []
-  ), [referenceCatalog, referencePresetTab, referenceQuery, referenceTab, t]);
+  const referencePresetItems = referenceCatalog.items;
   const activeSuggestionItems = mentionState.symbol === '#'
     ? (referencePresetTab
       ? referencePresetItems
       : [...filteredUploadedFiles, ...filteredLocalReferenceFiles])
     : filteredSkills;
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     latestReferenceSuggestionItemsRef.current = filteredLocalReferenceFiles;
   }, [filteredLocalReferenceFiles]);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     latestReferencePresetItemsRef.current = referencePresetItems;
     latestReferenceTabRef.current = referenceTab;
   }, [referencePresetItems, referenceTab]);
@@ -3103,7 +3110,12 @@ const Composer = ({
         class: 'chat-panel__input-prosemirror',
       },
       handleKeyDown: (view, event) => {
-        const liveMentionState = getActiveMentionStateFromSelection(view.state.selection);
+        if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
+        const selectionMention = getActiveMentionStateFromSelection(view.state.selection);
+        // Escape leaves the literal # in the document, but its suggestions are no longer visible.
+        const liveMentionState = selectionMention?.symbol === '#' && !latestMentionStateRef.current.open
+          ? null
+          : selectionMention;
         const liveFilteredSkills = liveMentionState?.symbol === '@'
           ? latestSkillsRef.current.filter((skill) => {
             const liveQuery = String(liveMentionState.query || '').trim().toLowerCase();
@@ -3164,14 +3176,13 @@ const Composer = ({
               }
             }
           }
-          if (event.key === 'Escape') {
+          if (event.key === 'Escape' || (liveMentionState.symbol === '#' && event.key === 'Enter' && !event.shiftKey)) {
             event.preventDefault();
             closeMentionPanel();
             return true;
           }
         }
 
-        if (event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault();
           handleSendWithAttachmentsRef.current();
@@ -3233,12 +3244,6 @@ const Composer = ({
     editor.on('transaction', syncSkillUsage);
     return () => editor.off('transaction', syncSkillUsage);
   }, [editor]);
-
-  // 切换标签会改变面板宽度，需要重新夹紧左右位置。
-  React.useEffect(() => {
-    if (!editor || editor.isDestroyed || !mentionState.open || mentionState.symbol !== '#') return;
-    updateMentionPanelPosition(editor);
-  }, [editor, mentionState.open, mentionState.symbol, referenceTab, updateMentionPanelPosition]);
 
   const captureComposerDraft = React.useCallback(() => {
     const state = draftStateRef.current;
@@ -3323,22 +3328,32 @@ const Composer = ({
   React.useEffect(() => {
     if (!mentionState.open || !editor || editor.isDestroyed) return undefined;
 
+    let frame;
     const schedulePositionUpdate = () => {
-      window.requestAnimationFrame(() => {
-        updateMentionPanelPosition(editor);
-      });
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => updateMentionPanelPosition(editor, mentionState.symbol));
     };
 
     const scrollElement = editor.view.dom;
+    const wrap = inputWrapRef.current;
+    let observer;
+    if (mentionState.symbol === '#' && wrap && typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(schedulePositionUpdate);
+      observer.observe(wrap);
+      const chat = wrap.closest('.chat-panel__content');
+      if (chat) observer.observe(chat);
+    }
     schedulePositionUpdate();
     scrollElement.addEventListener('scroll', schedulePositionUpdate);
     window.addEventListener('resize', schedulePositionUpdate);
 
     return () => {
+      window.cancelAnimationFrame(frame);
+      observer?.disconnect();
       scrollElement.removeEventListener('scroll', schedulePositionUpdate);
       window.removeEventListener('resize', schedulePositionUpdate);
     };
-  }, [editor, mentionState.open, updateMentionPanelPosition]);
+  }, [editor, mentionState.open, mentionState.symbol, updateMentionPanelPosition]);
 
   React.useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -3553,8 +3568,8 @@ const Composer = ({
 
       return (
         <React.Fragment key={compositeKey}>
-          <button
-            type="button"
+          <FileReferenceButton
+            file={localFile}
             className={`chat-panel__reference-tree-item ${isDirectory ? 'is-directory' : 'is-file'} ${isActive ? 'active' : ''}`.trim()}
             style={{ '--reference-depth': depth }}
             onMouseDown={(event) => {
@@ -3580,7 +3595,7 @@ const Composer = ({
                 : <File size={14} />}
             </span>
             <span className="chat-panel__reference-tree-label">{node.name}</span>
-          </button>
+          </FileReferenceButton>
           {isDirectory && isExpanded && Array.isArray(node.children) && node.children.length === 0 ? <div className="chat-panel__reference-empty">{referenceQuery ? '没有匹配的文件' : '空文件夹'}</div> : null}
           {isDirectory && isExpanded && referenceFolderStatus[compositeKey] ? <div className="chat-panel__reference-empty">{referenceFolderStatus[compositeKey]}</div> : null}
           {isDirectory && isExpanded && Array.isArray(node.children)
@@ -6196,16 +6211,10 @@ const Composer = ({
           ) ? (
             <div
               ref={mentionPanelRef}
-              className={`chat-panel__skill-mention-panel ${
-                mentionState.symbol === '#'
-                  ? `chat-panel__skill-mention-panel--file-tree ${referencePresetTab ? 'chat-panel__skill-mention-panel--presets' : ''}`
-                  : ''
-              }`}
-              style={{
-                left: `${mentionPanelPosition.left}px`,
-                top: `${mentionPanelPosition.top}px`,
-              }}
-              onMouseDown={() => {
+              className={`chat-panel__skill-mention-panel ${mentionState.symbol === '#' ? 'chat-panel__skill-mention-panel--file-tree' : ''}`}
+              style={mentionPanelPosition}
+              onMouseDown={(event) => {
+                if (mentionState.symbol === '#') event.preventDefault();
                 mentionPanelPointerDownRef.current = true;
                 cancelMentionClose();
                 window.setTimeout(() => {
@@ -6213,44 +6222,45 @@ const Composer = ({
                 }, 0);
               }}
             >
-              {mentionState.symbol === '#' ? (
-                <ReferenceTabBar activeTab={referenceTab} onChange={setReferenceTab} />
-              ) : null}
-              <div className="chat-panel__skill-mention-list">
-                {mentionState.symbol === '@' && skillsLoading ? <div className="chat-panel__skill-mention-empty">加载技能中...</div> : null}
-                {mentionState.symbol === '@' && !skillsLoading && skillsError ? (
-                  <div className="chat-panel__skill-mention-empty">{skillsError}</div>
-                ) : null}
-                {mentionState.symbol === '@' && !skillsLoading && !skillsError && filteredSkills.length === 0 ? (
-                  <div className="chat-panel__skill-mention-empty">没有匹配的技能</div>
-                ) : null}
-                {mentionState.symbol === '@' && !skillsLoading && !skillsError && filteredSkills.map((skill, index) => {
-                  const label = getSkillMentionLabel(skill);
-                  const isActive = index === mentionState.activeIndex;
-                  return (
-                    <button
-                      key={getSkillStableId(skill)}
-                      type="button"
-                      className={`chat-panel__skill-mention-item ${isActive ? 'active' : ''}`}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        insertSkillMention(skill);
-                      }}
-                    >
-                      <span className="chat-panel__skill-mention-name">{label}</span>
-                    </button>
-                  );
-                })}
-                {mentionState.symbol === '#' && (
-                  referencePresetTab ? (
-                    <ReferenceCategoryList
-                      category={referenceTab}
-                      query={referenceQuery}
-                      activeUid={activeSuggestionUid}
-                      onSelect={insertReferencePresetText}
-                    />
-                  ) : (
-                  <>
+              {mentionState.symbol === '@' ? (
+                <div className="chat-panel__skill-mention-list">
+                  {skillsLoading ? <div className="chat-panel__skill-mention-empty">加载技能中...</div> : null}
+                  {!skillsLoading && skillsError ? (
+                    <div className="chat-panel__skill-mention-empty">{skillsError}</div>
+                  ) : null}
+                  {!skillsLoading && !skillsError && filteredSkills.length === 0 ? (
+                    <div className="chat-panel__skill-mention-empty">没有匹配的技能</div>
+                  ) : null}
+                  {!skillsLoading && !skillsError && filteredSkills.map((skill, index) => {
+                    const label = getSkillMentionLabel(skill);
+                    const isActive = index === mentionState.activeIndex;
+                    return (
+                      <button
+                        key={getSkillStableId(skill)}
+                        type="button"
+                        className={`chat-panel__skill-mention-item ${isActive ? 'active' : ''}`}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                          insertSkillMention(skill);
+                        }}
+                      >
+                        <span className="chat-panel__skill-mention-name">{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <ReferencePanelContent
+                  tab={referenceTab}
+                  onTabChange={setReferenceTab}
+                  query={referenceQuery}
+                  items={activeSuggestionItems}
+                  catalog={referenceCatalog}
+                  activeIndex={mentionState.activeIndex}
+                  onActiveIndexChange={setReferenceIndex}
+                  onSelect={insertReferencePresetText}
+                >
+                  {!referencePresetTab && <>
                     {referenceTreesLoading ? <div className="chat-panel__skill-mention-empty">加载文件中...</div> : null}
                     {!referenceTreesLoading && referenceTreesError ? (
                       <div className="chat-panel__skill-mention-empty">{referenceTreesError}</div>
@@ -6285,9 +6295,9 @@ const Composer = ({
                           ? activeSuggestionUid === file.uid
                           : index === mentionState.activeIndex;
                         return (
-                          <button
+                          <FileReferenceButton
                             key={file.uid || file.url || file.name}
-                            type="button"
+                            file={file}
                             className={`chat-panel__skill-mention-item chat-panel__file-reference-item ${isActive ? 'active' : ''}`}
                             onMouseDown={(event) => {
                               event.preventDefault();
@@ -6300,7 +6310,7 @@ const Composer = ({
                             <span className="chat-panel__file-reference-item-main">
                               <span className="chat-panel__skill-mention-name">{getFileDisplayName(file)}</span>
                             </span>
-                          </button>
+                          </FileReferenceButton>
                         );
                       })}
                     </div>
@@ -6349,26 +6359,9 @@ const Composer = ({
                         </button>
                       ) : null}
                     </div>
-                    {!referenceTreesLoading
-                    && !referenceTreesError
-                    && presetReferenceFiles.length === 0
-                    && !presetReferences.loading
-                    && !presetReferences.error
-                    && !primarySkillWorkdir
-                    && filteredWorkspaceReferenceNodes.length === 0
-                    && filteredUploadedFiles.length === 0 ? (
-                      <div className="chat-panel__skill-mention-empty chat-panel__skill-mention-empty--upload">
-                        <Empty
-                          description={referenceQuery ? '没有匹配的文件' : '你还没有可引用的文件'}
-                          image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          className="chat-panel__skill-mention-empty-state"
-                        />
-                      </div>
-                      ) : null}
-                  </>
-                  )
-                )}
-              </div>
+                  </>}
+                </ReferencePanelContent>
+              )}
             </div>
           ) : null}
           {showAttachmentUploadCards ? (

@@ -81,7 +81,7 @@ import { findGitBash, validateGitBashPath } from '@main/utils/process'
 
 import { buildPiRuntimeBridge, createClaudeCodeHarness, buildBuiltinTools, resolvePiRuntimeApiKey, normalizeOpenAiMessages, wrapPiApiModuleWithPayloadNormalization, buildMcpTools, buildLimitedPiToolPayload, buildPiBashTool, resolveShellExecutable, resolveReadImageAsContentInput } from '../harness/create-harness'
 
-import { estimateContextText } from '../harness/context-compaction'
+import { CONTEXT_COMPACTION_BYTES, estimateContextText, GATEWAY_MAX_REQUEST_BYTES } from '../harness/context-compaction'
 import { resolveCustomReasoningMap, resolveModelConfig } from '../../../../../../components/ModelSettings/modelCatalog.js'
 import { compileCustomReasoningMap } from '../reasoning-map'
 import { createTokenTelemetryCollector } from '../harness/token-telemetry'
@@ -93,11 +93,13 @@ const getUtf8ByteLength = (value: string) => textEncoder.encode(value).length
 const MAX_INLINE_TOOL_PAYLOAD_BYTES = 16 * 1024
 const mockedFindGitBash = vi.mocked(findGitBash)
 const mockedValidateGitBashPath = vi.mocked(validateGitBashPath)
-let agentNode: Parameters<typeof buildPiBashTool>[0]['agentNode']
+let agentNode: typeof import('../harness/native-tools')
+let codingAgent: typeof import('@earendil-works/pi-coding-agent')
 
 beforeAll(async () => {
   const nodePackage = '../harness/native-tools'
   agentNode = await import(nodePackage)
+  codingAgent = await import('@earendil-works/pi-coding-agent')
 })
 
 beforeEach(() => {
@@ -263,7 +265,7 @@ describe('production Pi bridge pre-request context compaction', () => {
   afterEach(() => vi.restoreAllMocks())
 
   async function fixture(input: {
-    mode?: 'history' | 'tool-round' | 'codemode'
+    mode?: 'history' | 'tool-round' | 'codemode' | 'image-bytes'
     code?: string
     mcpServers?: any
     gateway?: boolean
@@ -280,7 +282,19 @@ describe('production Pi bridge pre-request context compaction', () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'pi-bridge-compaction-'))
     const storage = new agentCore.InMemorySessionStorage()
     const seed = new agentCore.DurableSession(storage)
-    if (input.mode !== 'tool-round' && input.mode !== 'codemode') {
+    if (input.mode === 'image-bytes') {
+      const image = (await sharp({ create: { width: 16, height: 16, channels: 3, background: '#6090c0' } }).png().toBuffer()).toString('base64')
+      const reply = (await import('@earendil-works/pi-ai')).fauxAssistantMessage('I inspected the image.')
+      const decoded = Buffer.from(image, 'base64')
+      const dataUrl = `data:image/png;base64,${Buffer.concat([decoded, Buffer.alloc(16 * 1024 * 1024)]).toString('base64')}`
+      await seed.appendMessage({ role: 'user', content: 'Inspect the earlier image.', timestamp: 1 })
+      await seed.appendMessage({ ...reply, stopReason: 'toolUse', content: [{
+        type: 'toolCall', id: 'read-image-1', name: 'ReadImageAsContent', arguments: { data_url: dataUrl }
+      }] })
+      await seed.appendMessage({ role: 'toolResult', toolName: 'ReadImageAsContent', toolCallId: 'read-image-1', timestamp: 2,
+        isError: false, content: [{ type: 'image', data: image, mimeType: 'image/png' }] })
+      await seed.appendMessage(reply)
+    } else if (input.mode !== 'tool-round' && input.mode !== 'codemode') {
       await seed.appendMessage({ role: 'user', content: oldUserText, timestamp: 1 })
       await seed.appendMessage({
         ...((await import('@earendil-works/pi-ai')).fauxAssistantMessage(oldAssistantText)),
@@ -360,8 +374,13 @@ describe('production Pi bridge pre-request context compaction', () => {
     // wrapper still receives the trusted gateway URL and real auth/provider.
     const localAdapter = Object.fromEntries((['stream', 'streamSimple'] as const).map(method => [method,
       (model: any, context: any, options: any) => {
-        adapterOptions.push(options)
-        return (realAdapter[method] as any)({ ...model, baseUrl: localBaseUrl }, context, options)
+        return (realAdapter[method] as any)({ ...model, baseUrl: localBaseUrl }, context, {
+          ...options,
+          fetch: (...args: Parameters<typeof globalThis.fetch>) => {
+            adapterOptions[requests.length] = options
+            return options.fetch(...args)
+          }
+        })
       }
     ]))
     const provider = { id: input.gateway ? 'builtin' : 'custom-local', type: api === 'openai-completions' ? 'openai' : 'anthropic', apiHost: input.gateway ? 'https://open.vectcut.com/v1' : localBaseUrl, apiKey: 'local-only-key' }
@@ -396,7 +415,8 @@ describe('production Pi bridge pre-request context compaction', () => {
         } as any,
         runtimeEnvironment: {
           env: { ANTHROPIC_API_KEY: 'local-only-key' }, modelInfo: { valid: true, modelId: 'deepseek-local', provider },
-          modelTokenLimits: { contextWindowTokens, maxOutputTokens: input.maxOutputTokens ?? maxOutputTokens, maxInputTokens: input.maxInputTokens },
+          modelTokenLimits: { contextWindowTokens: input.mode === 'image-bytes' ? 12_000_000 : contextWindowTokens,
+            maxOutputTokens: input.maxOutputTokens ?? maxOutputTokens, maxInputTokens: input.maxInputTokens },
           customReasoning: input.gateway ? undefined : { level: 'max', patch: {
             enable_thinking: true, reasoning_effort: 'max', thinking: { type: 'enabled', budget_tokens: 8192 },
             chat_template_kwargs: { enable_thinking: true }
@@ -412,6 +432,30 @@ describe('production Pi bridge pre-request context compaction', () => {
       throw error
     }
   }
+
+  it.each(['openai-completions', 'anthropic-messages'] as const)('sends only the task after a byte-triggered image checkpoint (%s)', async api => {
+    const local = await fixture({ mode: 'image-bytes', gateway: true, api })
+    try {
+      for (const text of [currentRequest, 'Keep going.']) {
+        expect((await local.bridge.harness.prompt(text)).stopReason).toBe('stop')
+      }
+      expect(local.order).toEqual(['progress:start', 'progress:complete', 'request:task', 'request:task'])
+      const [checkpoint] = await local.storage.findEntries('compaction')
+      expect(await local.storage.findEntries('compaction')).toHaveLength(1)
+      expect(checkpoint.details).toMatchObject({ chunks: 0, policy: 'image-references' })
+      expect((checkpoint.details as { bytesBefore: number }).bytesBefore).toBeGreaterThanOrEqual(CONTEXT_COMPACTION_BYTES)
+      expect(checkpoint.tokensBefore).toBeLessThan(12_000_000 * 0.7)
+      for (const { body, checkpoints } of local.requests) {
+        const wire = JSON.stringify(body)
+        expect(wire).toContain('Previously loaded image:')
+        expect(wire).not.toContain('data:image/png;base64,')
+        expect(Buffer.byteLength(wire)).toBeLessThan(CONTEXT_COMPACTION_BYTES)
+        expect(checkpoints).toBe(1)
+      }
+      expect((await local.storage.findEntries('message')).some(entry => entry.message.role === 'toolResult'
+        && entry.message.content.some(part => part.type === 'image'))).toBe(true)
+    } finally { await local.cleanup() }
+  }, 20_000)
 
   it('executes official codemode from a real provider tool call and persists store writes in host history', async () => {
     const local = await fixture({ mode: 'codemode' })
@@ -1044,6 +1088,22 @@ describe('OpenAI tool message normalization', () => {
     }
   })
 
+  it('blocks the final UTF-8 body at the gateway size limit before transport', async () => {
+    const underlying = vi.fn((_model, _context, options) => options)
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({
+      apiModule: { stream: underlying, streamSimple: underlying },
+      invokeContext: { runtime: { traceId: 'size-test' }, projection: {} } as any,
+      providerApiType: 'anthropic-messages', baseUrl: 'https://open.vectcut.com/v1'
+    })
+    const fetch = vi.fn(async () => new Response())
+    const options = (wrapper.streamSimple as any)({}, {}, { fetch })
+    const body = `"字${'x'.repeat(GATEWAY_MAX_REQUEST_BYTES - 6)}"`
+    expect(Buffer.byteLength(body)).toBe(GATEWAY_MAX_REQUEST_BYTES - 1)
+    await options.fetch('https://open.vectcut.com/v1/messages', { method: 'POST', body })
+    await expect(options.fetch('https://open.vectcut.com/v1/messages', { method: 'POST', body: `${body}\n` })).rejects.toThrow(/gateway size limit/)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['stream', 'streamSimple'] as const)('%s captures replaced normalized payload and only observes result without iterating', async method => {
     const collector = createTokenTelemetryCollector({ runtimeSessionId: 'r', invocationId: 'i', modelId: 'm', providerId: 'p' })
     let telemetry: TokenTelemetry | undefined
@@ -1517,14 +1577,14 @@ describe('ReadImageAsContent input validation', () => {
 describe('buildPiBashTool', () => {
   function createTool(env: Record<string, string> = {}) {
     vi.stubEnv('SHELL', '/bin/bash')
-    return buildPiBashTool({ agentCore, agentNode, cwd: process.cwd(), env })
+    return buildPiBashTool({ codingAgent, cwd: process.cwd(), env })
   }
 
   it('records the Bash command and full bounded output in the application log', async () => {
     const execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'python failed\nModuleNotFoundError: numpy' }], details: undefined }))
-    const createBashTool = vi.fn(() => ({ ...agentCore.createBashTool(), execute }))
+    const createBashTool = vi.fn((cwd: string, options?: never) => ({ ...codingAgent.createBashTool(cwd, options), execute }))
     const tools = buildBuiltinTools({
-      packageBridge: { agentCore: { ...agentCore, createBashTool }, agentNode, piAi: await import('@earendil-works/pi-ai') } as any,
+      packageBridge: { agentCore, agentNode, piAi: await import('@earendil-works/pi-ai'), codingAgent: { ...codingAgent, createBashTool } } as any,
       invokeContext: { runtime: { workspacePath: process.cwd(), traceId: 'trace-log', model: { id: 'test' } }, projection: { topicId: 'topic-log', piSessionId: 'session-log' }, tools: { activeToolNames: ['Bash'] } } as any,
       runtimeEnvironment: { env: {} } as any,
       interactiveUpdatedInputs: new Map()
@@ -1542,7 +1602,7 @@ describe('buildPiBashTool', () => {
 
   it('keeps the native schema and diagnostics while guiding large results into workspace files', () => {
     const tool = createTool()
-    const nativeTool = agentCore.createBashTool()
+    const nativeTool = codingAgent.createBashTool(process.cwd())
     expect(tool.name).toBe('Bash')
     expect(tool.label).toBe('Bash')
     expect(tool.parameters).toEqual(nativeTool.parameters)
@@ -1569,9 +1629,11 @@ describe('buildPiBashTool', () => {
   })
 
   it('preserves native nonzero-exit errors', async () => {
-    await expect(createTool().execute(
+    const result = await createTool().execute(
       'bash-2', { command: 'printf "failed\\n" >&2; exit 7' }, undefined, undefined, undefined
-    )).rejects.toThrow('Command exited with code 7')
+    )
+    expect((result as { isError?: boolean }).isError).toBe(true)
+    expect((result.content[0] as { text: string }).text).toContain('Command exited with code 7')
   })
 
   it('uses native timeout handling', async () => {
@@ -1584,14 +1646,13 @@ describe('buildPiBashTool', () => {
     vi.stubEnv('SHELL', '/bin/bash')
     const execute = vi.fn(async () => ({ content: [{ type: 'text', text: 'ok' }], details: undefined }))
     const tool = buildPiBashTool({
-      agentCore: { createBashTool: () => ({ ...agentCore.createBashTool(), execute }) } as any,
-      agentNode,
+      codingAgent: { ...codingAgent, createBashTool: (cwd: string, options?: never) => ({ ...codingAgent.createBashTool(cwd, options), execute }) } as any,
       cwd: process.cwd(),
       env: {}
     })
-    await tool.execute('bash-default-timeout', { command: 'pwd' }, undefined, undefined, undefined)
+    await tool.execute('bash-default-timeout', { command: 'pwd' }, undefined, undefined)
     expect(execute).toHaveBeenCalledWith(
-      'bash-default-timeout', { command: 'pwd', timeout: 180 }, undefined, undefined, expect.any(Object)
+      'bash-default-timeout', { command: 'pwd', timeout: 180 }, undefined, undefined
     )
   })
 
@@ -1625,21 +1686,17 @@ describe('buildPiBashTool', () => {
   it('resolves bundled Git Bash only when executing on Windows', async () => {
     mockIsWin = true
     mockedValidateGitBashPath.mockReturnValue('C:\\PortableGit\\bin\\bash.exe')
-    const execute = vi.fn(async (_id, _params, _signal, _onUpdate, context) => {
-      expect(context.env.cwd).toBe(process.cwd())
-      expect(context.env.shellPath).toBe('C:\\PortableGit\\bin\\bash.exe')
-      expect(context.env.shellEnv.CLAUDE_CODE_GIT_BASH_PATH).toBe('C:\\PortableGit\\bin\\bash.exe')
-      return { content: [{ type: 'text', text: 'ok' }], details: undefined }
-    })
+    const exec = vi.fn(async () => ({ exitCode: 0 }))
+    const createLocalBashOperations = vi.fn(() => ({ exec }))
     const tool = buildPiBashTool({
-      agentCore: { createBashTool: () => ({ ...agentCore.createBashTool(), execute }) } as any,
-      agentNode,
+      codingAgent: { ...codingAgent, createLocalBashOperations } as any,
       cwd: process.cwd(),
       env: { CLAUDE_CODE_GIT_BASH_PATH: 'C:\\PortableGit\\bin\\bash.exe' }
     })
     expect(mockedValidateGitBashPath).not.toHaveBeenCalled()
-    await tool.execute('bash-win', { command: 'pwd' }, undefined, undefined, undefined)
-    expect(execute).toHaveBeenCalledOnce()
+    await tool.execute('bash-win', { command: 'pwd' }, undefined, undefined)
+    expect(createLocalBashOperations).toHaveBeenCalledWith({ shellPath: 'C:\\PortableGit\\bin\\bash.exe' })
+    expect(exec).toHaveBeenCalledOnce()
   })
 })
 
@@ -1882,7 +1939,7 @@ describe('builtin Read image guidance', () => {
       await writeFile(file, bytes)
       const piAi = await import('@earendil-works/pi-ai')
       const tools = buildBuiltinTools({
-        packageBridge: { agentCore, agentNode, piAi } as any,
+        packageBridge: { agentCore, agentNode, piAi, codingAgent: await import('@earendil-works/pi-coding-agent') } as any,
         invokeContext: {
           runtime: { workspacePath: dir, model: { id: 'vision' } },
           projection: { topicId: 'topic', piSessionId: 'session' },
@@ -1907,7 +1964,7 @@ describe('builtin Read image guidance', () => {
   it.each([false, true])('matches the exposed image tool, available=%s', async available => {
     const piAi = await import('@earendil-works/pi-ai')
     const tools = buildBuiltinTools({
-      packageBridge: { agentCore, agentNode, piAi } as any,
+      packageBridge: { agentCore, agentNode, piAi, codingAgent: await import('@earendil-works/pi-coding-agent') } as any,
       invokeContext: {
         runtime: { workspacePath: os.tmpdir() },
         tools: { activeToolNames: available ? ['Read', 'ReadImageAsContent'] : ['Read'] }
@@ -1936,7 +1993,7 @@ describe('removed builtin AskUserQuestion tool', () => {
     const piAi = await import('@earendil-works/pi-ai')
     const updated = new Map<string, Record<string, unknown>>()
     const [tool] = buildBuiltinTools({
-      packageBridge: { agentCore, agentNode, piAi } as any,
+      packageBridge: { agentCore, agentNode, piAi, codingAgent: await import('@earendil-works/pi-coding-agent') } as any,
       invokeContext: { runtime: { workspacePath: os.tmpdir() }, tools: { activeToolNames: ['AskUserQuestion'] } } as any,
       runtimeEnvironment: { env: {} } as any,
       interactiveUpdatedInputs: updated

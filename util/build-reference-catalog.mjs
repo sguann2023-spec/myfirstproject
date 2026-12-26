@@ -74,7 +74,10 @@ try {
       flower: models.FLOWER_TEXT_PRESETS
         .filter((preset) => models.published.flower.has(preset.id))
         .map((preset) => ({ id: preset.id, name: preset.name, nameEn: preset.english, tags: preset.tags })),
-      mediaAnimation: models.MEDIA_ANIMATIONS.map((animation) => ({ id: animation.id, name: animation.name, tags: [animation.category] })),
+      // 循环是面板分组，不是新的配方槽位；保留 combo: 前缀用于插入和查找预览。
+      mediaAnimation: models.MEDIA_ANIMATIONS.map(({ id, name, category, behavior }) => ({
+        id, name, tags: [category === 'combo' && behavior === 'repeat' ? 'loop' : category]
+      })),
       transition: models.VIDEO_TRANSITIONS.map((transition) => ({
         id: transition.id, name: transition.name, nameEn: transition.english, tags: transition.tags
       })),

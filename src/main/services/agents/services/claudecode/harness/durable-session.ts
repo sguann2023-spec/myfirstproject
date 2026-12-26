@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import type { ImageContent, Message, TextContent, Usage } from '@earendil-works/pi-ai'
+import { applyCompactedImageResults, type CompactedImageResults } from './read-image-context'
 
 // These are the application's persisted tree records, not a PI runtime API.
 interface EntryBase { id: string; parentId: string | null; timestamp: string }
@@ -9,7 +10,7 @@ export type SessionTreeEntry = EntryBase & (
   | { type: 'thinking_level_change'; thinkingLevel: string }
   | { type: 'model_change'; provider: string; modelId: string }
   | { type: 'active_tools_change'; activeToolNames: string[] }
-  | { type: 'compaction'; summary: string; firstKeptEntryId?: string; tokensBefore: number; retainedTail?: AgentMessage[]; details?: unknown; usage?: Usage; fromHook?: boolean }
+  | { type: 'compaction'; summary: string; firstKeptEntryId?: string; tokensBefore: number; retainedTail?: AgentMessage[]; imageResults?: CompactedImageResults; details?: unknown; usage?: Usage; fromHook?: boolean }
   | { type: 'branch_summary'; summary: string; fromId: string; details?: unknown; usage?: Usage; fromHook?: boolean }
   | { type: 'custom'; customType: string; data?: unknown }
   | { type: 'custom_message'; customType: string; content: string | (TextContent | ImageContent)[]; display: boolean; details?: unknown }
@@ -72,7 +73,7 @@ export interface SessionContextBuildOptions {
   entryProjectors?: Readonly<Record<string, (entry: Extract<SessionTreeEntry, { type: 'custom' }>, index: number, entries: readonly SessionTreeEntry[]) => readonly AgentMessage[] | undefined>>
 }
 export function buildContextEntries(path: readonly SessionTreeEntry[], options: SessionContextBuildOptions = {}): SessionTreeEntry[] {
-  const reversedIndex = [...path].reverse().findIndex(entry => entry.type === 'compaction')
+  const reversedIndex = [...path].reverse().findIndex(entry => entry.type === 'compaction' && !entry.imageResults)
   const index = reversedIndex < 0 ? -1 : path.length - reversedIndex - 1
   let entries = [...path]
   if (index >= 0) {
@@ -94,14 +95,20 @@ export function buildSessionContext(path: readonly SessionTreeEntry[], options: 
     if (entry.type === 'active_tools_change') activeToolNames = [...entry.activeToolNames]
   }
   const entries = buildContextEntries(path, options)
-  const messages = entries.flatMap((entry, index): AgentMessage[] => {
-    if (entry.type === 'message') return [entry.message]
-    if (entry.type === 'compaction') return [createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp), ...(entry.retainedTail ?? [])]
-    if (entry.type === 'branch_summary' && entry.summary) return [{ role: 'branchSummary', summary: entry.summary, fromId: entry.fromId, timestamp: Date.parse(entry.timestamp) }]
-    if (entry.type === 'custom_message') return [{ role: 'custom', customType: entry.customType, content: entry.content, display: entry.display, details: entry.details, timestamp: Date.parse(entry.timestamp) }]
-    if (entry.type === 'custom') return [...(options.entryProjectors?.[entry.customType]?.(entry, index, entries) ?? [])]
-    return []
-  })
+  let messages: AgentMessage[] = []
+  for (const [index, entry] of entries.entries()) {
+    if (entry.type === 'message') messages.push(entry.message)
+    else if (entry.type === 'compaction') {
+      if (entry.imageResults) messages = applyCompactedImageResults(messages, entry.imageResults)
+      else messages.push(createCompactionSummaryMessage(entry.summary, entry.tokensBefore, entry.timestamp), ...(entry.retainedTail ?? []))
+    } else if (entry.type === 'branch_summary' && entry.summary) {
+      messages.push({ role: 'branchSummary', summary: entry.summary, fromId: entry.fromId, timestamp: Date.parse(entry.timestamp) })
+    } else if (entry.type === 'custom_message') {
+      messages.push({ role: 'custom', customType: entry.customType, content: entry.content, display: entry.display, details: entry.details, timestamp: Date.parse(entry.timestamp) })
+    } else if (entry.type === 'custom') {
+      messages.push(...(options.entryProjectors?.[entry.customType]?.(entry, index, entries) ?? []))
+    }
+  }
   return { messages, thinkingLevel, model, activeToolNames }
 }
 
@@ -139,6 +146,9 @@ export class DurableSession<T extends SessionMetadata = SessionMetadata> {
   appendActiveToolsChange(activeToolNames: string[]) { return this.append({ type: 'active_tools_change', activeToolNames: [...activeToolNames] }) }
   appendCompaction(summary: string, firstKeptEntryId: string | undefined, tokensBefore: number, details?: unknown, fromHook?: boolean, usage?: Usage, retainedTail?: AgentMessage[], guard?: { expectedLeafId: string | null }) {
     return this.append({ type: 'compaction', summary, firstKeptEntryId, tokensBefore, details, fromHook, usage, retainedTail }, guard)
+  }
+  appendImageCompaction(imageResults: CompactedImageResults, summary: string, tokensBefore: number, details: unknown, expectedLeafId: string | null) {
+    return this.append({ type: 'compaction', summary, tokensBefore, details, fromHook: true, imageResults }, { expectedLeafId })
   }
   appendCustomEntry(customType: string, data?: unknown) { return this.append({ type: 'custom', customType, data }) }
   appendCustomMessageEntry(customType: string, content: string | (TextContent | ImageContent)[], display: boolean, details?: unknown) { return this.append({ type: 'custom_message', customType, content, display, details }) }
@@ -196,7 +206,7 @@ export class InMemorySessionStorage implements SessionStorage {
       if (!entry) throw new SessionError('not_found', `Entry ${id} not found`)
       entries.push(entry)
       if (entry.id === stopAt || entry.type === 'compaction' && entry.retainedTail) break
-      if (entry.type === 'compaction') stopAt = entry.firstKeptEntryId
+      if (entry.type === 'compaction' && !entry.imageResults) stopAt = entry.firstKeptEntryId
       id = entry.parentId
     }
     return entries.reverse()

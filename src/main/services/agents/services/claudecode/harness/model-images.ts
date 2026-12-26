@@ -1,6 +1,5 @@
 import { Mutex } from 'async-mutex'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
-import type { ReadImageProcessor } from './native-tools'
 import type { ImageContent, TextContent, ThinkingContent, ToolCall } from '@earendil-works/pi-ai'
 
 // maxBytes is the encoded Base64 size, not the decoded file size.
@@ -56,15 +55,6 @@ async function resizeForModel(bytes: Uint8Array, mimeType: string, signal?: Abor
     const note = formatDimensionNote(result)
     return { image, hints: note ? [note] : [] }
   })
-}
-
-export const modelReadImageProcessor: ReadImageProcessor = async (bytes, mimeType) => {
-  try {
-    const { image, hints } = await resizeForModel(bytes, mimeType)
-    return { ok: true, data: image.data, mimeType: image.mimeType, hints }
-  } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : String(error) }
-  }
 }
 
 type ImageBlock = ImageContent | TextContent

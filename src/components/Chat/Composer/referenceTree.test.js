@@ -5,8 +5,9 @@ import { scheduleReferenceRoots, collectVisibleReferenceNodes, flatReferencePath
 describe('reference menu group order', () => {
   const source = readFileSync(`${process.cwd()}/src/components/Chat/Composer/Composer.js`, 'utf8');
 
-  it('renders local files before workspace and skills', () => {
-    const menu = source.slice(source.indexOf("{mentionState.symbol === '#' && ("));
+  it('renders local files before workspace and presets', () => {
+    const menu = source.slice(source.indexOf('<ReferencePanelContent'), source.indexOf('</ReferencePanelContent>'));
+    expect(menu).toContain('>本地文件</span>');
     expect(menu.indexOf('>本地文件</span>')).toBeLessThan(menu.indexOf('>工作空间</div>'));
     expect(menu.indexOf('>工作空间</div>')).toBeLessThan(menu.indexOf('>剪映预设</div>'));
   });

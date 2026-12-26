@@ -271,7 +271,7 @@ describe('workspace editing memory on the launcher', () => {
   });
 
   it('switches the # panel to a preset tab and inserts the preset text', async () => {
-    const getCatalog = vi.fn(async () => ({ font: [{ id: 'huninn', name: 'Huninn 粉圆' }] }));
+    const getCatalog = vi.fn(async () => ({ items: [{ id: 'huninn', name: 'Huninn 粉圆' }], total: 1 }));
     window.api = { file: { listDirectory: vi.fn(async () => []) }, reference: { getCatalog } };
     try {
       await render(scope);
@@ -283,20 +283,124 @@ describe('workspace editing memory on the launcher', () => {
       expect(panel).not.toBeNull();
       expect(panel.textContent).toContain('本地文件');
 
-      const fontTab = [...panel.querySelectorAll('[role="tab"]')].find((tab) => tab.textContent === '字体');
-      await act(async () => fontTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+      const textTab = panel.querySelector('[role="tab"][aria-label="文字"]');
+      await act(async () => textTab.click());
+      const fontTab = panel.querySelector('[role="tab"][aria-label="字体"]');
+      expect(fontTab.getAttribute('aria-selected')).toBe('true');
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
       expect(getCatalog).toHaveBeenCalled();
       expect(panel.textContent).not.toContain('本地文件');
       expect(panel.textContent).toContain('Huninn 粉圆');
 
       const row = panel.querySelector('.chat-panel__reference-preset-item');
-      await act(async () => row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })));
+      await act(async () => row.click());
       expect(textarea.value).toBe('字体 Huninn 粉圆（huninn） ');
       expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
 
       await act(async () => saveButton().click());
       expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', '字体 Huninn 粉圆（huninn）');
+    } finally {
+      delete window.api;
+    }
+  });
+
+  it('ignores stale # pages when the query or text category changes', async () => {
+    const latePage = deferred();
+    const lateSearch = deferred();
+    const getCatalog = vi.fn(({ category, query, offset }) => {
+      if (offset) return latePage.promise;
+      if (category === 'font' && query) return lateSearch.promise;
+      return Promise.resolve(category === 'font'
+        ? { total: 51, items: Array.from({ length: 50 }, (_, i) => ({ id: `font-${i}`, name: `字体样例 ${i}` })) }
+        : { total: 1, items: [{ id: category, name: '花字样例' }] });
+    });
+    window.api = { file: { listDirectory: vi.fn(async () => []) }, reference: { getCatalog } };
+    try {
+      await render(scope);
+      await act(async () => memoryCard().click());
+      const textarea = dialog().querySelector('textarea');
+      await act(async () => setValue(textarea, '#'));
+      const panel = dialog().querySelector('.chat-editing-memory-dialog__reference-panel');
+      const click = async (label) => act(async () => panel.querySelector(`button[aria-label="${label}"]`).click());
+      await click('文字');
+      await act(async () => panel.querySelector('.chat-panel__reference-load-more').click());
+      expect(getCatalog).toHaveBeenLastCalledWith({ category: 'font', query: '', offset: 50 });
+      await act(async () => setValue(textarea, '#样例'));
+      expect(getCatalog).toHaveBeenLastCalledWith({ category: 'font', query: '样例', offset: 0 });
+      await click('花字');
+      await act(async () => lateSearch.resolve({ items: [{ id: 'old', name: '旧结果' }], total: 1 }));
+      await act(async () => latePage.resolve({ items: [{ id: 'late', name: '旧页面' }], total: 51 }));
+      expect(panel.querySelector('.chat-panel__reference-preset-item.active').textContent).toContain('花字样例');
+      expect(panel.textContent).not.toContain('旧');
+      expect(panel.querySelector('[aria-label="下一页"]')).toBeNull();
+    } finally {
+      delete window.api;
+    }
+  });
+
+  it('appends # MG animations in batches, keeps selection and scroll on retry, and inserts from the appended list', async () => {
+    let fail = true;
+    const getCatalog = vi.fn(async ({ category, offset }) => {
+      const total = category === 'remocn' ? 98 : 0;
+      if (offset === 50 && fail) { fail = false; throw new Error('read failed'); }
+      return { total, items: Array.from({ length: Math.min(50, total - offset) }, (_, i) => ({ id: `mg-${offset + i}`, name: `MG ${offset + i}` })) };
+    });
+    window.api = { file: { listDirectory: vi.fn(async () => []) }, reference: { getCatalog } };
+    try {
+      await render(scope);
+      await act(async () => memoryCard().click());
+      const textarea = dialog().querySelector('textarea');
+      await act(async () => setValue(textarea, '#'));
+      const panel = dialog().querySelector('.chat-editing-memory-dialog__reference-panel');
+      const click = async (label) => act(async () => panel.querySelector(`button[aria-label="${label}"]`).click());
+      const press = async (key) => act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+      const rows = () => panel.querySelectorAll('.chat-panel__reference-preset-item');
+      await click('文字');
+      await click('文字动画');
+      expect(getCatalog).toHaveBeenLastCalledWith({ category: 'textAnimation', animation: 'in', query: '', offset: 0 });
+      await click('MG动画');
+      expect(rows()).toHaveLength(50);
+      const list = panel.querySelector('.chat-panel__skill-mention-list');
+      const more = () => list.querySelector('.chat-panel__reference-load-more');
+      expect(panel.querySelector('[aria-label="下一页"]')).toBeNull();
+      expect(more()).toBe(list.lastElementChild);
+      await press('ArrowDown');
+      list.scrollTop = 1500;
+      const first = rows()[0];
+      await act(async () => more().click());
+      expect(more().textContent).toBe('重试');
+      expect(rows()).toHaveLength(50);
+      await act(async () => { more().click(); more().click(); });
+      expect(getCatalog.mock.calls.filter(([req]) => req.offset === 50)).toHaveLength(2);
+      expect(rows()).toHaveLength(98);
+      expect(rows()[0]).toBe(first);
+      expect(rows()[1].classList.contains('active')).toBe(true);
+      expect(rows()[50].textContent).toContain('MG 50');
+      expect(more()).toBeNull();
+      expect(list.scrollTop).toBe(1500);
+      await press('ArrowUp');
+      await press('ArrowUp');
+      await press('Enter');
+      expect(textarea.value).toBe('MG动画 MG 97（mg-97） ');
+    } finally {
+      delete window.api;
+    }
+  });
+
+  it('leaves arrows and paging keys to the editor when # is open', async () => {
+    window.api = { file: { listDirectory: vi.fn(async () => []) } };
+    try {
+      await render(scope);
+      await act(async () => memoryCard().click());
+      const textarea = dialog().querySelector('textarea');
+      await act(async () => setValue(textarea, '#test'));
+      for (const key of ['ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        await act(async () => textarea.dispatchEvent(event));
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(dialog().querySelector('.chat-panel__reference-footer [aria-selected="true"]').getAttribute('aria-label')).toBe('文件');
+      expect(textarea.value).toBe('#test');
     } finally {
       delete window.api;
     }

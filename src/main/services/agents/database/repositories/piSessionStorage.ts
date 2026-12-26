@@ -1148,7 +1148,7 @@ export class SqlitePiSessionStorage implements SessionStorage<DurablePiSessionMe
       // reject a live image before the model/context projector can consume it.
       path.push(entry)
       if (entry.id === stopAt || (entry.type === 'compaction' && Array.isArray(entry.retainedTail))) break
-      if (entry.type === 'compaction') stopAt = entry.firstKeptEntryId ?? null
+      if (entry.type === 'compaction' && !entry.imageResults) stopAt = entry.firstKeptEntryId ?? null
       next = entry.parentId
     }
     return structuredClone(this.visible(path.reverse(), true))

@@ -115,6 +115,18 @@ describe('direct context compaction callbacks', () => {
     expect(s.deps.blockManager.activeBlockInfo).toBeNull()
   })
 
+  it('persists one completed compaction card for local image references without a summary chunk', async () => {
+    const s = setup()
+    s.raw('image-only', 'start', { tokensBefore: 14_000 })
+    s.raw('image-only', 'complete', { tokensAfter: 11_000, summary: '已将历史工具图片转为可重新读取的文件引用，未请求模型摘要。' })
+    await flush()
+    expect(s.compact()).toHaveLength(1)
+    const [card] = s.compact()
+    expect(card).toMatchObject({ status: 'success', metadata: { contextCompaction: { operationId: 'image-only', phase: 'complete', tokensBefore: 14_000, tokensAfter: 11_000 } } })
+    expect(card.metadata?.contextCompaction?.chunk).toBeUndefined()
+    expect(s.saved.get(card.id)).toEqual(card)
+  })
+
   it.each(['complete', 'error', 'cancelled'] as const)('handles %s without a start and ignores later nonterminals', async phase => {
     const s = setup()
     s.raw('late', phase, { summary: 'terminal summary' })

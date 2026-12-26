@@ -1,9 +1,12 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import * as agentCore from '../harness/pi-runtime'
 import type { AgentMessage } from '../harness/pi-runtime'
 import { isRetryableAssistantError, type AssistantMessage, type Context, type Model, type Models, type Usage } from '@earendil-works/pi-ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { createContextCompactor, estimateContextText, resolveContextBudget } from '../harness/context-compaction'
+import { CONTEXT_COMPACTION_BYTES, createContextCompactor, estimateContextText, resolveContextBudget } from '../harness/context-compaction'
 
 type CompactorOptions = Parameters<typeof createContextCompactor>[0]
 
@@ -144,6 +147,70 @@ describe('estimateContextText', () => {
 })
 
 describe('pre-request context compaction with real Pi Session', () => {
+  it.each(['bytes', 'tokens', 'summary'] as const)('uses one checkpoint for image offload triggered by %s', async trigger => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'pi-image-compaction-'))
+    const image = { type: 'image' as const, data: 'AAAA', mimeType: 'image/png' }
+    const result = { ...toolResult('image-call', 'image loaded'), content: [image] }
+    if (result.role !== 'toolResult') throw new Error('Invalid fixture')
+    const call = assistant('', { stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'image-call', name: 'Read', arguments: { path: 'old.png' } }] })
+    const reply = assistant(trigger === 'summary' ? 'old history '.repeat(6000) : 'already inspected', {
+      usage: usage(trigger === 'tokens' ? 14_000 : 0)
+    })
+    const current = user('keep this')
+    const fixture = await setup([user('inspect the image'), call, result, reply, current])
+    const project = async (session: agentCore.DurableSession = fixture.session, offset = 0) => {
+      const messages = (await session.buildContext()).messages
+      return fixture.compactor.project(messages, undefined, {
+        workspacePath: directory, sourceMessages: messages, projectImages: async messages => messages,
+        measureBytes: async messages => trigger === 'bytes' && JSON.stringify(messages).includes(image.data) ? CONTEXT_COMPACTION_BYTES - offset : 1000
+      })
+    }
+    try {
+      if (trigger === 'bytes') {
+        expect(await project(fixture.session, 1)).toContainEqual(result)
+        expect(fixture.onProgress).not.toHaveBeenCalled()
+      }
+      const projected = await project()
+      expect(projected.at(-1)).toEqual(current)
+      expect(JSON.stringify(projected)).not.toContain(image.data)
+      const [checkpoint] = await fixture.storage.findEntries('compaction')
+      expect(await fixture.storage.findEntries('compaction')).toHaveLength(1)
+      expect((await fixture.storage.findEntries('message')).map(entry => entry.message)).toContainEqual(result)
+      if (trigger === 'summary') {
+        expect(fixture.completeSimple).toHaveBeenCalled()
+        expect(JSON.stringify(fixture.completeSimple.mock.calls)).toContain('Previously loaded image:')
+        expect(projected[0].role).toBe('compactionSummary')
+      } else {
+        expect(fixture.completeSimple).not.toHaveBeenCalled()
+        expect(fixture.onProgress.mock.calls.map(([event]) => event.phase)).toEqual(['start', 'complete'])
+        expect(checkpoint.details).toMatchObject({ policy: 'image-references', chunks: 0 })
+        expect(await readFile(checkpoint.imageResults!['image-call'].images[0].file)).toEqual(Buffer.from(image.data, 'base64'))
+        expect(projected.map(message => message.role)).toEqual(['user', 'assistant', 'toolResult', 'assistant', 'user'])
+      }
+      const reopened = new agentCore.DurableSession(fixture.storage)
+      await reopened.appendMessage(user('follow-up'))
+      const next = await project(reopened)
+      expect(checkpointSnapshot(next.slice(0, -1))).toEqual(checkpointSnapshot(projected))
+      expect(await fixture.storage.findEntries('compaction')).toHaveLength(1)
+    } finally { await rm(directory, { recursive: true, force: true }) }
+  })
+
+  it('summarizes optional recent history when the token-based tail still exceeds the byte budget', async () => {
+    const current = user('latest request')
+    const optional = assistant('optional recent answer')
+    const fixture = await setup([user('original goal'), optional, current])
+    const messages = (await fixture.session.buildContext()).messages
+    const projected = await fixture.compactor.project(messages, undefined, {
+      workspacePath: os.tmpdir(), sourceMessages: messages, projectImages: async messages => messages,
+      measureBytes: async messages => messages.some(message => message.role === 'assistant' && message.content.some(part =>
+        part.type === 'text' && part.text === 'optional recent answer')) ? CONTEXT_COMPACTION_BYTES : 1000
+    })
+    expect(projected.map(message => message.role)).toEqual(['compactionSummary', 'user'])
+    expect(projected[1]).toEqual(current)
+    expect(JSON.stringify(fixture.completeSimple.mock.calls)).toContain('optional recent answer')
+    expect(await fixture.storage.findEntries('compaction')).toHaveLength(1)
+  })
+
   it('preserves tool identity and failure semantics in summary input', async () => {
     const failedAssistant = assistant('calling tool', {
       stopReason: 'toolUse', content: [{ type: 'toolCall', id: 'call-failed', name: 'Write', arguments: { path: '/tmp/test' } }]

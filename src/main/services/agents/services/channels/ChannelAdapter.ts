@@ -1,3 +1,5 @@
+import type { FileHandle } from 'node:fs/promises'
+
 import { loggerService } from '@logger'
 import type { ChannelLogEntry, ChannelLogLevel, ChannelStatusEvent } from '@shared/config/types'
 import { net } from 'electron'
@@ -13,13 +15,10 @@ export type ImageAttachment = {
   media_type: string // e.g. 'image/png', 'image/jpeg', 'image/gif', 'image/webp'
 }
 
-/** Pre-downloaded, base64-encoded file attachment from an IM channel. */
 export type FileAttachment = {
-  filename: string // original filename, e.g. 'report.pdf'
-  data: string // base64-encoded file bytes
-  media_type: string // MIME type, e.g. 'application/pdf', 'text/plain'
-  size: number // raw byte size (before base64 encoding)
-}
+  filename: string
+  media_type: string
+} & ({ data: string; size: number } | { writeTo: (destination: FileHandle) => Promise<void> })
 
 /** Maximum file size we'll download from IM channels (20 MB). */
 export const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024
@@ -98,7 +97,6 @@ export type ChannelMessageEvent = {
   text: string
   /** Pre-downloaded base64 images attached to the message. */
   images?: ImageAttachment[]
-  /** Pre-downloaded base64 files attached to the message. */
   files?: FileAttachment[]
 }
 

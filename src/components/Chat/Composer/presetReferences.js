@@ -1,4 +1,4 @@
-export const PRESET_PAGE_SIZE = 10;
+import { REFERENCE_PAGE_SIZE as PRESET_PAGE_SIZE } from '../../../packages/shared/referenceCatalog';
 
 export function getPresetReferenceRoot(folder, path) {
   if (!path || typeof folder !== 'string' || !folder.trim() || !path.isAbsolute(folder)) return '';

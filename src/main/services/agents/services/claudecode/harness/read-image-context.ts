@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import type { ImageContent } from '@earendil-works/pi-ai'
+import { publishHistoryMediaFile } from '../../../database/repositories/piHistoryImages'
 
 const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp',
@@ -43,9 +44,13 @@ function unpackImageContent(value: unknown, depth = 0): Array<{ type: 'text'; te
   return hasImage ? content : undefined
 }
 
+const normalizedReadImageResults = new WeakMap<AgentMessage, AgentMessage>()
+
 function normalizeHistoricalImageResult(message: AgentMessage): AgentMessage {
   if (message.role !== 'toolResult' || !isReadImageTool(message.toolName) || message.isError) return message
   if (message.content.some(part => part.type === 'image')) return message
+  const cached = normalizedReadImageResults.get(message)
+  if (cached) return cached
   let changed = false
   const content = message.content.flatMap(part => {
     if (part.type !== 'text') return [part]
@@ -54,39 +59,28 @@ function normalizeHistoricalImageResult(message: AgentMessage): AgentMessage {
     changed = true
     return unpacked
   })
-  return changed ? { ...message, content } : message
-}
-
-function sameImageResult(left: AgentMessage, right: AgentMessage): boolean {
-  if (left.role !== 'toolResult' || right.role !== 'toolResult'
-    || left.toolCallId !== right.toolCallId || left.toolName !== right.toolName
-    || left.timestamp !== right.timestamp || left.isError !== right.isError
-    || left.content.length !== right.content.length) return false
-  return left.content.every((part, index) => {
-    const other = right.content[index]
-    if (part.type !== other.type) return false
-    if (part.type === 'text' && other.type === 'text') return part.text === other.text
-    return part.type === 'image' && other.type === 'image'
-      && part.data === other.data && part.mimeType === other.mimeType
-  })
-}
-
-function imageResultKey(message: Extract<AgentMessage, { role: 'toolResult' }>): string {
-  return `${message.toolName}\0${message.toolCallId}\0${message.timestamp}`
+  const normalized = changed ? { ...message, content } : message
+  normalizedReadImageResults.set(message, normalized)
+  return normalized
 }
 
 async function saveImageReference(image: ImageContent, workspacePath: string): Promise<string> {
-  const hash = createHash('sha256').update(image.data).digest('hex')
-  const directory = path.resolve(workspacePath, '.tool-results')
-  const filePath = path.join(directory, `image-${hash}.${IMAGE_EXTENSIONS[image.mimeType] ?? 'img'}`)
-  await fsp.mkdir(directory, { recursive: true })
-  try {
-    // Keep the original bytes; this is offloading, not image compression.
-    await fsp.writeFile(filePath, Buffer.from(image.data, 'base64'), { flag: 'wx', mode: 0o600 })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  const bytes = Buffer.from(image.data, 'base64')
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const root = path.join(await fsp.realpath(workspacePath), '.tool-results')
+  const directory = path.join(root, 'history-images')
+  for (const folder of [root, directory]) {
+    await fsp.mkdir(folder, { recursive: true, mode: 0o700 })
+    const info = await fsp.lstat(folder)
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Unsafe history image output directory')
   }
-  return filePath
+  const file = path.join(directory, `image-${hash}.${IMAGE_EXTENSIONS[image.mimeType] ?? 'img'}`)
+  const staging = path.join(directory, `.pending-${randomUUID()}`)
+  try {
+    await fsp.writeFile(staging, bytes, { flag: 'wx', mode: 0o600 })
+    await publishHistoryMediaFile(staging, file, hash, bytes.length)
+  } finally { await fsp.rm(staging, { force: true }) }
+  return file
 }
 
 export function buildImageInputGuidance(supportsImageInput: boolean): string {
@@ -95,221 +89,68 @@ export function buildImageInputGuidance(supportsImageInput: boolean): string {
     : 'This model does not support image input. When the user provides an image path or URL or asks about image contents, first discover image-understand / inspect_image via codemode and call it with image set to that path or URL and question set to the visual question. Use its text analysis to answer. A file:// link is an image reference, not image contents; decode it to a local file path for the tool. Do not use Read, ReadImageAsContent, shell commands, or base64 output to visually inspect images, and do not infer image contents from filenames. If the image-understanding tool is unavailable or fails, explain the limitation instead of claiming to have seen the image.'
 }
 
-// 单次请求的图片预算按 Base64 字节数计算，因为 provider 限制的是请求体积。
-export const IMAGE_BUDGET_DEFAULTS = Object.freeze({ maxBytes: 10 * 1024 * 1024 })
+export type CompactedImageResults = Record<string, { images: Array<{ index: number; file: string }>; dataUrlFile?: string }>
 
-export function createImageBudgetProjector(
-  workspacePath: string,
-  options: { maxBytes?: number; supportsImageInput?: boolean } = {}
-) {
-  const maxBytes = options.maxBytes ?? IMAGE_BUDGET_DEFAULTS.maxBytes
-  const cached = new WeakMap<object, Promise<AgentMessage>>()
-  const retire = (message: Extract<AgentMessage, { role: 'toolResult' }>): Promise<AgentMessage> => {
-    const pending = (async (): Promise<AgentMessage> => {
-      const content = []
-      for (const part of message.content) {
-        if (part.type !== 'image') {
-          content.push(part)
-          continue
-        }
-        const filePath = await saveImageReference(part, workspacePath)
-        content.push({
+export function applyCompactedImageResults(messages: AgentMessage[], results: CompactedImageResults): AgentMessage[] {
+  const lookup = (id: string) => Object.prototype.hasOwnProperty.call(results, id) ? results[id] : undefined
+  return messages.map(message => {
+    if (message.role === 'toolResult') {
+      const result = lookup(message.toolCallId)
+      if (!result) return message
+      const normalized = normalizeHistoricalImageResult(message) as typeof message
+      const content = normalized.content.map((part, index) => {
+        const image = result.images.find(image => image.index === index)
+        return image && (part.type === 'image' || part.text.startsWith('Previously loaded image: ')) ? {
           type: 'text' as const,
-          text: `Previously loaded image: ${JSON.stringify(filePath)}. Raw image omitted to keep this request within the image budget. ${options.supportsImageInput === false
-            ? 'Discover image-understand / inspect_image via codemode and call it with image set to this file path and question set to the visual question if visual inspection is needed again. This model cannot view images directly.'
-            : 'Use ReadImageAsContent with this file_path if visual inspection is needed again.'}`
-        })
-      }
-      return { ...message, content } as AgentMessage
-    })()
-    cached.set(message, pending)
-    return pending
-  }
-  return async (messages: AgentMessage[]): Promise<AgentMessage[]> => {
-    const imageResults: number[] = []
-    for (let index = 0; index < messages.length; index++) {
-      const message = messages[index]
-      if (message.role !== 'toolResult' || !Array.isArray(message.content)
-        || !message.content.some(part => part.type === 'image')) continue
-      imageResults.push(index)
+          text: `Previously loaded image: ${JSON.stringify(image.file)}. Use ReadImageAsContent with this file_path or URL if visual inspection is needed again.`
+        } : part
+      })
+      return { ...message, content }
     }
-    if (!imageResults.length) return messages
-    const projected = [...messages]
-    let remaining = maxBytes
-    for (const index of [...imageResults].reverse()) {
-      const message = messages[index] as Extract<AgentMessage, { role: 'toolResult' }>
-      const bytes = message.content.reduce((sum, part) => sum + (part.type === 'image' ? Buffer.byteLength(part.data, 'utf8') : 0), 0)
-      if (bytes <= remaining) {
-        remaining -= bytes
-        continue
+    if (message.role !== 'assistant') return message
+    let changed = false
+    const content = message.content.map(part => {
+      if (part.type !== 'toolCall' || !isReadImageTool(part.name)) return part
+      const reference = lookup(part.id)?.dataUrlFile
+      if (!reference) return part
+      const args = { ...part.arguments }
+      for (const key of ['file_path', 'path', 'url', 'data_url']) {
+        if (typeof args[key] === 'string' && /^data:image\//i.test(args[key])) {
+          changed = true
+          args[key] = reference
+        }
       }
-      projected[index] = await (cached.get(message) ?? retire(message))
-    }
-    return projected
-  }
+      return { ...part, arguments: args }
+    })
+    return changed ? { ...message, content } : message
+  })
 }
 
-export function createReadImageContextProjector(
-  workspacePath: string,
-  onSummary?: (summary: Record<string, number>) => void,
-  options: { supportsImageInput?: boolean; preserveWithinInvocation?: boolean } = {}
-) {
-  const cached = new WeakMap<object, Promise<AgentMessage>>()
-  const normalized = new WeakMap<object, AgentMessage>()
-  const historicalImageCalls = new Set<string>()
-  const pinnedResults = new Map<string, { original: AgentMessage; projected: AgentMessage }>()
-  const pinnedReferences = new Map<string, string>()
-  const project = async (messages: AgentMessage[], commit = true): Promise<AgentMessage[]> => {
-    const validPins = new Set<string>()
-    const restored = messages.map(message => {
-      if (options.preserveWithinInvocation && message.role === 'toolResult') {
-        const pinned = pinnedResults.get(message.toolCallId)
-        if (pinned && (sameImageResult(message, pinned.original) || sameImageResult(message, pinned.projected))) {
-          validPins.add(message.toolCallId)
-          return pinned.projected
-        }
-        validPins.delete(message.toolCallId)
-        if (pinned && commit) {
-          pinnedResults.delete(message.toolCallId)
-          pinnedReferences.delete(message.toolCallId)
-        }
-      }
-      let result = normalized.get(message)
-      if (!result) {
-        result = normalizeHistoricalImageResult(message)
-        normalized.set(message, result)
-      }
-      return result
-    })
-    const projected = [...restored]
-    // Mark all ReadImage results before the last user message as historical.
-    // Recomputed every call so prepareNextTurn context rebuilds (which create
-    // fresh objects and invalidate WeakMap caches) cannot lose the marking.
-    let lastUserIndex = -1
-    for (let i = restored.length - 1; i >= 0; i--) {
-      if (restored[i].role === 'user') { lastUserIndex = i; break }
-    }
-    if (lastUserIndex >= 0) {
-      for (let i = 0; i < lastUserIndex; i++) {
-        const message = restored[i]
-        if (message.role === 'toolResult' && isReadImageTool(message.toolName)) {
-          if (commit) historicalImageCalls.add(imageResultKey(message))
-        }
-      }
-    }
-    const retiredCalls = new Map<string, string>([...pinnedReferences].filter(([id]) => validPins.has(id)))
-    let seenSuccessfulResponse = false
-    for (let index = restored.length - 1; index >= 0; index--) {
-      const message = restored[index]
-      if (message.role === 'assistant' && ['stop', 'toolUse', 'length'].includes(message.stopReason)) {
-        seenSuccessfulResponse = true
-      }
-      if (message.role !== 'toolResult'
-        || (options.preserveWithinInvocation && validPins.has(message.toolCallId))
-        || (!seenSuccessfulResponse && !historicalImageCalls.has(imageResultKey(message))
-          && !(index < lastUserIndex))
-        || !isReadImageTool(message.toolName) || message.isError
-        || !message.content.some(part => part.type === 'image')) continue
-      let pending = cached.get(message)
-      if (!pending) {
-        pending = (async (): Promise<AgentMessage> => {
-          const references: string[] = []
-          const content = []
-          for (const part of message.content) {
-            if (part.type !== 'image') {
-              content.push(part)
-              continue
-            }
-            const filePath = await saveImageReference(part, workspacePath)
-            references.push(filePath)
-            content.push({
-              type: 'text' as const,
-              text: `Previously loaded image: ${JSON.stringify(filePath)}. Raw image omitted from this later response or conversation turn. ${options.supportsImageInput === false
-                ? 'Discover image-understand / inspect_image via codemode and call it with image set to this file path and question set to the visual question if visual inspection is needed again. This model cannot view images directly.'
-                : 'Use ReadImageAsContent with this file_path if visual inspection is needed again.'}`
-            })
-          }
-          const details = message.details as { mimeType?: unknown; byteLength?: unknown } | undefined
-          return { ...message, content, details: {
-            source: references[0], imageReferences: references,
-            ...(typeof details?.mimeType === 'string' ? { mimeType: details.mimeType } : {}),
-            ...(typeof details?.byteLength === 'number' && Number.isFinite(details.byteLength) ? { byteLength: details.byteLength } : {})
-          } }
-        })()
-        cached.set(message, pending)
-      }
-      try {
-        const result = await pending
-        projected[index] = result
-        retiredCalls.set(message.toolCallId, ((result as typeof message).details as { source: string }).source)
-      } catch (error) {
-        cached.delete(message)
-        throw error
-      }
-    }
-    // A data URL may also be present in the assistant's original tool arguments.
-    const output = projected.map(message => {
-      if (message.role !== 'assistant') return message
-      let changed = false
-      const content = message.content.map(part => {
-        if (part.type !== 'toolCall' || !isReadImageTool(part.name)) return part
-        const reference = retiredCalls.get(part.id)
-        if (!reference) return part
-        const args = { ...part.arguments }
-        let argsChanged = false
-        for (const key of ['file_path', 'path', 'url', 'data_url']) {
-          if (typeof args[key] === 'string' && /^data:/i.test(args[key])) {
-            args[key] = reference
-            argsChanged = true
-          }
-        }
-        if (!argsChanged) return part
-        changed = true
-        return { ...part, arguments: args }
-      })
-      return changed ? { ...message, content } : message
-    })
-    if (options.preserveWithinInvocation && commit) {
-      for (const [index, message] of output.entries()) {
-        if (message.role !== 'toolResult' || !isReadImageTool(message.toolName)) continue
-        if (message.content.some(part => part.type === 'image') || retiredCalls.has(message.toolCallId)) {
-          if (!validPins.has(message.toolCallId)) pinnedResults.set(message.toolCallId, { original: messages[index], projected: message })
-          const reference = retiredCalls.get(message.toolCallId)
-          if (reference) pinnedReferences.set(message.toolCallId, reference)
-        }
-      }
-    }
-    if (onSummary) {
-      let remainingReadImageBase64Bytes = 0
-      let remainingOtherImageBase64Bytes = 0
-      let remainingImageLikeTextBytes = 0
-      for (const message of output) {
-        if (!('content' in message)) continue
-        const parts = typeof message.content === 'string' ? [{ type: 'text' as const, text: message.content }] : message.content
-        if (!Array.isArray(parts)) continue
-        for (const part of parts) {
-          if (part.type === 'image') {
-            const bytes = Buffer.byteLength(part.data, 'utf8')
-            if (message.role === 'toolResult' && isReadImageTool(message.toolName)) remainingReadImageBase64Bytes += bytes
-            else remainingOtherImageBase64Bytes += bytes
-          } else if (part.type === 'text' && part.text.length > 16 * 1024
-            && /base64|"(?:image_base64|data_url|image_url)"|"type"\s*:\s*"image"/i.test(part.text)) {
-            remainingImageLikeTextBytes += Buffer.byteLength(part.text, 'utf8')
-          }
-        }
-      }
-      onSummary({
-        restoredImageResults: restored.filter((message, index) => message !== messages[index]).length,
-        retiredImageResults: retiredCalls.size,
-        remainingReadImageBase64Bytes,
-        remainingOtherImageBase64Bytes,
-        remainingImageLikeTextBytes
-      })
-    }
-    return output
+export async function offloadHistoricalToolImages(messages: AgentMessage[], workspacePath: string, signal?: AbortSignal): Promise<CompactedImageResults> {
+  let end = messages.length
+  // The model has not yet seen the current tool batch.
+  while (end > 0 && messages[end - 1].role === 'toolResult') end -= 1
+  const counts = new Map<string, number>()
+  for (const message of messages) {
+    if (message.role === 'toolResult') counts.set(message.toolCallId, (counts.get(message.toolCallId) ?? 0) + 1)
   }
-  return Object.assign(project, {
-    preview: (messages: AgentMessage[]) => project(messages, false),
-    reset: () => { pinnedResults.clear(); pinnedReferences.clear(); historicalImageCalls.clear() }
-  })
+  const results: CompactedImageResults = Object.create(null)
+  for (let cursor = 0; cursor < end; cursor++) {
+    const message = messages[cursor]
+    if (message.role !== 'toolResult' || counts.get(message.toolCallId) !== 1) continue
+    const images = []
+    for (const [index, part] of message.content.entries()) {
+      if (part.type !== 'image') continue
+      signal?.throwIfAborted()
+      images.push({ index, file: await saveImageReference(part, workspacePath) })
+    }
+    if (images.length) results[message.toolCallId] = {
+      images, ...(images.length === 1 && isReadImageTool(message.toolName) ? { dataUrlFile: images[0].file } : {})
+    }
+  }
+  return results
+}
+
+export function normalizeReadImageContext(messages: AgentMessage[]): AgentMessage[] {
+  return messages.map(normalizeHistoricalImageResult)
 }

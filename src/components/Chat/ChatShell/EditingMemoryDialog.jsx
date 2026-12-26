@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Input } from 'antd';
 import { EDITING_MEMORY_MAX_TEXT_LENGTH } from '@shared/editingMemory';
 import ReferencePanel, { useReferencePanel } from '../Composer/ReferencePanel';
+import { getReferencePanelPosition } from '../Composer/referencePanelPosition';
 import { createLocalReferenceFile, getBaseName, normalizePath, tryGetNativeFilePath } from '../Composer/referenceFiles';
 
 const { TextArea } = Input;
@@ -22,6 +23,38 @@ const readMention = (text, caret) => {
   return { query, start: lineStart + hashIndex, end: caret };
 };
 
+// Native textareas don't expose glyph coordinates. Mirror the full text so soft wraps
+// around the trigger match the editor, even when the query is followed by more text.
+const getHashAnchor = (textarea, start) => {
+  const style = window.getComputedStyle(textarea);
+  const mirror = document.createElement('div');
+  mirror.setAttribute('aria-hidden', 'true');
+  Object.assign(mirror.style, {
+    position: 'fixed', top: '0', left: '0', visibility: 'hidden', pointerEvents: 'none',
+    boxSizing: 'border-box', margin: '0', border: '0', overflow: 'hidden',
+    width: `${textarea.clientWidth}px`, height: `${textarea.clientHeight}px`,
+    padding: style.padding, font: style.font, lineHeight: style.lineHeight,
+    letterSpacing: style.letterSpacing, wordSpacing: style.wordSpacing, tabSize: style.tabSize,
+    whiteSpace: style.whiteSpace, overflowWrap: style.overflowWrap, wordBreak: style.wordBreak,
+    textIndent: style.textIndent, textAlign: style.textAlign, direction: style.direction,
+  });
+  const hash = document.createElement('span');
+  hash.textContent = '#';
+  mirror.append(textarea.value.slice(0, start), hash, textarea.value.slice(start + 1));
+  document.body.appendChild(mirror);
+  const glyph = hash.getBoundingClientRect();
+  mirror.remove();
+
+  const rect = textarea.getBoundingClientRect();
+  const height = parseFloat(style.lineHeight) || glyph.height;
+  const top = rect.top + textarea.clientTop + glyph.top - textarea.scrollTop - (height - glyph.height) / 2;
+  return {
+    left: rect.left + textarea.clientLeft + glyph.right - textarea.scrollLeft,
+    top,
+    bottom: top + height,
+  };
+};
+
 const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
   const { t } = useTranslation();
   const [draft, setDraft] = React.useState(null);
@@ -36,7 +69,8 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
   const editable = status === 'ready' || status === 'empty';
   const saved = memory?.text ?? '';
   const value = draft ?? saved;
-  const panelOpen = Boolean(mention) && editable;
+  const panelOpen = open && Boolean(mention) && editable;
+  const hashStart = mention?.start;
   const referenceQuery = String(mention?.query || '').trim().toLowerCase();
   const panel = useReferencePanel({ open: panelOpen, query: referenceQuery, workspacePath, localFiles: pickedFiles });
   const itemsRef = React.useRef(panel.items);
@@ -79,16 +113,19 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
     }
     const element = fieldRef.current?.querySelector('textarea');
     if (!element) return;
-    const rect = element.getBoundingClientRect();
-    const width = Math.min(panel.tab === 'files' ? 320 : 420, window.innerWidth - 16);
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const above = spaceBelow < 260 && rect.top > spaceBelow;
-    setPanelPosition({
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
-      top: above ? rect.top - 6 : rect.bottom + 6,
-      above,
-    });
-  }, [panelOpen, panel.tab]);
+    const updatePosition = () => {
+      setPanelPosition(getReferencePanelPosition(element.getBoundingClientRect(), {
+        left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8,
+      }));
+    };
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
+  }, [panelOpen]);
+
+  const setActiveIndex = React.useCallback((activeIndex) => {
+    setMention((previous) => previous && { ...previous, activeIndex });
+  }, []);
 
   React.useLayoutEffect(() => {
     const caret = pendingCaretRef.current;
@@ -104,7 +141,7 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
     const next = readMention(element.value, element.selectionStart ?? element.value.length);
     setMention((previous) => {
       if (!next) return null;
-      const activeIndex = previous && previous.start === next.start ? previous.activeIndex : 0;
+      const activeIndex = previous?.start === next.start && previous.query === next.query ? previous.activeIndex : 0;
       return { ...next, activeIndex };
     });
   };
@@ -137,7 +174,7 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
   };
 
   const handleKeyDown = (event) => {
-    if (!mention) return;
+    if (!panelOpen || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const items = itemsRef.current;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -239,17 +276,18 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
                   syncMention(event.target);
                 }}
                 onKeyDown={handleKeyDown}
-                onKeyUp={(event) => syncMention(event.target)}
+                onKeyUp={(event) => {
+                  if (event.key !== 'Escape') syncMention(event.target);
+                }}
                 onClick={(event) => syncMention(event.target)}
               />
               {mention && panelPosition ? (
                 <ReferencePanel
-                  className={`chat-editing-memory-dialog__reference-panel ${
-                    panelPosition.above ? 'chat-editing-memory-dialog__reference-panel--above' : ''
-                  }`.trim()}
-                  style={{ left: `${panelPosition.left}px`, top: `${panelPosition.top}px` }}
+                  className="chat-editing-memory-dialog__reference-panel"
+                  style={panelPosition}
                   panel={panel}
-                  activeUid={panel.items[mention.activeIndex]?.uid || ''}
+                  activeIndex={mention.activeIndex}
+                  onActiveIndexChange={setActiveIndex}
                   onSelect={insertReference}
                   onPickFiles={handlePickFiles}
                 />

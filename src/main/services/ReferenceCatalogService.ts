@@ -3,6 +3,14 @@ import path from 'node:path'
 
 import { loadCaptionFonts } from '@main/mcpServers/caption-templates/fonts'
 import { getResourcePath } from '@main/utils'
+import {
+  getReferenceCandidates,
+  getReferencePage,
+  REFERENCE_ANIMATIONS,
+  REFERENCE_TRANSITION_GROUPS,
+  type ReferenceItem,
+  type ReferencePage
+} from '@shared/referenceCatalog'
 import { z } from 'zod'
 
 const SNAPSHOT_FILE = 'reference-catalog.json'
@@ -21,26 +29,17 @@ const CATEGORY_DIRECTORIES = {
   characterEffect: 'video-effect'
 } as const
 
-export type ReferenceCategoryKey = keyof typeof CATEGORY_DIRECTORIES | 'font' | 'beauty'
+type ReferenceCategoryKey = keyof typeof CATEGORY_DIRECTORIES | 'font' | 'beauty'
 
-export type ReferenceItem = {
-  id: string
-  name: string
-  nameEn?: string
-  tags?: string[]
-  /** 3×3 contact sheet; the first cell is the static list thumbnail. */
-  sheet?: string
-  /** Nine-frame loop shown while the row is hovered or keyboard-selected. */
-  gif?: string
-  /** Still preview for presets that are not animations. */
-  image?: string
-  /** Bundled font file, used for the live sample text. */
-  font?: string
-  smooth?: number
-  brighten?: number
-}
-
-export type ReferenceCatalog = Record<ReferenceCategoryKey, ReferenceItem[]>
+const requestSchema = z.object({
+  category: z.custom<ReferenceCategoryKey>((value) => typeof value === 'string' && (
+    value === 'font' || value === 'beauty' || Object.prototype.hasOwnProperty.call(CATEGORY_DIRECTORIES, value)
+  )),
+  animation: z.enum(REFERENCE_ANIMATIONS).optional(),
+  transitionGroup: z.enum(REFERENCE_TRANSITION_GROUPS).optional(),
+  query: z.string().default(''),
+  offset: z.number().int().nonnegative().default(0)
+})
 
 const itemSchema = z.object({
   id: z.string().min(1).max(200),
@@ -132,26 +131,33 @@ async function readBeauty(resources: string): Promise<ReferenceItem[]> {
   }))
 }
 
-async function buildCatalog(): Promise<ReferenceCatalog> {
+let snapshot: Promise<z.infer<typeof snapshotSchema>> | undefined
+let fonts: Promise<ReferenceItem[]> | undefined
+let beauty: Promise<ReferenceItem[]> | undefined
+
+export async function getReferenceCatalog(request: unknown): Promise<ReferencePage> {
+  const params = requestSchema.parse(request)
+  const { category, query, offset } = params
   const resources = getResourcePath()
-  const snapshot = snapshotSchema.parse(await readJson(path.join(resources, SNAPSHOT_FILE), 4 * 1024 * 1024))
-  const entries = await Promise.all(
-    (Object.keys(CATEGORY_DIRECTORIES) as (keyof typeof CATEGORY_DIRECTORIES)[]).map(async (key) => {
-      const items = snapshot.categories[key] ?? []
-      // Official media animation IDs contain `:` and Chinese, and their sheets are URL-encoded.
-      return [key, await readCategory(resources, CATEGORY_DIRECTORIES[key], items, key === 'mediaAnimation')] as const
+  if (category === 'font') {
+    fonts ??= readFonts(resources)
+    return getReferencePage(await fonts, query, offset)
+  }
+  if (category === 'beauty') {
+    beauty ??= readBeauty(resources)
+    return getReferencePage(await beauty, query, offset)
+  }
+
+  // Cache only searchable metadata. Resolve preview paths for the requested page, never the whole catalog.
+  snapshot ??= readJson(path.join(resources, SNAPSHOT_FILE), 4 * 1024 * 1024)
+    .then((data) => snapshotSchema.parse(data))
+    .catch((error) => {
+      snapshot = undefined
+      throw error
     })
-  )
-  const [font, beauty] = await Promise.all([readFonts(resources), readBeauty(resources)])
-  return { ...Object.fromEntries(entries), font, beauty } as ReferenceCatalog
-}
-
-let cached: Promise<ReferenceCatalog> | undefined
-
-export function getReferenceCatalog(): Promise<ReferenceCatalog> {
-  cached ??= buildCatalog().catch((error) => {
-    cached = undefined
-    throw error
-  })
-  return cached
+  const entries = (await snapshot).categories[category] ?? []
+  const candidates = getReferenceCandidates(entries, params)
+  const { items, total } = getReferencePage(candidates, query, offset)
+  // Media animation IDs contain `:` and Chinese, and their sheets are URL-encoded.
+  return { items: await readCategory(resources, CATEGORY_DIRECTORIES[category], items, category === 'mediaAnimation'), total }
 }

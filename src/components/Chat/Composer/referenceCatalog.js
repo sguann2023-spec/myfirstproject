@@ -2,98 +2,80 @@ import React from 'react';
 
 import { createLocalFileUrl } from './referenceFiles';
 
-// 文件之外的可选预设分类；顺序即标签顺序。
-export const REFERENCE_TABS = [
-  'files',
-  'font',
-  'color',
-  'caption',
-  'remocn',
-  'textAnimation',
-  'textTemplate',
-  'flower',
-  'mediaAnimation',
-  'transition',
-  'effect',
-  'characterEffect',
-  'beauty'
-];
+export const REFERENCE_TABS = ['files', 'text', 'mediaAnimation', 'transition', 'effects', 'beauty'];
+export const REFERENCE_GROUPS = {
+  text: ['font', 'flower', 'textAnimation', 'textTemplate'],
+  textAnimation: ['textIn', 'textOut', 'textLoop', 'remocn', 'caption'],
+  mediaAnimation: ['mediaIn', 'mediaOut', 'mediaLoop', 'mediaCombo'],
+  transition: ['all', 'basic', 'motion', 'mask', 'light', 'creative'],
+  effects: ['effect', 'characterEffect'],
+};
 
-export const REFERENCE_CATEGORY_TABS = REFERENCE_TABS.filter((tab) => tab !== 'files');
+const parents = new Map(Object.entries(REFERENCE_GROUPS).flatMap(([group, tabs]) => tabs.map((tab) => [tab, group])));
+const motionTypes = {
+  textIn: 'in', textOut: 'out', textLoop: 'loop',
+  mediaIn: 'in', mediaOut: 'out', mediaLoop: 'loop', mediaCombo: 'combo',
+};
 
-// 字幕常用色；面板实时渲染示例文字，不依赖任何预生成图片。
-export const REFERENCE_COLORS = [
-  { id: '#FFFFFF', name: '纯白', nameEn: 'White' },
-  { id: '#000000', name: '纯黑', nameEn: 'Black' },
-  { id: '#FFF9EE', name: '米白', nameEn: 'Cream' },
-  { id: '#FFE14D', name: '亮黄', nameEn: 'Bright yellow' },
-  { id: '#FFC300', name: '金黄', nameEn: 'Gold' },
-  { id: '#FF8A00', name: '橙色', nameEn: 'Orange' },
-  { id: '#FF5A5F', name: '珊瑚红', nameEn: 'Coral' },
-  { id: '#E60012', name: '正红', nameEn: 'Red' },
-  { id: '#FF2E88', name: '玫红', nameEn: 'Rose' },
-  { id: '#FF9EC7', name: '粉色', nameEn: 'Pink' },
-  { id: '#00FF88', name: '荧光绿', nameEn: 'Neon green' },
-  { id: '#8CE99A', name: '浅绿', nameEn: 'Mint' },
-  { id: '#00C853', name: '翠绿', nameEn: 'Green' },
-  { id: '#00E5FF', name: '青色', nameEn: 'Cyan' },
-  { id: '#40A9FF', name: '天蓝', nameEn: 'Sky blue' },
-  { id: '#1677FF', name: '宝蓝', nameEn: 'Blue' },
-  { id: '#9254DE', name: '紫色', nameEn: 'Purple' },
-  { id: '#D3ADF7', name: '浅紫', nameEn: 'Lilac' },
-  { id: '#FF00FF', name: '荧光粉', nameEn: 'Magenta' },
-  { id: '#E6F7FF', name: '冰蓝', nameEn: 'Ice blue' },
-  { id: '#D9D9D9', name: '浅灰', nameEn: 'Light grey' },
-  { id: '#8C8C8C', name: '灰色', nameEn: 'Grey' },
-  { id: '#262626', name: '深灰', nameEn: 'Dark grey' },
-  { id: '#181923', name: '描边黑', nameEn: 'Outline black' }
-];
+export const getRootTab = (tab) => {
+  const parent = parents.get(tab);
+  return parent ? getRootTab(parent) : tab;
+};
+export const getDefaultTab = (tab) => REFERENCE_GROUPS[tab]?.[0] ?? tab;
 
-const EMPTY_CATALOG = {};
-
-let pending = null;
-
-export function loadReferenceCatalog() {
-  if (!pending) {
-    const request = window?.api?.reference?.getCatalog;
-    pending = Promise.resolve(typeof request === 'function' ? request() : {})
-      .then((catalog) => (catalog && typeof catalog === 'object' ? catalog : EMPTY_CATALOG))
-      .catch(() => EMPTY_CATALOG);
-  }
-  return pending;
+// UI groups don't change catalog keys or the IDs used by the editing tools.
+export function getReferenceFilter(tab) {
+  const parent = parents.get(tab);
+  if (motionTypes[tab]) return { category: parent, animation: motionTypes[tab] };
+  if (parent === 'transition') return tab === 'all' ? { category: parent } : { category: parent, transitionGroup: tab };
+  return { category: tab };
 }
 
-export function useReferenceCatalog(open) {
-  const [state, setState] = React.useState({ catalog: EMPTY_CATALOG, loading: false, error: false });
+const EMPTY_PAGE = { items: [], total: 0, loading: false, error: false };
+
+export function useReferenceCatalog(open, tab, query, t) {
+  const request = React.useMemo(() => (
+    open && tab !== 'files' ? { ...getReferenceFilter(tab), query } : null
+  ), [open, tab, query]);
+  const [result, setResult] = React.useState(EMPTY_PAGE);
+  const pending = React.useRef(null);
+
+  const fetchPage = React.useCallback(async (offset) => {
+    if (!request || pending.current === request) return;
+    pending.current = request;
+    setResult((previous) => ({ ...(offset ? previous : EMPTY_PAGE), request, loading: true, error: false }));
+    try {
+      const { items, total } = await window.api.reference.getCatalog({ ...request, offset });
+      if (pending.current !== request) return;
+      setResult((previous) => ({
+        request, items: offset ? [...previous.items, ...items] : items, total, loading: false, error: false,
+      }));
+    } catch {
+      if (pending.current === request) setResult((previous) => ({ ...previous, loading: false, error: true }));
+    } finally {
+      if (pending.current === request) pending.current = null;
+    }
+  }, [request]);
 
   React.useEffect(() => {
-    if (!open) return undefined;
-    let current = true;
-    setState((previous) => ({ ...previous, loading: true, error: false }));
-    loadReferenceCatalog().then(
-      (catalog) => { if (current) setState({ catalog, loading: false, error: false }); },
-      () => { if (current) setState({ catalog: EMPTY_CATALOG, loading: false, error: true }); }
-    );
-    return () => { current = false; };
-  }, [open]);
+    if (!request) return undefined;
+    void fetchPage(0);
+    return () => { pending.current = null; };
+  }, [request, fetchPage]);
 
-  return state;
+  const current = result.request === request ? result : EMPTY_PAGE;
+  const category = request?.category;
+  const label = category ? t(`referencePanel.tabs.${category === 'mediaAnimation' ? tab : category}`) : '';
+  const items = React.useMemo(() => current.items.map((item) => toReferenceItem(category, item, label)), [current.items, category, label]);
+  return {
+    items, total: current.total, error: current.error,
+    loading: Boolean(request) && (current === EMPTY_PAGE || current.loading),
+    hasMore: items.length < current.total,
+    loadMore: () => fetchPage(items.length),
+  };
 }
 
-export const getReferenceItems = (catalog, category) => {
-  if (category === 'color') return REFERENCE_COLORS;
-  const items = catalog?.[category];
-  return Array.isArray(items) ? items : [];
-};
-
-export const filterReferenceItems = (items, query) => {
-  const keyword = String(query || '').trim().toLowerCase();
-  if (!keyword) return items;
-  return items.filter((item) => [item?.name, item?.nameEn, item?.id, ...(item?.tags || [])]
-    .some((value) => String(value || '').toLowerCase().includes(keyword)));
-};
-
-// 插入文本：分类中文名 + 名称（ID），美颜带参数，颜色带色值。
+// 插入文本：分类名 + 名称（ID），美颜带参数。
 export const buildReferenceInsertText = (category, item, label) => {
   if (!item) return '';
   const name = item.name || item.id;

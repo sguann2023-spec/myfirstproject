@@ -4,7 +4,6 @@ import type { AgentMessage } from '../harness/pi-runtime'
 import {
   MODEL_IMAGE_RESIZE_OPTIONS,
   createModelImageContextProjector,
-  modelReadImageProcessor,
   normalizeModelImageContent
 } from '../harness/model-images'
 
@@ -29,20 +28,16 @@ describe('official Pi model image processing', () => {
     for (let i = 0; i < pixels.length; i++) pixels[i] = (i * 31 + (i >> 8) * 17) % 256
     const bytes = await sharp(pixels, { raw: { width: 700, height: 700, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer()
     expect(bytes.toString('base64').length).toBeGreaterThan(MODEL_IMAGE_RESIZE_OPTIONS.maxBytes)
-    const result = await modelReadImageProcessor(bytes, 'image/png', { autoResizeImages: true })
-    expect(result.ok).toBe(true)
-    if (result.ok) {
-      expect(result.data.length).toBeLessThan(MODEL_IMAGE_RESIZE_OPTIONS.maxBytes)
-      expect((await sharp(Buffer.from(result.data, 'base64')).metadata()).width).toBeLessThanOrEqual(700)
-    }
+    const output = await normalizeModelImageContent([{ type: 'image' as const, data: bytes.toString('base64'), mimeType: 'image/png' }])
+    const image = output.find(part => part.type === 'image') as { type: 'image'; data: string; mimeType: string }
+    expect(image.data.length).toBeLessThan(MODEL_IMAGE_RESIZE_OPTIONS.maxBytes)
+    expect((await sharp(Buffer.from(image.data, 'base64')).metadata()).width).toBeLessThanOrEqual(700)
   }, 30_000)
 
   it('does not pass through damaged images when the official processor fails', async () => {
     const data = Buffer.from('not an image')
     await expect(normalizeModelImageContent([{ type: 'image', data: data.toString('base64'), mimeType: 'image/png' }]))
       .rejects.toThrow('original image was not sent')
-    expect(await modelReadImageProcessor(data, 'image/png', { autoResizeImages: true }))
-      .toEqual(expect.objectContaining({ ok: false }))
   }, 30_000)
 
   it('projects user and arbitrary tool images without rewriting session history', async () => {

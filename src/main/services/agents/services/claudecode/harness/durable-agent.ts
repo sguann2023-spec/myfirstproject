@@ -90,15 +90,15 @@ export class DurableAgentAdapter {
           const original = request.context.messages
           const system = original.filter(message => message.role === 'system')
           const conversation = original.filter(message => message.role !== 'system')
-          const update = await this.apply('context', { messages: conversation }, signal)
+          const requestMessages = (messages: AgentMessage[], resetHistory = false) => {
+            let index = 0
+            return !resetHistory && messages.length === conversation.length
+              ? original.map(message => message.role === 'system' ? message : messages[index++])
+              : [...system, ...messages]
+          }
+          const update = await this.apply('context', { messages: conversation, requestMessages, thinkingLevel: request.thinkingLevel }, signal)
           if (!update) return undefined
-          let index = 0
-          // Content-only projections must not hoist mid-conversation tool declarations.
-          // Compaction changes the history length and retains its original reset behavior.
-          const messages = !update.resetHistory && update.messages.length === conversation.length
-            ? original.map(message => message.role === 'system' ? message : update.messages[index++])
-            : [...system, ...update.messages]
-          return { context: { ...request.context, messages } }
+          return { context: { ...request.context, messages: requestMessages(update.messages, update.resetHistory) } }
         } catch (error) { this.hookFailure = error; throw error }
       },
       beforeToolCall: async (context, signal) => this.apply('tool_call', {

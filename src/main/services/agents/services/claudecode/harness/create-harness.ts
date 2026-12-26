@@ -8,6 +8,8 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
+import type { AgentMessage } from '@earendil-works/pi-agent-core'
+import type { BashToolInput } from '@earendil-works/pi-coding-agent'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -37,9 +39,9 @@ import { resolveMcpProgressCallIds } from './mcp-progress-call-id-map'
 import { preserveMcpResult, projectMcpArtifactForContext } from './mcp-result-storage'
 import { ImageInspectionState } from './image-inspection-state'
 import { normalizeImageGenerationArguments } from './image-generation-action'
-import { buildImageInputGuidance, createImageBudgetProjector, createReadImageContextProjector } from './read-image-context'
-import { createModelImageContextProjector, modelReadImageProcessor, normalizeModelImageContent } from './model-images'
-import { createContextCompactor, type ContextCompactionProgress } from './context-compaction'
+import { buildImageInputGuidance, normalizeReadImageContext } from './read-image-context'
+import { createModelImageContextProjector, MODEL_IMAGE_RESIZE_OPTIONS, normalizeModelImageContent } from './model-images'
+import { createContextCompactor, GATEWAY_MAX_REQUEST_BYTES, PiContextBudgetError, type ContextCompactionProgress } from './context-compaction'
 import { createTokenTelemetryCollector, type TokenTelemetryCollector } from './token-telemetry'
 import { getPromptTokenSources } from '../runtime/prompt-provenance'
 import { resolvePiFetch } from './pi-fetch'
@@ -258,7 +260,6 @@ async function tryLoadPiPackageBridge(): Promise<PiPackageBridge> {
   ])
 
   configureAgentRuntime(agentCore.Agent)
-  nativeTools.configureCodingTools(agentNode)
   return {
     agentCore: { ...agentCore, ...durableSession, ...nativeTools, DurableAgentAdapter, configureAgentRuntime, formatSkillInvocation,
       calculateContextTokens: agentNode.calculateContextTokens, estimateTokens: agentNode.estimateTokens, serializeConversation: agentNode.serializeConversation,
@@ -340,12 +341,19 @@ export function resolveShellExecutable(env: Record<string, string>): string {
 }
 
 export function buildPiBashTool(input: {
-  agentCore: PiAgentCoreModule
-  agentNode: PiNodeModule
+  codingAgent: PiCodingAgentModule
   cwd: string
   env: Record<string, string>
 }): PiAgentHarnessTool {
-  const nativeTool = input.agentCore.createBashTool()
+  const nativeTool = input.codingAgent.createBashTool(input.cwd, {
+    // Resolve lazily so conversations without shell calls do not require Git Bash.
+    operations: {
+      exec: (command, cwd, options) =>
+        input.codingAgent.createLocalBashOperations({ shellPath: resolveShellExecutable(input.env) }).exec(command, cwd, options)
+    },
+    exposeSessionEnvironment: false,
+    spawnHook: context => ({ ...context, env: { ...context.env, ...input.env } })
+  }) as unknown as PiAgentHarnessTool
   return {
     ...nativeTool,
     name: 'Bash',
@@ -355,18 +363,10 @@ export function buildPiBashTool(input: {
       'For large JSON, API responses, transcripts or analysis reports, save the full result to a file inside the current workspace and print only its path, status, counts and the relevant fields needed for the next decision. Redirect output at the source; do not dump the full body with cat, tee, JSON.stringify or pretty-printing, or read the whole saved file back into the conversation. Use bounded queries such as jq selectors or a script to extract only required fields. Keep useful error diagnostics visible. This does not change the inline schemas returned by codemode tool discovery.'
     ].join('\n'),
     async execute(toolCallId, params, signal, onUpdate) {
-      // Resolve lazily so conversations without shell calls do not require Git Bash.
-      const shellPath = resolveShellExecutable(input.env)
-      const { NodeExecutionEnv } = input.agentNode
-      const env = new NodeExecutionEnv({ cwd: input.cwd, shellPath, shellEnv: input.env })
-      const bashParams = params as import('./native-tools').BashToolInput
-      try {
-        return await nativeTool.execute(
-          toolCallId, { ...bashParams, timeout: bashParams.timeout ?? 180 }, signal, onUpdate, { env }
-        )
-      } finally {
-        await env.cleanup()
-      }
+      const bashParams = params as BashToolInput
+      return await nativeTool.execute(
+        toolCallId, { ...bashParams, timeout: bashParams.timeout ?? 180 }, signal, onUpdate
+      )
     }
   }
 }
@@ -688,7 +688,7 @@ export function buildBuiltinTools(input: {
   const cwd = invokeContext.runtime.workspacePath
 
   const readTool = wrapPiNativeFileTool({
-    nativeTool: packageBridge.agentCore.createReadTool({ imageProcessor: modelReadImageProcessor }),
+    nativeTool: packageBridge.codingAgent.createReadTool(cwd, { resizeOptions: MODEL_IMAGE_RESIZE_OPTIONS }) as unknown as PiAgentHarnessTool,
     name: 'Read',
     agentNode: packageBridge.agentNode,
     cwd
@@ -696,29 +696,29 @@ export function buildBuiltinTools(input: {
   readTool.description = invokeContext.tools.activeToolNames.includes('ReadImageAsContent')
     ? 'Use Read for text files. For image files or visual inspection, you MUST use ReadImageAsContent first instead of Read, including local image paths. '
       + readTool.description
-    : 'Read text files by path, with optional offset and limit for partial reads. This model does not support image input; Read cannot be used to view or visually inspect images. If an image-understanding tool is available, use it to obtain a text analysis; otherwise explain that the current model cannot view images.'
+    : 'Read text files by path, with optional offset and limit for partial reads. This model does not support image input; Read cannot be used to view or visually inspect images. If an image-understanding tool is available, use it to obtain a text analysis; otherwise explain that the current model cannot view images. '
+      + readTool.description.replace('Supports text files and images (jpg, png, gif, webp, bmp). ', '').replace('Images are sent as attachments. ', '')
   const writeTool = wrapPiNativeFileTool({
-    nativeTool: packageBridge.agentCore.createWriteTool(),
+    nativeTool: packageBridge.codingAgent.createWriteTool(cwd) as unknown as PiAgentHarnessTool,
     name: 'Write',
     agentNode: packageBridge.agentNode,
     cwd
   })
   const editTool = wrapPiNativeFileTool({
-    nativeTool: packageBridge.agentCore.createEditTool(),
+    nativeTool: packageBridge.codingAgent.createEditTool(cwd) as unknown as PiAgentHarnessTool,
     name: 'Edit',
     agentNode: packageBridge.agentNode,
     cwd
   })
   const multiEditTool = wrapPiNativeFileTool({
-    nativeTool: packageBridge.agentCore.createEditTool(),
+    nativeTool: packageBridge.codingAgent.createEditTool(cwd) as unknown as PiAgentHarnessTool,
     name: 'MultiEdit',
     agentNode: packageBridge.agentNode,
     cwd
   })
 
   const piBashTool = buildPiBashTool({
-    agentCore: packageBridge.agentCore,
-    agentNode: packageBridge.agentNode,
+    codingAgent: packageBridge.codingAgent,
     cwd,
     env: runtimeEnvironment.env
   })
@@ -759,7 +759,7 @@ export function buildBuiltinTools(input: {
       const output = extractToolText(result.content)
       logger.info('[AgentCore] script tool finished', {
         ...logContext,
-        isError: false,
+        isError: Boolean((result as { isError?: boolean }).isError),
         output: output.slice(0, 16000),
         outputTruncated: output.length > 16000
       })
@@ -1167,7 +1167,7 @@ function normalizeProviderPayload(input: {
   if (input.invocationSystemPromptTail) appendInvocationSystemTail(record, input.providerApiType, input.invocationSystemPromptTail)
   if (isPromptCacheOptimizationEnabled()) {
     normalizePromptCachePayload(record, input.invokeContext.prompt?.dynamicSystemPrompt)
-    if (isPromptCacheLoggingEnabled()) {
+    if (input.cacheRequestSequence !== undefined && isPromptCacheLoggingEnabled()) {
       logger.info('PromptCachePrepared', { model: input.invokeContext.runtime.model?.id,
         traceId: input.invokeContext.runtime.traceId, requestSequence: input.cacheRequestSequence, ...promptCachePayloadSummary(record) })
     }
@@ -1180,6 +1180,8 @@ function normalizeProviderPayload(input: {
   record.tool_choice = input.providerApiType === 'anthropic-messages' ? { type: 'auto' } : 'auto'
 }
 
+const measurePreparedPayload = Symbol('measurePreparedPayload')
+
 export function wrapPiApiModuleWithPayloadNormalization(input: {
   apiModule: PiApiModule
   invokeContext: ClaudeCodeInvokeContext
@@ -1189,14 +1191,23 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
   tokenTelemetry?: TokenTelemetryCollector
 }): PiApiModule {
   const { apiModule, invokeContext, providerApiType, baseUrl, customReasoning } = input
+  const isGateway = !!baseUrl && isVectcutGatewayUrl(baseUrl)
+  const assertGatewaySize = (bytes: number) => {
+    if (bytes >= GATEWAY_MAX_REQUEST_BYTES) {
+      throw new PiContextBudgetError('serialized request exceeds the gateway size limit; reduce the current input before retrying')
+    }
+  }
   let requestSequence = 0
-  const normalizeOptions = (options: unknown, observation?: ReturnType<TokenTelemetryCollector['begin']>, cacheRequestSequence?: number) => {
+  const normalizeOptions = (options: unknown, observation?: ReturnType<TokenTelemetryCollector['begin']>, cacheRequestSequence?: number, measure?: (bytes: number) => never) => {
     let fetchAttempts = 0
     const typedOptions = ((options && typeof options === 'object' ? options : {}) as Record<string, unknown>)
     const originalFetch = resolvePiFetch(typeof typedOptions.fetch === 'function' ? typedOptions.fetch as typeof globalThis.fetch : undefined)
     return {
       ...typedOptions,
       fetch: async (...args: Parameters<typeof globalThis.fetch>) => {
+        if (measure) throw new PiContextBudgetError('adapter did not expose its serialized request for compaction')
+        const body = args[1]?.body
+        if (isGateway && typeof body === 'string') assertGatewaySize(Buffer.byteLength(body, 'utf8'))
         if (++fetchAttempts > 1) observation?.attempt()
         return originalFetch(...args)
       },
@@ -1212,12 +1223,15 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
           invocationSystemPromptTail: isCompaction ? undefined : invokeContext.prompt?.invocationSystemPromptTail,
           cacheRequestSequence
         })
+        if (measure) measure(Buffer.byteLength(JSON.stringify(effectivePayload), 'utf8'))
         observation?.prepared(effectivePayload)
         return replacement
       }
     }
   }
   const observe = (method: 'stream' | 'streamSimple', model: unknown, context: unknown, options: unknown) => {
+    const measure = (options as { [measurePreparedPayload]?: (bytes: number) => never } | undefined)?.[measurePreparedPayload]
+    if (measure) return (apiModule[method] as any)(model, context, normalizeOptions(options, undefined, undefined, measure))
     const operation = (options as any)?.metadata?.context_compaction === 'true' ? 'compaction' : 'model'
     const observation = input.tokenTelemetry?.begin(model, operation)
     const cacheRequestSequence = ++requestSequence
@@ -1252,7 +1266,7 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
 export function createRuntimeTelemetryObserver(input: {
   harness: { getModel(): { id: string } }
   session: { buildContext(): Promise<{ messages: any[] }> }
-  projectReadImageContext(messages: any[]): Promise<any[]>
+  projectReadImageContext(messages: any[]): any[] | Promise<any[]>
   contextPayload(messages: any[]): unknown
   tokenTelemetry: TokenTelemetryCollector
   modelId: string
@@ -1494,14 +1508,7 @@ export async function buildPiRuntimeBridge(input: {
     })
 
     const mcpToolNames = new Set([...mcpTools.tools.map((tool) => tool.name), codemodeTool.name])
-    const projectReadImageContext = createReadImageContextProjector(invokeContext.runtime.workspacePath, undefined, {
-      supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true,
-      preserveWithinInvocation: isPromptCacheOptimizationEnabled() && invokeContext.runtime.model?.supportsImageInput === true
-    })
     const projectModelImages = createModelImageContextProjector(input.signal)
-    const projectImageBudget = createImageBudgetProjector(invokeContext.runtime.workspacePath, {
-      supportsImageInput: invokeContext.runtime.model?.supportsImageInput === true
-    })
     const compactionListeners = new Set<(event: ContextCompactionProgress) => void>()
     const modelSystemPrompt = [systemPrompt, invocationSystemPromptTail].filter(Boolean).join('\n\n')
     const compactor = createContextCompactor({
@@ -1520,13 +1527,8 @@ export async function buildPiRuntimeBridge(input: {
         })
       }
     })
-    let compactionCompleted = false
     compactionListeners.add(event => {
       if (event.phase === 'start') tokenTelemetry.observeContext({}, 'invalidated', model.id, telemetryProviderId, 'context-compaction-in-progress')
-      if (event.phase === 'complete') {
-        projectReadImageContext.reset()
-        compactionCompleted = true
-      }
     })
     const contextPayload = (messages: unknown[]) => ({
       system: modelSystemPrompt,
@@ -1535,18 +1537,37 @@ export async function buildPiRuntimeBridge(input: {
         : message),
       tools: harness.getActiveTools().map(tool => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
     })
-    harness.on('context', async (context: any, signal?: AbortSignal) => {
-      let messages = await compactor.project(await projectImageBudget(await projectModelImages(await projectReadImageContext(context.messages))), signal)
-      const resetHistory = compactionCompleted
-      if (resetHistory) {
-        messages = await projectImageBudget(await projectModelImages(await projectReadImageContext(messages)))
-        tokenTelemetry.observeContext(contextPayload(messages), 'post-compaction')
-        compactionCompleted = false
-      }
+    harness.on('context', async (context: {
+      messages: AgentMessage[]
+      requestMessages(messages: AgentMessage[], resetHistory: boolean): AgentMessage[]
+      thinkingLevel: 'off' | NonNullable<import('@earendil-works/pi-ai').SimpleStreamOptions['reasoning']>
+    }, signal?: AbortSignal) => {
+      const sourceMessages = normalizeReadImageContext(context.messages)
+      const original = await projectModelImages(sourceMessages)
+      const messages = await compactor.project(original, signal, {
+        workspacePath: invokeContext.runtime.workspacePath, sourceMessages, projectImages: projectModelImages,
+        async measureBytes(messages, resetHistory, signal) {
+          let bytes: number | undefined
+          // Use the actual provider serializer; neither this probe nor an adapter fallback may send.
+          const options = {
+            signal, maxRetries: 0, reasoning: context.thinkingLevel === 'off' ? undefined : context.thinkingLevel,
+            [measurePreparedPayload](size: number): never {
+              bytes = size
+              throw new Error('Request body measured locally')
+            }
+          }
+          const result = await models.streamSimple(model, { messages: convertToLlm(context.requestMessages(messages, resetHistory)) }, options).result()
+          signal?.throwIfAborted()
+          if (bytes === undefined) throw new PiContextBudgetError(result.errorMessage || 'could not measure the serialized request')
+          return bytes
+        }
+      })
+      const resetHistory = messages !== original && messages[0]?.role === 'compactionSummary' && messages[0] !== original[0]
+      if (messages !== original) tokenTelemetry.observeContext(contextPayload(messages), 'post-compaction')
       return { messages, resetHistory }
     })
     const runtimeTelemetryObserver = createRuntimeTelemetryObserver({
-      harness, session, projectReadImageContext: projectReadImageContext.preview, contextPayload, tokenTelemetry,
+      harness, session, projectReadImageContext: normalizeReadImageContext, contextPayload, tokenTelemetry,
       modelId: model.id, providerId: telemetryProviderId
     })
     const unsubscribeRuntimeTelemetry = harness.subscribe(event => {

@@ -40,7 +40,7 @@ import { insertMissingTaskSubscriptions } from '../taskSubscriptionRepository'
 import * as schema from '../../schema'
 import { AgentTranscriptRepository } from '../agentTranscriptRepository'
 import { canonicalMessageToPi, PI_HISTORY_LIMITS, PI_PERSISTENCE_LIMITS, SqlitePiSessionStorage } from '../piSessionStorage'
-import { createReadImageContextProjector } from '../../../services/claudecode/harness/read-image-context'
+import { normalizeReadImageContext, offloadHistoricalToolImages } from '../../../services/claudecode/harness/read-image-context'
 import { createContextCompactor } from '../../../services/claudecode/harness/context-compaction'
 import { persistDirectRequestExchange } from '../../../services/channels/directRequestPersistence'
 
@@ -582,14 +582,13 @@ describe('SqlitePiSessionStorage', () => {
 
     const readsBeforeRestart = vi.spyOn(database, 'all')
     const liveContext = await session.buildContext()
-    const projector = createReadImageContextProjector(tempDirectory)
-    const current = await projector(liveContext.messages as any)
+    const current = normalizeReadImageContext(liveContext.messages)
     expect(JSON.stringify(current[0]) === JSON.stringify(message)).toBe(true)
     expect(readsBeforeRestart).not.toHaveBeenCalled()
     readsBeforeRestart.mockRestore()
     await session.appendMessage(assistantMessage('image inspected'))
-    const later = await projector((await session.buildContext()).messages as any)
-    expect((later[0] as any).content.every((part: any) => part.type === 'text')).toBe(true)
+    const later = normalizeReadImageContext((await session.buildContext()).messages)
+    expect(JSON.stringify(later[0]) === JSON.stringify(current[0])).toBe(true)
     expect(JSON.stringify((await session.getEntry(entryId) as any).message) === JSON.stringify(message)).toBe(true)
 
     const overlay = overlayMode ? await useOverlay() : undefined
@@ -1835,6 +1834,40 @@ describe('SqlitePiSessionStorage', () => {
       expect(JSON.stringify(result.content)).toContain('42')
       expect(JSON.stringify(result.content)).not.toContain('99')
     } finally { bridge.dispose() }
+  })
+
+  it.each([false, true])('replays an image-only checkpoint without truncating the branch on cold reopen (overlay=%s)', async overlayMode => {
+    const overlay = overlayMode ? await useOverlay() : undefined
+    const storage = await open()
+    const session = new DurableSession(storage)
+    const before = userMessage('Keep the original request')
+    const image = { type: 'image' as const, data: 'AAAA', mimeType: 'image/png' }
+    const result = { role: 'toolResult' as const, toolCallId: 'image-call', toolName: 'ReadImageAsContent', content: [image], isError: false, timestamp: 123 }
+    await session.appendMessage(before)
+    const originalId = await session.appendMessage(result)
+    const imageResults = await offloadHistoricalToolImages([before, result, assistantMessage('Image inspected')], tempDirectory)
+    const leaf = await session.appendMessage(assistantMessage('Image inspected'))
+    const checkpointId = await session.appendImageCompaction(imageResults, 'Local image references', 14_000, { chunks: 0 }, leaf)
+    const newer = { ...result, timestamp: 456 }
+    await session.appendMessage(newer)
+    const expected = await session.buildContext()
+    if (overlay) await overlay.restart()
+    else {
+      await settlePersistence()
+      await (client as WorkerDatabaseClient).finalizeSchema()
+      await (client as WorkerDatabaseClient).closeAsync()
+      client = createClient({ url: `file:${path.join(tempDirectory, 'sessions.db')}`, intMode: 'number' })
+      database = drizzle(client, { schema })
+    }
+    const restored = new DurableSession(await open())
+    expect(await restored.getEntry(checkpointId)).toMatchObject({ type: 'compaction', imageResults, details: { chunks: 0 } })
+    const actual = await restored.buildContext()
+    expect(actual).toEqual(expected)
+    expect(actual.messages[0]).toEqual(before)
+    expect(actual.messages[1]).toMatchObject({ content: [{ type: 'text', text: expect.stringContaining('Previously loaded image:') }] })
+    expect(actual.messages.at(-1)).toEqual(newer)
+    expect(await restored.getEntry(originalId)).toMatchObject({ message: result })
+    expect(await readFile(imageResults['image-call'].images[0].file)).toEqual(Buffer.from(image.data, 'base64'))
   })
 
   it('restores two generated context checkpoints from SQLite after cold worker restarts without stale-usage recompaction', async () => {

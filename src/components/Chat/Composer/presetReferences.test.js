@@ -43,39 +43,43 @@ describe('preset directory references', () => {
     expect(getPresetReferenceRoot('C:\\base', path.win32)).toBe('C:\\base\\Combination\\Presets');
   });
 
-  it.each([0, 1, 10, 11, 20, 21])('loads %i directories ten at a time', async (count) => {
+  it.each([0, 1, 49, 50, 51, 100, 101])('loads %i directories 50 at a time', async (count) => {
     const all = directories(count);
     const api = vi.fn(async (_, options) => all.slice(options.offset, options.offset + options.maxEntries));
     const loaded = [];
     let more = true;
     while (more) {
       const page = await loadPresetReferencePage(api, '/presets', '餐厅', loaded.length);
-      expect(page.items.length).toBeLessThanOrEqual(10);
+      expect(page.items).toHaveLength(Math.min(50, count - loaded.length));
       loaded.push(...page.items);
+      expect(page.hasMore).toBe(loaded.length < count);
       more = page.hasMore;
     }
     expect(loaded).toEqual(all);
-    expect(api.mock.calls[0][1]).toMatchObject({ recursive: false, includeFiles: false, includeDirectories: true, nameQuery: '餐厅', offset: 0, maxEntries: 11 });
+    expect(api.mock.calls[0][1]).toMatchObject({ recursive: false, includeFiles: false, includeDirectories: true, nameQuery: '餐厅', offset: 0, maxEntries: 51 });
     expect(api.mock.calls.every(([folder]) => folder === '/presets')).toBe(true);
   });
 
   it('appends pages, guards duplicate requests and resets on search and reopen', async () => {
-    list.mockImplementation(async (_, options) => directories(21).slice(options.offset, options.offset + options.maxEntries));
+    const all = directories(101);
+    list.mockImplementation(async (_, options) => all.slice(options.offset, options.offset + options.maxEntries));
     await render();
-    expect(state.items).toHaveLength(10);
+    expect(state.items).toHaveLength(50);
     expect(state.hasMore).toBe(true);
     await act(async () => { state.loadMore(); state.loadMore(); });
-    expect(state.items).toHaveLength(20);
+    expect(state.items).toHaveLength(100);
+    expect(state.hasMore).toBe(true);
     expect(list).toHaveBeenCalledTimes(2);
     await act(async () => state.loadMore());
-    expect(state.items).toHaveLength(21);
+    expect(list.mock.calls.map(([, options]) => options.offset)).toEqual([0, 50, 100]);
+    expect(state.items).toEqual(all);
     expect(state.hasMore).toBe(false);
     await render({ query: '新' });
     expect(list.mock.lastCall[1]).toMatchObject({ nameQuery: '新', offset: 0 });
-    expect(state.items).toHaveLength(10);
+    expect(state.items).toHaveLength(50);
     await render({ open: false });
     await render();
-    expect(state.items).toHaveLength(10);
+    expect(state.items).toHaveLength(50);
   });
 
   it('ignores stale results after a configuration change', async () => {
@@ -85,20 +89,21 @@ describe('preset directory references', () => {
     await act(async () => changed('/other'));
     await act(async () => vi.runAllTimersAsync());
     expect(list.mock.lastCall[0]).toBe('/other/Combination/Presets');
-    await act(async () => finish(directories(11)));
+    await act(async () => finish(directories(51)));
     expect(state.items).toEqual([]);
   });
 
   it('retries failed pages without dropping previous items', async () => {
-    list.mockResolvedValueOnce(directories(11)).mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(directories(1));
+    const all = directories(51);
+    list.mockResolvedValueOnce(all).mockRejectedValueOnce(new Error('missing')).mockResolvedValueOnce(all.slice(50));
     await render();
     await act(async () => state.loadMore());
-    expect(state.items).toHaveLength(10);
+    expect(state.items).toEqual(all.slice(0, 50));
     expect(state.error).toBeTruthy();
     await act(async () => state.loadMore());
-    expect(state.items).toHaveLength(11);
+    expect(state.items).toEqual(all);
     expect(state.error).toBe('');
-    expect(list.mock.lastCall[1].offset).toBe(10);
+    expect(list.mock.calls.map(([, options]) => options.offset)).toEqual([0, 50, 50]);
   });
 
   it('does not request directories when unconfigured', async () => {

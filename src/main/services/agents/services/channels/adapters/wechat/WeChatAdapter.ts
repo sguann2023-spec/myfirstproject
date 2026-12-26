@@ -174,38 +174,30 @@ class WeChatAdapter extends ChannelAdapter {
         if (parsed.length > 0) images = parsed
       }
 
-      // Download files from WeChat CDN
-      let files: FileAttachment[] | undefined
-      if (msg._fileItems && msg._fileItems.length > 0) {
-        const results = await Promise.all(msg._fileItems.map((item) => bot.downloadFile(item)))
-        const downloaded = results
-          .filter((r): r is NonNullable<typeof r> => r !== null)
-          .map((r) => {
-            const ext = r.filename.includes('.') ? r.filename.split('.').pop()!.toLowerCase() : ''
-            return {
-              filename: r.filename,
-              data: r.data.toString('base64'),
-              media_type: FILE_EXTENSION_MIME_MAP[ext] || 'application/octet-stream',
-              size: r.data.length
-            } satisfies FileAttachment
-          })
-        if (downloaded.length > 0) files = downloaded
-      }
+      const files: FileAttachment[] = (msg._fileItems ?? []).map((item) => {
+        const filename = typeof item.file_name === 'string' && item.file_name.trim() ? item.file_name : 'file'
+        const ext = path.extname(filename).slice(1).toLowerCase()
+        return {
+          filename,
+          media_type: FILE_EXTENSION_MIME_MAP[ext] || 'application/octet-stream',
+          writeTo: (destination) => bot.downloadFile(item, destination)
+        }
+      })
 
       const text = msg.text.trim()
-      if (!text && !images && !files) return
+      if (!text && !images && files.length === 0) return
 
-      if (isSlashCommand(text)) {
-        if (text.startsWith('/whoami')) {
-          this.sendWhoami(msg).catch((err) => {
-            this.log.error('Failed to send whoami response', {
-              error: err instanceof Error ? err.message : String(err)
-            })
+      const hasAttachments = !!images || files.length > 0
+      if (!hasAttachments && /^\/whoami(?:\s|$)/.test(text)) {
+        await this.sendWhoami(msg).catch((err) => {
+          this.log.error('Failed to send whoami response', {
+            error: err instanceof Error ? err.message : String(err)
           })
-          return
-        }
+        })
+        return
+      }
 
-        // 'whoami' is handled above and returns early, so it won't reach here
+      if (!hasAttachments && isSlashCommand(text)) {
         const parsed = parseSlashCommand(text)
         if (parsed) {
           this.emit('command', {
@@ -222,7 +214,7 @@ class WeChatAdapter extends ChannelAdapter {
           userName: msg.userId,
           text,
           images,
-          files
+          files: files.length > 0 ? files : undefined
         })
       }
     })

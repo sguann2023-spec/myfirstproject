@@ -12,6 +12,6 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/main/services/__tests__/referenceSearch.test.ts', 'src/main/services/__tests__/FileStorage.listDirectory.test.ts']
+    include: ['src/main/services/__tests__/referenceSearch.test.ts', 'src/main/services/__tests__/FileStorage.listDirectory.test.ts', 'src/main/services/__tests__/ReferenceCatalogService.test.ts']
   }
 })

@@ -6,8 +6,11 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, type FileHandle, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { loggerService } from '@logger'
@@ -59,13 +62,19 @@ interface ImageItem {
   hd_size?: number
 }
 
+interface FileItem {
+  file_name?: string
+  media?: CDNMedia
+  aeskey?: string
+}
+
 interface MessageItem {
   type: MessageItemType
   text_item?: { text: string }
   image_item?: ImageItem
   voice_item?: { text?: string }
-  file_item?: { file_name?: string; file_size?: number; media?: CDNMedia; aeskey?: string }
-  video_item?: unknown
+  file_item?: FileItem
+  video_item?: FileItem
   ref_msg?: unknown
 }
 
@@ -89,8 +98,7 @@ export interface IncomingMessage {
   timestamp: Date
   /** Raw image items from WeChat CDN (encrypted, need download+decrypt). */
   _imageItems?: ImageItem[]
-  /** Raw file items from WeChat CDN (encrypted, need download+decrypt). */
-  _fileItems?: Array<{ file_name?: string; file_size?: number; media?: CDNMedia; aeskey?: string }>
+  _fileItems?: FileItem[]
 }
 
 // --------------- Zod response schemas ---------------
@@ -213,8 +221,6 @@ async function cdnDownloadImage(item: ImageItem): Promise<Buffer | null> {
   return aesEcbDecrypt(encrypted, aesKey)
 }
 
-type FileItem = NonNullable<MessageItem['file_item']>
-
 /**
  * Parse a CDNMedia.aes_key into a raw 16-byte AES key.
  *
@@ -247,27 +253,6 @@ function resolveFileAesKey(item: FileItem): Buffer | null {
     return parseAesKey(item.media.aes_key)
   }
   return null
-}
-
-async function cdnDownloadFile(item: FileItem): Promise<Buffer | null> {
-  const encryptQueryParam = item.media?.encrypt_query_param
-  if (!encryptQueryParam) return null
-
-  const aesKey = resolveFileAesKey(item)
-  if (!aesKey) {
-    logger.warn('File item has encrypt_query_param but no AES key')
-    return null
-  }
-
-  const url = `${CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(encryptQueryParam)}`
-  const response = await net.fetch(url, { method: 'GET' })
-
-  if (!response.ok) {
-    return null
-  }
-
-  const encrypted = Buffer.from(await response.arrayBuffer())
-  return aesEcbDecrypt(encrypted, aesKey)
 }
 
 // --------------- CDN upload ---------------
@@ -778,19 +763,22 @@ export class WeixinBot {
     }
   }
 
-  /**
-   * Download and decrypt a file from WeChat CDN.
-   * Returns { data: Buffer, filename: string } or null on failure.
-   */
-  async downloadFile(fileItem: FileItem): Promise<{ data: Buffer; filename: string } | null> {
-    try {
-      const data = await cdnDownloadFile(fileItem)
-      if (!data) return null
-      return { data, filename: fileItem.file_name ?? 'file' }
-    } catch (error) {
-      logger.error('Failed to download WeChat file', error instanceof Error ? error : { error: String(error) })
-      return null
+  async downloadFile(fileItem: FileItem, destination: FileHandle): Promise<void> {
+    const encryptQueryParam = fileItem.media?.encrypt_query_param
+    const aesKey = resolveFileAesKey(fileItem)
+    if (!encryptQueryParam || !aesKey) throw new Error('Missing WeChat attachment download metadata')
+
+    const decipher = createDecipheriv('aes-128-ecb', aesKey, null)
+    const url = `${CDN_BASE_URL}/download?encrypted_query_param=${encodeURIComponent(encryptQueryParam)}`
+    const response = await net.fetch(url, { method: 'GET', signal: AbortSignal.timeout(10 * 60_000) })
+    if (!response.ok || !response.body) {
+      await response.body?.cancel()
+      throw new Error(`WeChat attachment download failed (HTTP ${response.status})`)
     }
+
+    await pipeline(Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>), decipher, async (source) => {
+      for await (const chunk of source) await destination.writeFile(chunk)
+    })
   }
 
   /**
@@ -965,9 +953,20 @@ export class WeixinBot {
       .filter((item) => item.type === MessageItemType.IMAGE && item.image_item?.media?.encrypt_query_param)
       .map((item) => item.image_item!)
 
-    const fileItems = message.item_list
-      .filter((item) => item.type === MessageItemType.FILE && item.file_item?.media?.encrypt_query_param)
-      .map((item) => item.file_item!)
+    const fileItems: FileItem[] = []
+    let videoCount = 0
+    for (const item of message.item_list) {
+      if (item.type === MessageItemType.FILE) {
+        fileItems.push(item.file_item ?? {})
+      } else if (item.type === MessageItemType.VIDEO) {
+        videoCount++
+        const name = item.video_item?.file_name
+        fileItems.push({
+          ...item.video_item,
+          file_name: typeof name === 'string' && name.trim() ? name : `微信视频-${videoCount}.mp4`
+        })
+      }
+    }
 
     return {
       userId: message.from_user_id,
@@ -1056,9 +1055,8 @@ function extractText(items: MessageItem[]): string {
         case MessageItemType.VOICE:
           return item.voice_item?.text ?? '[voice]'
         case MessageItemType.FILE:
-          return ''
         case MessageItemType.VIDEO:
-          return '[video]'
+          return ''
         default:
           return ''
       }

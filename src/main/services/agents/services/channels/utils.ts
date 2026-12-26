@@ -38,5 +38,13 @@ export const FILE_EXTENSION_MIME_MAP: Record<string, string> = {
   txt: 'text/plain',
   csv: 'text/csv',
   md: 'text/markdown',
-  zip: 'application/zip'
+  zip: 'application/zip',
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  aac: 'audio/aac',
+  flac: 'audio/flac'
 }

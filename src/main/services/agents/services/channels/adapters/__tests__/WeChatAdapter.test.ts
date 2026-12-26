@@ -35,6 +35,8 @@ const mockBot = {
   }),
   run: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn(),
+  downloadFile: vi.fn(),
+  downloadImage: vi.fn(),
   send: vi.fn().mockResolvedValue(undefined),
   reply: vi.fn().mockResolvedValue(undefined),
   sendTyping: vi.fn().mockResolvedValue(undefined),
@@ -212,6 +214,30 @@ describe('WeChatAdapter', () => {
       userName: 'user-123',
       text: 'Hello bot'
     })
+  })
+
+  it('keeps images and passes video and audio files as deferred writes', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const messageSpy = vi.fn()
+    adapter.on('message', messageSpy)
+    mockBot.downloadImage.mockResolvedValueOnce('data:image/png;base64,YQ==')
+    const video = { file_name: '微信视频-1.mp4' }
+    const audio = { file_name: '录音.m4a' }
+
+    await messageHandler!({ userId: 'user-123', text: '', _imageItems: [{}], _fileItems: [video, audio] })
+
+    const event = messageSpy.mock.calls[0][0]
+    expect(event.text).toBe('')
+    expect(event.images).toEqual([{ media_type: 'image/png', data: 'YQ==' }])
+    expect(event.files).toEqual([
+      { filename: video.file_name, media_type: 'video/mp4', writeTo: expect.any(Function) },
+      { filename: audio.file_name, media_type: 'audio/mp4', writeTo: expect.any(Function) }
+    ])
+    expect(mockBot.downloadFile).not.toHaveBeenCalled()
+    const destination = {}
+    await event.files[0].writeTo(destination)
+    expect(mockBot.downloadFile).toHaveBeenCalledExactlyOnceWith(video, destination)
   })
 
   it('message handler emits command events for /new', async () => {

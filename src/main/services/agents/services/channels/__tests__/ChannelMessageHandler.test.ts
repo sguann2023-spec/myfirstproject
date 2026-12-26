@@ -1,5 +1,10 @@
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { EventEmitter } from 'events'
+import { getDataPath } from '@main/utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChannelMessageEvent } from '../ChannelAdapter'
 
 import { agentService } from '../../AgentService'
 import { channelService } from '../../ChannelService'
@@ -143,7 +148,7 @@ function createMockAdapter(overrides: Record<string, unknown> = {}) {
  */
 async function handleIncomingAndFlush(
   adapter: ReturnType<typeof createMockAdapter>,
-  message: { chatId: string; userId: string; userName: string; text: string }
+  message: ChannelMessageEvent
 ) {
   const promise = channelMessageHandler.handleIncoming(adapter, message)
   // Advance past the MESSAGE_BATCH_DELAY_MS debounce (10 000 ms)
@@ -616,29 +621,56 @@ describe('ChannelMessageHandler', () => {
     })
   })
 
-  it('persists the attachment display text for a video-only WeChat message', async () => {
+  it('persists streamed video and ordinary files, and cleans up a failed attachment', async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'wechat-channel-files-'))
+    const workDir = path.join(dataDir, 'wechatclaw')
+    vi.mocked(getDataPath).mockReturnValue(dataDir)
     const adapter = createMockAdapter({ channelType: 'wechat' })
     vi.mocked(sessionService.createSession).mockResolvedValue({
-      id: 'wechat-session', agent_id: 'agent-1', accessible_paths: [], configuration: {}
+      id: 'wechat-session', agent_id: 'agent-1', accessible_paths: [workDir], configuration: {}
     } as any)
     vi.mocked(sessionMessageService.createSessionMessage).mockResolvedValue(
       createMockStream([{ type: 'text-delta', text: '视频到了' }]) as any
     )
 
-    await handleIncomingAndFlush(adapter, {
-      chatId: 'chat-1', userId: 'user-1', userName: 'User', text: '',
-      files: [{ filename: '微信视频-1.mp4', data: Buffer.from('v').toString('base64'), media_type: 'video/mp4', size: 1 }]
-    } as any)
+    try {
+      await handleIncomingAndFlush(adapter, {
+        chatId: 'chat-1', userId: 'user-1', userName: 'User', text: '',
+        files: [
+          {
+            filename: 'failed.mp4', media_type: 'video/mp4',
+            writeTo: async (destination) => {
+              await destination.writeFile('partial')
+              throw new Error('connection interrupted')
+            }
+          },
+          { filename: '微信视频-1.mp4', media_type: 'video/mp4', writeTo: (destination) => destination.writeFile('video') },
+          { filename: 'note.txt', media_type: 'text/plain', data: 'bm90ZQ==', size: 4 }
+        ]
+      })
 
-    const displayContent = '📎 微信视频-1.mp4'
-    expect(sessionMessageService.createSessionMessage).toHaveBeenCalledWith(
-      expect.anything(), { content: expect.any(String) }, expect.any(AbortController),
-      { persist: true, displayContent, images: undefined }
-    )
-    expect(broadcastSessionStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
-      type: 'user-message', mainPersisted: true,
-      userMessage: expect.objectContaining({ text: displayContent })
-    }))
+      const dir = path.join(workDir, '.cherry-studio', 'channel-files')
+      const filenames = await readdir(dir)
+      expect(filenames).toHaveLength(2)
+      const videoPath = path.join(dir, filenames.find((name) => name.endsWith('-微信视频-1.mp4'))!)
+      const notePath = path.join(dir, filenames.find((name) => name.endsWith('-note.txt'))!)
+      expect(await readFile(videoPath, 'utf8')).toBe('video')
+      expect(await readFile(notePath, 'utf8')).toBe('note')
+      expect(adapter.sendMessage).toHaveBeenCalledWith('chat-1', '有附件未能保存，请重新发送失败的附件。')
+
+      const displayContent = '📎 微信视频-1.mp4\n📎 note.txt'
+      expect(sessionMessageService.createSessionMessage).toHaveBeenCalledWith(
+        expect.anything(), { content: expect.stringContaining(`- ${videoPath}\n- ${notePath}`) }, expect.any(AbortController),
+        { persist: true, displayContent, images: undefined }
+      )
+      expect(broadcastSessionStreamEvent).toHaveBeenCalledWith(expect.objectContaining({
+        type: 'user-message', mainPersisted: true,
+        userMessage: expect.objectContaining({ text: displayContent })
+      }))
+    } finally {
+      vi.mocked(getDataPath).mockReturnValue('/tmp/channel-data')
+      await rm(dataDir, { recursive: true, force: true })
+    }
   })
 
   it('forces main persistence even if a WeChat stream caller passes rendererIsWatching=true', async () => {

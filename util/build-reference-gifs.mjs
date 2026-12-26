@@ -24,8 +24,8 @@ const argValue = (name, fallback) => {
 }
 const FORCE = process.argv.includes('--force')
 const ONLY = argValue('category', '')
-const MAX_WIDTH = Number(argValue('max-width', '160'))
-const COLORS = Number(argValue('colors', '48'))
+const MAX_WIDTH = Number(argValue('max-width', '240'))
+const COLORS = Number(argValue('colors', '96'))
 const FPS = Number(argValue('fps', '5'))
 const CONCURRENCY = Number(argValue('concurrency', '4'))
 

@@ -1,16 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import {
-  REFERENCE_TABS,
-  buildReferenceInsertText,
-  filterReferenceItems,
-  getReferenceItems,
-  toReferenceItem
+  REFERENCE_GROUPS, REFERENCE_TABS, buildReferenceInsertText, getDefaultTab, getReferenceFilter, getRootTab, toReferenceItem
 } from './referenceCatalog.js';
+import { filterReferenceItems } from '../../../packages/shared/referenceCatalog';
 
 describe('reference catalog', () => {
-  it('keeps the file tab first and exposes every preset tab', () => {
-    expect(REFERENCE_TABS[0]).toBe('files');
-    expect(REFERENCE_TABS).toHaveLength(13);
+  it('keeps the six root tabs and resolves their default categories', () => {
+    expect(REFERENCE_TABS).toEqual(['files', 'text', 'mediaAnimation', 'transition', 'effects', 'beauty']);
+    expect(REFERENCE_TABS.map(getDefaultTab)).toEqual(['files', 'font', 'mediaIn', 'all', 'effect', 'beauty']);
+    expect(REFERENCE_GROUPS.text).toEqual(['font', 'flower', 'textAnimation', 'textTemplate']);
+    expect(REFERENCE_GROUPS.textAnimation).toEqual(['textIn', 'textOut', 'textLoop', 'remocn', 'caption']);
+    for (const tab of [...REFERENCE_GROUPS.text, ...REFERENCE_GROUPS.textAnimation]) expect(getRootTab(tab)).toBe('text');
+    for (const tab of REFERENCE_GROUPS.effects) expect(getRootTab(tab)).toBe('effects');
+  });
+
+  it('keeps UI categories separate from source IDs and filters', () => {
+    expect(getReferenceFilter('textOut')).toEqual({ category: 'textAnimation', animation: 'out' });
+    expect(getReferenceFilter('mediaOut')).toEqual({ category: 'mediaAnimation', animation: 'out' });
+    expect(getReferenceFilter('mediaLoop')).toEqual({ category: 'mediaAnimation', animation: 'loop' });
+    expect(getReferenceFilter('mediaCombo')).toEqual({ category: 'mediaAnimation', animation: 'combo' });
+    expect(getReferenceFilter('all')).toEqual({ category: 'transition' });
+    expect(getReferenceFilter('mask')).toEqual({ category: 'transition', transitionGroup: 'mask' });
+    for (const category of ['remocn', 'caption', 'characterEffect', 'effect']) expect(getReferenceFilter(category)).toEqual({ category });
   });
 
   it('inserts the category label, name and id, with beauty parameters', () => {
@@ -33,6 +44,7 @@ describe('reference catalog', () => {
     expect(item.gifUrl).toBe('file:///tmp/basic.gif');
     expect(item.imageUrl).toBe('');
     expect(item.fontUrl).toBe('');
-    expect(toReferenceItem('color', getReferenceItems({}, 'color')[0], '颜色').insertText).toBe('颜色 纯白（#FFFFFF）');
+    const media = toReferenceItem('mediaAnimation', { id: 'combo:分身', gif: '/tmp/combo%3A%E5%88%86%E8%BA%AB.gif' }, '循环动画');
+    expect(decodeURI(media.gifUrl)).toBe('file:///tmp/combo%3A%E5%88%86%E8%BA%AB.gif');
   });
 });

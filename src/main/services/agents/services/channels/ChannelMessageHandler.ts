@@ -42,6 +42,7 @@ const logger = loggerService.withContext('ChannelMessageHandler')
 const MAX_MESSAGE_LENGTH = 4096
 const TYPING_INTERVAL_MS = 4000
 const WECHAT_BUSY_REPLY = '当前会话正在处理消息，请稍后重新发送。'
+const WECHAT_ATTACHMENT_FAILED_REPLY = '有附件未能保存，请重新发送失败的附件。'
 
 const isWechatSessionBusy = (error: unknown): boolean =>
   !!error && typeof error === 'object' && (error as { code?: unknown }).code === 'WECHAT_SESSION_BUSY'
@@ -247,22 +248,23 @@ export class ChannelMessageHandler {
         }
       }
 
-      // Save files to agent workspace so the agent can read them via the Read tool
-      let filePaths: string[] = []
-      if (message.files && message.files.length > 0 && workDir) {
-        try {
-          filePaths = await this.persistFiles(workDir, message.files)
-          logger.info('Persisted channel files to workspace', {
-            agentId,
-            count: filePaths.length,
-            dir: path.join(workDir, '.cherry-studio', 'channel-files')
-          })
-        } catch (error) {
-          logger.warn('Failed to persist channel files', {
+      const files = message.files ?? []
+      const savedFiles = workDir && files.length > 0 ? await this.persistFiles(workDir, files) : []
+      if (savedFiles.length > 0) {
+        logger.info('Persisted channel files to workspace', {
+          agentId,
+          count: savedFiles.length,
+          dir: path.dirname(savedFiles[0].filePath)
+        })
+      }
+      if (isWechat && files.length > savedFiles.length) {
+        await adapter.sendMessage(message.chatId, WECHAT_ATTACHMENT_FAILED_REPLY).catch((error) => {
+          logger.warn('Failed to send attachment error to WeChat', {
             agentId,
             error: error instanceof Error ? error.message : String(error)
           })
-        }
+        })
+        if (savedFiles.length === 0 && !message.images?.length && !message.text.trim()) return
       }
 
       // Build text with attachment file paths appended so the agent knows where they are saved
@@ -270,14 +272,15 @@ export class ChannelMessageHandler {
       if (imagePaths.length > 0) {
         textWithAttachments += `\n\n[Attached images saved to workspace]\n${imagePaths.map((p) => `- ${p}`).join('\n')}`
       }
-      if (filePaths.length > 0) {
-        textWithAttachments += `\n\n[Attached files saved to workspace]\n${filePaths.map((p) => `- ${p}`).join('\n')}`
+      if (savedFiles.length > 0) {
+        textWithAttachments += `\n\n[Attached files saved to workspace]\n${savedFiles.map(({ filePath }) => `- ${filePath}`).join('\n')}`
       }
 
       // Build display text: append filenames so the user can see them in the UI
       let displayText = message.text
-      if (message.files && message.files.length > 0) {
-        const names = message.files.map((f) => `📎 ${f.filename}`).join('\n')
+      const displayFiles = isWechat ? savedFiles : files
+      if (displayFiles.length > 0) {
+        const names = displayFiles.map((f) => `📎 ${f.filename}`).join('\n')
         displayText = displayText ? `${displayText}\n${names}` : names
       }
 
@@ -1016,25 +1019,42 @@ export class ChannelMessageHandler {
     return paths
   }
 
-  /**
-   * Save files to the agent's workspace so the agent can read them via the Read tool.
-   * Returns the list of absolute file paths written.
-   */
-  private async persistFiles(workDir: string, files: FileAttachment[]): Promise<string[]> {
+  private async persistFiles(
+    workDir: string,
+    files: FileAttachment[]
+  ): Promise<Array<{ filename: string; filePath: string }>> {
     const dir = path.join(workDir, '.cherry-studio', 'channel-files')
-    await fs.mkdir(dir, { recursive: true })
-
-    const paths: string[] = []
-    for (const file of files) {
-      // Prefix with timestamp to avoid collisions, preserve original filename for readability
-      const safeName = file.filename.replace(/[/\\:*?"<>|]/g, '_')
-      const filename = `${Date.now()}-${safeName}`
-      const filePath = path.join(dir, filename)
-      await fs.writeFile(filePath, Buffer.from(file.data, 'base64'))
-      paths.push(filePath)
+    const saved: Array<{ filename: string; filePath: string }> = []
+    try {
+      await fs.mkdir(dir, { recursive: true })
+    } catch (error) {
+      logger.warn('Failed to create channel files directory', { error: String(error) })
+      return saved
     }
 
-    return paths
+    for (const file of files) {
+      const filename = file.filename.replace(/[/\\:*?"<>|\r\n]/g, '_')
+      const filePath = path.join(dir, `${Date.now()}-${randomUUID().slice(0, 8)}-${filename}`)
+      let destination: Awaited<ReturnType<typeof fs.open>> | undefined
+      try {
+        destination = await fs.open(filePath, 'wx', 0o600)
+        try {
+          if ('writeTo' in file) await file.writeTo(destination)
+          else await destination.writeFile(Buffer.from(file.data, 'base64'))
+        } finally {
+          await destination.close()
+        }
+        saved.push({ filename, filePath })
+      } catch (error) {
+        if (destination) {
+          await fs.rm(filePath, { force: true }).catch((cleanupError) => {
+            logger.warn('Failed to remove incomplete channel file', { error: String(cleanupError) })
+          })
+        }
+        logger.warn('Failed to persist channel file', { filename, error: String(error) })
+      }
+    }
+    return saved
   }
 }
 

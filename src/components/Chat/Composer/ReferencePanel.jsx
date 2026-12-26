@@ -1,15 +1,10 @@
 import React from 'react';
-import { Button, Empty, Upload as AntUpload } from 'antd';
+import { Button, Upload as AntUpload } from 'antd';
 import { ChevronRight, File, Folder, FolderOpen, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { ReferenceCategoryList, ReferenceTabBar } from './ReferenceCategoryPanel';
+import { ReferencePanelContent } from './ReferenceCategoryPanel';
 import { usePresetReferences } from './usePresetReferences';
-import {
-  filterReferenceItems,
-  getReferenceItems,
-  toReferenceItem,
-  useReferenceCatalog
-} from './referenceCatalog';
+import { useReferenceCatalog } from './referenceCatalog';
 import {
   filterTreeNodesByQuery,
   loadLocalReferenceTree,
@@ -30,7 +25,7 @@ export function useReferencePanel({ open, query, workspacePath, localFiles = [] 
   const { t } = useTranslation();
   const [tab, setTab] = React.useState('files');
   const presetTab = tab !== 'files';
-  const { catalog } = useReferenceCatalog(open && presetTab);
+  const catalog = useReferenceCatalog(open, tab, query, t);
   const [nodes, setNodes] = React.useState([]);
   const [expandedKeys, setExpandedKeys] = React.useState(() => new Set());
   const [folderStatus, setFolderStatus] = React.useState({});
@@ -104,12 +99,6 @@ export function useReferencePanel({ open, query, workspacePath, localFiles = [] 
     if (!query) return localFiles;
     return localFiles.filter((file) => String(file?.name || '').toLowerCase().includes(query));
   }, [localFiles, query]);
-  const presetItems = React.useMemo(() => (
-    presetTab
-      ? filterReferenceItems(getReferenceItems(catalog, tab), query)
-        .map((item) => toReferenceItem(tab, item, t(`referencePanel.tabs.${tab}`)))
-      : []
-  ), [catalog, presetTab, query, t, tab]);
   // Keyboard order must match the rendered sections: local files, workspace tree, presets.
   const fileItems = React.useMemo(() => {
     const forceExpanded = Boolean(query);
@@ -131,7 +120,7 @@ export function useReferencePanel({ open, query, workspacePath, localFiles = [] 
     }
     return [...filteredLocalFiles, ...workspaceItems, ...presetFiles];
   }, [expandedKeys, filteredLocalFiles, filteredNodes, presetFiles, query, rootKey, rootLabel, workspacePath]);
-  const items = presetTab ? presetItems : fileItems;
+  const items = presetTab ? catalog.items : fileItems;
 
   return {
     query,
@@ -151,13 +140,15 @@ export function useReferencePanel({ open, query, workspacePath, localFiles = [] 
     tab,
     setTab,
     items,
+    catalog,
     loadFolder,
     toggleExpanded,
   };
 }
 
-export default function ReferencePanel({ panel, activeUid, onSelect, onPickFiles, className = '', style }) {
+export default function ReferencePanel({ panel, activeIndex, onActiveIndexChange, onSelect, onPickFiles, className = '', style }) {
   const { t } = useTranslation();
+  const activeUid = panel.items[activeIndex]?.uid;
   const {
     query,
     workspacePath,
@@ -237,14 +228,20 @@ export default function ReferencePanel({ panel, activeUid, onSelect, onPickFiles
 
   return (
     <div
-      className={`chat-panel__skill-mention-panel chat-panel__skill-mention-panel--file-tree ${tab === 'files' ? '' : 'chat-panel__skill-mention-panel--presets'} ${className}`.trim()}
+      className={`chat-panel__skill-mention-panel chat-panel__skill-mention-panel--file-tree ${className}`.trim()}
       style={style}
       onMouseDown={(event) => event.preventDefault()}
     >
-      <ReferenceTabBar activeTab={tab} onChange={setTab} />
-      <div className="chat-panel__skill-mention-list">
-        {tab === 'files' ? (
-          <>
+      <ReferencePanelContent
+        tab={tab}
+        onTabChange={setTab}
+        query={query}
+        items={panel.items}
+        catalog={panel.catalog}
+        activeIndex={activeIndex}
+        onActiveIndexChange={onActiveIndexChange}
+        onSelect={onSelect}
+      >
         {loading ? <div className="chat-panel__skill-mention-empty">{t('referencePanel.loadingFiles')}</div> : null}
         {!loading && error ? <div className="chat-panel__skill-mention-empty">{t('referencePanel.loadFailed', { message: error })}</div> : null}
         <div className="chat-panel__reference-section">
@@ -360,20 +357,7 @@ export default function ReferencePanel({ panel, activeUid, onSelect, onPickFiles
             </button>
           ) : null}
         </div>
-        {!loading && !error && presetFiles.length === 0 && !presets.loading && !presets.error && !workspacePath && filteredLocalFiles.length === 0 ? (
-          <div className="chat-panel__skill-mention-empty chat-panel__skill-mention-empty--upload">
-            <Empty
-              description={query ? t('referencePanel.noMatchingFiles') : t('referencePanel.nothingToReference')}
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              className="chat-panel__skill-mention-empty-state"
-            />
-          </div>
-        ) : null}
-          </>
-        ) : (
-          <ReferenceCategoryList category={tab} query={query} activeUid={activeUid} onSelect={onSelect} />
-        )}
-      </div>
+      </ReferencePanelContent>
     </div>
   );
 }
