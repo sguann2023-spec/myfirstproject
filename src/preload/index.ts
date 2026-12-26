@@ -18,7 +18,7 @@ import type {
 import type { MCPServerLogEntry } from '@shared/config/types'
 import type { ExternalAppInfo } from '@shared/externalApp/types'
 import { IpcChannel } from '@shared/IpcChannel'
-import type { ReferencePage, ReferencePageRequest } from '@shared/referenceCatalog'
+import type { ReferencePage, ReferencePageRequest, ReferencePresetRef, ResolvedReferencePreset } from '@shared/referenceCatalog'
 import type { CustomChatModel, CustomChatProvider, OfficialChatModelPrefs } from '@shared/customChatModels'
 import { createSubscriptionRequests, createSuccessfulRequestCache } from './requestReuse'
 import type { Notification } from '@types'
@@ -147,7 +147,9 @@ const api = {
   },
   getAppInfo: () => appInfoRequests.get(),
   reference: {
-    getCatalog: (request: ReferencePageRequest): Promise<ReferencePage> => ipcRenderer.invoke(IpcChannel.Reference_GetCatalog, request)
+    getCatalog: (request: ReferencePageRequest): Promise<ReferencePage> => ipcRenderer.invoke(IpcChannel.Reference_GetCatalog, request),
+    resolvePresets: (refs: ReferencePresetRef[]): Promise<ResolvedReferencePreset[]> =>
+      ipcRenderer.invoke(IpcChannel.Reference_ResolvePresets, refs)
   },
   getVectcutApiKey: (): Promise<string> => ipcRenderer.invoke(IpcChannel.App_GetVectcutApiKey),
   getDiskInfo: (directoryPath: string): Promise<{ free: number; size: number } | null> =>

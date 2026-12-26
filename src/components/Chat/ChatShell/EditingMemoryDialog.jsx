@@ -1,122 +1,137 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { Input } from 'antd';
+import { EditorContent, useEditor } from '@tiptap/react';
+import { Extension } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
+import { StarterKit } from '@tiptap/starter-kit';
 import { EDITING_MEMORY_MAX_TEXT_LENGTH } from '@shared/editingMemory';
+import { formatPresetMarker } from '@shared/presetMarkers';
 import ReferencePanel, { useReferencePanel } from '../Composer/ReferencePanel';
+import { PresetReference } from '../Composer/PresetReference';
+import { memoryText, plainParagraphs, PresetText } from '../Composer/presetText';
 import { getReferencePanelPosition } from '../Composer/referencePanelPosition';
 import { createLocalReferenceFile, getBaseName, normalizePath, tryGetNativeFilePath } from '../Composer/referenceFiles';
 
-const { TextArea } = Input;
-
 const isWindows = typeof process !== 'undefined' && process.platform === 'win32';
+const memoryKit = StarterKit.configure({
+  bold: false, italic: false, strike: false, underline: false, code: false, link: false,
+  bulletList: false, orderedList: false, listItem: false, listKeymap: false,
+  heading: false, codeBlock: false, blockquote: false, horizontalRule: false, trailingNode: false,
+});
 
-// `#` opens the reference panel only when nothing but a query follows it on the current line.
-const readMention = (text, caret) => {
-  const before = text.slice(0, caret);
-  const lineStart = before.lastIndexOf('\n') + 1;
-  const line = before.slice(lineStart);
-  const hashIndex = line.lastIndexOf('#');
-  if (hashIndex < 0) return null;
-  const query = line.slice(hashIndex + 1);
-  if (/[\s@#]/.test(query)) return null;
-  return { query, start: lineStart + hashIndex, end: caret };
-};
+// The storage limit counts the full notation, not the number of visible chips.
+const MemoryLimit = Extension.create({
+  name: 'memoryLimit',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      filterTransaction: tr => !tr.docChanged || memoryText(tr.doc).length <= EDITING_MEMORY_MAX_TEXT_LENGTH,
+    })];
+  },
+});
 
-// Native textareas don't expose glyph coordinates. Mirror the full text so soft wraps
-// around the trigger match the editor, even when the query is followed by more text.
-const getHashAnchor = (textarea, start) => {
-  const style = window.getComputedStyle(textarea);
-  const mirror = document.createElement('div');
-  mirror.setAttribute('aria-hidden', 'true');
-  Object.assign(mirror.style, {
-    position: 'fixed', top: '0', left: '0', visibility: 'hidden', pointerEvents: 'none',
-    boxSizing: 'border-box', margin: '0', border: '0', overflow: 'hidden',
-    width: `${textarea.clientWidth}px`, height: `${textarea.clientHeight}px`,
-    padding: style.padding, font: style.font, lineHeight: style.lineHeight,
-    letterSpacing: style.letterSpacing, wordSpacing: style.wordSpacing, tabSize: style.tabSize,
-    whiteSpace: style.whiteSpace, overflowWrap: style.overflowWrap, wordBreak: style.wordBreak,
-    textIndent: style.textIndent, textAlign: style.textAlign, direction: style.direction,
-  });
-  const hash = document.createElement('span');
-  hash.textContent = '#';
-  mirror.append(textarea.value.slice(0, start), hash, textarea.value.slice(start + 1));
-  document.body.appendChild(mirror);
-  const glyph = hash.getBoundingClientRect();
-  mirror.remove();
+function readMention({ selection }) {
+  if (!selection.empty) return null;
+  const { $from, from } = selection;
+  const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '\uFFFC');
+  const index = before.lastIndexOf('#');
+  if (index < 0) return null;
+  const query = before.slice(index + 1);
+  if (/[\s@#\uFFFC]/.test(query) || /^[a-f\d]{6}(?:[a-f\d]{2})?(?:\W|$)/i.test(query)) return null;
+  return { query, start: $from.start() + index, end: from };
+}
 
-  const rect = textarea.getBoundingClientRect();
-  const height = parseFloat(style.lineHeight) || glyph.height;
-  const top = rect.top + textarea.clientTop + glyph.top - textarea.scrollTop - (height - glyph.height) / 2;
-  if (rect.height && (top + height <= rect.top || top >= rect.bottom)) return null;
-  return {
-    left: rect.left + textarea.clientLeft + glyph.right - textarea.scrollLeft,
-    top,
-    bottom: top + height,
-  };
-};
-
-const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
+function MemoryEditor({ initialText, workspacePath, onChange }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = React.useState(null);
-  const [saving, setSaving] = React.useState(false);
-  const [error, setError] = React.useState(null);
   const [mention, setMention] = React.useState(null);
   const [pickedFiles, setPickedFiles] = React.useState([]);
   const [panelPosition, setPanelPosition] = React.useState(null);
   const fieldRef = React.useRef(null);
-  const pendingCaretRef = React.useRef(null);
-  const { agentId, sessionId, workspacePath } = scope || {};
-  const editable = status === 'ready' || status === 'empty';
-  const saved = memory?.text ?? '';
-  const value = draft ?? saved;
-  const panelOpen = open && Boolean(mention) && editable;
-  const hashStart = mention?.start;
-  const referenceQuery = String(mention?.query || '').trim().toLowerCase();
-  const panel = useReferencePanel({ open: panelOpen, query: referenceQuery, workspacePath, localFiles: pickedFiles });
-  const itemsRef = React.useRef(panel.items);
-  React.useEffect(() => { itemsRef.current = panel.items; }, [panel.items]);
+  const panel = useReferencePanel({
+    open: Boolean(mention), query: mention?.query.toLowerCase() || '', workspacePath, localFiles: pickedFiles,
+  });
+  const syncMention = (state) => {
+    const next = readMention(state);
+    setMention((previous) => {
+      if (!next) return null;
+      if (previous?.start === next.start && previous.query === next.query) return previous;
+      return { ...next, activeIndex: 0 };
+    });
+  };
 
-  // A newer snapshot is the source of truth and replaces whatever was being typed.
-  React.useEffect(() => {
-    setDraft(null);
-    setError(null);
-  }, [saved]);
+  const insertReference = (item) => {
+    if (!mention || !editor || editor.isDestroyed) return;
+    const marker = formatPresetMarker(item.category, item.id);
+    const path = String(item.sourcePath || '').trim();
+    if (!marker && !path) return;
+    const { start, end } = mention;
+    const { schema, tr } = editor.state;
+    const content = marker
+      ? [schema.nodes.presetReference.create(item), schema.text(' ')]
+      : [schema.text(`${path} `)];
+    editor.view.dispatch(tr.replaceWith(start, end, content).scrollIntoView());
+    editor.view.focus();
+    if (editor.state.doc === tr.doc) setMention(null);
+  };
 
-  React.useEffect(() => {
-    if (!open) return;
-    setPickedFiles([]);
-    setMention(null);
-  }, [open]);
-
-  React.useEffect(() => {
-    if (!mention) return;
-    const itemCount = panel.items.length;
-    // Nothing to select yet; resetting here would loop while the list is still empty.
-    if (itemCount === 0 || mention.activeIndex <= itemCount - 1) return;
-    setMention((previous) => (previous ? { ...previous, activeIndex: 0 } : previous));
-  }, [mention, panel.items.length]);
-
-  React.useEffect(() => {
-    if (!panelOpen) return undefined;
-    const handlePointerDown = (event) => {
-      if (fieldRef.current?.contains(event.target)) return;
+  const handleKeyDown = (_, event) => {
+    if (!mention || !panelPosition || event.isComposing || event.keyCode === 229) return false;
+    const { items } = panel;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setMention(previous => previous && ({ ...previous,
+        activeIndex: items.length ? (previous.activeIndex + step + items.length) % items.length : 0,
+      }));
+      return true;
+    }
+    if ((event.key === 'Enter' || event.key === 'Tab') && items.length) {
+      insertReference(items[mention.activeIndex] || items[0]);
+      return true;
+    }
+    if (event.key === 'Escape') {
       setMention(null);
-    };
-    document.addEventListener('mousedown', handlePointerDown, true);
-    return () => document.removeEventListener('mousedown', handlePointerDown, true);
-  }, [panelOpen]);
+      return true;
+    }
+    return false;
+  };
 
+  const editor = useEditor({
+    extensions: [memoryKit, PresetReference, PresetText.configure({ t, plainOnly: true }), MemoryLimit],
+    content: { type: 'doc', content: plainParagraphs(initialText) },
+    editorProps: {
+      attributes: {
+        class: 'chat-editing-memory-dialog__editor', role: 'textbox', 'aria-multiline': 'true',
+        'aria-label': t('previewTab.editingMemory.title'), 'aria-placeholder': t('previewTab.editingMemory.empty'),
+      },
+      handleKeyDown,
+    },
+    onUpdate: ({ editor: instance }) => {
+      onChange(memoryText(instance.state.doc));
+      syncMention(instance.state);
+    },
+    onSelectionUpdate: ({ editor: instance }) => syncMention(instance.state),
+    onFocus: ({ editor: instance }) => syncMention(instance.state),
+  });
+
+  const setActiveIndex = React.useCallback((activeIndex) => {
+    setMention((previous) => previous && { ...previous, activeIndex });
+  }, []);
+  React.useEffect(() => {
+    if (mention && mention.activeIndex >= panel.items.length && mention.activeIndex !== 0) setActiveIndex(0);
+  }, [mention, panel.items.length, setActiveIndex]);
+
+  const hashStart = mention?.start;
   React.useLayoutEffect(() => {
-    if (!panelOpen) {
+    if (hashStart == null || !editor || editor.isDestroyed) {
       setPanelPosition(null);
       return;
     }
-    const element = fieldRef.current?.querySelector('textarea');
-    if (!element) return;
+    const element = editor.view.dom;
     const updatePosition = () => {
-      const anchor = getHashAnchor(element, hashStart);
-      if (!anchor) {
+      if (editor.isDestroyed || hashStart + 1 > editor.state.doc.content.size) return;
+      const anchor = editor.view.coordsAtPos(hashStart + 1, -1);
+      const field = element.getBoundingClientRect();
+      if (field.height && (anchor.bottom <= field.top || anchor.top >= field.bottom)) {
         setPanelPosition(null);
         return;
       }
@@ -124,45 +139,19 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
         left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8,
       }));
     };
+    const handlePointerDown = (event) => {
+      if (!fieldRef.current?.contains(event.target)) setMention(null);
+    };
     updatePosition();
+    document.addEventListener('mousedown', handlePointerDown, true);
     element.addEventListener('scroll', updatePosition);
     window.addEventListener('resize', updatePosition);
     return () => {
+      document.removeEventListener('mousedown', handlePointerDown, true);
       element.removeEventListener('scroll', updatePosition);
       window.removeEventListener('resize', updatePosition);
     };
-  }, [panelOpen, hashStart, value]);
-
-  const setActiveIndex = React.useCallback((activeIndex) => {
-    setMention((previous) => previous && { ...previous, activeIndex });
-  }, []);
-
-  React.useLayoutEffect(() => {
-    const caret = pendingCaretRef.current;
-    if (caret === null) return;
-    pendingCaretRef.current = null;
-    const element = fieldRef.current?.querySelector('textarea');
-    if (!element) return;
-    element.focus();
-    element.setSelectionRange(caret, caret);
-  }, [value]);
-
-  const syncMention = (element) => {
-    const next = readMention(element.value, element.selectionStart ?? element.value.length);
-    setMention((previous) => {
-      if (!next) return null;
-      const activeIndex = previous?.start === next.start && previous.query === next.query ? previous.activeIndex : 0;
-      return { ...next, activeIndex };
-    });
-  };
-
-  const insertReference = (file) => {
-    const text = String(file?.insertText || file?.sourcePath || '').trim();
-    if (!text || !mention) return;
-    pendingCaretRef.current = mention.start + text.length + 1;
-    setDraft(`${value.slice(0, mention.start)}${text} ${value.slice(mention.end)}`);
-    setMention(null);
-  };
+  }, [editor, hashStart, mention?.query]);
 
   const handlePickFiles = (fileList) => {
     const additions = [];
@@ -171,52 +160,56 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
       if (!sourcePath) continue;
       additions.push(createLocalReferenceFile({
         rootPath: sourcePath,
-        node: { path: sourcePath, name: file?.name || getBaseName(sourcePath), type: 'file' },
-        sourceType: 'local',
-        sourceLabel: '本地文件',
+        node: { path: sourcePath, name: getBaseName(sourcePath), type: 'file' },
+        sourceType: 'local', sourceLabel: '本地文件',
       }));
     }
-    if (additions.length === 0) return;
     setPickedFiles((previous) => {
       const seen = new Set(previous.map((item) => item.uid));
       return [...previous, ...additions.filter((item) => !seen.has(item.uid))];
     });
   };
 
-  const handleKeyDown = (event) => {
-    if (!panelOpen || !panelPosition || event.nativeEvent.isComposing || event.keyCode === 229) return;
-    const items = itemsRef.current;
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      setMention((previous) => (previous
-        ? { ...previous, activeIndex: items.length > 0 ? (previous.activeIndex + 1) % items.length : 0 }
-        : previous));
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      setMention((previous) => (previous
-        ? { ...previous, activeIndex: items.length > 0 ? (previous.activeIndex - 1 + items.length) % items.length : 0 }
-        : previous));
-      return;
-    }
-    if ((event.key === 'Enter' || event.key === 'Tab') && items.length > 0) {
-      event.preventDefault();
-      insertReference(items[mention.activeIndex] || items[0]);
-      return;
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      setMention(null);
-    }
-  };
+  return (
+    <div className="chat-editing-memory-dialog__field" ref={fieldRef}>
+      <EditorContent editor={editor} />
+      <span className="chat-editing-memory-dialog__count">{editor ? memoryText(editor.state.doc).length : initialText.length} / {EDITING_MEMORY_MAX_TEXT_LENGTH}</span>
+      {mention && panelPosition && (
+        <ReferencePanel
+          className="chat-editing-memory-dialog__reference-panel"
+          style={panelPosition}
+          panel={panel}
+          activeIndex={mention.activeIndex}
+          onActiveIndexChange={setActiveIndex}
+          onSelect={insertReference}
+          onPickFiles={handlePickFiles}
+        />
+      )}
+    </div>
+  );
+}
+
+const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
+  const { t } = useTranslation();
+  const [draft, setDraft] = React.useState(null);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const { agentId, sessionId, workspacePath } = scope || {};
+  const editable = status === 'ready' || status === 'empty';
+  const saved = memory?.text ?? '';
+  const value = draft ?? saved;
+
+  // The editor is keyed by the snapshot so AI writes also reset undo history.
+  React.useEffect(() => {
+    setDraft(null);
+    setError(null);
+  }, [saved]);
 
   const close = () => {
     if (saving) return;
     setDraft(null);
     setSaving(false);
     setError(null);
-    setMention(null);
     onClose();
   };
 
@@ -273,36 +266,7 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
         </div>
         <div className="chat-editing-memory-dialog__body">
           {editable ? (
-            <div className="chat-editing-memory-dialog__field" ref={fieldRef}>
-              <TextArea
-                showCount
-                maxLength={EDITING_MEMORY_MAX_TEXT_LENGTH}
-                value={value}
-                placeholder={t('previewTab.editingMemory.empty')}
-                aria-label={t('previewTab.editingMemory.title')}
-                style={{ height: 288, resize: 'none' }}
-                onChange={(event) => {
-                  setDraft(event.target.value);
-                  syncMention(event.target);
-                }}
-                onKeyDown={handleKeyDown}
-                onKeyUp={(event) => {
-                  if (event.key !== 'Escape') syncMention(event.target);
-                }}
-                onClick={(event) => syncMention(event.target)}
-              />
-              {mention && panelPosition ? (
-                <ReferencePanel
-                  className="chat-editing-memory-dialog__reference-panel"
-                  style={panelPosition}
-                  panel={panel}
-                  activeIndex={mention.activeIndex}
-                  onActiveIndexChange={setActiveIndex}
-                  onSelect={insertReference}
-                  onPickFiles={handlePickFiles}
-                />
-              ) : null}
-            </div>
+            <MemoryEditor key={saved} initialText={saved} workspacePath={workspacePath} onChange={setDraft} />
           ) : (
             <p className="chat-editing-memory-dialog__status" role="status">{t(`previewTab.editingMemory.${status}`)}</p>
           )}

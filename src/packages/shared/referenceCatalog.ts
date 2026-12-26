@@ -1,4 +1,5 @@
 export const REFERENCE_PAGE_SIZE = 50
+export const REFERENCE_RESOLVE_BATCH_SIZE = 64
 export const REFERENCE_ANIMATIONS = ['in', 'out', 'loop', 'combo'] as const
 export const REFERENCE_TRANSITION_GROUPS = ['basic', 'motion', 'mask', 'light', 'creative'] as const
 
@@ -24,6 +25,8 @@ export type ReferenceItem = {
 }
 
 export type ReferencePage = { items: ReferenceItem[]; total: number }
+export type ReferencePresetRef = { category: string; id: string }
+export type ResolvedReferencePreset = { category: string } & ReferenceItem
 
 // 非经典转场的 motion 默认是 dissolve。按配方的名称和标签判定，图形揭幕优先于伴随的旋转、平移。
 function getTransitionGroup({ name, tags = [] }: ReferenceItem): typeof REFERENCE_TRANSITION_GROUPS[number] {

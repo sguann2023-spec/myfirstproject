@@ -1,6 +1,9 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TextSelection } from '@tiptap/pm/state';
+import { EditorView } from '@tiptap/pm/view';
+import { memoryText, plainParagraphs } from '../Composer/presetText';
 import WebPagePreview from './WebPagePreview';
 import NewPreviewTab from './NewPreviewTab';
 import InlinePreviewPane from './InlinePreviewPane';
@@ -109,9 +112,10 @@ describe('workspace editing memory on the launcher', () => {
     const promise = new Promise((done) => { resolve = done; });
     return { promise, resolve };
   };
+  const input = () => dialog().querySelector('[role="textbox"]');
+  const readValue = () => memoryText(input().editor.state.doc);
   const setValue = (element, value) => {
-    Object.getOwnPropertyDescriptor(element.constructor.prototype, 'value').set.call(element, value);
-    element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.editor.chain().setContent({ type: 'doc', content: plainParagraphs(value) }).command(({ tr }) => { tr.setSelection(TextSelection.atEnd(tr.doc)); return true; }).run();
   };
   const saveButton = () => [...dialog().querySelectorAll('.chat-editing-memory-dialog__actions button')].at(-1);
   let getEditingMemory;
@@ -121,6 +125,7 @@ describe('workspace editing memory on the launcher', () => {
   const invalidate = () => act(async () => { for (const listener of listeners) listener(); });
 
   beforeEach(() => {
+    vi.spyOn(EditorView.prototype, 'coordsAtPos').mockReturnValue({ left: 120, right: 120, top: 84, bottom: 104 });
     listeners = new Set();
     getEditingMemory = vi.fn().mockResolvedValue(snapshot());
     onEditingMemoryChanged = vi.fn((listener) => {
@@ -205,10 +210,10 @@ describe('workspace editing memory on the launcher', () => {
 
     expect(dialog()).toBeNull();
     await act(async () => card.click());
-    const textarea = dialog().querySelector('textarea');
-    expect(textarea.value).toBe(text);
+    const field = input();
+    expect(readValue()).toBe(text);
     expect(saveButton().disabled).toBe(false);
-    await act(async () => setValue(textarea, '  改写后的记忆  '));
+    await act(async () => setValue(field, '  改写后的记忆  '));
     await act(async () => saveButton().click());
     expect(saveEditingMemory).toHaveBeenCalledExactlyOnceWith('agent-a', 'runtime-a', '改写后的记忆');
     expect(dialog()).toBeNull();
@@ -218,20 +223,85 @@ describe('workspace editing memory on the launcher', () => {
     expect(card.querySelector('.chat-editing-memory__summary').textContent).toBe('改写后的记忆');
   });
 
+  it('previews legacy AI prose in the card and editor, copies markers, and saves the original wording', async () => {
+    const text = '字幕预设测试默认：采用 word-highlight 逐字高亮；字体 Huninn 粉圆（font_id=huninn），白字 #FFFFFF、重点金黄 #F5C451、深色描边 #111827 2px，竖屏 720×1280、30fps、字幕靠下。';
+    const resolvePresets = vi.fn(async () => [
+      { category: 'font', id: 'huninn', name: 'Huninn 粉圆', font: '/fonts/huninn.ttf' },
+      { category: 'caption', id: 'word-highlight', name: '逐字高亮', gif: '/preview/highlight.gif' },
+    ]);
+    vi.stubGlobal('api', { reference: { resolvePresets } });
+    getEditingMemory.mockResolvedValueOnce(snapshot(text));
+    await render(scope);
+    expect(memoryCard().querySelectorAll('.chat-panel__preset-ref-chip')).toHaveLength(2);
+    expect(memoryCard().querySelectorAll('.chat-panel__preset-color')).toHaveLength(3);
+    await act(async () => memoryCard().click());
+    expect(input().querySelectorAll('.chat-panel__preset-ref-chip')).toHaveLength(2);
+    expect(input().querySelectorAll('.chat-panel__preset-color')).toHaveLength(3);
+    expect(readValue()).toBe(text);
+    expect(dialog().querySelector('.chat-editing-memory-dialog__count').textContent).toBe(`${text.length} / 2000`);
+    const editor = input().editor;
+    await act(async () => editor.commands.selectAll());
+    const copy = editor.view.serializeForClipboard(editor.state.selection.content());
+    expect(copy.text).toBe(text.replace('word-highlight 逐字高亮', '[[preset:caption|word-highlight]]').replace('字体 Huninn 粉圆（font_id=huninn）', '[[preset:font|huninn]]'));
+    expect(copy.dom.innerHTML).not.toContain('file:');
+    await act(async () => saveButton().click());
+    expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', text);
+  });
+
+  it('restores pasted markers across lines and refreshed AI snapshots without loading unknown IDs as images', async () => {
+    const hit = { category: 'font', id: 'huninn', name: 'Huninn 粉圆', font: '/fonts/huninn.ttf' };
+    const resolvePresets = vi.fn(async refs => refs.some(item => item.id === hit.id) ? [hit] : []);
+    vi.stubGlobal('api', { reference: { resolvePresets } });
+    await render(scope);
+    await act(async () => memoryCard().click());
+    const text = '第一行 [[preset:font|huninn]]\n\n旧版 [[preset:caption|unknown]]，保留 #F5C451';
+    const paste = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, 'clipboardData', { value: { getData: kind => kind === 'text/plain' ? text : '' } });
+    await act(async () => input().dispatchEvent(paste));
+    expect(paste.defaultPrevented).toBe(true);
+    expect(input().querySelectorAll('.chat-panel__preset-ref-chip')).toHaveLength(1);
+    expect(input().textContent).toContain('[[preset:caption|unknown]]');
+    expect(readValue()).toBe(text);
+    await act(async () => saveButton().click());
+    expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', text);
+    getEditingMemory.mockResolvedValueOnce(snapshot(text));
+    await invalidate();
+    await act(async () => memoryCard().click());
+    expect(input().querySelectorAll('.chat-panel__preset-ref-chip')).toHaveLength(1);
+    expect(readValue()).toBe(text);
+    const changed = '新记忆 [[preset:font|huninn]] 40px';
+    getEditingMemory.mockResolvedValueOnce(snapshot(changed));
+    await invalidate();
+    expect(readValue()).toBe(changed);
+    expect(memoryCard().textContent).toContain('40px');
+    expect(input().querySelector('.chat-panel__preset-ref-chip')).not.toBeNull();
+    expect(saveEditingMemory).toHaveBeenCalledOnce();
+  });
+
+  it('counts complete markers against the 2000 character limit and never cuts one in half', async () => {
+    const text = 'a'.repeat(1995);
+    getEditingMemory.mockResolvedValueOnce(snapshot(text));
+    await render(scope);
+    await act(async () => memoryCard().click());
+    await act(async () => input().editor.commands.insertContent('[[preset:font|huninn]]'));
+    expect(readValue()).toBe(text);
+    expect(dialog().querySelector('.chat-editing-memory-dialog__count').textContent).toBe('1995 / 2000');
+  });
+
   it('opens an editable dialog without content and keeps the draft when saving fails', async () => {
     await render(scope);
     const card = memoryCard();
     expect(card.textContent).toContain('暂无记忆');
     await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
-    expect(dialog().querySelector('textarea').placeholder).toContain('暂无记忆');
+    expect(input().getAttribute('aria-placeholder')).toContain('暂无记忆');
     expect(saveButton().disabled).toBe(true);
-    await act(async () => setValue(dialog().querySelector('textarea'), '新的剪辑习惯'));
+    await act(async () => setValue(input(), '新的剪辑习惯'));
 
     saveEditingMemory.mockResolvedValueOnce({ ok: false, error: 'invalid' });
     await act(async () => saveButton().click());
     expect(saveEditingMemory).toHaveBeenCalledExactlyOnceWith('agent-a', 'runtime-a', '新的剪辑习惯');
     expect(dialog().querySelector('.chat-editing-memory-dialog__error').textContent).toBe('内容不符合要求：不能为空或过长，也不能包含链接。');
-    expect(dialog().querySelector('textarea').value).toBe('新的剪辑习惯');
+    expect(readValue()).toBe('新的剪辑习惯');
 
     saveEditingMemory.mockResolvedValueOnce({ ok: true, changed: true });
     await act(async () => saveButton().click());
@@ -244,28 +314,26 @@ describe('workspace editing memory on the launcher', () => {
     try {
       await render(scope);
       await act(async () => memoryCard().click());
-      const textarea = dialog().querySelector('textarea');
-      textarea.style.lineHeight = '20px';
-      textarea.getBoundingClientRect = () => ({ left: 100, top: 80, bottom: 368, height: 288 });
-      const measure = HTMLSpanElement.prototype.getBoundingClientRect;
-      vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
-        if (this.textContent !== '#' || this.parentElement?.getAttribute('aria-hidden') !== 'true') return measure.call(this);
-        return this.previousSibling?.textContent === '第一行\n第二行'
-          ? { right: 62, top: 26, height: 16 }
-          : { right: 20, top: 6, height: 16 };
+      const field = input();
+      field.getBoundingClientRect = () => ({ left: 100, top: 80, bottom: 368, height: 288 });
+      const coords = vi.mocked(EditorView.prototype.coordsAtPos).mockImplementation(pos => {
+        const left = pos === 2 ? 120 : 162;
+        const top = (pos === 2 ? 84 : 104) - field.scrollTop;
+        return { left, right: left, top, bottom: top + 20 };
       });
       const panel = () => dialog().querySelector('.chat-editing-memory-dialog__reference-panel');
-      await act(async () => setValue(textarea, '#'));
+      await act(async () => setValue(field, '#'));
+      expect(coords).toHaveBeenCalledWith(2, -1);
       expect(panel().style.left).toBe('120px');
       expect(panel().style.top).toBe('110px');
-      await act(async () => setValue(textarea, '第一行\n第二行#'));
+      await act(async () => setValue(field, '第一行\n第二行#'));
       expect(panel().style.left).toBe('162px');
       expect(panel().style.top).toBe('130px');
-      await act(async () => setValue(textarea, '第一行\n第二行#music'));
+      await act(async () => setValue(field, '第一行\n第二行#music'));
       expect(panel().style.left).toBe('162px');
       const scrollTo = (scrollTop) => act(async () => {
-        textarea.scrollTop = scrollTop;
-        textarea.dispatchEvent(new Event('scroll'));
+        field.scrollTop = scrollTop;
+        field.dispatchEvent(new Event('scroll'));
       });
       await scrollTo(20);
       expect(panel().style.top).toBe('110px');
@@ -286,20 +354,20 @@ describe('workspace editing memory on the launcher', () => {
     try {
       await render(scope);
       await act(async () => memoryCard().click());
-      const textarea = dialog().querySelector('textarea');
-      await act(async () => setValue(textarea, '@skill'));
+      const field = input();
+      await act(async () => setValue(field, '@skill'));
       expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
 
-      await act(async () => setValue(textarea, '#music'));
+      await act(async () => setValue(field, '#music'));
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
       const panel = document.querySelector('.chat-editing-memory-dialog__reference-panel');
       expect(panel).not.toBeNull();
       expect(panel.textContent).toContain('工作空间');
       expect(panel.textContent).toContain('music.wav');
 
-      await act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
-      await act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
-      expect(textarea.value).toBe('/workspace-a/music.wav ');
+      await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+      await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+      expect(readValue()).toBe('/workspace-a/music.wav ');
       expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
 
       await act(async () => saveButton().click());
@@ -315,8 +383,8 @@ describe('workspace editing memory on the launcher', () => {
     try {
       await render(scope);
       await act(async () => memoryCard().click());
-      const textarea = dialog().querySelector('textarea');
-      await act(async () => setValue(textarea, '#'));
+      const field = input();
+      await act(async () => setValue(field, '#'));
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
       const panel = document.querySelector('.chat-editing-memory-dialog__reference-panel');
       expect(panel).not.toBeNull();
@@ -333,11 +401,12 @@ describe('workspace editing memory on the launcher', () => {
 
       const row = panel.querySelector('.chat-panel__reference-preset-item');
       await act(async () => row.click());
-      expect(textarea.value).toBe('字体 Huninn 粉圆（huninn） ');
+      expect(readValue()).toBe('[[preset:font|huninn]] ');
+      expect(field.querySelector('.chat-panel__file-ref-label').textContent).toBe('Huninn 粉圆');
       expect(document.querySelector('.chat-editing-memory-dialog__reference-panel')).toBeNull();
 
       await act(async () => saveButton().click());
-      expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', '字体 Huninn 粉圆（huninn）');
+      expect(saveEditingMemory).toHaveBeenCalledWith('agent-a', 'runtime-a', '[[preset:font|huninn]]');
     } finally {
       delete window.api;
     }
@@ -357,14 +426,14 @@ describe('workspace editing memory on the launcher', () => {
     try {
       await render(scope);
       await act(async () => memoryCard().click());
-      const textarea = dialog().querySelector('textarea');
-      await act(async () => setValue(textarea, '#'));
+      const field = input();
+      await act(async () => setValue(field, '#'));
       const panel = dialog().querySelector('.chat-editing-memory-dialog__reference-panel');
       const click = async (label) => act(async () => panel.querySelector(`button[aria-label="${label}"]`).click());
       await click('文字');
       await act(async () => panel.querySelector('.chat-panel__reference-load-more').click());
       expect(getCatalog).toHaveBeenLastCalledWith({ category: 'font', query: '', offset: 50 });
-      await act(async () => setValue(textarea, '#样例'));
+      await act(async () => setValue(field, '#样例'));
       expect(getCatalog).toHaveBeenLastCalledWith({ category: 'font', query: '样例', offset: 0 });
       await click('花字');
       await act(async () => lateSearch.resolve({ items: [{ id: 'old', name: '旧结果' }], total: 1 }));
@@ -388,11 +457,11 @@ describe('workspace editing memory on the launcher', () => {
     try {
       await render(scope);
       await act(async () => memoryCard().click());
-      const textarea = dialog().querySelector('textarea');
-      await act(async () => setValue(textarea, '#'));
+      const field = input();
+      await act(async () => setValue(field, '#'));
       const panel = dialog().querySelector('.chat-editing-memory-dialog__reference-panel');
       const click = async (label) => act(async () => panel.querySelector(`button[aria-label="${label}"]`).click());
-      const press = async (key) => act(async () => textarea.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+      const press = async (key) => act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
       const rows = () => panel.querySelectorAll('.chat-panel__reference-preset-item');
       await click('文字');
       await click('文字动画');
@@ -420,7 +489,7 @@ describe('workspace editing memory on the launcher', () => {
       await press('ArrowUp');
       await press('ArrowUp');
       await press('Enter');
-      expect(textarea.value).toBe('MG动画 MG 97（mg-97） ');
+      expect(readValue()).toBe('[[preset:remocn|mg-97]] ');
     } finally {
       delete window.api;
     }
@@ -431,15 +500,15 @@ describe('workspace editing memory on the launcher', () => {
     try {
       await render(scope);
       await act(async () => memoryCard().click());
-      const textarea = dialog().querySelector('textarea');
-      await act(async () => setValue(textarea, '#test'));
+      const field = input();
+      await act(async () => setValue(field, '#test'));
       for (const key of ['ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp']) {
         const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-        await act(async () => textarea.dispatchEvent(event));
+        await act(async () => field.dispatchEvent(event));
         expect(event.defaultPrevented).toBe(false);
       }
       expect(dialog().querySelector('.chat-panel__reference-footer [aria-selected="true"]').getAttribute('aria-label')).toBe('文件');
-      expect(textarea.value).toBe('#test');
+      expect(readValue()).toBe('#test');
     } finally {
       delete window.api;
     }
@@ -449,7 +518,7 @@ describe('workspace editing memory on the launcher', () => {
     await render();
     await act(async () => memoryCard().click());
     expect(dialog().textContent).toContain('绑定工作空间后');
-    expect(dialog().querySelector('textarea')).toBeNull();
+    expect(input()).toBeNull();
     expect(saveEditingMemory).not.toHaveBeenCalled();
   });
 

@@ -7,9 +7,11 @@ import {
   getReferenceCandidates,
   getReferencePage,
   REFERENCE_ANIMATIONS,
+  REFERENCE_RESOLVE_BATCH_SIZE,
   REFERENCE_TRANSITION_GROUPS,
   type ReferenceItem,
-  type ReferencePage
+  type ReferencePage,
+  type ResolvedReferencePreset
 } from '@shared/referenceCatalog'
 import { z } from 'zod'
 
@@ -48,6 +50,11 @@ const itemSchema = z.object({
   tags: z.array(z.string().min(1).max(100)).max(20).optional()
 })
 
+const presetRefSchema = z.object({
+  category: requestSchema.shape.category,
+  id: itemSchema.shape.id.regex(/^[\p{L}\p{N}_:-]+$/u)
+})
+
 const snapshotSchema = z.object({
   version: z.literal(1),
   categories: z.record(z.string(), z.array(itemSchema).max(5000))
@@ -77,22 +84,25 @@ async function existingFile(directory: string, name: string): Promise<string | u
   return fs.stat(target).then((stat) => (stat.isFile() && stat.size > 0 ? target : undefined), () => undefined)
 }
 
-async function readCategory(
-  resources: string,
-  directory: string,
-  items: z.infer<typeof itemSchema>[],
-  encodeName: boolean
-): Promise<ReferenceItem[]> {
-  const previews = path.join(resources, directory, 'previews')
-  const gifs = path.join(resources, directory, 'gifs')
-  return Promise.all(items.map(async (item) => {
-    const name = encodeName ? encodeURIComponent(item.id) : item.id
-    const [sheet, gif] = await Promise.all([
-      existingFile(previews, `${name}.jpg`),
-      existingFile(gifs, `${name}.gif`)
-    ])
-    return { ...item, ...(sheet ? { sheet } : {}), ...(gif ? { gif } : {}) }
-  }))
+const beautyImages = new Map<string, Promise<string | undefined>>()
+
+async function resolvePreview(resources: string, category: ReferenceCategoryKey, item: ReferenceItem): Promise<ReferenceItem> {
+  if (category === 'font') return item
+  if (category === 'beauty') {
+    const pending = beautyImages.get(item.id) ?? existingFile(path.join(resources, BEAUTY_DIRECTORY, 'previews'), `${item.id}.jpg`)
+    beautyImages.set(item.id, pending)
+    const image = await pending
+    return image ? { ...item, image } : item
+  }
+
+  const directory = path.join(resources, CATEGORY_DIRECTORIES[category])
+  // Media animation IDs contain `:` and Chinese; only the filenames are URL-encoded.
+  const name = category === 'mediaAnimation' ? encodeURIComponent(item.id) : item.id
+  const [sheet, gif] = await Promise.all([
+    existingFile(path.join(directory, 'previews'), `${name}.jpg`),
+    existingFile(path.join(directory, 'gifs'), `${name}.gif`)
+  ])
+  return { ...item, ...(sheet ? { sheet } : {}), ...(gif ? { gif } : {}) }
 }
 
 async function readFonts(resources: string): Promise<ReferenceItem[]> {
@@ -118,16 +128,12 @@ async function readBeauty(resources: string): Promise<ReferenceItem[]> {
   } catch {
     return []
   }
-  return Promise.all(parsed.presets.map(async (preset) => {
-    const image = await existingFile(path.join(directory, 'previews'), `${preset.id}.jpg`)
-    return {
-      id: preset.id,
-      name: preset.name_zh,
-      nameEn: preset.name_en,
-      smooth: preset.smooth,
-      brighten: preset.brighten,
-      ...(image ? { image } : {})
-    }
+  return parsed.presets.map((preset) => ({
+    id: preset.id,
+    name: preset.name_zh,
+    nameEn: preset.name_en,
+    smooth: preset.smooth,
+    brighten: preset.brighten
   }))
 }
 
@@ -135,29 +141,36 @@ let snapshot: Promise<z.infer<typeof snapshotSchema>> | undefined
 let fonts: Promise<ReferenceItem[]> | undefined
 let beauty: Promise<ReferenceItem[]> | undefined
 
-export async function getReferenceCatalog(request: unknown): Promise<ReferencePage> {
-  const params = requestSchema.parse(request)
-  const { category, query, offset } = params
-  const resources = getResourcePath()
-  if (category === 'font') {
-    fonts ??= readFonts(resources)
-    return getReferencePage(await fonts, query, offset)
-  }
-  if (category === 'beauty') {
-    beauty ??= readBeauty(resources)
-    return getReferencePage(await beauty, query, offset)
-  }
-
-  // Cache only searchable metadata. Resolve preview paths for the requested page, never the whole catalog.
+async function getEntries(resources: string, category: ReferenceCategoryKey): Promise<ReferenceItem[]> {
+  if (category === 'font') return fonts ??= readFonts(resources)
+  if (category === 'beauty') return beauty ??= readBeauty(resources)
   snapshot ??= readJson(path.join(resources, SNAPSHOT_FILE), 4 * 1024 * 1024)
     .then((data) => snapshotSchema.parse(data))
     .catch((error) => {
       snapshot = undefined
       throw error
     })
-  const entries = (await snapshot).categories[category] ?? []
-  const candidates = getReferenceCandidates(entries, params)
+  return (await snapshot).categories[category] ?? []
+}
+
+export async function getReferenceCatalog(request: unknown): Promise<ReferencePage> {
+  const params = requestSchema.parse(request)
+  const { category, query, offset } = params
+  const resources = getResourcePath()
+  const candidates = getReferenceCandidates(await getEntries(resources, category), params)
   const { items, total } = getReferencePage(candidates, query, offset)
-  // Media animation IDs contain `:` and Chinese, and their sheets are URL-encoded.
-  return { items: await readCategory(resources, CATEGORY_DIRECTORIES[category], items, category === 'mediaAnimation'), total }
+  return { items: await Promise.all(items.map(item => resolvePreview(resources, category, item))), total }
+}
+
+// Clipboard and memory data supply IDs, never paths. Resolve only exact catalog hits.
+export async function resolveReferencePresets(input: unknown): Promise<ResolvedReferencePreset[]> {
+  const refs = z.array(presetRefSchema).max(REFERENCE_RESOLVE_BATCH_SIZE).parse(input)
+  const resources = getResourcePath()
+  const unique = new Map(refs.map(ref => [`${ref.category}|${ref.id}`, ref]))
+  const matches = await Promise.all([...unique.values()].map(async ({ category, id }) => {
+    const entry = (await getEntries(resources, category)).find(item => item.id === id)
+    if (!entry) return null
+    return { ...await resolvePreview(resources, category, entry), category }
+  }))
+  return matches.filter(match => match !== null)
 }

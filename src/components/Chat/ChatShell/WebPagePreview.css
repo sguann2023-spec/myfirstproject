@@ -437,6 +437,7 @@
 }
 
 .chat-editing-memory__header h2 {
+  margin: 0;
   flex: 1;
   min-width: 0;
   font-size: 14px;
@@ -453,6 +454,7 @@
 
 .chat-editing-memory__summary {
   margin: 8px 0 0;
+  white-space: pre-wrap;
   color: #888;
   font-size: 12px;
   line-height: 1.5;
@@ -530,13 +532,57 @@
   margin: 0 0 34px;
 }
 
-/* The memory field keeps the same border in every state; focusing must not recolor it. */
-.chat-editing-memory-dialog__field .ant-input,
-.chat-editing-memory-dialog__field .ant-input:hover,
-.chat-editing-memory-dialog__field .ant-input:focus,
-.chat-editing-memory-dialog__field .ant-input-focused {
-  border-color: #d9d9d9;
-  box-shadow: none;
+.chat-editing-memory-dialog__editor {
+  height: 288px;
+  box-sizing: border-box;
+  padding: 6px 11px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  outline: none;
+  background: #fff;
+  color: #222;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.65;
+  cursor: text;
+  user-select: text;
+}
+
+.chat-editing-memory-dialog__editor p {
+  margin: 0;
+}
+
+.chat-editing-memory-dialog__editor:has(> p:only-child > br.ProseMirror-trailingBreak:only-child)::before {
+  content: attr(aria-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: #aaa;
+}
+
+.chat-editing-memory-dialog__count {
+  position: absolute;
+  right: 0;
+  color: #888;
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.chat-editing-memory__summary .chat-panel__preset-ref-chip {
+  vertical-align: middle;
+  max-width: 100%;
+  margin-inline: 2px;
+}
+
+.chat-editing-memory__summary .chat-panel__reference-preset-thumb,
+.chat-editing-memory__summary .chat-panel__reference-preset-font {
+  height: 18px;
+  flex-basis: 22px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .chat-editing-memory-dialog__reference-panel.chat-panel__skill-mention-panel {

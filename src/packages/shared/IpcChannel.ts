@@ -194,6 +194,7 @@ export enum IpcChannel {
 
   // # 引用面板的可选预设目录
   Reference_GetCatalog = 'reference:get-catalog',
+  Reference_ResolvePresets = 'reference:resolve-presets',
 
   // Feishu channel
   Feishu_QrLogin = 'feishu:qr-login',

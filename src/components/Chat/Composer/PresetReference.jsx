@@ -2,21 +2,27 @@ import React from 'react';
 import { Node } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer } from '@tiptap/react';
 import { PresetPreview, PresetThumbnail } from './PresetPreview';
+import { presetClipboardText } from './presetText';
+
+export function PresetChip({ item }) {
+  return (
+    <PresetPreview item={item} placement="top">
+      <span className="chat-panel__file-ref-chip chat-panel__preset-ref-chip">
+        <PresetThumbnail item={item} compact />
+        <span className="chat-panel__file-ref-label">{item.name}</span>
+      </span>
+    </PresetPreview>
+  );
+}
 
 function PresetReferenceView({ node, selected }) {
-  const item = node.attrs;
   return (
     <NodeViewWrapper
       as="span"
       contentEditable={false}
       className={`chat-panel__file-ref-node${selected ? ' is-selected' : ''}`}
     >
-      <PresetPreview item={item} placement="top">
-        <span className="chat-panel__file-ref-chip chat-panel__preset-ref-chip">
-          <PresetThumbnail item={item} compact />
-          <span className="chat-panel__file-ref-label">{item.name}</span>
-        </span>
-      </PresetPreview>
+      <PresetChip item={node.attrs} />
     </NodeViewWrapper>
   );
 }
@@ -34,6 +40,7 @@ export const PresetReference = Node.create({
       id: { default: '' },
       name: { default: '' },
       insertText: { default: '' },
+      sourceText: { default: '' },
       fontUrl: { default: '' },
       tags: { default: [] },
       imageUrl: { default: '' },
@@ -44,7 +51,7 @@ export const PresetReference = Node.create({
 
   // Keep local preview paths in the editor document only, never in clipboard HTML.
   renderHTML({ node }) {
-    return ['span', node.attrs.insertText];
+    return ['span', presetClipboardText(node.attrs)];
   },
 
   renderText({ node }) {

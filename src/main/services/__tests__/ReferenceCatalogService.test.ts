@@ -1,14 +1,16 @@
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
-import { getReferenceCatalog } from '../ReferenceCatalogService'
+import { getReferenceCatalog, resolveReferencePresets } from '../ReferenceCatalogService'
 import { getReferenceCandidates, REFERENCE_ANIMATIONS, REFERENCE_TRANSITION_GROUPS } from '@shared/referenceCatalog'
 import { categories } from '../../../../resources/reference-catalog.json'
 
 const { stat, readFile, loadCaptionFonts } = vi.hoisted(() => ({
   stat: vi.fn(async (_file: string) => ({ isFile: () => true, size: 100 })),
   readFile: vi.fn(),
-  loadCaptionFonts: vi.fn(async () => [])
+  loadCaptionFonts: vi.fn(async () => [
+    { id: 'cjk', family: 'CJK Sans', filePath: '/fonts/cjk.otf', group: 'CJK', category: 'Sans' }
+  ])
 }))
 
 vi.mock('node:fs/promises', () => ({ default: { stat, readFile } }))
@@ -22,6 +24,8 @@ readFile.mockResolvedValue(JSON.stringify({
   version: 1,
   categories: {
     effect: effects.flatMap((item, i) => [{ id: `skip-${i}`, name: 'Blur' }, item]),
+    caption: [{ id: 'fx-52', name: 'Caption' }],
+    mediaAnimation: [{ id: 'combo:分身', name: '分身', tags: ['loop'] }],
     textAnimation: [
       { id: 'a-exit', name: 'Bounce', tags: ['out'] },
       { id: 'a-repeat', name: 'Bounce', tags: ['loop'] },
@@ -82,6 +86,26 @@ describe('getReferenceCatalog', () => {
     expect(groups.every(group => group.length > 0)).toBe(true)
     expect(groups.flat().map(item => item.id).sort()).toEqual(all.map(item => item.id).sort())
     expect(groups[2].some(item => item.name === '圆形分割_II')).toBe(true)
+  })
+
+  it('restores only exact category/ID pairs without fetching unrelated preview files', async () => {
+    stat.mockClear()
+    const items = await resolveReferencePresets([
+      { category: 'effect', id: 'fx-52' }, { category: 'effect', id: 'fx-52' },
+      { category: 'caption', id: 'fx-52' }, { category: 'caption', id: 'fx-5' },
+      { category: 'mediaAnimation', id: 'combo:分身' }, { category: 'font', id: 'cjk' }
+    ])
+    expect(items.map(item => item.name)).toEqual(['Glow 52', 'Caption', '分身', 'CJK Sans'])
+    expect(items[2].gif).toContain(encodeURIComponent('combo:分身'))
+    expect(items[3].font).toBe('/fonts/cjk.otf')
+    expect(stat.mock.calls.filter(([file]) => /\.(jpg|gif)$/.test(file))).toHaveLength(6)
+  })
+
+  it('bounds marker lookups and rejects arbitrary resource paths', async () => {
+    await expect(resolveReferencePresets(Array(65).fill({ category: 'font', id: 'cjk' }))).rejects.toThrow()
+    await expect(resolveReferencePresets([{ category: 'effect', id: '../other' }])).rejects.toThrow()
+    await expect(resolveReferencePresets([{ category: '__proto__', id: 'fx-52' }])).rejects.toThrow()
+    expect(await resolveReferencePresets([{ category: 'beauty', id: 'unknown' }])).toEqual([])
   })
 
   it.each(['unknown', '__proto__', 'constructor'])('rejects invalid category %s', async category => {

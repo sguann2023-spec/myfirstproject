@@ -5,7 +5,7 @@ import {
   editingMemoryStore,
   type EditingMemoryStore
 } from '@main/services/EditingMemoryService'
-import { EDITING_MEMORY_MAX_TEXT_LENGTH } from '@shared/editingMemory'
+import { EDITING_MEMORY_PRESET_FORMAT, EDITING_MEMORY_PRESET_GUIDANCE } from '@shared/editingMemory'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Tool } from '@modelcontextprotocol/sdk/types.js'
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js'
@@ -18,7 +18,8 @@ const MEMORY_TOOL: Tool = {
   description: [
     'Read and update the single editing memory shared across this workspace: the reusable editing strategy for future videos, not a record of the current one.',
     '`read` returns the current memory. `write` replaces the whole memory: start from the current memory, merge the new or corrected detail, and drop what the user retracted. `clear` empties it when the user asks to forget everything.',
-    `Write one line per aspect as a reusable rule with its exact values (fonts, sizes, colors, thresholds, gains, template ids, placement, workflow steps, local asset file names), and keep it concise and de-duplicated within ${EDITING_MEMORY_MAX_TEXT_LENGTH} characters.`,
+    'Write one line per aspect as a reusable rule with its exact values (fonts, sizes, colors, thresholds, gains, template ids, placement, workflow steps, local asset file names), and keep it concise and de-duplicated.',
+    EDITING_MEMORY_PRESET_GUIDANCE,
     'Drop what only describes the current video, such as its copy, the list of title cards made for it, or its file names.',
     'Exclude secrets, links and unrelated content.'
   ].join(' '),
@@ -28,7 +29,10 @@ const MEMORY_TOOL: Tool = {
     type: 'object',
     properties: {
       action: { type: 'string', enum: ['read', 'write', 'clear'] },
-      text: { type: 'string', description: 'The complete memory after this update' }
+      text: {
+        type: 'string',
+        description: `The complete memory after this update, with preset references as ${EDITING_MEMORY_PRESET_FORMAT}.`
+      }
     },
     required: ['action'],
     additionalProperties: false

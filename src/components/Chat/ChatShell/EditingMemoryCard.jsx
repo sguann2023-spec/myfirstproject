@@ -2,6 +2,7 @@ import React from 'react';
 import dayjs from 'dayjs';
 import { useTranslation } from 'react-i18next';
 import EditingMemoryDialog from './EditingMemoryDialog';
+import MemorySummary from './MemorySummary';
 import writePenIcon from './write-pen.svg';
 
 const EditingMemoryCard = ({ scope, pending = false }) => {
@@ -88,7 +89,7 @@ const EditingMemoryCard = ({ scope, pending = false }) => {
               </time>
             ) : null}
             {status === 'ready' ? (
-              <p className="chat-editing-memory__summary">{text}</p>
+              <MemorySummary text={text} />
             ) : (
               <p className="chat-editing-memory__summary" role="status">{t(`previewTab.editingMemory.${status}`)}</p>
             )}

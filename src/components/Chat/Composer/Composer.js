@@ -64,6 +64,7 @@ import {
 } from './referenceFiles';
 import { ReferencePanelContent } from './ReferenceCategoryPanel';
 import { PresetReference } from './PresetReference';
+import { PresetText } from './presetText';
 import { getReferencePanelPosition } from './referencePanelPosition';
 import { useReferenceCatalog } from './referenceCatalog';
 import {
@@ -1746,7 +1747,8 @@ const getActiveMentionStateFromSelection = (selection) => {
 
   const symbol = blockTextBeforeCursor.charAt(triggerIndex);
   const query = blockTextBeforeCursor.slice(triggerIndex + 1);
-  if (/[\s@#]/.test(query) || (symbol === '@' && /[,!?;:，。！？；：]/.test(query))) {
+  if (symbol === '#' && /^[a-f\d]{6}(?:[a-f\d]{2})?(?:\W|$)/i.test(query)) return null;
+  if (/[\s@#\uFFFC]/.test(query) || (symbol === '@' && /[,!?;:，。！？；：]/.test(query))) {
     return null;
   }
 
@@ -3099,6 +3101,7 @@ const Composer = ({
       digitalHumanMotionPlaceholderExtension,
       fileReferenceExtension,
       PresetReference,
+      PresetText.configure({ t }),
     ],
     editorProps: {
       attributes: {
