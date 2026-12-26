@@ -46,7 +46,7 @@ function rehydrateQueueDraft(snapshot, item, buildDocument) {
   let document = visit(snapshot.document);
   // Some older snapshots contain only the attachment cards, while the editable
   // #filename reference was serialized separately. Do not restore an empty editor.
-  const hasContent = node => Boolean(node.text || node.type === 'fileReference' || node.content?.some(hasContent));
+  const hasContent = node => Boolean(node.text || node.type === 'fileReference' || node.type === 'presetReference' || node.content?.some(hasContent));
   if (!hasContent(document) && item.text) document = buildDocument(item.text);
   return { ...snapshot, document, files, uploads };
 }

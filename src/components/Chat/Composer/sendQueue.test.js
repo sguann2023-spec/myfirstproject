@@ -12,6 +12,13 @@ describe('queue draft restoration', () => {
     expect(restoreQueueComposerDraft({ options: { composerDraft: snapshot } }, build, x => x)).toEqual(snapshot);
     expect(build).not.toHaveBeenCalled();
   });
+  it('keeps a preset-only draft rich without creating an attachment', () => {
+    const attrs = { category: 'beauty', name: '磨皮提亮', imageUrl: 'file:///preview.jpg', insertText: '美颜 磨皮提亮（smooth 0.6，brighten 0.45）' };
+    const snapshot = { document: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'presetReference', attrs }] }] }, files: [], uploads: [] };
+    const build = vi.fn();
+    expect(restoreQueueComposerDraft({ text: attrs.insertText, options: { composerDraft: snapshot } }, build, x => x)).toEqual(snapshot);
+    expect(build).not.toHaveBeenCalled();
+  });
   it('hydrates legacy video links once, preserves web links and reuses preview identities', () => {
     const file = { uid: 'v', url: 'file:///clip.mp4', fileType: 'video/mp4' };
     const draft = restoreQueueComposerDraft({ text: '[clip.mp4](file:///clip.mp4) [clip.mp4](file:///clip.mp4) [web](https://example.com)', options: { imageAttachmentPreviews: [file] } }, buildDocument, x => x);

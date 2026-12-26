@@ -239,6 +239,45 @@ describe('workspace editing memory on the launcher', () => {
     expect(dialog()).toBeNull();
   });
 
+  it('anchors the # panel after the trigger glyph, follows wrapping and hides it when scrolled away', async () => {
+    window.api = { file: { listDirectory: vi.fn(async () => []) } };
+    try {
+      await render(scope);
+      await act(async () => memoryCard().click());
+      const textarea = dialog().querySelector('textarea');
+      textarea.style.lineHeight = '20px';
+      textarea.getBoundingClientRect = () => ({ left: 100, top: 80, bottom: 368, height: 288 });
+      const measure = HTMLSpanElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLSpanElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+        if (this.textContent !== '#' || this.parentElement?.getAttribute('aria-hidden') !== 'true') return measure.call(this);
+        return this.previousSibling?.textContent === '第一行\n第二行'
+          ? { right: 62, top: 26, height: 16 }
+          : { right: 20, top: 6, height: 16 };
+      });
+      const panel = () => dialog().querySelector('.chat-editing-memory-dialog__reference-panel');
+      await act(async () => setValue(textarea, '#'));
+      expect(panel().style.left).toBe('120px');
+      expect(panel().style.top).toBe('110px');
+      await act(async () => setValue(textarea, '第一行\n第二行#'));
+      expect(panel().style.left).toBe('162px');
+      expect(panel().style.top).toBe('130px');
+      await act(async () => setValue(textarea, '第一行\n第二行#music'));
+      expect(panel().style.left).toBe('162px');
+      const scrollTo = (scrollTop) => act(async () => {
+        textarea.scrollTop = scrollTop;
+        textarea.dispatchEvent(new Event('scroll'));
+      });
+      await scrollTo(20);
+      expect(panel().style.top).toBe('110px');
+      await scrollTo(60);
+      expect(panel()).toBeNull();
+      await scrollTo(0);
+      expect(panel().style.top).toBe('130px');
+    } finally {
+      delete window.api;
+    }
+  });
+
   it('opens the # reference panel and inserts the selected full path', async () => {
     const listDirectory = vi.fn(async (_root, options) => (
       options?.referenceSearch ? ['music.wav'] : [{ name: 'music.wav', path: 'music.wav', type: 'file' }]

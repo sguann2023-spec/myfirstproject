@@ -85,6 +85,7 @@ export const buildReferenceInsertText = (category, item, label) => {
 
 export const toReferenceItem = (category, item, label) => ({
   ...item,
+  category,
   uid: `reference:${category}:${item.id}`,
   insertText: buildReferenceInsertText(category, item, label),
   sheetUrl: item.sheet ? createLocalFileUrl(item.sheet) : '',

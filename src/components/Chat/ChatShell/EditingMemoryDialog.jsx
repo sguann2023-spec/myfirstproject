@@ -48,6 +48,7 @@ const getHashAnchor = (textarea, start) => {
   const rect = textarea.getBoundingClientRect();
   const height = parseFloat(style.lineHeight) || glyph.height;
   const top = rect.top + textarea.clientTop + glyph.top - textarea.scrollTop - (height - glyph.height) / 2;
+  if (rect.height && (top + height <= rect.top || top >= rect.bottom)) return null;
   return {
     left: rect.left + textarea.clientLeft + glyph.right - textarea.scrollLeft,
     top,
@@ -114,14 +115,23 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
     const element = fieldRef.current?.querySelector('textarea');
     if (!element) return;
     const updatePosition = () => {
-      setPanelPosition(getReferencePanelPosition(element.getBoundingClientRect(), {
+      const anchor = getHashAnchor(element, hashStart);
+      if (!anchor) {
+        setPanelPosition(null);
+        return;
+      }
+      setPanelPosition(getReferencePanelPosition(anchor, {
         left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8,
       }));
     };
     updatePosition();
+    element.addEventListener('scroll', updatePosition);
     window.addEventListener('resize', updatePosition);
-    return () => window.removeEventListener('resize', updatePosition);
-  }, [panelOpen]);
+    return () => {
+      element.removeEventListener('scroll', updatePosition);
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [panelOpen, hashStart, value]);
 
   const setActiveIndex = React.useCallback((activeIndex) => {
     setMention((previous) => previous && { ...previous, activeIndex });
@@ -174,7 +184,7 @@ const EditingMemoryDialog = ({ open, onClose, scope, status, memory }) => {
   };
 
   const handleKeyDown = (event) => {
-    if (!panelOpen || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!panelOpen || !panelPosition || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const items = itemsRef.current;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
