@@ -135,6 +135,47 @@ describe('FileStorage typed shallow directory pagination', () => {
   })
 })
 
+describe('FileStorage external path copies', () => {
+  it('copies a file and a whole folder without changing the sources', async () => {
+    const root = await fixture()
+    const workspace = path.join(root, 'Zoo')
+    const sourceFile = path.join(root, 'a.txt')
+    const sourceFolder = path.join(root, 'AppDir')
+    await fs.mkdir(path.join(sourceFolder, '子目录'))
+    await fs.writeFile(path.join(sourceFolder, '子目录', '素材.txt'), 'nested')
+
+    const copiedFile = path.join(workspace, 'a.txt')
+    const copiedFolder = path.join(workspace, '素材')
+    await fileStorage.copyExternalPath(event, sourceFile, copiedFile)
+    await fileStorage.copyExternalPath(event, sourceFolder, copiedFolder)
+
+    expect(await fs.readFile(copiedFile, 'utf8')).toBe('content-only-needle')
+    expect(await fs.readFile(path.join(copiedFolder, '子目录', '素材.txt'), 'utf8')).toBe('nested')
+    expect(await fs.readFile(sourceFile, 'utf8')).toBe('content-only-needle')
+    expect(await fs.readFile(path.join(sourceFolder, '子目录', '素材.txt'), 'utf8')).toBe('nested')
+  })
+
+  it('does not overwrite a file or merge into an existing folder', async () => {
+    const root = await fixture()
+    const existingFile = path.join(root, 'a.txt')
+    const existingFolder = path.join(root, 'Zoo')
+    await expect(fileStorage.copyExternalPath(event, path.join(root, 'AppDir', 'nested-app.txt'), existingFile))
+      .rejects.toMatchObject({ code: 'EEXIST' })
+    await expect(fileStorage.copyExternalPath(event, path.join(root, 'AppDir'), existingFolder))
+      .rejects.toMatchObject({ code: 'EEXIST' })
+    expect(await fs.readFile(existingFile, 'utf8')).toBe('content-only-needle')
+    expect(await fs.readdir(existingFolder)).toEqual([])
+  })
+
+  it('cleans up a failed directory copy into itself', async () => {
+    const root = await fixture()
+    const sourceFolder = path.join(root, 'AppDir')
+    const target = path.join(sourceFolder, 'copy')
+    await expect(fileStorage.copyExternalPath(event, sourceFolder, target)).rejects.toThrow()
+    expect(await fs.readdir(sourceFolder)).toEqual(['nested-app.txt'])
+  })
+})
+
 async function workspaceFixture() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'file-storage-wechat-'))
   roots.push(root)

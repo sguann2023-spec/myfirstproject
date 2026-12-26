@@ -52,15 +52,15 @@ vi.mock('@main/services/WindowService', () => ({
 }))
 
 import { IpcChannel } from '../../../packages/shared/IpcChannel'
-import SeedAudioServer from '../seed-audio'
+import SoundServer from '../sound'
 
-type SeedAudioServerInstance = InstanceType<typeof SeedAudioServer>
+type SoundServerInstance = InstanceType<typeof SoundServer>
 
 function createServer() {
-  return new SeedAudioServer()
+  return new SoundServer()
 }
 
-async function callTool(server: SeedAudioServerInstance, args: Record<string, unknown>, name = 'generate_seed_audio') {
+async function callTool(server: SoundServerInstance, args: Record<string, unknown>, name = 'generate_seed_audio') {
   const handlers = (server.mcpServer.server as any)._requestHandlers
   const callToolHandler = handlers?.get('tools/call')
   if (!callToolHandler) {
@@ -69,7 +69,7 @@ async function callTool(server: SeedAudioServerInstance, args: Record<string, un
   return callToolHandler({ method: 'tools/call', params: { name, arguments: args } }, {})
 }
 
-async function listTools(server: SeedAudioServerInstance) {
+async function listTools(server: SoundServerInstance) {
   const handlers = (server.mcpServer.server as any)._requestHandlers
   const listHandler = handlers?.get('tools/list')
   if (!listHandler) {
@@ -108,7 +108,7 @@ describe.each(submissionCases)('Seed Audio model for $name', ({ name, args, endp
   ])('submits canonical 1.5 for %s', async (_label, modelArg) => {
     mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token' }))
       .mockResolvedValueOnce(mockJsonResponse({ success: true }))
-    const server = new SeedAudioServer({ external })
+    const server = new SoundServer({ external })
     const reply = await callTool(server, { ...args, ...modelArg }, name)
     expect(reply.isError).not.toBe(true)
     if (external) {
@@ -125,14 +125,14 @@ describe.each(submissionCases)('Seed Audio model for $name', ({ name, args, endp
 
   it.each(['seed-audio-2.0', 'unrecognized', 1.5, false, { name: 'seed-audio-1.5' }, ['seed-audio-1.5']]
     .map(model => ({ model })))('rejects $model before any network call', async ({ model }) => {
-    const reply = await callTool(new SeedAudioServer({ external }), { ...args, model }, name)
+    const reply = await callTool(new SoundServer({ external }), { ...args, model }, name)
     expect(reply.isError).toBe(true)
     expect(reply.content[0].text).toMatch(/model/i)
     expect(mockNetFetch).not.toHaveBeenCalled()
   })
 })
 
-describe('SeedAudioServer', () => {
+describe('SoundServer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockSend.mockReset()
@@ -145,7 +145,7 @@ describe('SeedAudioServer', () => {
     mockNetFetch
       .mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token', expires_in: 3600 }))
       .mockResolvedValueOnce(mockJsonResponse(result))
-    return callTool(new SeedAudioServer({ runtimeSessionId }), { prompt: '  actual request prompt  ' })
+    return callTool(new SoundServer({ runtimeSessionId }), { prompt: '  actual request prompt  ' })
   }
 
   it('saves actual seed output before returning its local path', async () => {
@@ -156,7 +156,7 @@ describe('SeedAudioServer', () => {
       mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token', expires_in: 3600 }))
         .mockResolvedValueOnce(mockJsonResponse({ success: true, url: 'https://example.com/generated.wav' }))
         .mockResolvedValueOnce(new Response('seed-bytes'))
-      const result = JSON.parse((await callTool(new SeedAudioServer({ runtimeSessionId: 'seed', workspaceRoot: root }), { prompt: 'hello' })).content[0].text)
+      const result = JSON.parse((await callTool(new SoundServer({ runtimeSessionId: 'seed', workspaceRoot: root }), { prompt: 'hello' })).content[0].text)
       expect(result.file_path).toBe(result.filePath)
       expect(await fs.readFile(result.filePath, 'utf8')).toBe('seed-bytes')
       expect(path.basename(path.dirname(result.filePath))).toBe('artifact')
@@ -166,7 +166,7 @@ describe('SeedAudioServer', () => {
   })
 
   it('restores seed task saving without generating again', async () => {
-    const server = new SeedAudioServer({ external: true, runtimeSessionId: 'seed', workspaceRoot: '/workspace' })
+    const server = new SoundServer({ external: true, runtimeSessionId: 'seed', workspaceRoot: '/workspace' })
     const result = { success: true, url: 'https://example.com/generated.wav', saveError: 'old save error' }
     ;(server as any).tasks.set('restored', { status: 'completed', updatedAt: Date.now(), result })
     vi.mocked(saveArtifactFile).mockResolvedValueOnce('/workspace/artifact/restored.wav')
@@ -242,13 +242,13 @@ describe('SeedAudioServer', () => {
     mockNetFetch
       .mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token', expires_in: 3600 }))
       .mockResolvedValueOnce(mockJsonResponse({ error: 'failed' }, false, 500))
-    const result = await callTool(new SeedAudioServer({ runtimeSessionId: 'session-seed' }), { prompt: 'test' })
+    const result = await callTool(new SoundServer({ runtimeSessionId: 'session-seed' }), { prompt: 'test' })
     expect(result.isError).toBe(true)
     expect(mockSend).not.toHaveBeenCalled()
   })
 
   it('retains external mode compatibility with runtime options', async () => {
-    const result = await listTools(new SeedAudioServer({ external: true, runtimeSessionId: 'session-seed' }))
+    const result = await listTools(new SoundServer({ external: true, runtimeSessionId: 'session-seed' }))
     expect(result.tools.map((tool: any) => tool.name)).toEqual(['submit', 'task_status'])
     expect(result.tools[0].description).toContain('digital human/avatar videos')
     expect(result.tools[0].description).toContain('task_status for the generated audio url')
@@ -268,7 +268,7 @@ describe('SeedAudioServer', () => {
   })
 
   it.each([false, true])('exposes optional creative prompt guidance (external: %s)', async (external) => {
-    const { tools } = await listTools(new SeedAudioServer({ external }))
+    const { tools } = await listTools(new SoundServer({ external }))
     const generation = tools.find((tool: any) => tool.name === (external ? 'submit' : 'generate_seed_audio'))
 
     expect(generation.description).toContain('Optional prompt guidance')
@@ -525,7 +525,7 @@ describe('SeedAudioServer', () => {
     const billing = { project_id: '594', resource_amount: 60.125, consume: 72.15 }
     mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token' }))
       .mockResolvedValueOnce(mockJsonResponse({ success: true, tracks, billing, duration_seconds: 60 }))
-    const reply = await callTool(new SeedAudioServer({ runtimeSessionId: 'separate' }), {
+    const reply = await callTool(new SoundServer({ runtimeSessionId: 'separate' }), {
       audioUrl: 'https://example.com/mix.wav', prompt: 'Separate voice and background'
     }, 'separate_seed_audio')
     expect(mockNetFetch.mock.calls[1][0]).toBe('https://open.vectcut.com/llm/tts/seed_audio/separate')
@@ -566,18 +566,18 @@ describe('SeedAudioServer', () => {
 })
 
 
-describe('SeedAudioServer external', () => {
-  const invoke = (server: SeedAudioServerInstance, name: string, args: Record<string, unknown>) =>
+describe('SoundServer external', () => {
+  const invoke = (server: SoundServerInstance, name: string, args: Record<string, unknown>) =>
     (server.mcpServer.server as any)._requestHandlers.get('tools/call')({ method: 'tools/call', params: { name, arguments: args } }, {})
   beforeEach(() => vi.resetAllMocks())
   it('hides and rejects desktop-only tools', async () => {
-    const server = new SeedAudioServer({ external: true })
+    const server = new SoundServer({ external: true })
     expect((await listTools(server)).tools.map((t: any) => t.name)).toEqual(['submit', 'task_status'])
     expect((await invoke(server, 'generate_seed_audio', { prompt: 'test' })).isError).toBe(true)
     expect(mockNetFetch).not.toHaveBeenCalled()
   })
   it('advertises only HTTP(S) media URLs and voice IDs, including inside references', async () => {
-    const { tools: [submit] } = await listTools(new SeedAudioServer({ external: true }))
+    const { tools: [submit] } = await listTools(new SoundServer({ external: true }))
     const schema = submit.inputSchema
     const validate = new AjvJsonSchemaValidator().getValidator(schema)
     expect(schema.properties.model).not.toHaveProperty('default')
@@ -605,7 +605,7 @@ describe('SeedAudioServer external', () => {
     { references: [{ audio_url: 'https://example.com/a.ogg_opus?signature=signed.wav' }] },
     { referenceAudios: ['https://example.com/a.m4a'] }
   ])('rejects unsafe inputs before I/O: %j', async args => {
-    const server = new SeedAudioServer({ external: true })
+    const server = new SoundServer({ external: true })
     const request = vi.spyOn(server as any, 'requestWithAuth')
     const result = await invoke(server, 'submit', { prompt: 'test', ...args })
     expect(result.isError).toBe(true)
@@ -617,7 +617,7 @@ describe('SeedAudioServer external', () => {
     mockStoreGet.mockReturnValue('refresh-token')
     mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'access-token' }))
       .mockResolvedValueOnce(mockJsonResponse({ success: true, url: 'https://example.com/generated.wav' }))
-    const server = new SeedAudioServer({ external: true })
+    const server = new SoundServer({ external: true })
     const signedUrl = 'https://example.com/signed?file=a.ogg'
     const reply = await invoke(server, 'submit', {
       prompt_text: 'test', model: 'seed-audio-1.0',
@@ -644,7 +644,7 @@ describe('SeedAudioServer external', () => {
   })
 
   it('returns before generation resolves and retains billed failure', async () => {
-    const server = new SeedAudioServer({ external: true })
+    const server = new SoundServer({ external: true })
     let finish!: (r: Response) => void
     ;(server as any).requestWithAuth = vi.fn(() => new Promise<Response>(resolve => { finish = resolve }))
     const submitted = JSON.parse((await invoke(server, 'submit', { prompt: 'test', audioUrl: 'https://example.com/a.mp3' })).content[0].text)
@@ -657,10 +657,10 @@ describe('SeedAudioServer external', () => {
     expect(failed.isError).toBe(true)
     expect(JSON.parse(failed.content[0].text)).toMatchObject({ status: 'failed', billing: { amount: 2 }, error: 'provider failure' })
     expect((server as any).requestWithAuth).toHaveBeenCalledTimes(1)
-    expect((await invoke(new SeedAudioServer({ external: true }), 'task_status', { task_id: submitted.task_id })).isError).toBe(true)
+    expect((await invoke(new SoundServer({ external: true }), 'task_status', { task_id: submitted.task_id })).isError).toBe(true)
   })
   it('shares running and completed tasks across independent transport servers', async () => {
-    const owner = new SeedAudioServer({ external: true })
+    const owner = new SoundServer({ external: true })
     const first = owner.createMcpServer()
     const second = owner.createMcpServer()
     expect(first).not.toBe(second)
@@ -684,7 +684,7 @@ describe('SeedAudioServer external', () => {
   it('times out a stalled response body and does not overwrite timeout after late parsing', async () => {
     vi.useFakeTimers()
     try {
-      const server = new SeedAudioServer({ external: true })
+      const server = new SoundServer({ external: true })
       let finishBody!: (body: unknown) => void
       const json = vi.fn(() => new Promise(resolve => { finishBody = resolve }))
       ;(server as any).requestWithAuth = vi.fn().mockResolvedValue({ ok: true, json })
@@ -704,7 +704,7 @@ describe('SeedAudioServer external', () => {
     }
   })
   it('bounds retained tasks and rejects expired or missing task ids', async () => {
-    const server = new SeedAudioServer({ external: true })
+    const server = new SoundServer({ external: true })
     const tasks = (server as any).tasks
     for (let i = 0; i < 100; i++) tasks.set(String(i), { status: 'running', updatedAt: Date.now() })
     expect((await invoke(server, 'submit', { prompt: 'test' })).isError).toBe(true)

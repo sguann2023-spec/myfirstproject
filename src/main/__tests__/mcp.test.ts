@@ -1,5 +1,14 @@
-import { buildFunctionCallToolName, buildMcpToolName, generateMcpToolFunctionName, toCamelCase } from '@shared/mcp'
+import { buildFunctionCallToolName, buildMcpToolName, generateMcpToolFunctionName, normalizeVectcutMcpToolName, toCamelCase } from '@shared/mcp'
 import { describe, expect, it } from 'vitest'
+
+describe('normalizeVectcutMcpToolName', () => {
+  it.each(['mcp__sound__', 'mcp__vectcut__sound__', 'mcp__seed-audio__', 'mcp__vectcut__seed-audio__'])(
+    'normalizes Sound tool names with the %s prefix',
+    (prefix) => {
+      expect(normalizeVectcutMcpToolName(`${prefix}generate_seed_audio`)).toBe('mcp__vectcut__sound__generate_seed_audio')
+    }
+  )
+})
 
 describe('toCamelCase', () => {
   it('should convert hyphenated strings', () => {

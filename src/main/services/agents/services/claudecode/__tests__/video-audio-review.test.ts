@@ -109,6 +109,16 @@ describe('desktop video audio review', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
+  it('points to the built-in sound tool filePath when a remote track is not saved as an artifact', async () => {
+    list.mockReturnValue([])
+    await expect(createVideoAudioReview('video-session', workspace, [])({
+      dialogue: true,
+      sources: ['https://example.com/dialogue.wav'],
+      brief: ''
+    }, {})).rejects.toThrow('filePath from `mcp__vectcut__sound__generate_seed_audio`')
+    expect(analyze).not.toHaveBeenCalled()
+  })
+
   it('does not ask for approval if audio understanding failed', async () => {
     analyze.mockResolvedValue({ isError: true, content: [] })
     await expect(review()).rejects.toThrow('Audio quality check failed')

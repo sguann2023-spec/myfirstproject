@@ -151,17 +151,20 @@ describe('VideoGenerateServer', () => {
     expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual(['generate_video', 'get_video_capabilities'])
   })
 
-  it('describes the seed-audio-first workflow for real and fictional speaking characters', async () => {
+  it('describes the sound-first workflow for real and fictional speaking characters', async () => {
     const { tools: [generateVideo] } = await listTools(createServer())
     expect(generateVideo.description).toContain('real or fictional, including avatars and motion comics')
-    expect(generateVideo.description).toContain('use seed-audio before video generation')
+    expect(generateVideo.description).toContain('use the `sound` MCP before video generation')
+    expect(generateVideo.description).toContain('Call `mcp__vectcut__sound__generate_seed_audio`')
+    expect(generateVideo.description).not.toContain('mcp__vectcut__soundSubmit')
     expect(generateVideo.description).toContain('Do not use speech-generate (generate_speech) for character lines')
     expect(generateVideo.description).toContain('For a photo-driven talking avatar, use AI video generation')
     expect(generateVideo.inputSchema.properties.content.description).toContain('as reference_audio')
     expect(generateVideo.inputSchema.properties.content.description).toContain('specify lip-sync')
 
     const { tools: [submit] } = await listTools(new VideoGenerateServer({ external: true }))
-    expect(submit.description).toContain('call seed-audio submit and wait for task_status')
+    expect(submit.description).toContain('call `mcp__vectcut__soundSubmit` and wait for `mcp__vectcut__soundTaskStatus`')
+    expect(submit.description).not.toContain('mcp__vectcut__sound__generate_seed_audio')
     expect(submit.description).toContain('role:"reference_audio"')
   })
 

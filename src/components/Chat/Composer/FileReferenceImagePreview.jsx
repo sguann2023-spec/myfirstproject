@@ -28,7 +28,7 @@ export function ReferenceImage({ file, className = '' }) {
 }
 
 // Keep the button/chip mounted and only create a Popover after the pointer settles.
-export default function FileReferenceImagePreview({ children, file, renderPreview, placement = 'right' }) {
+export default function FileReferenceImagePreview({ children, file, renderPreview, placement = 'right', zIndex }) {
   const [state, setState] = React.useState('idle');
   const hovered = state !== 'idle';
   React.useEffect(() => {
@@ -50,7 +50,7 @@ export default function FileReferenceImagePreview({ children, file, renderPrevie
     onMouseLeave: () => setState('idle'),
   }, children.props.children, state === 'open' && (
     <Popover
-      open trigger={[]} arrow={false} placement={placement}
+      open trigger={[]} arrow={false} placement={placement} zIndex={zIndex}
       getPopupContainer={() => document.body}
       classNames={{ root: 'chat-panel__file-ref-preview-popover' }}
       styles={{ root: { pointerEvents: 'none' } }}

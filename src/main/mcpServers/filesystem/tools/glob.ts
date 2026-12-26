@@ -2,22 +2,26 @@ import fs from 'fs/promises'
 import path from 'path'
 import * as z from 'zod'
 
-import type { FileInfo } from '../types'
-import { logger, MAX_FILES_LIMIT, runRipgrep, validatePath } from '../types'
+import type { FileInfo, FilesystemToolPathResolver } from '../types'
+import { logger, MAX_FILES_LIMIT, runRipgrep, unrestrictedPathDescription, validatePath } from '../types'
 
 // Schema definition
-export const GlobToolSchema = z.object({
-  pattern: z.string().describe('The glob pattern to match files against'),
-  path: z
-    .string()
-    .optional()
-    .describe('The directory to search in (must be absolute path). Defaults to the base directory')
-})
+const makeGlobToolSchema = (allowOutsideWorkspace: boolean) =>
+  z.object({
+    pattern: z.string().describe('The glob pattern to match files against'),
+    path: z.string().optional().describe(
+      allowOutsideWorkspace
+        ? 'The directory to search in. Defaults to the base directory'
+        : 'The directory to search in (must be absolute path). Defaults to the base directory'
+    )
+  })
+export const GlobToolSchema = makeGlobToolSchema(false)
 
 // Tool definition with detailed description
-export const globToolDefinition = {
-  name: 'glob',
-  description: `Fast file pattern matching tool that works with any codebase size.
+export function getGlobToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'glob',
+    description: `Fast file pattern matching tool that works with any codebase size.
 
 - Supports glob patterns like "**/*.js" or "src/**/*.ts"
 - Returns matching absolute file paths sorted by modification time (newest first)
@@ -26,21 +30,22 @@ export const globToolDefinition = {
 - Patterns with "/" (e.g., "src/*.ts") match relative to the search path
 - Pattern syntax: * (any chars), ** (any path), {a,b} (alternatives), ? (single char)
 - Results are limited to 100 files
-- The path parameter must resolve within the configured workspace root if specified
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The path parameter must resolve within the configured workspace root if specified'}
 - If path is not specified, defaults to the base directory
 - IMPORTANT: Omit the path field for the default directory (don't use "undefined" or "null")`,
-  inputSchema: z.toJSONSchema(GlobToolSchema)
+    inputSchema: z.toJSONSchema(allowOutsideWorkspace ? makeGlobToolSchema(true) : GlobToolSchema)
+  }
 }
 
 // Handler implementation
-export async function handleGlobTool(args: unknown, baseDir: string) {
+export async function handleGlobTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = GlobToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for glob: ${parsed.error}`)
   }
 
   const searchPath = parsed.data.path || baseDir
-  const validPath = await validatePath(searchPath, baseDir)
+  const validPath = await resolvePath(searchPath, baseDir)
 
   // Verify the search directory exists
   try {
@@ -106,8 +111,8 @@ export async function handleGlobTool(args: unknown, baseDir: string) {
       const absolutePath = path.isAbsolute(filePath) ? filePath : path.resolve(validPath, filePath)
 
       try {
-        // Re-validate each result to filter out symlink escapes (--follow traverses symlinks)
-        await validatePath(absolutePath, baseDir)
+        // Apply this instance's path policy to results reached by following symlinks.
+        await resolvePath(absolutePath, baseDir)
         const stats = await fs.stat(absolutePath)
         files.push({
           path: absolutePath,

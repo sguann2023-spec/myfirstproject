@@ -64,7 +64,7 @@ export const mergePinnedDraft = (drafts, nextDraft) => {
     ? current.findIndex((item) => item.clientRequestId === nextDraft.clientRequestId) : -1;
   const index = pending >= 0 ? pending : current.findIndex((item) => item.draftId === nextDraft.draftId);
   return index < 0 ? [nextDraft, ...current]
-    : current.map((item, i) => i === index ? { ...item, ...nextDraft } : item);
+    : current.map((item, i) => i === index ? { ...item, ...nextDraft, createdAt: item.createdAt ?? nextDraft.createdAt } : item);
 };
 
 export const resolvePinnedDraftEvent = (payload, chatIdByRuntimeId) => {

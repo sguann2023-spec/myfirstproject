@@ -149,6 +149,75 @@
   padding: 0;
 }
 
+.artifact-preview__media-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 24px 24px 12px;
+}
+
+.artifact-preview__media-header .artifact-preview__section-title {
+  margin: 0;
+}
+
+.artifact-preview__view-switch {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f0f0f0;
+}
+
+.artifact-preview__view-switch button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #777;
+  cursor: pointer;
+}
+
+.artifact-preview__view-switch button:hover,
+.artifact-preview__view-switch button[aria-pressed="true"] {
+  color: #171717;
+}
+
+.artifact-preview__view-switch button[aria-pressed="true"] {
+  background: #fff;
+  box-shadow: 0 1px 3px #0002;
+}
+
+.artifact-preview__media-row {
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.artifact-preview__media-row :is(img, video) {
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #f0f0f0;
+}
+
+.artifact-preview__media-row .artifact-preview__item-time {
+  display: block;
+}
+
+.artifact-preview__media-row .artifact-preview__video-duration {
+  color: #666;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .artifact-preview__image-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -178,4 +247,4 @@
 }
 .artifact-preview__video-item { position: relative; aspect-ratio: 9 / 16; border: 0; padding: 0; border-radius: 10px; overflow: hidden; background: #151515; cursor: pointer; }
 .artifact-preview__video-item video { width: 100%; height: 100%; object-fit: cover; display: block; }
-.artifact-preview__video-duration { position: absolute; left: 6px; bottom: 6px; color: white; font-size: 12px; text-shadow: 0 1px 3px black; }
+.artifact-preview__video-item .artifact-preview__video-duration { position: absolute; left: 6px; bottom: 6px; color: white; font-size: 12px; text-shadow: 0 1px 3px black; }

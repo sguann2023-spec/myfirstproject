@@ -40,7 +40,6 @@ const stubbedModules = [
   '@main/mcpServers/ffmpeg-media',
   '@main/mcpServers/figure-search',
   '@main/mcpServers/file-upload',
-  '@main/mcpServers/filesystem',
   '@main/mcpServers/footage-search',
   '@main/mcpServers/image-generate',
   '@main/mcpServers/local-vision',
@@ -50,7 +49,7 @@ const stubbedModules = [
   '@main/mcpServers/media-search',
   '@main/mcpServers/photo-search',
   '@main/mcpServers/scrapt-tool',
-  '@main/mcpServers/seed-audio',
+  '@main/mcpServers/sound',
   '@main/mcpServers/skills',
   '@main/mcpServers/social-copywriting',
   '@main/mcpServers/speech-generate',
@@ -81,7 +80,8 @@ const wechatConfiguration = {
   wechat_channel: { channelId: 'fd113ec7', chatId: 'o9cq80@im.wechat' }
 }
 
-async function mount(configuration: Record<string, unknown>, cwd = '/tmp/mock-workspace', mcps: string[] = [], isAssistant = false) {
+async function mount(configuration: Record<string, unknown>, cwd = '/tmp/mock-workspace', mcps: string[] = [], isAssistant = false,
+  desktopVideoAudioReview?: boolean) {
   const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')
   const options: any = {}
   const result = await mountRuntimeMcpServers({
@@ -91,6 +91,7 @@ async function mount(configuration: Record<string, unknown>, cwd = '/tmp/mock-wo
     cwd,
     autonomousEnabled: true,
     isAssistant,
+    desktopVideoAudioReview,
     imageGenerateServer: {} as any,
     videoGenerateServer: {} as any,
     getOrCreateBrowserServer: async () => new StubServer() as any,
@@ -117,6 +118,30 @@ describe('channel-media runtime registration', () => {
     const { options, result } = await mount({})
     expect(options.mcpServers['channel-media']).toBeUndefined()
     expect(result.mountedRuntimeMcpServers).not.toContain('channel-media')
+  })
+
+  it('only lets desktop chat list directories outside the workspace', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'filesystem-registry-'))
+    const cwd = await mkdtemp(path.join(root, 'workspace-'))
+    const assets = await mkdtemp(path.join(root, '素材-'))
+    try {
+      for (const desktop of [false, true]) {
+        const { options } = await mount({}, cwd, [], false, desktop)
+        const server = options.mcpServers.filesystem.instance
+        try {
+          const result = await server.server._requestHandlers.get('tools/call')({
+            method: 'tools/call', params: { name: 'ls', arguments: { path: assets } }
+          }, {})
+          if (desktop) expect(result.content[0].text).toContain(path.basename(assets))
+          else expect(result.content[0].text).toContain('Access denied')
+          expect(Boolean(result.isError)).toBe(!desktop)
+        } finally {
+          await server.close()
+        }
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('skips retired IDs on a stored session while keeping configured custom tools', async () => {

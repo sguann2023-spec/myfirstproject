@@ -239,6 +239,35 @@ describe('session send queue', () => {
     callbacks[0]('complete'); await flush(); expect(send).toHaveBeenCalledTimes(2);
     callbacks[0]('error'); expect(q.state('a').active.text).toBe('two');
   });
+  it('parks dispatch across session switches and resumes each queued message once', async () => {
+    const q = new SendQueue(); const callbacks = [];
+    const send = vi.fn((text, options) => { callbacks.push(options.onQueueComplete); });
+    q.submit('a', 'active', {}); q.pump('a', send);
+    q.setStorageWaiting(true);
+    const image = { data: 'original' };
+    q.submit('a', 'waiting', { images: [image] }); image.data = 'changed';
+    q.submit('b', 'other', {}); q.pump('b', send);
+    callbacks[0]('complete'); await flush();
+    expect(send).toHaveBeenCalledOnce();
+    expect(q.canRelocate('commit')).toBe(false);
+    q.setStorageWaiting(false); q.setStorageWaiting(false); await flush();
+    expect(send.mock.calls.map(args => args[0]).sort()).toEqual(['active', 'other', 'waiting']);
+    expect(send.mock.calls.find(args => args[0] === 'waiting')[1].images).toEqual([{ data: 'original' }]);
+  });
+
+  it('does not commit a restart during attachment preparation or queue admission', () => {
+    const q = new SendQueue();
+    q.setStorageWaiting(true);
+    const end = q.beginPreparation();
+    expect(q.canRelocate('prepare')).toBe(false);
+    end();
+    expect(q.canRelocate('commit')).toBe(true);
+    expect(q.submit('a', 'too late', {})).toBe(false);
+    expect(q.beginPreparation()).toBeNull();
+    q.setStorageWaiting(false);
+    expect(q.submit('a', 'after rollback', {})).toBe(true);
+  });
+
   it('pauses on failure and manual stop; resume preserves FIFO', async () => {
     const q = new SendQueue(); let done;
     const send = vi.fn((text, opts) => { done = opts.onQueueComplete; });

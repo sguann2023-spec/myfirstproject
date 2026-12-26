@@ -41,7 +41,7 @@ const stubbedModules = [
   "@main/mcpServers/media-search",
   "@main/mcpServers/photo-search",
   "@main/mcpServers/scrapt-tool",
-  "@main/mcpServers/seed-audio",
+  "@main/mcpServers/sound",
   "@main/mcpServers/skills",
   "@main/mcpServers/social-copywriting",
   "@main/mcpServers/speech-generate",
@@ -64,6 +64,32 @@ class StubServer {
 }
 beforeAll(() => {
   for (const name of stubbedModules) vi.doMock(name, () => ({ default: StubServer }))
+})
+
+describe('Sound runtime registration', () => {
+  it('registers Sound on both surfaces and keeps the external legacy aliases', async () => {
+    const { mountRuntimeMcpServers } = await import('../../services/agents/services/claudecode/tools/registry')
+    const options: any = {}
+    await mountRuntimeMcpServers({
+      options, session: { id: 'sound-test', agent_id: 'agent', mcps: [] } as any,
+      apiConfig: { host: '127.0.0.1', port: 23333, apiKey: 'local-key' },
+      cwd: '/tmp/mock-workspace', autonomousEnabled: false, isAssistant: false,
+      imageGenerateServer: {} as any, videoGenerateServer: {} as any,
+      getOrCreateBrowserServer: async () => new StubServer() as any,
+      resolveSourceChannel: async () => undefined
+    })
+    expect(options.mcpServers.sound).toMatchObject({ name: 'sound', longRunning: true, timeout: 35 * 60 })
+    expect(options.mcpServers['seed-audio']).toBeUndefined()
+
+    const { initializeLocalAggregateMcpService } = await import('../../services/LocalAggregateMcpService')
+    await initializeLocalAggregateMcpService()
+    const entries = mocks.entries.mock.lastCall![0]
+    expect(entries.some((entry: any) => entry.serverId === 'seed-audio')).toBe(false)
+    expect(entries.find((entry: any) => entry.serverId === 'sound')).toMatchObject({
+      serverName: 'sound',
+      legacyToolNames: { submit: 'mcp__vectcut__seedAudioSubmit', task_status: 'mcp__vectcut__seedAudioTaskStatus' }
+    })
+  })
 })
 
 describe('Media animation runtime registration', () => {

@@ -1267,11 +1267,53 @@ describe('OpenAI tool message normalization', () => {
     expect(bodies[0]).not.toHaveProperty('prompt_cache_key')
   })
 
-  it('keeps Anthropic policy and cache breakpoints ahead of changing runtime facts through the installed PI adapter', async () => {
+  it('sends the stable session ID only to the official Chat Completions endpoint', async () => {
+    const apiModule = await import('@earendil-works/pi-ai/api/openai-completions')
+    const gateway = 'https://open.vectcut.com/llm/chat/v1'
+    const external = 'https://example.invalid/v1'
+    const modelId = 'gpt-6.2-sol'
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(
+      `data: ${JSON.stringify({ id: 'local', object: 'chat.completion.chunk', model: modelId, choices: [{ index: 0, delta: { content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+      { headers: { 'Content-Type': 'text/event-stream' } }
+    ))
+    const send = async (sessionId: string, turn: number, options: {
+      providerId?: string; baseUrl?: string; requestBaseUrl?: string; headers?: Record<string, string>
+    } = {}) => {
+      const baseUrl = options.baseUrl ?? gateway
+      const wrapper = wrapPiApiModuleWithPayloadNormalization({
+        apiModule, baseUrl, providerApiType: 'openai-completions',
+        invokeContext: { runtime: { sessionId, traceId: `turn-${turn}`, provider: { id: options.providerId ?? 'capcuthelper' } } } as any
+      })
+      const stream = (wrapper.streamSimple as any)({
+        id: modelId, name: modelId, api: 'openai-completions', provider: 'capcuthelper', baseUrl: options.requestBaseUrl ?? baseUrl,
+        reasoning: false, input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 10000, maxTokens: 32
+      }, { messages: [{ role: 'user', content: 'hello', timestamp: turn }] }, {
+        apiKey: 'local-test', fetch, maxRetries: 0, headers: options.headers
+      })
+      expect((await stream.result()).stopReason).toBe('stop')
+      const [url, init] = fetch.mock.calls.at(-1)!
+      const headers = new Headers(init?.headers)
+      expect(headers.get('Authorization')).toBe('Bearer local-test')
+      expect(JSON.parse(String(init?.body))).not.toHaveProperty('prompt_cache_key')
+      return { url: String(url), sessionId: headers.get('X-Session-Id'), redirect: init?.redirect }
+    }
+
+    expect(await send('session-a', 1)).toEqual({ url: gateway + '/chat/completions', sessionId: 'session-a', redirect: 'error' })
+    expect((await send('session-a', 2)).sessionId).toBe('session-a')
+    expect((await send('session-b', 3)).sessionId).toBe('session-b')
+    expect((await send('session-a', 4, { headers: { 'x-session-id': 'caller-value' } })).sessionId).toBe('caller-value')
+    expect((await send('session-a', 5, { baseUrl: external })).sessionId).toBeNull()
+    expect((await send('session-a', 6, { providerId: 'custom-openai' })).sessionId).toBeNull()
+    expect((await send('session-a', 7, { requestBaseUrl: external })).sessionId).toBeNull()
+    expect((await send('session-a', 8, { requestBaseUrl: 'https://open.vectcut.com/v1' })).sessionId).toBeNull()
+    expect((await send('bad\nvalue', 9)).sessionId).toBeNull()
+  })
+
+  it.each(['https://open.vectcut.com/llm/chat', 'https://example.test'])('keeps Anthropic cache breakpoints and only tags official Messages requests (%s)', async baseUrl => {
     const apiModule = await import('@earendil-works/pi-ai/api/anthropic-messages')
-    const invokeContext = { runtime: { model: { id: 'claude-sonnet-4-5' } }, prompt: { dynamicSystemPrompt: 'Current date: 2026-12-11' }, projection: {} } as any
-    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule, invokeContext, providerApiType: 'anthropic-messages' })
-    const model = { id: 'claude-sonnet-4-5', name: 'Claude', api: 'anthropic-messages', provider: 'anthropic', baseUrl: 'https://example.test', reasoning: false, input: ['text'],
+    const invokeContext = { runtime: { sessionId: 'session-anthropic', model: { id: 'claude-sonnet-4-5' } }, prompt: { dynamicSystemPrompt: 'Current date: 2026-12-11' }, projection: {} } as any
+    const wrapper = wrapPiApiModuleWithPayloadNormalization({ apiModule, invokeContext, providerApiType: 'anthropic-messages', baseUrl })
+    const model = { id: 'claude-sonnet-4-5', name: 'Claude', api: 'anthropic-messages', provider: 'anthropic', baseUrl, reasoning: false, input: ['text'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200_000, maxTokens: 32 }
     const history = [{ role: 'system', content: 'Static security policy', timestamp: 1,
       toolsAdded: [{ name: 'z', description: 'Z', parameters: { type: 'object', properties: {} } }, { name: 'a', description: 'A', parameters: { type: 'object', properties: {} } }] },
@@ -1293,6 +1335,11 @@ describe('OpenAI tool message normalization', () => {
       for await (const event of stream) events.push(event)
       expect(events.some(event => event.type === 'done')).toBe(true)
       expect(events.some(event => event.type === 'error')).toBe(false)
+    }
+    expect(fetch).toHaveBeenCalledTimes(2)
+    for (const [url, init] of fetch.mock.calls) {
+      expect(new URL(String(url)).pathname).toBe(new URL(`${baseUrl}/v1/messages`).pathname)
+      expect(new Headers(init?.headers).get('X-Session-Id')).toBe(baseUrl.startsWith('https://open.vectcut.com/') ? 'session-anthropic' : null)
     }
     expect(bodies[0].system).toEqual(bodies[1].system)
     expect(JSON.stringify(bodies[0].system)).toContain('Static security policy')
@@ -1774,12 +1821,12 @@ describe('resolveShellExecutable', () => {
 describe('Seed Audio MCP long-running integration', () => {
   it('keeps concurrent generation results and billing after the default 60-second deadline', async () => {
     const registry = await readFile(new URL('../tools/registry.ts', import.meta.url), 'utf8')
-    const registration = registry.match(/mountMcpServer\('seed-audio',\s*(\{[\s\S]*?\})\)/)?.[1]
+    const registration = registry.match(/mountMcpServer\('sound',\s*(\{[\s\S]*?\})\)/)?.[1]
     expect(registration).toBeDefined()
     expect(registration).toMatch(/longRunning:\s*true/)
     expect(registration).toMatch(/timeout:\s*35\s*\*\s*60/)
 
-    const server = new McpServer({ name: 'seed-audio', version: '1' }, { capabilities: { tools: {} } })
+    const server = new McpServer({ name: 'sound', version: '1' }, { capabilities: { tools: {} } })
     server.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [{ name: 'generate_seed_audio', inputSchema: { type: 'object' as const } }]
     }))
@@ -1800,12 +1847,12 @@ describe('Seed Audio MCP long-running integration', () => {
           runtime: { workspacePath: os.tmpdir(), traceId: 'trace-seed' },
           projection: { topicId: 'topic-seed', piSessionId: 'session-seed' }
         } as any,
-        options: { mcpServers: { 'seed-audio': {
-          type: 'sdk', name: 'seed-audio', instance: server, longRunning: true, timeout: 35 * 60
+        options: { mcpServers: { 'sound': {
+          type: 'sdk', name: 'sound', instance: server, longRunning: true, timeout: 35 * 60
         } } } as any
       })
       clients = built.clients
-      const tool = built.tools.find(tool => tool.name === 'mcp__vectcut__seed-audio__generate_seed_audio')!
+      const tool = built.tools.find(tool => tool.name === 'mcp__vectcut__sound__generate_seed_audio')!
       const controller = new AbortController()
       vi.useFakeTimers()
       let completed = false

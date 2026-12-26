@@ -2,7 +2,13 @@ import fs from 'fs/promises'
 import path from 'path'
 import * as z from 'zod'
 
-import { logger, replaceWithFuzzyMatch, validatePath } from '../types'
+import {
+  type FilesystemToolPathResolver,
+  logger,
+  replaceWithFuzzyMatch,
+  unrestrictedPathDescription,
+  validatePath
+} from '../types'
 
 // Schema definition
 export const EditToolSchema = z.object({
@@ -13,12 +19,13 @@ export const EditToolSchema = z.object({
 })
 
 // Tool definition with detailed description
-export const editToolDefinition = {
-  name: 'edit',
-  description: `Performs exact string replacements in files.
+export function getEditToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'edit',
+    description: `Performs exact string replacements in files.
 
 - You must use the 'read' tool at least once before editing
-- The file_path must resolve within the configured workspace root
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The file_path must resolve within the configured workspace root'}
 - Copy old_string exactly from the latest file content you just read; do not reconstruct, normalize, or simplify it
 - Preserve exact indentation from read output (after the line number prefix)
 - Preserve every character exactly, including whitespace, emojis, quotes, and escape sequences
@@ -30,11 +37,12 @@ export const editToolDefinition = {
 - Prefer the smallest unique old_string that can anchor the change instead of replacing a large block
 - If the edit fails because old_string is not found or the file changed after reading, use read again and retry with a freshly copied, smaller snippet
 - Use replace_all to rename variables or replace all occurrences`,
-  inputSchema: z.toJSONSchema(EditToolSchema)
+    inputSchema: z.toJSONSchema(EditToolSchema)
+  }
 }
 
 // Handler implementation
-export async function handleEditTool(args: unknown, baseDir: string) {
+export async function handleEditTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = EditToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for edit: ${parsed.error}`)
@@ -42,8 +50,7 @@ export async function handleEditTool(args: unknown, baseDir: string) {
 
   const { file_path: filePath, old_string: oldString, new_string: newString, replace_all: replaceAll } = parsed.data
 
-  // Validate path
-  const validPath = await validatePath(filePath, baseDir)
+  const validPath = await resolvePath(filePath, baseDir)
 
   // Check if file exists
   try {

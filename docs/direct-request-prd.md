@@ -25,7 +25,7 @@
 | `image_add_request` | 向草稿添加图片 | `draft-elements` | `add_image` | 是 | 是 | 是 | 是 | 是 | 是 | 是 |
 | `preset_add_request` | 向草稿添加预设片段 | `draft-elements` | `add_preset` | 是 | 是 | 是 | 是 | 是 | 是 | 是 |
 | `speech_request` | AI朗读/语音合成 | `speech` | `generate_speech` | 是 | 是 | 是 | 是 | 是 | 是 | 是 |
-| `seed_audio_request` | AI生成音频 | `seed-audio` | `generate_seed_audio` | 是 | 是 | 是 | 是 | 是 | 是 | 否 |
+| `seed_audio_request` | AI生成音频 | `sound` | `generate_seed_audio` | 是 | 是 | 是 | 是 | 是 | 是 | 否 |
 | `voice_conversion_request` | 音频/视频变声 | `voice-conversion` | `submit_voice_conversion_task` | 是 | 是 | 是 | 是 | 是 | 是 | 否 |
 | `ai_video_request` | AI生成视频 | `video` | `generate_video` | 是 | 是 | 是 | 是 | 是 | 是 | 是 |
 | `image_generate_request` | AI生成/编辑图片 | `image` | `generate_or_edit_image` | 是 | 是 | 是 | 是 | 是 | 是 | 是 |
@@ -444,8 +444,8 @@ curl --location 'https://open.vectcut.com/cut_jianying/generate_speech' \
 | 项目 | 规则 |
 | --- | --- |
 | 语义 | 根据文本提示词和可选参考音频 / 音色 ID 生成音频 |
-| 目标 MCP | `seed-audio.generate_seed_audio` |
-| 是否 direct request | 是，跳过普通 Agent 推理，直接执行 Seed Audio MCP |
+| 目标 MCP | `sound.generate_seed_audio` |
+| 是否 direct request | 是，跳过普通 Agent 推理，直接执行 `sound` MCP |
 | 是否 direct 回复 | 是，主进程基于工具返回的音频、时长和点数生成固定回复 |
 | 前端消息标记对象 | `seedAudioRequest` |
 | requestId | IPC 顶层及前端标记中保存；工具调用 ID 为 `seed_audio_request_${requestId}` |
@@ -455,7 +455,7 @@ curl --location 'https://open.vectcut.com/cut_jianying/generate_speech' \
 | 前端发送条件 | 输入音频描述；可选参考音频、参考图片、音色 ID |
 | 点数 | 发送前展示 1.5 的后台报价；按后台计费用量结算，实际点数以 `billing.consume` 为准 |
 
-新版客户端的桌面直发、内置 Agent 和外部 MCP `submit` 都显式提交 `seed-audio-1.5`。旧模板传入 `seed-audio-1.0` 时在提交前归一到 1.5；生成失败不回退。历史消息的 API 预览仍保留原版本。
+新版客户端的桌面直发、内置 Agent 和外部 MCP `mcp__vectcut__soundSubmit` 都显式提交 `seed-audio-1.5`。外部 MCP 用 `mcp__vectcut__soundTaskStatus` 查询任务；这两个名称不是内置 Agent 或桌面直发使用的工具名。旧模板传入 `seed-audio-1.0` 时在提交前归一到 1.5；生成失败不回退。历史消息的 API 预览仍保留原版本。
 
 典型 payload：
 
@@ -1078,7 +1078,7 @@ curl --location 'https://open.vectcut.com/cut_jianying/add_image' \
 | `text_add_request` | `mcp__vectcut__draft-elements__add_text` |
 | `image_add_request` | `mcp__vectcut__draft-elements__add_image` |
 | `preset_add_request` | `mcp__vectcut__draft-elements__add_preset` |
-| `seed_audio_request` | `mcp__vectcut__seed-audio__generate_seed_audio` |
+| `seed_audio_request` | `mcp__vectcut__sound__generate_seed_audio` |
 | `voice_conversion_request` | `mcp__vectcut__voice-conversion__submit_voice_conversion_task` |
 | `ai_video_request` | `mcp__vectcut__video__generate_video` |
 | `image_generate_request` | `mcp__vectcut__image__generate_or_edit_image` |

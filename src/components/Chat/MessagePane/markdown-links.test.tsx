@@ -1,11 +1,96 @@
-import React from 'react';
+import React, { act } from 'react';
 import { render, screen, fireEvent } from './markdown-links.test-utils';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { isMarkdownArtifactId, parseMarkdownArtifactLink } from '../../../shared/markdownArtifactLinks';
 import { resolveMarkdownFilePath, markdownImageSrc, markdownUrlTransform } from '../../../shared/markdownFileLinks';
 import { ChatTaskContext } from '../ChatShell/ChatTaskContext';
 import Markdown from './Markdown/Markdown';
 vi.mock('./Markdown/CodeBlock', () => ({ default: () => null }));
+
+const artifactId = '42c57262-3641-4a02-9d58-523bd03181c0';
+const artifactHref = `artifact://${artifactId}`;
+
+describe('legacy artifact links', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('validates the complete UUID without coercing or normalizing it', () => {
+    expect(isMarkdownArtifactId(artifactId)).toBe(true);
+    expect(parseMarkdownArtifactLink(`artifact://${artifactId.toUpperCase()}`)).toBe(artifactId.toUpperCase());
+    for (const invalid of [null, 0, {}, [artifactId], ` ${artifactId}`, `${artifactId}\n`, `{${artifactId}}`, artifactId.replace(/-/g, '')]) {
+      expect(isMarkdownArtifactId(invalid)).toBe(false);
+      expect(parseMarkdownArtifactLink(invalid)).toBeNull();
+    }
+    for (const invalid of [` ${artifactHref}`, `${artifactHref}\t`, `${artifactHref}\n`]) {
+      expect(parseMarkdownArtifactLink(invalid)).toBeNull();
+      expect(markdownUrlTransform(invalid, 'href')).toBe('');
+    }
+    expect(markdownUrlTransform(artifactHref, 'href')).toBe(artifactHref);
+    expect(markdownUrlTransform(artifactHref, 'src')).toBe('');
+    expect(markdownUrlTransform(artifactHref, 'href', { tagName: 'use' })).toBe('');
+  });
+
+  it('opens an artifact from real Markdown by click and Enter without a navigable href', () => {
+    const openArtifactById = vi.fn();
+    const openFilePath = vi.fn();
+    const openWebUrl = vi.fn();
+    const onClick = vi.fn();
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(<ChatTaskContext.Provider value={{ openArtifactById, openFilePath, openWebUrl }}>
+      <div onClick={onClick}><Markdown content={`[artifact](${artifactHref})`} /></div>
+    </ChatTaskContext.Provider>);
+    const link = screen.getByText('artifact');
+    expect(link.getAttribute('role')).toBe('link');
+    expect(link.hasAttribute('href')).toBe(false);
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    fireEvent.click(link);
+    expect(openArtifactById).toHaveBeenCalledWith(artifactId);
+    expect(openArtifactById).toHaveBeenCalledTimes(1);
+    act(() => link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+    expect(openArtifactById.mock.calls).toEqual([[artifactId], [artifactId]]);
+    for (const fallback of [openFilePath, openWebUrl, onClick, open]) expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it('does not pass an artifact URI to a custom legacy anchor renderer', () => {
+    const { container } = render(<Markdown content={`[artifact](${artifactHref}) [local](./test.md)`}
+      components={{ a: ({ href, children }) => <a href={href}>{children}</a> }} />);
+    expect(container.querySelectorAll('a[href]')).toHaveLength(1);
+    expect(screen.getByText('local').getAttribute('href')).toBe('./test.md');
+    expect(screen.getByText('artifact').hasAttribute('href')).toBe(false);
+  });
+
+  it('marks artifacts unavailable without a provider', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(<Markdown content={`[artifact](${artifactHref})`} />);
+    const link = screen.getByText('artifact');
+    expect(link.getAttribute('aria-disabled')).toBe('true');
+    expect(link.hasAttribute('href')).toBe(false);
+    expect(link.hasAttribute('tabindex')).toBe(false);
+    fireEvent.click(link);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    `Artifact://${artifactId}`, `artifact:/${artifactId}`, `artifact:///${artifactId}`, `artifact:${artifactId}`,
+    `artifact://${artifactId}/`, `${artifactHref}?x=1`, `${artifactHref}#x`, `${artifactHref}%0A`, `${artifactHref}:80`,
+    `artifact://user@${artifactId}`, `artifact://%34${artifactId.slice(1)}`, `artifact://{${artifactId}}`,
+    `artifact://not-a-uuid`, `artifact%3A//${artifactId}`, `art%09ifact://${artifactId}`, `artifact%20://${artifactId}`, `%20${artifactHref}`,
+    'javascript:alert(1)', 'data:text/html,test'
+  ])('does not route unsafe Markdown destination %s', (href) => {
+    const openArtifactById = vi.fn();
+    const openFilePath = vi.fn();
+    const openWebUrl = vi.fn();
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(<ChatTaskContext.Provider value={{ openArtifactById, openFilePath, openWebUrl }}>
+      <Markdown content={`[unsafe](<${href}>)`} />
+    </ChatTaskContext.Provider>);
+    const link = screen.getByText('unsafe');
+    expect(link.hasAttribute('href')).toBe(false);
+    fireEvent.click(link);
+    for (const fallback of [openArtifactById, openFilePath, openWebUrl, open]) expect(fallback).not.toHaveBeenCalled();
+  });
+});
 
 describe('local markdown paths', () => {
   it.each([

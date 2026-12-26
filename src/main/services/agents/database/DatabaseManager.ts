@@ -257,6 +257,10 @@ export class DatabaseManager {
     return this.client!.backupStorage(directory)
   }
 
+  public setRelocationFence(paused: boolean): Promise<void> {
+    return this.client!.setRelocationFence(paused)
+  }
+
   public compactStorage(): Promise<RecordCompactionResult> {
     return this.client!.compactStorage()
   }

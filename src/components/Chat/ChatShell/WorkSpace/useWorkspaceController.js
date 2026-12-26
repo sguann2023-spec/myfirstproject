@@ -787,7 +787,7 @@ export function useWorkspaceController({
   }, []);
 
   const resolveWorkspaceDropPath = React.useCallback(async (workspacePath, entryName) => {
-    const normalizedWorkspacePath = normalizePath(workspacePath).trim();
+    const normalizedWorkspacePath = normalizePath(workspacePath);
     const normalizedEntryName = sanitizeDroppedEntryName(entryName);
     const joinPath = window?.electronAPI?.path?.join;
     const fileApi = window?.api?.file;
@@ -816,16 +816,14 @@ export function useWorkspaceController({
     return '';
   }, []);
 
-  const copyDroppedFilesToWorkspace = React.useCallback(async (fileList) => {
-    const workspacePath = normalizePath(currentWorkspacePath).trim();
-    const copyApi = window?.api?.copy;
-    const fileApi = window?.api?.file;
-    if (!workspacePath || typeof copyApi !== 'function' || !fileApi || typeof fileApi.getPathForFile !== 'function') {
+  const copyDroppedFilesToWorkspace = React.useCallback(async (droppedEntries) => {
+    const workspacePath = currentWorkspacePath;
+    const copyApi = window?.api?.file?.copyExternalPath;
+    if (!workspacePath || typeof copyApi !== 'function') {
       window.toast.error('工作空间拖拽上传不可用');
       return;
     }
 
-    const droppedEntries = Array.from(fileList || []).filter(Boolean);
     if (droppedEntries.length === 0 || dropRequestRef.current) return;
     const request = { generation: sessionRef.current.generation };
     dropRequestRef.current = request;
@@ -836,39 +834,35 @@ export function useWorkspaceController({
     setWorkspaceDropPending(true);
     try {
       let successCount = 0;
-      for (const file of droppedEntries) {
-        const sourcePath = normalizePath(fileApi.getPathForFile(file) || '').trim();
-        if (!sourcePath) {
-          continue;
+      let firstFailure = '';
+      for (const { sourcePath, name } of droppedEntries) {
+        try {
+          if (!sourcePath) throw new Error('未识别到本地路径');
+          const targetPath = await resolveWorkspaceDropPath(workspacePath, name);
+          if (!isCurrentDrop()) return;
+          if (!targetPath) throw new Error('生成目标路径失败');
+          await copyApi(sourcePath, targetPath);
+          successCount += 1;
+        } catch (error) {
+          firstFailure ||= `${name || '未知项目'}：${error?.message || '复制失败'}`;
         }
-        const targetPath = await resolveWorkspaceDropPath(workspacePath, file.name || getBaseName(sourcePath));
         if (!isCurrentDrop()) return;
-        if (!targetPath) {
-          throw new Error('生成目标路径失败');
-        }
-        const copyResult = await copyApi(sourcePath, targetPath);
-        if (!isCurrentDrop()) return;
-        if (!copyResult?.success) {
-          throw new Error(copyResult?.error || '复制文件失败');
-        }
-        successCount += 1;
       }
 
-      if (successCount === 0) {
-        window.toast.warning('未识别到可导入的本地文件');
-        return;
+      if (successCount > 0) {
+        setWorkspaceExpanded(true);
+        await loadWorkspaceTree(workspacePath);
       }
-
-      setWorkspaceExpanded(true);
-      await loadWorkspaceTree(workspacePath);
       if (!isCurrentDrop()) return;
-      message.success(
-        successCount > 1
-          ? `已添加 ${successCount} 个文件到工作空间`
-          : '已添加 1 个文件到工作空间'
-      );
-    } catch (error) {
-      if (isCurrentDrop()) window.toast.error(error?.message || '拖拽导入工作空间失败');
+
+      const failedCount = droppedEntries.length - successCount;
+      if (failedCount === 0) {
+        message.success(`已添加 ${successCount} 项到工作空间`);
+      } else if (successCount > 0) {
+        window.toast.warning(`已添加 ${successCount} 项，${failedCount} 项未能导入。${firstFailure}`);
+      } else {
+        window.toast.error(`未能添加 ${failedCount} 项到工作空间。${firstFailure}`);
+      }
     } finally {
       if (dropRequestRef.current === request) {
         dropRequestRef.current = null;
@@ -911,10 +905,30 @@ export function useWorkspaceController({
     if (!hasLockedWorkspace || !hasDraggedFiles(event)) return;
     event.preventDefault();
     event.stopPropagation();
-    const droppedFiles = Array.from(event.dataTransfer?.files || []).filter(Boolean);
     resetWorkspaceDragState();
-    if (droppedFiles.length === 0) return;
-    void copyDroppedFilesToWorkspace(droppedFiles);
+    if (dropRequestRef.current) {
+      window.toast.warning('正在添加文件到工作空间，请稍后再试');
+      return;
+    }
+    const getPathForFile = window?.api?.file?.getPathForFile;
+    if (typeof getPathForFile !== 'function') {
+      window.toast.error('工作空间拖拽上传不可用');
+      return;
+    }
+    const droppedEntries = Array.from(event.dataTransfer?.files || []).filter(Boolean).map((file) => {
+      let sourcePath = '';
+      try {
+        sourcePath = getPathForFile(file) || '';
+      } catch (_error) {
+        // Report an unreadable path without discarding the rest of the drop.
+      }
+      return { sourcePath, name: file.name || getBaseName(sourcePath) };
+    });
+    if (droppedEntries.length === 0) {
+      window.toast.warning('未识别到可导入的本地文件或文件夹');
+      return;
+    }
+    void copyDroppedFilesToWorkspace(droppedEntries);
   }, [copyDroppedFilesToWorkspace, hasDraggedFiles, hasLockedWorkspace, resetWorkspaceDragState]);
 
   const handleDeleteWorkspaceNode = React.useCallback(async ({ absolutePath, isDirectory, node }) => {

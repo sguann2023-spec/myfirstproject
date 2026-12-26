@@ -1,13 +1,18 @@
 import { defaultUrlTransform } from 'react-markdown'
 
+import { hasMarkdownArtifactScheme, parseMarkdownArtifactLink } from './markdownArtifactLinks'
+
 const scheme = /^[a-z][a-z\d+.-]*:/i
 const drive = /^[a-z]:[\\/]/i
 
 export const isLocalFileLink = (href: string) => Boolean(href) && !href.startsWith('#') &&
-  (drive.test(href) || !scheme.test(href) || /^file:|^sandbox:/i.test(href))
+  !hasMarkdownArtifactScheme(href) && (drive.test(href) || !scheme.test(href) || /^file:|^sandbox:/i.test(href))
 
-// Only anchors may carry local links. All other URLs retain react-markdown's sanitizer.
-export function markdownUrlTransform(value: string, key: string) {
+// Keep artifact URLs only in hrefs for the internal link renderers to handle.
+export function markdownUrlTransform(value: string, key: string, node?: { tagName: string }) {
+  if (hasMarkdownArtifactScheme(value)) {
+    return key === 'href' && (!node || node.tagName === 'a') && parseMarkdownArtifactLink(value) ? value : ''
+  }
   if (key === 'href' && isLocalFileLink(value)) return value
   if (key === 'src' && /^data:image\/(png|jpeg)/.test(value)) return value
   return defaultUrlTransform(value)

@@ -11,7 +11,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: [
-      'src/main/mcpServers/__tests__/seed-audio.test.ts',
+      'src/main/mcpServers/__tests__/sound.test.ts',
       'src/main/mcpServers/__tests__/speech-generate.test.ts',
       'src/shared/musicGenerateReferences.test.js',
       'src/shared/seedAudioRequest.test.js',

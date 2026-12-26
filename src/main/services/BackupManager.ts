@@ -845,7 +845,7 @@ class BackupManager {
     onProgress(1)
   }
 
-  private async validateStorage(dataDirectory: string, required = false): Promise<void> {
+  public async validateStorage(dataDirectory: string, required = false): Promise<void> {
     const storage = path.join(dataDirectory, 'record-storage')
     const names: string[] = await fs.pathExists(dataDirectory) ? await fs.readdir(dataDirectory) : []
     if (names.some(name => /^records\.db(?:$|[.-])/.test(name))) {

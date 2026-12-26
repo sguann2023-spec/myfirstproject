@@ -14,6 +14,7 @@ export default defineConfig({
     include: [
       'src/renderer/src/pages/home/Messages/Tools/MessageAgentTools/__tests__/searchToolScreen.test.tsx',
       'src/renderer/src/pages/home/Messages/Tools/MessageAgentTools/__tests__/draftRenderScreen.test.tsx',
+      'src/renderer/src/pages/home/Messages/Tools/MessageAgentTools/__tests__/imageGenerationScreen.test.tsx',
       'src/renderer/src/pages/home/Messages/Tools/MessageAgentTools/__tests__/toolGrouping.test.ts',
       'src/renderer/src/pages/home/Messages/Tools/MessageAgentTools/__tests__/toolGroupingRenderer.test.tsx'
     ]

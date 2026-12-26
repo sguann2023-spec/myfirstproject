@@ -12,6 +12,8 @@ let store: PersistentRecordStore | undefined
 let startupFailure: Error | undefined
 let stopping = false
 let maintenance = false
+let relocationFence = false
+const relocationControls = new Set(['backupStorage', 'pauseForRelocation', 'resumeAfterRelocation', 'shutdown'])
 const queue: Array<{ socket: Socket; request: any }> = []
 let draining = false
 
@@ -42,7 +44,11 @@ async function drain(): Promise<void> {
   draining = true
   try {
     while (queue.length) {
-      const { socket, request } = queue.shift()!
+      // Keep the endpoint and clients alive during a reversible cutover. Control
+      // requests must be able to pass the parked SQL or resume would deadlock.
+      const index = relocationFence ? queue.findIndex(({ request }) => relocationControls.has(request.method)) : 0
+      if (index < 0) break
+      const [{ socket, request }] = queue.splice(index, 1)
       const { id, method, args = [] } = request
       try {
         if (request.database !== database) throw new Error('Database broker endpoint identity mismatch')
@@ -73,7 +79,22 @@ async function drain(): Promise<void> {
             break
           case 'backupStorage':
             if (args[0] !== ownerToken) throw new Error('Only the broker owner can export storage')
-            value = await store!.backupStorage(args[1])
+            try {
+              value = await store!.backupStorage(args[1])
+            } catch (error) {
+              // An output path error does not invalidate an otherwise healthy store.
+              if (store!.isStopped) throw error
+              reply(socket, id, undefined, error, false)
+              continue
+            }
+            break
+          case 'pauseForRelocation':
+            if (args[0] !== ownerToken) throw new Error('Only the broker owner can relocate storage')
+            relocationFence = true
+            break
+          case 'resumeAfterRelocation':
+            if (args[0] !== ownerToken) throw new Error('Only the broker owner can relocate storage')
+            relocationFence = false
             break
           case 'compactStorage':
             if (args[0] !== ownerToken) throw new Error('Only the broker owner can compact storage')

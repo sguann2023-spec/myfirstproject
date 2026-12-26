@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -100,12 +101,7 @@ export function updateAppDataConfig(appDataPath: string) {
     executablePath = path.join(process.env.PORTABLE_EXECUTABLE_DIR || '', 'cherry-studio-portable.exe')
   }
 
-  if (!fs.existsSync(configPath)) {
-    fs.writeFileSync(configPath, JSON.stringify({ appDataPath: [{ executablePath, dataPath: appDataPath }] }, null, 2))
-    return
-  }
-
-  const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'))
+  const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf-8')) : {}
   if (!config.appDataPath || (config.appDataPath && typeof config.appDataPath !== 'object')) {
     config.appDataPath = []
   }
@@ -120,5 +116,11 @@ export function updateAppDataConfig(appDataPath: string) {
     config.appDataPath.push({ executablePath, dataPath: appDataPath })
   }
 
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2))
+  const temporary = path.join(configDir, `.config-${randomUUID()}.tmp`)
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(config, null, 2), { flag: 'wx', mode: 0o600 })
+    fs.renameSync(temporary, configPath)
+  } finally {
+    fs.rmSync(temporary, { force: true })
+  }
 }

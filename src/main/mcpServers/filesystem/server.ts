@@ -6,11 +6,14 @@ import fs from 'fs/promises'
 import path from 'path'
 
 import {
-  deleteToolDefinition,
-  downloadToolDefinition,
-  editToolDefinition,
-  globToolDefinition,
-  grepToolDefinition,
+  getDeleteToolDefinition,
+  getDownloadToolDefinition,
+  getEditToolDefinition,
+  getGlobToolDefinition,
+  getGrepToolDefinition,
+  getLsToolDefinition,
+  getReadToolDefinition,
+  getWriteToolDefinition,
   handleDeleteTool,
   handleDownloadTool,
   handleEditTool,
@@ -18,12 +21,9 @@ import {
   handleGrepTool,
   handleLsTool,
   handleReadTool,
-  handleWriteTool,
-  lsToolDefinition,
-  readToolDefinition,
-  writeToolDefinition
+  handleWriteTool
 } from './tools'
-import { expandHome, logger, normalizePath } from './types'
+import { expandHome, logger, normalizePath, resolveFilesystemToolPath, validatePath } from './types'
 
 export class FileSystemServer {
   public mcpServer: McpServer
@@ -33,7 +33,7 @@ export class FileSystemServer {
     return this.mcpServer.server
   }
 
-  constructor(baseDir?: string) {
+  constructor(baseDir?: string, options: { allowOutsideWorkspace?: boolean } = {}) {
     const expandedBaseDir = baseDir ? expandHome(baseDir) : undefined
 
     if (expandedBaseDir && path.isAbsolute(expandedBaseDir)) {
@@ -55,7 +55,7 @@ export class FileSystemServer {
       }
     )
 
-    this.registerHandlers()
+    this.registerHandlers(options.allowOutsideWorkspace === true)
     void this.ensureBaseDir()
   }
 
@@ -67,21 +67,19 @@ export class FileSystemServer {
     }
   }
 
-  private registerHandlers() {
-    this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => {
-      return {
-        tools: [
-          globToolDefinition,
-          lsToolDefinition,
-          grepToolDefinition,
-          readToolDefinition,
-          downloadToolDefinition,
-          editToolDefinition,
-          writeToolDefinition,
-          deleteToolDefinition
-        ]
-      }
-    })
+  private registerHandlers(allowOutsideWorkspace: boolean) {
+    const resolvePath = allowOutsideWorkspace ? resolveFilesystemToolPath : validatePath
+    const tools = [
+      getGlobToolDefinition(allowOutsideWorkspace),
+      getLsToolDefinition(allowOutsideWorkspace),
+      getGrepToolDefinition(allowOutsideWorkspace),
+      getReadToolDefinition(allowOutsideWorkspace),
+      getDownloadToolDefinition(allowOutsideWorkspace),
+      getEditToolDefinition(allowOutsideWorkspace),
+      getWriteToolDefinition(allowOutsideWorkspace),
+      getDeleteToolDefinition(allowOutsideWorkspace)
+    ]
+    this.mcpServer.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }))
 
     // Register tool call handler
     this.mcpServer.server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -90,28 +88,28 @@ export class FileSystemServer {
 
         switch (name) {
           case 'glob':
-            return await handleGlobTool(args, this.baseDir)
+            return await handleGlobTool(args, this.baseDir, resolvePath)
 
           case 'ls':
-            return await handleLsTool(args, this.baseDir)
+            return await handleLsTool(args, this.baseDir, resolvePath)
 
           case 'grep':
-            return await handleGrepTool(args, this.baseDir)
+            return await handleGrepTool(args, this.baseDir, resolvePath)
 
           case 'read':
-            return await handleReadTool(args, this.baseDir)
+            return await handleReadTool(args, this.baseDir, resolvePath)
 
           case 'download':
-            return await handleDownloadTool(args, this.baseDir)
+            return await handleDownloadTool(args, this.baseDir, resolvePath)
 
           case 'edit':
-            return await handleEditTool(args, this.baseDir)
+            return await handleEditTool(args, this.baseDir, resolvePath)
 
           case 'write':
-            return await handleWriteTool(args, this.baseDir)
+            return await handleWriteTool(args, this.baseDir, resolvePath)
 
           case 'delete':
-            return await handleDeleteTool(args, this.baseDir)
+            return await handleDeleteTool(args, this.baseDir, resolvePath)
 
           default:
             throw new Error(`Unknown tool: ${name}`)

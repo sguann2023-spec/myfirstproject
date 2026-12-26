@@ -26,6 +26,7 @@ import type { ToolSurface } from '../tool-surface'
 const promptBuilder = new PromptBuilder()
 const DEFAULT_SEGMENT_RECENT_TURNS = 20
 const CONTINUED_SEGMENT_RECENT_TURNS = 2
+const DESKTOP_FILE_REPLY_GUIDANCE = 'When delivering a file in your desktop reply, use the Markdown link provided by the tool, or write a Markdown link with a percent-encoded file:// URL from the actual filePath returned by the tool (encode spaces, Unicode, %, #, ?, brackets and parentheses; preserve path separators and any Windows drive prefix). If the tool returned no filePath, omit the local link. Never build an artifact:// link from an artifact ID or guess a path.'
 
 const getSegmentRecentTurnLimit = (continuationSummary?: string): number =>
   continuationSummary ? CONTINUED_SEGMENT_RECENT_TURNS : DEFAULT_SEGMENT_RECENT_TURNS
@@ -107,8 +108,10 @@ export async function buildInvocationPromptState(input: {
       throw error
     }
   }
-  const interactionGuidance = hasWechatSessionBinding(session) ? WECHAT_INTERACTION_GUIDANCE : USER_INTERACTION_GUIDANCE
-  const wechatMediaBlock = hasWechatSessionBinding(session) ? WECHAT_MEDIA_PROMPT : ''
+  const isWechat = hasWechatSessionBinding(session)
+  const interactionGuidance = isWechat ? WECHAT_INTERACTION_GUIDANCE : USER_INTERACTION_GUIDANCE
+  const replyGuidance = [interactionGuidance, isWechat ? '' : DESKTOP_FILE_REPLY_GUIDANCE].filter(Boolean).join('\n\n')
+  const wechatMediaBlock = isWechat ? WECHAT_MEDIA_PROMPT : ''
 
   const stableCachePrefix = isPromptCacheOptimizationEnabled()
   let dynamicSystemPrompt: string | undefined
@@ -127,10 +130,10 @@ export async function buildInvocationPromptState(input: {
     }
   }
 
-  if (isAssistant) assistantSystemPrompt = [assistantSystemPrompt, interactionGuidance, wechatMediaBlock].filter(Boolean).join('\n\n')
+  if (isAssistant) assistantSystemPrompt = [assistantSystemPrompt, replyGuidance, wechatMediaBlock].filter(Boolean).join('\n\n')
 
   const clawSystemPrompt = !isAssistant
-    ? [await step('workspace_instructions', () => promptBuilder.buildSystemPrompt(cwd, agentConfig, toolGuidanceOptions, stableCachePrefix)), interactionGuidance].join('\n\n')
+    ? [await step('workspace_instructions', () => promptBuilder.buildSystemPrompt(cwd, agentConfig, toolGuidanceOptions, stableCachePrefix)), replyGuidance].join('\n\n')
     : undefined
   if (stableCachePrefix && !isAssistant) {
     dynamicSystemPrompt = `# Current environment\n- Date: ${new Date().toISOString().slice(0, 10)}`
@@ -189,8 +192,8 @@ export async function buildInvocationPromptState(input: {
   }))
   const composedPrompt = composePromptViewText(promptEnvelope.promptView)
   registerPromptTokenSources(promptEnvelope.systemPrompt, [
-    ...getPromptTokenSources(String(clawSystemPrompt || '').replace(`\n\n${interactionGuidance}`, '')),
-    { text: interactionGuidance, category: 'system', role: 'system' },
+    ...getPromptTokenSources(String(clawSystemPrompt || '').replace(`\n\n${replyGuidance}`, '')),
+    { text: replyGuidance, category: 'system', role: 'system' },
     ...(session.instructions ? [{ text: session.instructions, category: 'injections' as const, role: 'system' as const }] : []),
     ...(wechatMediaBlock ? [{ text: wechatMediaBlock, category: 'system' as const, role: 'system' as const }] : [])
   ])

@@ -17,7 +17,7 @@ import { validatePath } from './filesystem/types'
 import { notifyAudioGenerated } from './notify-audio-generated'
 import { getVectcutStore } from './vectcut-store'
 
-const logger = loggerService.withContext('MCPServer:SeedAudio')
+const logger = loggerService.withContext('MCPServer:Sound')
 
 const API_HOST = 'https://open.vectcut.com'
 const SEED_AUDIO_ENDPOINTS = {
@@ -54,7 +54,7 @@ const FILE_UPLOAD_VIDEO_PREFIX = 'vectcut_seed_audio_video_reference_'
 const FILE_UPLOAD_SIGN_EXPIRES_SECONDS = 60 * 60
 
 const SEED_AUDIO_USE_CASES =
-  'Use Seed Audio for on-screen dialogue, avatars, expressive performances, ambience, music, and sound effects, not plain narration. Use this, not speech-generate (generate_speech), for in-scene speech and character dubbing or lip-sync in digital human/avatar videos, motion comics, and AI-generated videos (real or fictional characters), as well as expressive or dramatic voice performances, ambience, background music, and sound effects. Use generate_speech only for plain off-screen narration that no character is meant to speak.'
+  'Use Sound (powered by Seed Audio 1.5) for on-screen dialogue, avatars, expressive performances, ambience, music, and sound effects, not plain narration. Use this, not speech-generate (generate_speech), for in-scene speech and character dubbing or lip-sync in digital human/avatar videos, motion comics, and AI-generated videos (real or fictional characters), as well as expressive or dramatic voice performances, ambience, background music, and sound effects. Use generate_speech only for plain off-screen narration that no character is meant to speak.'
 
 const SEED_AUDIO_DIALOGUE_REFERENCE =
   'For a speaking character in an AI-generated video, if suitable dialogue audio is not already available, generate it before the video. Use the exact lines, emotion, dramatic tension, pacing, and pauses; keep music, ambience, and effects out of the lip-sync reference.'
@@ -367,7 +367,7 @@ const parseBase64DataUrl = (value: string): { mediaType: string; data: string } 
   }
 }
 
-class SeedAudioServer {
+class SoundServer {
   public mcpServer: McpServer
   private get store() {
     return getVectcutStore()
@@ -385,7 +385,7 @@ class SeedAudioServer {
   public createMcpServer(): McpServer {
     const mcpServer = new McpServer(
       {
-        name: 'seed-audio',
+        name: 'sound',
         version: '1.0.0'
       },
       {
@@ -917,4 +917,4 @@ class SeedAudioServer {
   // Keep for backwards compatibility with any existing readFile users.
 }
 
-export default SeedAudioServer
+export default SoundServer

@@ -1192,6 +1192,11 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
 }): PiApiModule {
   const { apiModule, invokeContext, providerApiType, baseUrl, customReasoning } = input
   const isGateway = !!baseUrl && isVectcutGatewayUrl(baseUrl)
+  const sessionId = invokeContext.runtime.sessionId
+  const gatewayChatPath = providerApiType === 'anthropic-messages' ? '/llm/chat/v1/messages' : '/llm/chat/v1/chat/completions'
+  const sendSessionId = isGateway && !invokeContext.runtime.provider?.id?.startsWith('custom-')
+    && typeof sessionId === 'string' && sessionId.length > 0 && sessionId.length <= 128
+    && !/[^A-Za-z0-9_.:-]/.test(sessionId)
   const assertGatewaySize = (bytes: number) => {
     if (bytes >= GATEWAY_MAX_REQUEST_BYTES) {
       throw new PiContextBudgetError('serialized request exceeds the gateway size limit; reduce the current input before retrying')
@@ -1206,9 +1211,22 @@ export function wrapPiApiModuleWithPayloadNormalization(input: {
       ...typedOptions,
       fetch: async (...args: Parameters<typeof globalThis.fetch>) => {
         if (measure) throw new PiContextBudgetError('adapter did not expose its serialized request for compaction')
-        const body = args[1]?.body
+        const [request, init] = args
+        const body = init?.body
         if (isGateway && typeof body === 'string') assertGatewaySize(Buffer.byteLength(body, 'utf8'))
         if (++fetchAttempts > 1) observation?.attempt()
+        if (sendSessionId) {
+          const isRequest = typeof request !== 'string' && !(request instanceof URL)
+          const url = new URL(isRequest ? request.url : request)
+          if (url.origin === 'https://open.vectcut.com' && url.pathname === gatewayChatPath) {
+            const headers = new Headers(init?.headers ?? (isRequest ? request.headers : undefined))
+            if (!headers.has('X-Session-Id')) {
+              headers.set('X-Session-Id', sessionId)
+              // Fetch can carry custom headers across redirects, including to a different origin.
+              return originalFetch(request, { ...init, headers, redirect: 'error' })
+            }
+          }
+        }
         return originalFetch(...args)
       },
       onPayload: async (payload: unknown, payloadModel: unknown) => {

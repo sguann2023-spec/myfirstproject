@@ -10,7 +10,7 @@ import { useAgent } from '@renderer/hooks/agents/useAgent';
 import { CloseOutlined } from '@ant-design/icons';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { mergeRestoredQueueOptions, restoreQueueComposerDraft } from '../sendQueue';
+import { mergeRestoredQueueOptions, restoreQueueComposerDraft, sendQueue } from '../sendQueue';
 import { buildTextStyleRanges } from '../../../shared/textTypography';
 import { buildTextEffectParams } from '../../../shared/textEffects';
 import { buildTextPlacementParams } from '../../../shared/textPlacement';
@@ -63,6 +63,7 @@ import {
   tryGetNativeFilePath
 } from './referenceFiles';
 import { ReferencePanelContent } from './ReferenceCategoryPanel';
+import { PresetReference } from './PresetReference';
 import { getReferencePanelPosition } from './referencePanelPosition';
 import { useReferenceCatalog } from './referenceCatalog';
 import {
@@ -1511,8 +1512,8 @@ const getAiWriteTemplateCompletionState = (editor, presetId = getDefaultAiWriteP
         hasPlaceholder = true;
         return;
       }
-      if (child.type?.name === 'text') {
-        paragraphText += child.text || '';
+      if (child.type?.name === 'text' || child.type?.name === 'presetReference') {
+        paragraphText += getInlineNodeText(child);
       }
     });
 
@@ -1539,6 +1540,7 @@ const getInlineNodeText = (node) => {
   if (node.type?.name === DIGITAL_HUMAN_MOTION_PLACEHOLDER_NODE) {
     return `[${node?.attrs?.text || DIGITAL_HUMAN_IMAGE_DRIVE_MOTION_TEXT}]`;
   }
+  if (node.type?.name === 'presetReference') return node.attrs.insertText;
   if (node.type?.name === 'fileReference') {
     return getFileReferenceNodeText(node.attrs);
   }
@@ -1837,18 +1839,9 @@ const insertFileReferenceAtView = (view, activeMentionState, file) => {
   return insertInlineNodeAtView(view, activeMentionState, 'fileReference', createFileReferenceAttrs(file));
 };
 
-// 预设条目只插入纯文本（中文名 + ID），不生成引用节点。
-const insertTextAtView = (view, activeMentionState, text) => {
-  if (!view || !activeMentionState || !text) return false;
-
-  const fragment = Fragment.fromArray([view.state.schema.text(`${text} `)]);
-  const cursorPosition = activeMentionState.start + fragment.size;
-  const transaction = view.state.tr.replaceWith(activeMentionState.start, activeMentionState.end, fragment);
-  transaction.setSelection(TextSelection.create(transaction.doc, cursorPosition));
-
-  view.dispatch(transaction.scrollIntoView());
-  view.focus();
-  return true;
+const insertPresetReferenceAtView = (view, activeMentionState, item) => {
+  if (!item?.insertText) return false;
+  return insertInlineNodeAtView(view, activeMentionState, 'presetReference', item);
 };
 
 const serializeEditorBlock = (node, buildMarkdownLink, referencedFileUids) => {
@@ -1856,8 +1849,8 @@ const serializeEditorBlock = (node, buildMarkdownLink, referencedFileUids) => {
 
   let output = '';
   node.forEach((child) => {
-    if (child.type?.name === 'text') {
-      output += child.text || '';
+    if (child.type?.name === 'text' || child.type?.name === 'presetReference') {
+      output += getInlineNodeText(child);
       return;
     }
 
@@ -2205,6 +2198,7 @@ const Composer = ({
   beginnerGuideInputAreaRef = null,
   inputRef,
   restoreQueuedDraftRef,
+  storageSendWaiting = false,
   input,
   setInput,
   handleSend,
@@ -3104,6 +3098,7 @@ const Composer = ({
       digitalHumanScriptPlaceholderExtension,
       digitalHumanMotionPlaceholderExtension,
       fileReferenceExtension,
+      PresetReference,
     ],
     editorProps: {
       attributes: {
@@ -3166,7 +3161,7 @@ const Composer = ({
 
             if (liveMentionState.symbol === '#') {
               if (latestReferenceTabRef.current !== 'files') {
-                if (insertTextAtView(view, liveMentionState, activeItem?.insertText)) {
+                if (insertPresetReferenceAtView(view, liveMentionState, activeItem)) {
                   closeMentionPanel();
                   return true;
                 }
@@ -3495,17 +3490,11 @@ const Composer = ({
     closeMentionPanel();
   }, [closeMentionPanel, dismissUploadCards, editor, mentionState.end, mentionState.start]);
 
-  const insertReferencePresetText = React.useCallback((item) => {
-    const text = String(item?.insertText || '').trim();
-    if (!editor || editor.isDestroyed || !text || mentionState.start < 0 || mentionState.end < mentionState.start) return;
-
-    editor
-      .chain()
-      .focus()
-      .insertContentAt({ from: mentionState.start, to: mentionState.end }, [{ type: 'text', text: `${text} ` }])
-      .run();
-    closeMentionPanel();
-  }, [closeMentionPanel, editor, mentionState.end, mentionState.start]);
+  const insertPresetReference = React.useCallback((item) => {
+    const { start, end } = latestMentionStateRef.current;
+    if (!editor || editor.isDestroyed || start < 0 || end < start) return;
+    if (insertPresetReferenceAtView(editor.view, { start, end }, item)) closeMentionPanel();
+  }, [closeMentionPanel, editor]);
 
   const insertFileReference = React.useCallback((file) => {
     if (!editor || editor.isDestroyed || !file?.uid || mentionState.start < 0 || mentionState.end < mentionState.start) return;
@@ -5074,7 +5063,7 @@ const Composer = ({
           ].filter(Boolean).join('\n')
         : activeTool === 'music-generate'
           ? [
-            `请调用 mcp__vectcut__seed-audio__generate_seed_audio 生成音频，提示词：${combined}`,
+            `请调用 mcp__vectcut__sound__generate_seed_audio 生成音频，提示词：${combined}`,
             musicGenerateVoiceIds.length > 0
               ? `参考音色ID（voice_id）：${musicGenerateVoiceIds.join('、')}`
               : '',
@@ -5316,8 +5305,13 @@ const Composer = ({
       }
       return;
     }
+    const finishPreparation = sendQueue.beginPreparation();
+    if (!finishPreparation) return;
     sendAdmissionRef.current = true;
-    Promise.resolve(handleSendWithAttachments()).catch(() => { message.error('发送失败，请重试'); }).finally(() => { sendAdmissionRef.current = false; });
+    Promise.resolve(handleSendWithAttachments()).catch(() => { message.error('发送失败，请重试'); }).finally(() => {
+      finishPreparation();
+      sendAdmissionRef.current = false;
+    });
   }, [handleSendWithAttachments, handleStop, isSendDisabled, sendDisabledReason, sessionSending, canSend]);
 
   React.useEffect(() => {
@@ -6176,20 +6170,21 @@ const Composer = ({
               />
 
             </div>
-            <Tooltip title={!sessionSending && isSendDisabled && sendDisabledReason ? sendDisabledReason : null}>
+            <Tooltip title={storageSendWaiting ? '等待存储就绪' : !sessionSending && isSendDisabled && sendDisabledReason ? sendDisabledReason : null}>
               <span>
                 <button
                   type="button"
-                  className={`chat-panel__send-btn ${isSendDisabled && !(sessionSending && !canSend) ? 'disabled' : ''} ${sessionSending && !canSend ? 'stopping' : ''}`}
-                  onClick={sessionSending && !canSend ? handleStop : attemptSendWithAttachments}
+                  className={`chat-panel__send-btn ${isSendDisabled && !(sessionSending && !canSend) && !storageSendWaiting ? 'disabled' : ''} ${sessionSending && !canSend && !storageSendWaiting ? 'stopping' : ''}`}
+                  onClick={sessionSending && !canSend && !storageSendWaiting ? handleStop : attemptSendWithAttachments}
                   disabled={modelListLoading && !sessionSending}
-                  aria-label={sessionSending && !canSend ? '停止生成' : modelListLoading ? '正在获取可用模型' : sessionSending ? '加入待发送队列' : '发送消息'}
+                  aria-label={storageSendWaiting ? '等待存储就绪' : sessionSending && !canSend ? '停止生成' : modelListLoading ? '正在获取可用模型' : sessionSending ? '加入待发送队列' : '发送消息'}
+                  aria-busy={storageSendWaiting || modelListLoading}
                   aria-disabled={sessionSending ? false : isSendDisabled}
                 >
-                  {sessionSending && !canSend
-                    ? <CirclePause className="chat-panel__send-icon stop" />
-                    : modelListLoading
-                      ? <Loader2 className="chat-panel__send-icon loading" />
+                  {storageSendWaiting || modelListLoading
+                    ? <Loader2 className="chat-panel__send-icon loading" />
+                    : sessionSending && !canSend
+                      ? <CirclePause className="chat-panel__send-icon stop" />
                       : <ArrowUp className="chat-panel__send-icon" />}
                 </button>
               </span>
@@ -6258,7 +6253,7 @@ const Composer = ({
                   catalog={referenceCatalog}
                   activeIndex={mentionState.activeIndex}
                   onActiveIndexChange={setReferenceIndex}
-                  onSelect={insertReferencePresetText}
+                  onSelect={insertPresetReference}
                 >
                   {!referencePresetTab && <>
                     {referenceTreesLoading ? <div className="chat-panel__skill-mention-empty">加载文件中...</div> : null}

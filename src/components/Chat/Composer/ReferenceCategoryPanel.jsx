@@ -3,8 +3,9 @@ import { ArrowRightLeft, Film, Folder, ScanFace, Search, Sparkles, Type } from '
 import { useTranslation } from 'react-i18next';
 
 import {
-  REFERENCE_GROUPS, REFERENCE_TABS, ensureReferenceFont, getDefaultTab, getRootTab, referenceFontFamily
+  REFERENCE_GROUPS, REFERENCE_TABS, getDefaultTab, getRootTab
 } from './referenceCatalog';
+import { PresetPreview, PresetThumbnail } from './PresetPreview';
 import './Composer.css';
 
 const TAB_ICONS = {
@@ -105,72 +106,21 @@ function ReferenceCategories({ root, tab, onChange }) {
   );
 }
 
-// 字体文件按需加载：行进入视口时才拉取。
-function FontSample({ item }) {
-  const { t } = useTranslation();
-  const ref = React.useRef(null);
-  const [ready, setReady] = React.useState(false);
-
-  React.useEffect(() => {
-    const element = ref.current;
-    if (!element) return undefined;
-    let cancelled = false;
-    const load = () => {
-      ensureReferenceFont(item.id, item.fontUrl).then((ok) => { if (!cancelled && ok) setReady(true); });
-    };
-    if (typeof IntersectionObserver !== 'function') {
-      load();
-      return () => { cancelled = true; };
-    }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        observer.disconnect();
-        load();
-      }
-    });
-    observer.observe(element);
-    return () => { cancelled = true; observer.disconnect(); };
-  }, [item.id, item.fontUrl]);
-
+const ReferencePresetRow = React.memo(function ReferencePresetRow({ item, index, active, onSelect, onHover }) {
   return (
-    <span
-      ref={ref}
-      className="chat-panel__reference-preset-font"
-      style={ready ? { fontFamily: `"${referenceFontFamily(item.id)}", sans-serif` } : undefined}
-    >
-      {item.tags?.includes('Latin') ? 'Aa 123' : t('referencePanel.fontSample')}
-    </span>
-  );
-}
-
-function MediaSample({ item, play }) {
-  const source = item.imageUrl || (play && item.gifUrl);
-  if (source) return <img src={source} alt="" loading="lazy" />;
-  if (item.sheetUrl) {
-    // The middle frame of the 3×3 sheet usually shows the effect; the first is often blank.
-    return <img className="chat-panel__reference-sheet" src={item.sheetUrl} alt="" loading="lazy" />;
-  }
-  return <Film size={16} />;
-}
-
-const ReferencePresetRow = React.memo(function ReferencePresetRow({ category, item, index, active, onSelect, onHover }) {
-  return (
-    <button
-      type="button"
-      className={`chat-panel__reference-preset-item${active ? ' active' : ''}`}
-      title={`${item.name} · ${item.id}`}
-      onMouseMove={active ? undefined : () => onHover(index)}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => onSelect(item)}
-    >
-      {category === 'font' ? (
-        <FontSample item={item} />
-      ) : (
-        <span className="chat-panel__reference-preset-thumb"><MediaSample item={item} play={active} /></span>
-      )}
-      <span className="chat-panel__reference-preset-name">{item.name}</span>
-      <span className="chat-panel__reference-preset-id">{item.id}</span>
-    </button>
+    <PresetPreview item={item}>
+      <button
+        type="button"
+        className={`chat-panel__reference-preset-item${active ? ' active' : ''}`}
+        onMouseMove={active ? undefined : () => onHover(index)}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onSelect(item)}
+      >
+        <PresetThumbnail item={item} active={active} />
+        <span className="chat-panel__reference-preset-name">{item.name}</span>
+        <span className="chat-panel__reference-preset-id">{item.id}</span>
+      </button>
+    </PresetPreview>
   );
 });
 
@@ -189,7 +139,6 @@ export function ReferencePanelContent({
   const hoveredIndex = React.useRef(null);
   const isFiles = tab === 'files';
   const active = items[activeIndex];
-  const showMedia = !isFiles && tab !== 'font' && active;
   const handleHover = React.useCallback((index) => {
     hoveredIndex.current = index;
     onActiveIndexChange(index);
@@ -229,12 +178,11 @@ export function ReferencePanelContent({
         </span>
       </div>
       {REFERENCE_GROUPS[rootTab] && <ReferenceCategories root={rootTab} tab={tab} onChange={changeTab} />}
-      <div className={`chat-panel__reference-body${showMedia ? ' chat-panel__reference-body--media' : ''}`}>
+      <div className="chat-panel__reference-body">
         <div ref={listRef} className="chat-panel__skill-mention-list">
           {isFiles ? children : items.map((item, index) => (
             <ReferencePresetRow
               key={item.uid}
-              category={tab}
               item={item}
               index={index}
               active={index === activeIndex}
@@ -260,13 +208,6 @@ export function ReferencePanelContent({
             </button>
           )}
         </div>
-        {showMedia && (
-          <div className="chat-panel__reference-preview">
-            <div className="chat-panel__reference-preview-frame"><MediaSample item={active} play /></div>
-            <strong>{active.name}</strong>
-            <span>{active.id}</span>
-          </div>
-        )}
       </div>
       <ReferenceTabBar activeTab={rootTab} onChange={changeTab} />
     </>

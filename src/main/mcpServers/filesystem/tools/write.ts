@@ -2,7 +2,7 @@ import fs from 'fs/promises'
 import path from 'path'
 import * as z from 'zod'
 
-import { logger, validatePath } from '../types'
+import { type FilesystemToolPathResolver, logger, unrestrictedPathDescription, validatePath } from '../types'
 
 // Schema definition
 export const WriteToolSchema = z.object({
@@ -11,28 +11,30 @@ export const WriteToolSchema = z.object({
 })
 
 // Tool definition with detailed description
-export const writeToolDefinition = {
-  name: 'write',
-  description: `Writes a file to the local filesystem.
+export function getWriteToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'write',
+    description: `Writes a file to the local filesystem.
 
 - This tool will overwrite the existing file if one exists at the path
 - You MUST use the read tool first to understand what you're overwriting
 - ALWAYS prefer using the 'edit' tool for existing files
 - NEVER proactively create documentation files unless explicitly requested
 - Parent directories will be created automatically if they don't exist
-- The file_path must resolve within the configured workspace root`,
-  inputSchema: z.toJSONSchema(WriteToolSchema)
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The file_path must resolve within the configured workspace root'}`,
+    inputSchema: z.toJSONSchema(WriteToolSchema)
+  }
 }
 
 // Handler implementation
-export async function handleWriteTool(args: unknown, baseDir: string) {
+export async function handleWriteTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = WriteToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for write: ${parsed.error}`)
   }
 
   const filePath = parsed.data.file_path
-  const validPath = await validatePath(filePath, baseDir)
+  const validPath = await resolvePath(filePath, baseDir)
 
   // Create parent directory if it doesn't exist
   const parentDir = path.dirname(validPath)

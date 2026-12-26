@@ -528,7 +528,8 @@ const Chat = ({
       : (nextText && typeof nextText === 'object' ? nextText.text : input);
     const text = String(rawText || '').trim();
     if (!text || modelListLoading || !onSendMessage) return false;
-    sendQueue.submit(ownerId, text, { ...options, queueModel: options.queueModel ?? options.model ?? model });
+    const submitted = sendQueue.submit(ownerId, text, { ...options, queueModel: options.queueModel ?? options.model ?? model });
+    if (!submitted) return false;
     setInput('');
     return true;
   };
@@ -671,6 +672,7 @@ const Chat = ({
         historyLoading={historyLoading}
         inputRef={inputRef}
         restoreQueuedDraftRef={restoreQueuedDraftRef}
+        storageSendWaiting={sendQueue.storageWaiting && (sendQueue.restartSealed || !!sendQueue.state(ownerId).items.length)}
         input={input}
         setInput={setInput}
         handleSend={handleSend}

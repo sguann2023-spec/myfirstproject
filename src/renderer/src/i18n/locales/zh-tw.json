@@ -2545,6 +2545,7 @@
           "filesystem_server": "檔案系統",
           "aigc_detect": "AI 鑑別",
           "image": "圖像",
+          "image_contact_sheet": "圖片聯繫表",
           "image_understand": "圖片理解",
           "image_ocr": "本機文字辨識",
           "koubo_template": "口播模板",
@@ -2555,6 +2556,7 @@
           "figure_search": "火柴人素材搜尋",
           "search": "聯網搜尋",
           "seed_audio": "AI音訊",
+          "sound": "AI音訊",
           "skills": "技能",
           "speech": "語音",
           "storyboard_editor": "字幕分鏡",
@@ -2816,6 +2818,11 @@
             "web_search": "聯網搜尋"
           },
           "seed_audio": {
+            "generate_seed_audio": "生成AI音訊",
+            "dub_seed_audio": "影片翻譯配音",
+            "separate_seed_audio": "音訊分軌"
+          },
+          "sound": {
             "generate_seed_audio": "生成AI音訊",
             "dub_seed_audio": "影片翻譯配音",
             "separate_seed_audio": "音訊分軌"

@@ -13,7 +13,7 @@ export default defineConfig({
     name: 'chat-shell-workspace-jsx',
     enforce: 'pre',
     transform(code, id) {
-      if (/\/(ChatShell|WorkSpace)\.js$/.test(id.split('?')[0])) {
+      if (/\/(ChatShell|WorkSpace|Markdown\/Markdown)\.js$/.test(id.split('?')[0])) {
         return transformWithEsbuild(code, id, { loader: 'jsx', jsx: 'automatic' });
       }
     },

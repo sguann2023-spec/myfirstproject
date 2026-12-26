@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -38,6 +41,9 @@ const mockBot = {
   downloadFile: vi.fn(),
   downloadImage: vi.fn(),
   send: vi.fn().mockResolvedValue(undefined),
+  sendImage: vi.fn(),
+  sendVideo: vi.fn(),
+  sendFile: vi.fn(),
   reply: vi.fn().mockResolvedValue(undefined),
   sendTyping: vi.fn().mockResolvedValue(undefined),
   stopTyping: vi.fn().mockResolvedValue(undefined)
@@ -72,6 +78,9 @@ describe('WeChatAdapter', () => {
     mockBot.run.mockClear().mockResolvedValue(undefined)
     mockBot.stop.mockClear()
     mockBot.send.mockClear().mockResolvedValue(undefined)
+    mockBot.sendImage.mockReset()
+    mockBot.sendVideo.mockReset()
+    mockBot.sendFile.mockReset()
     mockBot.reply.mockClear().mockResolvedValue(undefined)
     mockBot.sendTyping.mockClear().mockResolvedValue(undefined)
     mockBot.stopTyping.mockClear().mockResolvedValue(undefined)
@@ -185,6 +194,36 @@ describe('WeChatAdapter', () => {
     expect(mockBot.send).toHaveBeenCalledTimes(2)
     expect(mockBot.send.mock.calls[0][1]).toHaveLength(2000)
     expect(mockBot.send.mock.calls[1][1]).toHaveLength(1000)
+  })
+
+  it('sendMedia() routes native images and videos and preserves file attachment names', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    const dir = await mkdtemp(path.join(tmpdir(), 'wechat-send-media-'))
+    const data = Buffer.from('attachment')
+    try {
+      for (const name of ['封面.PNG', '成片.MP4', '报告.pdf', '素材.zip', '配音.mp3', '录音.wav']) {
+        const file = path.join(dir, name)
+        await writeFile(file, data)
+        await adapter.sendMedia('user-123', file)
+      }
+      expect(mockBot.sendImage).toHaveBeenCalledExactlyOnceWith('user-123', data)
+      expect(mockBot.sendVideo).toHaveBeenCalledExactlyOnceWith('user-123', data)
+      expect(mockBot.sendFile.mock.calls).toEqual(
+        ['报告.pdf', '素材.zip', '配音.mp3', '录音.wav'].map(name => ['user-123', data, name])
+      )
+    } finally {
+      await adapter.disconnect()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('sendMedia() rejects disconnected sessions without attempting to read or send the file', async () => {
+    const adapter = createAdapter()
+    await adapter.connect()
+    await adapter.disconnect()
+    await expect(adapter.sendMedia('user-123', 'missing.mp4')).rejects.toThrow('WeChat is not connected')
+    expect(mockBot.sendVideo).not.toHaveBeenCalled()
   })
 
   it('sendTypingIndicator() calls bot.sendTyping()', async () => {

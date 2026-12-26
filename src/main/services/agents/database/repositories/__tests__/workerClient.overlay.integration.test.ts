@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { build } from 'vite'
+import { AppDataRelocation } from '../../../../AppDataRelocation'
 import { WorkerDatabaseClient } from '../../workerClient'
 import type { OverlayOptions } from '../../persistentRecordStore'
 import { OVERLAY_INTEGER_START } from '../../recordOverlay'
@@ -520,6 +521,61 @@ it('returns and restores a self-contained backup suite including committed legac
   expect((await reader.execute('SELECT id,name FROM entries ORDER BY id')).rows.map(row => [row.id, row.name])).toEqual([[1n, 'backed-up'], [10n, 'source-only'], [30n, 'wal-only']])
   await reader.execute("INSERT INTO entries(name) VALUES('after-restore')")
   expect((await reader.execute('SELECT max(id) AS id FROM entries')).rows[0].id).toBe(OVERLAY_INTEGER_START)
+}, 15000)
+
+it('parks business RPCs during relocation and resumes the same client after a snapshot error', async () => {
+  const f = fixture()
+  const owner = open(f.filename, f.options)
+  await owner.execute("UPDATE entries SET name='before-cutover' WHERE id=1")
+  await owner.setRelocationFence(true)
+  let wrote = false
+  const pending = owner.execute("UPDATE entries SET name='after-cutover' WHERE id=1").then(() => { wrote = true })
+  try {
+    const badOutput = path.join(f.directory, 'not-a-directory')
+    writeFileSync(badOutput, '')
+    await expect(owner.backupStorage(path.join(badOutput, 'suite'))).rejects.toThrow()
+    const suite = path.join(f.directory, 'migration/Data/record-storage')
+    await owner.backupStorage(suite)
+    const restored = resolveStorageConfiguration(path.join(f.directory, 'migration'), f.options.migrationDir)
+    const snapshot = open(restored.database, restored.overlayStorage)
+    expect((await snapshot.execute('SELECT name FROM entries WHERE id=1')).rows[0].name).toBe('before-cutover')
+    expect(wrote).toBe(false)
+  } finally { await owner.setRelocationFence(false) }
+  await pending
+  expect((await owner.execute('SELECT name FROM entries WHERE id=1')).rows[0].name).toBe('after-cutover')
+}, 15000)
+
+it('relocates a live user data directory and reopens the latest rows and media at the new path', async () => {
+  const f = fixture()
+  const source = path.join(f.directory, 'original')
+  const destination = path.join(f.directory, 'relocated')
+  const data = path.join(source, 'Data')
+  mkdirSync(path.join(data, 'history-media'), { recursive: true })
+  mkdirSync(destination)
+  const sourceDatabase = path.join(data, 'records.db')
+  const owner = open(sourceDatabase, f.options)
+  await owner.execute("UPDATE entries SET name='before-copy' WHERE id=1")
+  const relocation = new AppDataRelocation()
+  await expect(relocation.run(source, destination, [], {
+    backup: suite => owner.backupStorage(suite),
+    validate: async stageData => { resolveStorageConfiguration(path.dirname(stageData), f.options.migrationDir) },
+    setFence: paused => owner.setRelocationFence(paused),
+    prepareCutover: async () => {
+      await owner.execute("UPDATE entries SET name='during-copy' WHERE id=1")
+      writeFileSync(path.join(data, 'history-media', 'latest.mp4'), 'media')
+      return true
+    },
+    flush: async () => {},
+    finishCutover: async () => true,
+    releaseCutover: () => {},
+    commit: () => {}
+  })).resolves.toEqual({ success: true })
+  await owner.closeAsync()
+  const configuration = resolveStorageConfiguration(destination, f.options.migrationDir)
+  const reopened = open(configuration.database, configuration.overlayStorage)
+  expect((await reopened.execute('SELECT name FROM entries WHERE id=1')).rows[0].name).toBe('during-copy')
+  expect(readFileSync(path.join(destination, 'Data/history-media/latest.mp4'), 'utf8')).toBe('media')
+  expect(existsSync(sourceDatabase)).toBe(true)
 }, 15000)
 
 it('rejects directory backup by a non-owner while the real owner remains available', async () => {

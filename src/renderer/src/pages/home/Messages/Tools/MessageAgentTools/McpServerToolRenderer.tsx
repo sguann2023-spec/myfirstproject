@@ -14,6 +14,8 @@ import { extractMediaGenerationBillingSummary } from './mediaGenerationBilling'
 import { MediaGenBillingBadge } from './billingTools'
 import { isMediaGenerationBillingToolName } from './billingTools'
 import { isMediaGenerationToolName, MediaGenerationToolBody } from './MediaGenerationTool'
+import { getImageGenerationError } from './ImageGenerationTool'
+import { getMediaGenerationVariant } from './mediaGenerationShared'
 import { isSubtitleRecognitionToolName, SubtitleRecognitionToolBody } from './SubtitleRecognitionTool'
 import { isSubtitleTemplateToolName, SubtitleTemplateToolBody } from './SubtitleTemplateTool'
 import { isImageUnderstandeToolName } from './imageUnderstandeTool'
@@ -26,6 +28,7 @@ interface McpServerToolProps {
   progress?: number
   progressMessage?: string
   isRunning?: boolean
+  isError?: boolean
 }
 
 export function isAgentMcpToolName(name: string): boolean {
@@ -64,7 +67,8 @@ export function McpServerToolRenderer({
   output,
   progress,
   progressMessage,
-  isRunning = false
+  isRunning = false,
+  isError = false
 }: McpServerToolProps): NonNullable<CollapseProps['items']>[number] {
   const { t } = useTranslation()
 
@@ -77,6 +81,11 @@ export function McpServerToolRenderer({
     : normalizedProgressMessage
   const isKouboTemplate = isKouboTemplateToolName(toolName)
   const isMediaGeneration = isMediaGenerationToolName(toolName)
+  const imageError = getMediaGenerationVariant(toolName) === 'image' && !isRunning
+    ? getImageGenerationError(output, isError)
+    : undefined
+  const imageFailed = imageError !== undefined
+  const failedLabel = t('message.tools.status.failed')
   const isSubtitleRecognition = isSubtitleRecognitionToolName(toolName)
   const isSubtitleTemplate = isSubtitleTemplateToolName(toolName)
   const isImageUnderstande = isImageUnderstandeToolName(toolName)
@@ -138,8 +147,8 @@ export function McpServerToolRenderer({
       <ToolHeader
         toolName={toolName}
         icon={<Wrench size={14} />}
-        params={headerProgressMessage}
-        stats={headerStats}
+        params={imageFailed ? undefined : headerProgressMessage}
+        stats={imageFailed ? <span className="text-danger-600">{failedLabel}</span> : headerStats}
         variant="collapse-label"
         showStatus={false}
       />
@@ -163,6 +172,7 @@ export function McpServerToolRenderer({
             progress={progress}
             progressMessage={normalizedProgressMessage}
             isRunning={isRunning}
+            errorMessage={imageFailed ? imageError || failedLabel : undefined}
           />
         ) : null}
         {isSubtitleRecognition ? (

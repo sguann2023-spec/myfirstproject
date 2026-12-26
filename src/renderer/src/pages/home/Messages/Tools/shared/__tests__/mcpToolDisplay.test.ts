@@ -150,15 +150,17 @@ describe('mcpToolDisplay', () => {
     ['zh-CN', zhCn, 'AI生成音频', ['生成音频', '视频翻配', '音频分轨'], '：'],
     ['zh-TW', zhTw, 'AI音訊', ['生成AI音訊', '影片翻譯配音', '音訊分軌'], '：'],
     ['en-US', enUs, 'AI Audio', ['Generate Audio', 'Video Dubbing', 'Audio Separation'], ': ']
-  ] as const)('localizes Seed Audio tools in %s without language fallback', async (language, locale, server, titles, colon) => {
+  ] as const)('localizes current and historical Sound tools in %s without language fallback', async (language, locale, server, titles, colon) => {
     const i18n = createInstance()
     await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
     for (const [index, tool] of ['generate_seed_audio', 'dub_seed_audio', 'separate_seed_audio'].entries()) {
       const expected = `${server}${colon}${titles[index]}`
-      for (const name of [`mcp__vectcut__seed-audio__${tool}`, `mcp__seed-audio__${tool}`, `seed-audio:${tool}`]) {
-        expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(expected)
+      for (const serverName of ['sound', 'seed-audio']) {
+        for (const name of [`mcp__vectcut__${serverName}__${tool}`, `mcp__${serverName}__${tool}`, `${serverName}:${tool}`]) {
+          expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(expected)
+        }
+        expect(getMcpToolDisplayName({ serverName, toolName: tool, t: i18n.t })).toBe(expected)
       }
-      expect(getMcpToolDisplayName({ serverName: 'seed-audio', toolName: tool, t: i18n.t })).toBe(expected)
     }
   })
 
@@ -568,6 +570,22 @@ describe('mcpToolDisplay', () => {
       }
     }
     expect(missing).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['zh-CN', zhCn, '图片联系表：生成图片联系表'],
+    ['zh-TW', zhTw, '圖片聯繫表：產生圖片聯繫表'],
+    ['en-US', enUs, 'Image Contact Sheet: Create Image Contact Sheet']
+  ] as const)('localizes the full image contact sheet title in %s', async (language, locale, title) => {
+    const i18n = createInstance()
+    await i18n.init({ lng: language, fallbackLng: false, resources: { [language]: { translation: locale } } })
+    for (const name of [
+      'mcp__vectcut__image-contact-sheet__create_image_contact_sheet',
+      'mcp__image_contact_sheet__create_image_contact_sheet',
+      'image-contact-sheet:create_image_contact_sheet'
+    ]) {
+      expect(getMcpToolDisplayName({ ...parseMcpToolName(name), t: i18n.t })).toBe(title)
+    }
   })
 
   it.each([

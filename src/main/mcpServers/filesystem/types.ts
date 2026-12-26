@@ -95,6 +95,18 @@ export async function validatePath(requestedPath: string, baseDir?: string): Pro
   return resolvedPath
 }
 
+// Only for filesystem tool instances explicitly configured to accept paths outside the workspace.
+export function resolveFilesystemToolPath(requestedPath: string, baseDir: string): Promise<string> {
+  const expanded = expandHome(requestedPath)
+  const absolute = path.isAbsolute(expanded) ? path.resolve(expanded) : path.resolve(expandHome(baseDir), expanded)
+  return resolveRealOrNearestExistingPath(absolute)
+}
+
+export type FilesystemToolPathResolver = typeof resolveFilesystemToolPath
+
+export const unrestrictedPathDescription =
+  'Use an absolute path (including outside the workspace), a path relative to the base directory, or ~/ for the home directory'
+
 // ============================================================================
 // Edit Tool Utilities - Fuzzy matching replacers from opencode
 // ============================================================================

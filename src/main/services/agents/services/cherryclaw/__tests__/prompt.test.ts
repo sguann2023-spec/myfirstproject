@@ -154,13 +154,14 @@ describe('PromptBuilder', () => {
     expect(stages.map(line => line.split(':')[0])).toEqual([
       '1. Voice', '2. A-roll', '3. B-roll', '4. Text', '5. Polish', '6. Mix'
     ])
-    expect(stages[0]).toContain('speech, seed-audio')
+    expect(stages[0]).toContain('speech, sound')
     expect(stages[0]).toContain('actual timestamps (subtitle-recognition)')
     expect(stages[1]).toContain('speech timing and meaning')
     expect(stages[2]).toContain('footage-search')
     expect(stages[3]).toContain('mcp__vectcut__text')
     expect(stages[3]).toContain('no scripts')
     expect(stages[4]).toContain('filters, keyframes and masks as supported')
+    expect(stages[5]).toContain('stock-search, sound')
     expect(stages[5]).toContain('Apply gain once: voice +20 dB, BGM/SFX +5 dB')
     expect(stages[5]).toContain('Check units and clipping')
     expect(stages.join('\n').length).toBeLessThan(550)

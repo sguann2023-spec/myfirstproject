@@ -6,6 +6,8 @@ import { ConfigProvider } from 'antd'
 import { createRoot } from 'react-dom/client'
 import { installRendererHttpClient } from '../../http/installFetchInterceptor'
 import { createRendererRootErrorHandlers } from '../../shared/rendererRootErrors'
+import { IpcChannel } from '@shared/IpcChannel'
+import { sendQueue } from '../../components/Chat/sendQueue'
 import { loggerService } from './services/LoggerService'
 
 installRendererHttpClient()
@@ -22,6 +24,25 @@ const root = createRoot(
 )
 logger.info('Renderer root error handlers installed')
 const view = new URLSearchParams(window.location.search).get('view')
+
+if (!view && window.api?.getDataPathFromArgs) {
+  // Handle old migration launch arguments once, even when legacy Chat is mounted.
+  void window.api.getDataPathFromArgs().then(async target => {
+    if (!target) return
+    const { appDataPath } = await window.api.getAppInfo()
+    const result = await window.api.copy(appDataPath, target)
+    if (result.success === false) throw new Error(result.error)
+  }).catch(error => {
+    logger.error('App data migration failed', error)
+    window.toast?.error?.(`复制数据失败：${error.message}`)
+  })
+}
+
+window.ipc?.on(IpcChannel.App_DataRelocationStatus, state => sendQueue.setStorageWaiting(state !== 'idle'))
+window.ipc?.on(IpcChannel.App_DataRelocationCheck, ({ id, phase }) => {
+  if (phase !== 'probe') sendQueue.setStorageWaiting(true)
+  window.ipc?.send(IpcChannel.App_DataRelocationAck, { id, ready: sendQueue.canRelocate(phase) })
+})
 
 async function bootstrap() {
   if (view === 'template-edit') {

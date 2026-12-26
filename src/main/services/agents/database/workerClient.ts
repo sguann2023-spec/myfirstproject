@@ -306,6 +306,11 @@ export class WorkerDatabaseClient implements Client {
     if (!this.owner) throw new Error('Close the other database owner before compacting storage')
     return this.rpc('compactStorage', [this.ownerToken])
   }
+  async setRelocationFence(paused: boolean): Promise<void> {
+    await this.waitUntilReady()
+    if (!this.owner) throw new Error('Close the other database owner before relocating storage')
+    await this.rpc(paused ? 'pauseForRelocation' : 'resumeAfterRelocation', [this.ownerToken])
+  }
   async beginStorageMaintenance(): Promise<void> {
     await this.ready
     if (!this.owner) throw new Error('Close the other database owner before replacing storage')

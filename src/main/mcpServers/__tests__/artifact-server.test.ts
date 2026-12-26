@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 const state = vi.hoisted(() => ({ handlers: new Map(), data: new Map(), send: vi.fn() }))
 vi.mock('@modelcontextprotocol/sdk/server/mcp.js', () => ({ McpServer: class { server = { setRequestHandler(schema: unknown, handler: unknown) { state.handlers.set(schema, handler) } } } }))
 vi.mock('electron-store', () => ({ default: class { get(key: string, fallback: unknown) { return state.data.get(key) ?? fallback } set(key: string, value: unknown) { state.data.set(key, value) } } }))
@@ -49,14 +50,43 @@ describe('artifact MCP document authorization', () => {
     } finally { await fs.rm(root, { recursive: true, force: true }); await fs.rm(outside, { recursive: true, force: true }) }
   })
 
+  it('offers a desktop Markdown link to the registered file, without changing JSON or IPC', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'artifact-desktop-'))
+    try {
+      const directory = path.join(root, `中文 [一] (二)#%${process.platform === 'win32' ? '' : '?'}`)
+      await fs.mkdir(directory)
+      const original = path.join(directory, 'notes.md')
+      await fs.writeFile(original, 'hello')
+      new ArtifactServer(directory, 'desktop-link-session')
+      const call = (args: object, name = 'add_artifact') => state.handlers.get(CallToolRequestSchema)({ params: { name, arguments: args } })
+
+      const result = await call({ type: 'document', filePath: original })
+      expect(result.isError).toBeUndefined()
+      expect(result.content).toHaveLength(2)
+      const registered = JSON.parse(result.content[0].text)
+      expect(registered).not.toHaveProperty('href')
+      expect(registered).not.toHaveProperty('url')
+      expect(registered.filePath).not.toBe(original)
+      expect(await fs.readFile(registered.filePath, 'utf8')).toBe('hello')
+      const href = result.content[1].text.match(/\[Open file\]\((file:\/\/[^)]+)\)$/)?.[1]
+      expect(href).toContain(`%E4%B8%AD%E6%96%87%20%5B%E4%B8%80%5D%20%28%E4%BA%8C%29%23%25${process.platform === 'win32' ? '' : '%3F'}`)
+      expect(fileURLToPath(href!)).toBe(registered.filePath)
+      expect(result.content[1].text).not.toContain('artifact://')
+      expect(state.send).toHaveBeenLastCalledWith('app:artifact-registered', registered)
+      expect((await call({}, 'list_artifacts')).content).toEqual([{ type: 'text', text: JSON.stringify([registered]) }])
+
+      const draft = await call({ type: 'draft', draftId: 'cloud-only', url: 'https://example.com/draft' })
+      expect(draft.isError).toBeUndefined()
+      expect(draft.content).toHaveLength(1)
+      expect(JSON.parse(draft.content[0].text)).not.toHaveProperty('filePath')
+    } finally { await fs.rm(root, { recursive: true, force: true }) }
+  })
+
   it('tells a WeChat-bound session that registering is not delivering', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'artifact-wechat-'))
     try {
       await fs.writeFile(path.join(root, 'cover.png'), 'image')
       const call = (args: object, name = 'add_artifact') => state.handlers.get(CallToolRequestSchema)({ params: { name, arguments: args } })
-
-      new ArtifactServer(root, 'plain-session')
-      expect((await call({ type: 'image', filePath: 'cover.png' })).content).toHaveLength(1)
 
       new ArtifactServer(root, 'wechat-session', [], true)
       const delivered = await call({ type: 'image', filePath: 'cover.png' })
@@ -64,8 +94,9 @@ describe('artifact MCP document authorization', () => {
       expect(delivered.content).toHaveLength(2)
       const registered = JSON.parse(delivered.content[0].text)
       expect(delivered.content[1].text).toContain('has NOT received this file')
-      expect(delivered.content[1].text).toContain('mcp__vectcut__channel-media__send_media')
+      expect(delivered.content[1].text).toContain('return await tools["mcp__vectcut__channel-media__send_media"]')
       expect(delivered.content[1].text).toContain(JSON.stringify(registered.filePath))
+      expect(delivered.content[1].text).not.toContain('file://')
 
       expect((await call({ type: 'image' }, 'list_artifacts')).content).toHaveLength(1)
     } finally { await fs.rm(root, { recursive: true, force: true }) }

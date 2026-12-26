@@ -44,7 +44,7 @@ import PointsTransactionsServer from '@main/mcpServers/points-transactions'
 import VideoPortraitMatteServer from '@main/mcpServers/video-portrait-matte'
 import ScraptToolServer from '@main/mcpServers/scrapt-tool'
 import DouyinShopSearchServer from '@main/mcpServers/douyin-shop-search'
-import SeedAudioServer from '@main/mcpServers/seed-audio'
+import SoundServer from '@main/mcpServers/sound'
 import SocialCopywritingServer from '@main/mcpServers/social-copywriting'
 import SkillsServer from '@main/mcpServers/skills'
 import SpeechGenerateServer from '@main/mcpServers/speech-generate'
@@ -177,7 +177,8 @@ export async function mountRuntimeMcpServers(input: {
   mountMcpServer('artifact_server', { type: 'sdk', name: 'artifact_server', instance: new ArtifactServer(cwd, session.id, session.accessible_paths || [], !!wechatBinding).mcpServer })
 
   if (hasWorkspaceDomain || hasWebDomain || hasCutDomain) {
-    const fileSystemServer = new FileSystemServer(cwd)
+    // Desktop chat opts in via the existing desktop-only invocation flag.
+    const fileSystemServer = new FileSystemServer(cwd, { allowOutsideWorkspace: desktopVideoAudioReview === true })
     mountMcpServer('filesystem', { type: 'sdk', name: 'filesystem-server', instance: fileSystemServer.mcpServer })
   }
 
@@ -311,11 +312,11 @@ export async function mountRuntimeMcpServers(input: {
   }
 
   if (hasAiMediaDomain) {
-    const seedAudioServer = new SeedAudioServer({ runtimeSessionId: session.id, workspaceRoot: cwd })
-    mountMcpServer('seed-audio', {
+    const soundServer = new SoundServer({ runtimeSessionId: session.id, workspaceRoot: cwd })
+    mountMcpServer('sound', {
       type: 'sdk',
-      name: 'seed-audio',
-      instance: seedAudioServer.mcpServer,
+      name: 'sound',
+      instance: soundServer.mcpServer,
       longRunning: true,
       timeout: 35 * 60
     })

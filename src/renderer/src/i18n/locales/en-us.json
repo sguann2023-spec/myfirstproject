@@ -2545,6 +2545,7 @@
           "filesystem_server": "Filesystem",
           "aigc_detect": "AIGC Detect",
           "image": "Image",
+          "image_contact_sheet": "Image Contact Sheet",
           "image_understand": "Image Understanding",
           "image_ocr": "Local OCR",
           "koubo_template": "Talking Head Template",
@@ -2556,6 +2557,7 @@
           "figure_search": "Stick Figure Search",
           "search": "Web Search",
           "seed_audio": "AI Audio",
+          "sound": "AI Audio",
           "skills": "Skills",
           "speech": "Speech",
           "storyboard_editor": "Subtitle Storyboard",
@@ -2821,6 +2823,11 @@
             "web_search": "Search the Web"
           },
           "seed_audio": {
+            "generate_seed_audio": "Generate Audio",
+            "dub_seed_audio": "Video Dubbing",
+            "separate_seed_audio": "Audio Separation"
+          },
+          "sound": {
             "generate_seed_audio": "Generate Audio",
             "dub_seed_audio": "Video Dubbing",
             "separate_seed_audio": "Audio Separation"

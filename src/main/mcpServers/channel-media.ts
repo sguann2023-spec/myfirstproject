@@ -15,7 +15,7 @@ export const CHANNEL_MEDIA_TOOL = 'send_media'
 const SEND_MEDIA_TOOL: Tool = {
   name: CHANNEL_MEDIA_TOOL,
   description:
-    'Deliver local files to the user in the current IM conversation as real attachments: images (png/jpg/gif/webp), videos (mp4/mov) and documents (pdf/docx/zip/...). The user only sees plain text in their chat app, so a generated or edited file is NOT delivered until you call this tool with its path. Use it whenever the user asks for an image, a video or any file, or when a produced artifact is the answer.',
+    'Send local files as native attachments in the current WeChat chat: images (PNG/JPG/GIF/WebP), videos (MP4/MOV), and files including audio (MP3/WAV), documents and archives. A regular text reply or a local file path does not send an attachment. Use this tool when the user asks for a file or a produced artifact is the answer. Wait for the tool result before reporting delivery.',
   inputSchema: {
     type: 'object',
     properties: {

@@ -53,14 +53,6 @@ export function useAppInit() {
   }, [])
 
   useEffect(() => {
-    void window.api.getDataPathFromArgs().then((dataPath) => {
-      if (dataPath) {
-        window.navigate('/settings/data', { replace: true })
-      }
-    })
-  }, [])
-
-  useEffect(() => {
     window.electron.ipcRenderer.on(IpcChannel.App_SaveData, async () => {
       await handleSaveData()
     })

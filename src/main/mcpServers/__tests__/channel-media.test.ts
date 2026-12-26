@@ -41,10 +41,12 @@ afterEach(async () => {
 })
 
 describe('channel-media send_media', () => {
-  it('lists the send_media tool', async () => {
+  it('advertises native video and audio file attachments in the send_media tool', async () => {
     new ChannelMediaServer('ch-1', 'user-1', root)
     const { tools } = await state.handlers.get(ListToolsRequestSchema)({})
-    expect(tools.map((tool: any) => tool.name)).toEqual([CHANNEL_MEDIA_TOOL])
+    expect(tools).toEqual([expect.objectContaining({ name: CHANNEL_MEDIA_TOOL })])
+    expect(tools[0].description).toContain('videos (MP4/MOV)')
+    expect(tools[0].description).toContain('audio (MP3/WAV)')
   })
 
   it('sends the caption first, then every file in order to the bound chat', async () => {

@@ -2,18 +2,25 @@ import fs from 'fs/promises'
 import path from 'path'
 import * as z from 'zod'
 
-import { logger, MAX_FILES_LIMIT, validatePath } from '../types'
+import { type FilesystemToolPathResolver, logger, MAX_FILES_LIMIT, unrestrictedPathDescription, validatePath } from '../types'
 
 // Schema definition
-export const LsToolSchema = z.object({
-  path: z.string().optional().describe('The directory to list (must be absolute path). Defaults to the base directory'),
-  recursive: z.boolean().optional().describe('Whether to list directories recursively (default: false)')
-})
+const makeLsToolSchema = (allowOutsideWorkspace: boolean) =>
+  z.object({
+    path: z.string().optional().describe(
+      allowOutsideWorkspace
+        ? 'The directory to list. Defaults to the base directory'
+        : 'The directory to list (must be absolute path). Defaults to the base directory'
+    ),
+    recursive: z.boolean().optional().describe('Whether to list directories recursively (default: false)')
+  })
+export const LsToolSchema = makeLsToolSchema(false)
 
 // Tool definition with detailed description
-export const lsToolDefinition = {
-  name: 'ls',
-  description: `Lists files and directories in a specified path.
+export function getLsToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'ls',
+    description: `Lists files and directories in a specified path.
 
 - Returns a tree-like structure with icons (📁 directories, 📄 files)
 - Shows the absolute directory path in the header
@@ -22,20 +29,21 @@ export const lsToolDefinition = {
 - Common directories (node_modules, dist, .git) are excluded
 - Hidden files (starting with .) are excluded except .env.example
 - Results are limited to 100 entries
-- The path parameter must resolve within the configured workspace root if specified
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The path parameter must resolve within the configured workspace root if specified'}
 - If path is not specified, defaults to the base directory`,
-  inputSchema: z.toJSONSchema(LsToolSchema)
+    inputSchema: z.toJSONSchema(allowOutsideWorkspace ? makeLsToolSchema(true) : LsToolSchema)
+  }
 }
 
 // Handler implementation
-export async function handleLsTool(args: unknown, baseDir: string) {
+export async function handleLsTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = LsToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for ls: ${parsed.error}`)
   }
 
   const targetPath = parsed.data.path || baseDir
-  const validPath = await validatePath(targetPath, baseDir)
+  const validPath = await resolvePath(targetPath, baseDir)
   const recursive = parsed.data.recursive || false
 
   interface TreeNode {
@@ -86,9 +94,9 @@ export async function handleLsTool(args: unknown, baseDir: string) {
 
         if (entry.isDirectory() && recursive && depth < 5) {
           const childPath = path.join(dirPath, entry.name)
-          // Validate symlinked directories to prevent escaping the workspace root
+          // Apply this instance's path policy before recursing.
           try {
-            await validatePath(childPath, baseDir)
+            await resolvePath(childPath, baseDir)
             node.children = await buildTree(childPath, depth + 1)
           } catch {
             logger.debug('Skipping directory outside workspace root', { path: childPath })

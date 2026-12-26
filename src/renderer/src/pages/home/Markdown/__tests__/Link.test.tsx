@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '../../../../../../components/Chat/MessagePane/markdown-links.test-utils'
-import React from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import React, { act } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import Link from '../Link'
 import ReactMarkdown from 'react-markdown'
@@ -39,6 +39,82 @@ vi.mock('../CitationTooltip', () => ({
 vi.mock('../Hyperlink', () => ({
   default: mocks.Hyperlink
 }))
+
+describe('artifact links', () => {
+  const id = '42c57262-3641-4a02-9d58-523bd03181c0'
+  const href = `artifact://${id}`
+  const renderMarkdown = (content: string) => (
+    <ReactMarkdown urlTransform={markdownUrlTransform} components={{ a: Link }}>{content}</ReactMarkdown>
+  )
+
+  afterEach(() => vi.restoreAllMocks())
+
+  it('opens an artifact by click and Enter without exposing href or using the external wrapper', () => {
+    const openArtifactById = vi.fn()
+    const openFilePath = vi.fn()
+    const openWebUrl = vi.fn()
+    const onClick = vi.fn()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    render(<ChatTaskContext.Provider value={{ openArtifactById, openFilePath, openWebUrl } as any}>
+      <div onClick={onClick}>{renderMarkdown(`[artifact][result]\n\n[result]: ${href} "Preview"`)}</div>
+    </ChatTaskContext.Provider>)
+    const link = screen.getByText('artifact')
+    expect(link.getAttribute('role')).toBe('link')
+    expect(link.getAttribute('title')).toBe('Preview')
+    expect(link.hasAttribute('href')).toBe(false)
+    expect(screen.queryByTestId('hyperlink')).toBeNull()
+    link.focus()
+    expect(document.activeElement).toBe(link)
+    fireEvent.click(link)
+    expect(openArtifactById.mock.calls).toEqual([[id]])
+    act(() => link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(openArtifactById.mock.calls).toEqual([[id], [id]])
+    for (const fallback of [openFilePath, openWebUrl, open, onClick]) expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('renders a disabled non-navigable link without the provider', () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    render(renderMarkdown(`[artifact](${href})`))
+    const link = screen.getByText('artifact')
+    expect(link.getAttribute('aria-disabled')).toBe('true')
+    expect(link.hasAttribute('href')).toBe(false)
+    expect(link.hasAttribute('tabindex')).toBe(false)
+    fireEvent.click(link)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    `ARTIFACT://${id}`, `artifact:///${id}`, `artifact:/${id}`, `artifact://user@${id}`, `${href}:80`,
+    `${href}/file`, `${href}?x=1`, `${href}#fragment`, `${href}%0A`, `artifact://%34${id.slice(1)}`,
+    `artifact://{${id}}`, 'artifact://not-a-uuid', `artifact%3A//${id}`, `art%09ifact://${id}`, `artifact%20://${id}`, `%20${href}`,
+    'javascript:alert(1)', 'vbscript:msgbox(1)', 'data:text/html,test'
+  ])('does not open an invalid Markdown destination %s', (unsafeHref) => {
+    const openArtifactById = vi.fn()
+    const openFilePath = vi.fn()
+    const openWebUrl = vi.fn()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    render(<ChatTaskContext.Provider value={{ openArtifactById, openFilePath, openWebUrl } as any}>
+      {renderMarkdown(`[unsafe](<${unsafeHref}>)`)}
+    </ChatTaskContext.Provider>)
+    const link = screen.getByText('unsafe')
+    expect(link.hasAttribute('href')).toBe(false)
+    fireEvent.click(link)
+    for (const fallback of [openArtifactById, openFilePath, openWebUrl, open]) expect(fallback).not.toHaveBeenCalled()
+  })
+
+  it('blocks a malformed artifact link even when passed directly to Link', () => {
+    const openFilePath = vi.fn()
+    const openArtifactById = vi.fn()
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    render(<ChatTaskContext.Provider value={{ openFilePath, openArtifactById } as any}>
+      <Link href={`${href}/`}>unsafe</Link>
+    </ChatTaskContext.Provider>)
+    const link = screen.getByText('unsafe')
+    expect(link.hasAttribute('href')).toBe(false)
+    fireEvent.click(link)
+    for (const fallback of [openArtifactById, openFilePath, open]) expect(fallback).not.toHaveBeenCalled()
+  })
+})
 
 describe('Link', () => {
   it.each(['file:///tmp/中文%20a%23b%3Fc.png', './视频.mp4', '/tmp/a.pdf', 'sandbox:/mnt/data/a.pdf'])('routes sanitized local link %s to context, never window.open', (href) => {

@@ -37,6 +37,24 @@ it('renders video grid, actual metadata duration, shared modal controls and stop
   expect(HTMLMediaElement.prototype.pause).toHaveBeenCalled();
   expect(HTMLMediaElement.prototype.load).toHaveBeenCalled();
 });
+it('keeps the video thumbnail and duration when switching views and opens the selected row', async () => {
+  await render(<ArtifactPreview videos={[video]} />);
+  const thumb = host.querySelector('video');
+  Object.defineProperty(thumb, 'duration', { value: 65 });
+  await act(async () => thumb.dispatchEvent(new Event('loadedmetadata')));
+  await act(async () => host.querySelector('[aria-label="视频列表视图"]').click());
+  const row = host.querySelector('.artifact-preview__media-row');
+  expect(row.querySelector('video')).toBe(thumb);
+  expect(row.querySelector('.artifact-preview__item-title').textContent).toBe('a.mp4');
+  expect(row.querySelector('.artifact-preview__video-duration').textContent).toBe('01:05');
+  await act(async () => row.click());
+  expect(document.querySelector('.ant-modal video').src).toBe(video.videoUrl);
+  await act(async () => document.querySelector('.ant-modal-close').click());
+  await act(async () => host.querySelector('[aria-label="视频图标视图"]').click());
+  expect(host.querySelector('.artifact-preview__video-grid video')).toBe(thumb);
+  expect(host.querySelector('.artifact-preview__media-row')).toBeNull();
+});
+
 it('counts categories in draft video image audio order and supports video-only summary', async () => {
   await render(<PinnedArtifactPannel drafts={[{}]} videos={[video]} images={[{}]} audios={[{}]} />);
   expect(host.querySelector('[role="button"]').getAttribute('aria-label')).toBe('查看生成的 1 草稿 1 视频 1 图片 1 音频');

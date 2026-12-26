@@ -3,6 +3,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import fs from 'node:fs/promises'
 import { windowService } from '@main/services/WindowService'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { artifactTypes, listArtifacts, registerArtifact, type ArtifactType } from '../services/artifactIndex'
 import { validatePath } from './filesystem/types'
 import { saveArtifactFile } from './filesystem/tools/download'
@@ -57,11 +58,19 @@ export default class ArtifactServer {
         } else throw new Error('Unknown artifact tool')
         if (request.params.name === 'add_artifact') {
           try { windowService.getMainWindow()?.webContents.send('app:artifact-registered', result) } catch { /* Index remains authoritative when the renderer is unavailable. */ }
+          const filePath = (result as { filePath?: string }).filePath
           if (this.wechatDelivery) {
-            const filePath = (result as { filePath?: string }).filePath
             return { content: [
               { type: 'text', text: JSON.stringify(result) },
-              { type: 'text', text: `Registered for the desktop app only — the WeChat user has NOT received this file. Deliver it now through codemode: tools["mcp__vectcut__channel-media__send_media"]({ files: [${JSON.stringify(filePath ?? '<filePath>')}] }). Do not claim it was sent until that call succeeds.` }
+              { type: 'text', text: `Registered for the desktop app only — the WeChat user has NOT received this file. Deliver it now through codemode: return await tools["mcp__vectcut__channel-media__send_media"]({ files: [${JSON.stringify(filePath ?? '<filePath>')}] }). Do not claim it was sent until that call succeeds.` }
+            ] }
+          }
+          if (filePath) {
+            // A file URL can contain literal parentheses; encode them for Markdown link destinations.
+            const href = pathToFileURL(filePath).href.replace(/\(/g, '%28').replace(/\)/g, '%29')
+            return { content: [
+              { type: 'text', text: JSON.stringify(result) },
+              { type: 'text', text: `Use this Markdown link in your desktop reply: [Open file](${href})` }
             ] }
           }
         }

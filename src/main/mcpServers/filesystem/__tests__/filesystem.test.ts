@@ -1,5 +1,8 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import fs from 'fs/promises'
 import * as nodeFs from 'fs'
+import os from 'os'
 import path from 'path'
 import { Writable } from 'stream'
 import { net } from 'electron'
@@ -17,6 +20,8 @@ vi.mock('@logger', () => ({
 }))
 
 import { resolveFilesystemBaseDir } from '../config'
+import { FileSystemServer } from '../server'
+import { handleDeleteTool } from '../tools/delete'
 import { handleDownloadTool, downloadWithRetry, saveArtifactFile } from '../tools/download'
 import { handleGlobTool } from '../tools/glob'
 import { handleLsTool } from '../tools/ls'
@@ -37,6 +42,7 @@ describe('filesystem MCP security', () => {
 
   afterEach(async () => {
     vi.restoreAllMocks()
+    vi.mocked(net.fetch).mockReset()
     vi.mocked(nodeFs.createWriteStream).mockReset()
     vi.unstubAllGlobals()
     await Promise.all(tempDirs.splice(0).map((tempDir) => fs.rm(tempDir, { recursive: true, force: true })))
@@ -75,15 +81,18 @@ describe('filesystem MCP security', () => {
 
   it('rejects relative path traversal outside the configured root', async () => {
     const workspaceRoot = await createTempDir('filesystem-relative-root-')
-    const outsideFile = path.join(path.dirname(workspaceRoot), 'outside.txt')
+    const outsideRoot = await createTempDir('filesystem-relative-outside-')
+    const outsideFile = path.join(outsideRoot, 'outside.txt')
 
     await fs.writeFile(outsideFile, 'outside')
 
-    await expect(validatePath('../outside.txt', workspaceRoot)).rejects.toThrow('outside the configured workspace root')
+    await expect(validatePath(path.relative(workspaceRoot, outsideFile), workspaceRoot)).rejects.toThrow('outside the configured workspace root')
   })
 
   it('rejects home expansion outside the configured root', async () => {
     const workspaceRoot = await createTempDir('filesystem-home-root-')
+    const home = await createTempDir('filesystem-home-outside-')
+    vi.spyOn(os, 'homedir').mockReturnValue(home)
 
     await expect(validatePath('~/sensitive-file', workspaceRoot)).rejects.toThrow(
       'outside the configured workspace root'
@@ -93,7 +102,8 @@ describe('filesystem MCP security', () => {
   it('falls back to process.cwd() when baseDir is omitted', async () => {
     const workspaceRoot = await createTempDir('filesystem-cwd-root-')
     const allowedFile = path.join(workspaceRoot, 'allowed.txt')
-    const outsideFile = path.join(path.dirname(workspaceRoot), 'outside.txt')
+    const outsideRoot = await createTempDir('filesystem-relative-outside-')
+    const outsideFile = path.join(outsideRoot, 'outside.txt')
 
     await fs.writeFile(allowedFile, 'allowed')
     await fs.writeFile(outsideFile, 'outside')
@@ -101,7 +111,7 @@ describe('filesystem MCP security', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(workspaceRoot)
 
     await expect(validatePath('allowed.txt')).resolves.toBe(allowedFile)
-    await expect(validatePath('../outside.txt')).rejects.toThrow('outside the configured workspace root')
+    await expect(validatePath(path.relative(workspaceRoot, outsideFile))).rejects.toThrow('outside the configured workspace root')
   })
 
   it('glob excludes files reached via symlinked directories outside root', async () => {
@@ -463,7 +473,138 @@ describe('filesystem MCP security', () => {
     expect(Buffer.byteLength(text, 'utf8')).toBeLessThanOrEqual(5 * 1024)
   })
 
-  it('rejects download destinations outside the configured workspace root', async () => {
+  describe('desktop filesystem opt-in', () => {
+    async function connect(baseDir: string, allowOutsideWorkspace?: boolean) {
+      const server = new FileSystemServer(baseDir, allowOutsideWorkspace === undefined ? undefined : { allowOutsideWorkspace })
+      const client = new Client({ name: 'filesystem-test', version: '1.0.0' })
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+      await server.server.connect(serverTransport)
+      await client.connect(clientTransport)
+      return client
+    }
+
+    async function call(client: Client, name: string, args: Record<string, unknown>) {
+      const result = await client.callTool({ name, arguments: args })
+      const first = Array.isArray(result.content) ? result.content[0] : undefined
+      expect(result.isError).not.toBe(true)
+      expect(first?.type).toBe('text')
+      return first?.type === 'text' ? first.text : ''
+    }
+
+    it('lists, reads, globs and greps temp paths outside the workspace', async () => {
+      const workspace = await createTempDir('desktop-workspace-')
+      const outside = await fs.realpath(await createTempDir('desktop-outside-'))
+      const outsideFile = path.join(outside, '外部 文件.txt')
+      await fs.writeFile(outsideFile, '-needle\nsecond line')
+      const rg = vi.spyOn(types, 'runRipgrep')
+        .mockResolvedValueOnce({ ok: true, stdout: outsideFile, exitCode: 0 })
+        .mockResolvedValueOnce({ ok: true, stdout: `${outsideFile}:1:-needle`, exitCode: 0 })
+        .mockResolvedValueOnce({ ok: false, stdout: '', exitCode: null })
+      const client = await connect(workspace, true)
+      try {
+        expect(await call(client, 'ls', { path: outside, recursive: true })).toContain('外部 文件.txt')
+        expect(await call(client, 'read', { file_path: path.relative(workspace, outsideFile), offset: 2 })).toContain('2\tsecond line')
+        expect(await call(client, 'glob', { path: outside, pattern: '*.txt' })).toBe(outsideFile)
+        expect(await call(client, 'grep', { path: outsideFile, pattern: '-needle' })).toContain(`${outsideFile}:\n  1: -needle`)
+        expect(rg.mock.calls[1][0].slice(-3)).toEqual(['--', '-needle', outsideFile])
+        expect(await call(client, 'grep', { path: outside, pattern: 'second line' })).toContain(`${outsideFile}:\n  2: second line`)
+      } finally {
+        await client.close()
+      }
+    })
+
+    it('writes, edits, downloads and deletes absolute temp paths outside the workspace', async () => {
+      const workspace = await createTempDir('desktop-workspace-')
+      const outside = await createTempDir('desktop-mutations-')
+      const note = path.join(outside, 'nested', 'note.txt')
+      const download = path.join(outside, 'nested', 'download.txt')
+      vi.spyOn(net, 'fetch').mockResolvedValueOnce(new Response('downloaded'))
+      const client = await connect(workspace, true)
+      try {
+        await call(client, 'write', { file_path: note, content: 'before' })
+        await call(client, 'edit', { file_path: note, old_string: 'before', new_string: 'after' })
+        await expect(fs.readFile(note, 'utf8')).resolves.toBe('after')
+        await call(client, 'download', { url: 'https://example.com/download.txt', file_path: download })
+        await expect(fs.readFile(download, 'utf8')).resolves.toBe('downloaded')
+        await call(client, 'delete', { path: note })
+        await expect(fs.stat(note)).rejects.toMatchObject({ code: 'ENOENT' })
+        await expect(fs.readdir(workspace)).resolves.toEqual([])
+      } finally {
+        await client.close()
+      }
+    })
+
+    it('keeps the base directory for omitted and relative paths and expands ~ against the home directory', async () => {
+      const workspace = await fs.realpath(await createTempDir('desktop-workspace-'))
+      const home = await createTempDir('desktop-home-')
+      const workspaceFile = path.join(workspace, 'inside.txt')
+      await fs.writeFile(workspaceFile, 'workspace-content')
+      await fs.writeFile(path.join(home, 'home.txt'), 'home-content')
+      vi.spyOn(os, 'homedir').mockReturnValue(home)
+      const rg = vi.spyOn(types, 'runRipgrep')
+        .mockResolvedValueOnce({ ok: true, stdout: workspaceFile, exitCode: 0 })
+        .mockResolvedValueOnce({ ok: false, stdout: '', exitCode: null })
+      const client = await connect(workspace, true)
+      try {
+        expect(await call(client, 'ls', {})).toContain(`Directory: ${workspace}`)
+        expect(await call(client, 'glob', { pattern: '*.txt' })).toBe(workspaceFile)
+        expect(rg.mock.calls[0][0].at(-1)).toBe(workspace)
+        expect(await call(client, 'grep', { pattern: 'workspace-content' })).toContain(workspaceFile)
+        expect(await call(client, 'read', { file_path: './inside.txt' })).toContain('workspace-content')
+        expect(await call(client, 'read', { file_path: '~/home.txt' })).toContain('home-content')
+        await call(client, 'write', { file_path: 'new.txt', content: 'relative' })
+        await expect(fs.readFile(path.join(workspace, 'new.txt'), 'utf8')).resolves.toBe('relative')
+        const { tools } = await client.listTools()
+        expect(tools).toHaveLength(8)
+        for (const tool of tools) expect(tool.description).toContain('absolute path (including outside the workspace)')
+      } finally {
+        await client.close()
+      }
+    })
+
+    it.each([undefined, false])('keeps workspace checks and descriptions when not opted in (%s)', async (flag) => {
+      const workspace = await createTempDir('strict-workspace-')
+      const outside = await createTempDir('strict-outside-')
+      const outsideFile = path.join(outside, 'outside.txt')
+      await fs.writeFile(outsideFile, 'original')
+      const client = await connect(workspace, flag)
+      try {
+        for (const [name, args] of [
+          ['ls', { path: outside }],
+          ['read', { file_path: outsideFile }],
+          ['glob', { path: outside, pattern: '*.txt' }],
+          ['grep', { path: outside, pattern: 'original' }],
+          ['write', { file_path: outsideFile, content: 'changed' }],
+          ['edit', { file_path: outsideFile, old_string: 'original', new_string: 'changed' }],
+          ['delete', { path: outsideFile }],
+          ['download', { url: 'https://example.com/test.txt', path: outsideFile }]
+        ] as const) {
+          expect(await client.callTool({ name, arguments: args })).toMatchObject({
+            isError: true,
+            content: [{ type: 'text', text: expect.stringContaining('outside the configured workspace root') }]
+          })
+        }
+        const { tools } = await client.listTools()
+        expect(tools).toHaveLength(8)
+        for (const tool of tools) expect(tool.description).toContain('configured workspace root')
+        await expect(fs.readFile(outsideFile, 'utf8')).resolves.toBe('original')
+        expect(net.fetch).not.toHaveBeenCalled()
+      } finally {
+        await client.close()
+      }
+    })
+
+    it('blocks recursive deletion when the resolved target is a filesystem root', async () => {
+      const workspace = await createTempDir('desktop-workspace-')
+      const root = path.parse(workspace).root
+      const remove = vi.spyOn(fs, 'rm').mockResolvedValueOnce(undefined)
+      await expect(handleDeleteTool({ path: root, recursive: true }, workspace, async () => root))
+        .rejects.toThrow('Cannot recursively delete a filesystem root')
+      expect(remove).not.toHaveBeenCalled()
+    })
+  })
+
+  it('rejects default download destinations outside the configured workspace root', async () => {
     const workspaceRoot = await createTempDir('download-reject-root-')
 
     await expect(

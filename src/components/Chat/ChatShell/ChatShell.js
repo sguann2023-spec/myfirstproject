@@ -1055,22 +1055,29 @@ const ChatShell = ({
     window.ipc?.send?.('vectcut-project:preview-tab-opened', { token: normalizedToken });
   }, [openInlinePreviewPane]);
 
+  const artifactSessionRef = React.useRef(null);
+  React.useLayoutEffect(() => {
+    artifactSessionRef.current = { id: resolvedSessionId };
+    return () => { artifactSessionRef.current = null; };
+  }, [resolvedSessionId, sessionScope]);
+
   // 剪辑工程产物卡片：路径由主进程从产物索引解析，渲染进程只拿到一次性凭证。
   const handleOpenProjectArtifact = React.useCallback(async (project) => {
     const artifactId = String(project?.id || '').trim();
-    const sessionId = String(resolvedSessionId || '').trim();
-    if (!artifactId || !sessionId) return;
+    const session = artifactSessionRef.current;
+    if (!artifactId || !session?.id) return;
     try {
-      const ticket = await window.ipc.invoke('app:project-preview-open', { sessionId, artifactId });
-      openProjectPreviewTab(ticket || {});
+      const ticket = await window.ipc.invoke('app:project-preview-open', { sessionId: session.id, artifactId });
+      if (artifactSessionRef.current === session) openProjectPreviewTab(ticket || {});
     } catch (error) {
+      if (artifactSessionRef.current !== session) return;
       logger.warn('[ChatShell] failed to open project preview tab', {
         artifactId,
         error: error?.message || String(error || '')
       });
       message.error(error?.message || '打开剪辑工程预览失败');
     }
-  }, [openProjectPreviewTab, resolvedSessionId]);
+  }, [openProjectPreviewTab]);
 
   // MCP 建工程/改工程时主进程会推这条消息，把预览标签页开出来或切到前台。
   const pendingPreviewTabRef = React.useRef(null);
@@ -1309,6 +1316,27 @@ const ChatShell = ({
       message.warning(error?.message || '无法打开本地文件');
     }
   }, [currentWorkspacePath, loadFilePreviewByPath]);
+
+  const openArtifactById = React.useCallback(async (artifactId) => {
+    const session = artifactSessionRef.current;
+    if (!session?.id) {
+      message.warning('当前会话尚未就绪，无法打开产物');
+      return;
+    }
+    try {
+      const artifact = await window.ipc.invoke('app:artifact-preview-resolve', { sessionId: session.id, artifactId });
+      if (artifactSessionRef.current !== session) return;
+      if (artifact?.status === 'project') await handleOpenProjectArtifact({ id: artifactId });
+      else if (artifact?.status === 'file') await loadFilePreviewByPath(artifact.filePath);
+      else if (artifact?.status === 'unreadable') message.warning('产物文件不存在或无法读取');
+      else if (artifact?.status === 'unsupported') message.warning('该类型的产物不支持从聊天链接打开');
+      else message.warning('当前会话中找不到该产物');
+    } catch (error) {
+      if (artifactSessionRef.current !== session) return;
+      logger.warn('[ChatShell] failed to resolve artifact link', { artifactId, error: error?.message || String(error) });
+      message.warning('无法打开该产物，请稍后重试');
+    }
+  }, [handleOpenProjectArtifact, loadFilePreviewByPath]);
 
   const openFilePreview = React.useCallback(async (rootPath, node) => {
     if (!rootPath || !node?.path || node.type !== 'file') return;
@@ -1626,6 +1654,7 @@ const ChatShell = ({
                 : { filePath, chatSessionId, workspacePath: currentWorkspacePath, open: true }
             )),
             openWebUrl: openWebUrlInPreview,
+            openArtifactById,
             openFilePath,
             openAttachmentPreview: openInlinePreviewPane,
             workspacePath: currentWorkspacePath,

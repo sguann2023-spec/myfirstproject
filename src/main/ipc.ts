@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { arch } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -21,7 +22,7 @@ import {
 import { handleZoomFactor } from '@main/utils/zoom'
 import type { SpanEntity, TokenUsage } from '@mcp-trace/trace-core'
 import type { UpgradeChannel } from '@shared/config/constant'
-import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH } from '@shared/config/constant'
+import { MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, occupiedDirs } from '@shared/config/constant'
 import type { LocalTransferConnectPayload } from '@shared/config/types'
 import { IpcChannel } from '@shared/IpcChannel'
 import { normalizeWebviewRuntimeEnv } from '@shared/webview/runtimeEnv'
@@ -47,6 +48,7 @@ import VideoGenerateServer from './mcpServers/video-generate'
 import { agentHistoryService, agentMessageRepository } from './services/agents/database'
 import { skillService } from './services/agents/skills/SkillService'
 import { apiServerService } from './services/ApiServerService'
+import { appDataRelocation } from './services/AppDataRelocation'
 import appService from './services/AppService'
 import AppUpdater from './services/AppUpdater'
 import BackupManager from './services/BackupManager'
@@ -91,7 +93,9 @@ import { registerShortcuts, unregisterAllShortcuts } from './services/ShortcutSe
 import { loggerService as mainLoggerService } from './services/LoggerService'
 import { agentRuntimeAuthService } from './services/agents/services/AgentRuntimeAuthService'
 import { seedWorkspaceTemplates } from './services/agents/services/cherryclaw/seedWorkspace'
+import { hasPendingDesktopSessionWork } from './services/agents/services/channels/sessionStreamIpc'
 import { createHistoryOpenHandler } from './services/agents/services/historyOpenHandler'
+import { workspaceActivity } from './services/agents/services/workspaceRename'
 import {
   addEndMessage,
   addStreamMessage,
@@ -1098,28 +1102,16 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     return isPathInside(childPath, parentPath)
   })
 
-  // Set app data path
-  ipcMain.handle(IpcChannel.App_SetAppDataPath, async (_, filePath: string) => {
-    const { DatabaseManager } = await import('./services/agents/database/DatabaseManager')
-    await DatabaseManager.beginStorageMaintenance()
-    updateAppDataConfig(filePath)
-    app.setPath('userData', filePath)
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
-        window.webContents.send(IpcChannel.App_InfoInvalidated)
-      }
-    }
-  })
-
   ipcMain.handle(IpcChannel.App_GetDataPathFromArgs, () => {
     return process.argv
       .slice(1)
       .find((arg) => arg.startsWith('--new-data-path='))
-      ?.split('--new-data-path=')[1]
+      ?.slice('--new-data-path='.length)
   })
 
-  ipcMain.handle(IpcChannel.App_FlushAppData, async () => {
+  const flushAppData = async () => {
     for (const w of BrowserWindow.getAllWindows()) {
+      if (w.isDestroyed() || w.webContents.isDestroyed()) continue
       w.webContents.session.flushStorageData()
       await w.webContents.session.cookies.flushStore()
       await w.webContents.session.closeAllConnections()
@@ -1128,35 +1120,117 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
     session.defaultSession.flushStorageData()
     await session.defaultSession.cookies.flushStore()
     await session.defaultSession.closeAllConnections()
-  })
+  }
+  ipcMain.handle(IpcChannel.App_FlushAppData, flushAppData)
 
   ipcMain.handle(IpcChannel.App_IsNotEmptyDir, async (_, path: string) => {
     return fs.readdirSync(path).length > 0
   })
 
-  // Copy user data to new location
-  ipcMain.handle(IpcChannel.App_Copy, async (_, oldPath: string, newPath: string, occupiedDirs: string[] = []) => {
-    try {
-      const { DatabaseManager } = await import('./services/agents/database/DatabaseManager')
-      await DatabaseManager.beginStorageMaintenance()
-      await fs.promises.cp(oldPath, newPath, {
-        recursive: true,
-        filter: (src) => {
-          if (occupiedDirs.some((dir) => src.startsWith(path.resolve(dir)))) {
-            return false
-          }
-          return true
+  let relocationState: 'idle' | 'waiting' | 'restarting' = 'idle'
+  let storageReplacementPending = false
+  const guardStorageReplacement = <T extends unknown[], R>(handler: (...args: T) => Promise<R>) => async (...args: T) => {
+    if (appDataRelocation.busy || relocationState !== 'idle' || storageReplacementPending) {
+      throw new Error('已有数据迁移或恢复在进行。')
+    }
+    storageReplacementPending = true
+    try { return await handler(...args) } finally { storageReplacementPending = false }
+  }
+  const setRelocationState = (state: typeof relocationState) => {
+    relocationState = state
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window.webContents.isDestroyed()) continue
+      try { window.webContents.send(IpcChannel.App_DataRelocationStatus, state) } catch { /* Window closed. */ }
+    }
+  }
+  const sessionWorkPending = () => workspaceActivity.runs > 0 || workspaceActivity.renaming || hasPendingDesktopSessionWork()
+  const checkChatForCutover = (phase: 'probe' | 'prepare' | 'commit'): Promise<boolean> => {
+    if (sessionWorkPending()) return Promise.resolve(false)
+    const chat = windowService.getMainWindow()?.webContents
+    if (!chat || chat.isDestroyed()) return Promise.resolve(false)
+    const id = randomUUID()
+    return new Promise(resolve => {
+      const finish = (ready: boolean) => {
+        clearTimeout(timer)
+        ipcMain.removeListener(IpcChannel.App_DataRelocationAck, acknowledge)
+        resolve(ready)
+      }
+      const acknowledge = (event: Electron.IpcMainEvent, response?: { id: string; ready: boolean }) => {
+        if (event.sender === chat && response?.id === id) {
+          finish(response.ready === true && !sessionWorkPending())
         }
+      }
+      const timer = setTimeout(() => finish(false), 1500)
+      ipcMain.on(IpcChannel.App_DataRelocationAck, acknowledge)
+      try { chat.send(IpcChannel.App_DataRelocationCheck, { id, phase }) } catch { finish(false) }
+    })
+  }
+
+  const commitAppDataPath = (target: string) => {
+    const source = app.getPath('userData')
+    const args = app.isPackaged ? [] : [app.getAppPath(), '--relocated-user-data=' + target]
+    updateAppDataConfig(target)
+    try {
+      scheduleAppRelaunch({ args })
+    } catch (error) {
+      updateAppDataConfig(source)
+      throw error
+    }
+    setRelocationState('restarting')
+    // Close the old instance only after the verified destination is published.
+    setImmediate(() => app.exit(0))
+  }
+
+  // A path-only change does not replace or need to close the active database.
+  ipcMain.handle(IpcChannel.App_SetAppDataPath, async (_, filePath: string) => {
+    if (appDataRelocation.busy || relocationState !== 'idle' || storageReplacementPending) throw new Error('已有数据迁移或恢复在进行。')
+    setRelocationState('waiting')
+    try {
+      const target = await fs.promises.realpath(filePath)
+      if (!(await fs.promises.stat(target)).isDirectory()) throw new Error('请选择数据目录。')
+      if (!(await checkChatForCutover('commit'))) throw new Error('还有待发送消息或运行中的任务，请在结束后再切换目录。')
+      commitAppDataPath(target)
+    } catch (error) {
+      setRelocationState('idle')
+      throw error
+    }
+  })
+
+  // Copy into an isolated stage while the original remains available to chat.
+  ipcMain.handle(IpcChannel.App_Copy, async (_, oldPath: string, newPath: string) => {
+    try {
+      if (relocationState !== 'idle' || storageReplacementPending) throw new Error('已有数据迁移或恢复在进行。')
+      const source = await fs.promises.realpath(app.getPath('userData'))
+      if (await fs.promises.realpath(oldPath) !== source) throw new Error('当前数据目录已变更，请重新选择。')
+      const { DatabaseManager } = await import('./services/agents/database/DatabaseManager')
+      const manager = await DatabaseManager.getInstance()
+      if (relocationState !== 'idle' || storageReplacementPending) throw new Error('已有数据迁移或恢复在进行。')
+      // Active log and Chromium network-cache files are not portable user data.
+      const skip = occupiedDirs.map(dir => path.join(source, dir))
+      const result = await appDataRelocation.run(source, newPath, skip, {
+        backup: destination => manager.backupStorage(destination),
+        validate: data => backupManager.validateStorage(data, true),
+        setFence: paused => manager.setRelocationFence(paused),
+        flush: flushAppData,
+        prepareCutover: async () => {
+          if (!(await checkChatForCutover('probe'))) return false
+          setRelocationState('waiting')
+          return checkChatForCutover('prepare')
+        },
+        finishCutover: () => checkChatForCutover('commit'),
+        releaseCutover: () => setRelocationState('idle'),
+        commit: commitAppDataPath
       })
-      return { success: true }
-    } catch (error: any) {
-      logger.error('Failed to copy user data:', error)
-      return { success: false, error: error.message }
+      if (result.success === false) logger.error('Failed to copy user data:', { error: result.error })
+      return result
+    } catch (error) {
+      logger.error('Failed to copy user data:', error as Error)
+      return { success: false, error: error instanceof Error ? error.message : String(error) }
     }
   })
 
   // Relaunch app
-  ipcMain.handle(IpcChannel.App_RelaunchApp, (_, options?: Electron.RelaunchOptions) => {
+  function scheduleAppRelaunch(options?: Electron.RelaunchOptions) {
     // Fix for .AppImage
     if (isLinux && process.env.APPIMAGE) {
       logger.info(`Relaunching app with options: ${process.env.APPIMAGE}`, options)
@@ -1176,11 +1250,15 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
 
     crashReportService.record('relaunch-requested', { source: 'ipc' })
     app.relaunch(options)
+  }
+  ipcMain.handle(IpcChannel.App_RelaunchApp, (_, options?: Electron.RelaunchOptions) => {
+    if (appDataRelocation.busy || relocationState !== 'idle') throw new Error('已有数据迁移在进行。')
+    scheduleAppRelaunch(options)
     app.exit(0)
   })
 
   // Reset all data (factory reset)
-  ipcMain.handle(IpcChannel.App_ResetData, () => backupManager.resetData())
+  ipcMain.handle(IpcChannel.App_ResetData, guardStorageReplacement(() => backupManager.resetData()))
 
   // Drop superseded record versions on demand (settings → 存储管理 → 缓存数据 清理)
   ipcMain.handle(IpcChannel.App_CompactStorage, async () => {
@@ -1320,19 +1398,19 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
 
   // backup
   ipcMain.handle(IpcChannel.Backup_Backup, backupManager.backup.bind(backupManager))
-  ipcMain.handle(IpcChannel.Backup_Restore, backupManager.restore.bind(backupManager))
+  ipcMain.handle(IpcChannel.Backup_Restore, guardStorageReplacement(backupManager.restore.bind(backupManager)))
   ipcMain.handle(IpcChannel.Backup_BackupToWebdav, backupManager.backupToWebdav.bind(backupManager))
-  ipcMain.handle(IpcChannel.Backup_RestoreFromWebdav, backupManager.restoreFromWebdav.bind(backupManager))
+  ipcMain.handle(IpcChannel.Backup_RestoreFromWebdav, guardStorageReplacement(backupManager.restoreFromWebdav.bind(backupManager)))
   ipcMain.handle(IpcChannel.Backup_ListWebdavFiles, backupManager.listWebdavFiles.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_CheckConnection, backupManager.checkConnection.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_CreateDirectory, backupManager.createDirectory.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_DeleteWebdavFile, backupManager.deleteWebdavFile.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_BackupToLocalDir, backupManager.backupToLocalDir.bind(backupManager))
-  ipcMain.handle(IpcChannel.Backup_RestoreFromLocalBackup, backupManager.restoreFromLocalBackup.bind(backupManager))
+  ipcMain.handle(IpcChannel.Backup_RestoreFromLocalBackup, guardStorageReplacement(backupManager.restoreFromLocalBackup.bind(backupManager)))
   ipcMain.handle(IpcChannel.Backup_ListLocalBackupFiles, backupManager.listLocalBackupFiles.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_DeleteLocalBackupFile, backupManager.deleteLocalBackupFile.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_BackupToS3, backupManager.backupToS3.bind(backupManager))
-  ipcMain.handle(IpcChannel.Backup_RestoreFromS3, backupManager.restoreFromS3.bind(backupManager))
+  ipcMain.handle(IpcChannel.Backup_RestoreFromS3, guardStorageReplacement(backupManager.restoreFromS3.bind(backupManager)))
   ipcMain.handle(IpcChannel.Backup_ListS3Files, backupManager.listS3Files.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_DeleteS3File, backupManager.deleteS3File.bind(backupManager))
   ipcMain.handle(IpcChannel.Backup_CheckS3Connection, backupManager.checkS3Connection.bind(backupManager))
@@ -1371,6 +1449,7 @@ export async function registerIpc(mainWindow: BrowserWindow, app: Electron.App) 
   ipcMain.handle(IpcChannel.File_GetPdfInfo, fileManager.pdfPageCount.bind(fileManager))
   ipcMain.handle(IpcChannel.File_Download, fileManager.downloadFile.bind(fileManager))
   ipcMain.handle(IpcChannel.File_Copy, fileManager.copyFile.bind(fileManager))
+  ipcMain.handle(IpcChannel.File_CopyExternalPath, fileManager.copyExternalPath.bind(fileManager))
   ipcMain.handle(IpcChannel.File_BinaryImage, fileManager.binaryImage.bind(fileManager))
   ipcMain.handle(IpcChannel.File_OpenWithRelativePath, fileManager.openFileWithRelativePath.bind(fileManager))
   ipcMain.handle(IpcChannel.File_IsTextFile, fileManager.isTextFile.bind(fileManager))

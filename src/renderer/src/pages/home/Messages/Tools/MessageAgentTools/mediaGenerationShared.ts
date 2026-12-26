@@ -10,6 +10,7 @@ export type MediaGenerationToolProps = {
   progress?: number
   progressMessage?: string
   isRunning?: boolean
+  errorMessage?: string
 }
 
 export type MediaGenerationVariant = 'audio' | 'image' | 'video' | 'digitalHuman'
@@ -19,6 +20,8 @@ const AUDIO_TOOL_NAMES = new Set([
   'mcp__speech__generate_speech',
   'mcp__vectcut__speech__generate_speech',
   'generate_seed_audio',
+  'mcp__sound__generate_seed_audio',
+  'mcp__vectcut__sound__generate_seed_audio',
   'mcp__seed-audio__generate_seed_audio',
   'mcp__vectcut__seed-audio__generate_seed_audio',
   'submit_voice_conversion_task',

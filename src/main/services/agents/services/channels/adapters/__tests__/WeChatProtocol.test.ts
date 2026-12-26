@@ -1,4 +1,4 @@
-import { createCipheriv } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -90,6 +90,91 @@ it('writes CDN attachment chunks to disk without buffering the response body', a
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+function botForUpload() {
+  const bot = new WeixinBot()
+  bot['credentials'] = { token: 'token', baseUrl: 'https://wechat.test', accountId: 'bot', userId: 'owner' }
+  bot['contextTokens'].set('recipient', 'ctx')
+  return bot
+}
+
+it.each([
+  { mediaType: 1, send: (bot: WeixinBot, data: Buffer) => bot.sendImage('recipient', data), itemType: 2, field: 'image_item', metadata: { mid_size: 32 } },
+  { mediaType: 2, send: (bot: WeixinBot, data: Buffer) => bot.sendVideo('recipient', data), itemType: 5, field: 'video_item', metadata: { video_size: 32 } },
+  { mediaType: 3, send: (bot: WeixinBot, data: Buffer) => bot.sendFile('recipient', data, '配音.mp3'), itemType: 4, field: 'file_item', metadata: { file_name: '配音.mp3', len: '16' } }
+])('uploads media type $mediaType and submits the matching attachment', async ({ mediaType, send, itemType, field, metadata }) => {
+  const data = Buffer.alloc(16, 0x2a)
+  mocks.fetch
+    .mockResolvedValueOnce(Response.json({ upload_param: 'up+param' }))
+    .mockResolvedValueOnce(new Response(null, { headers: { 'x-encrypted-param': 'download-param' } }))
+    .mockResolvedValueOnce(Response.json({ ret: 0 }))
+
+  await send(botForUpload(), data)
+
+  expect(mocks.fetch).toHaveBeenCalledTimes(3)
+  const [[requestUrl, requestInit], [uploadUrl, uploadInit], [messageUrl, messageInit]] = mocks.fetch.mock.calls
+  expect(requestUrl).toMatch(/\/ilink\/bot\/getuploadurl$/)
+  const request = JSON.parse(requestInit.body)
+  expect(request).toMatchObject({
+    media_type: mediaType,
+    to_user_id: 'recipient',
+    rawsize: data.length,
+    filesize: 32,
+    rawfilemd5: createHash('md5').update(data).digest('hex'),
+    no_need_thumb: true
+  })
+  const url = new URL(uploadUrl)
+  expect(url.searchParams.get('encrypted_query_param')).toBe('up+param')
+  expect(url.searchParams.get('filekey')).toBe(request.filekey)
+  expect(uploadInit.method).toBe('POST')
+  expect(uploadInit.body).toHaveLength(request.filesize)
+  const decipher = createDecipheriv('aes-128-ecb', Buffer.from(request.aeskey, 'hex'), null)
+  expect(Buffer.concat([decipher.update(uploadInit.body), decipher.final()])).toEqual(data)
+  expect(messageUrl).toMatch(/\/ilink\/bot\/sendmessage$/)
+  expect(JSON.parse(messageInit.body).msg).toMatchObject({
+    to_user_id: 'recipient',
+    context_token: 'ctx',
+    item_list: [{ type: itemType, [field]: { ...metadata, media: {
+      encrypt_query_param: 'download-param',
+      aes_key: Buffer.from(request.aeskey).toString('base64'),
+      encrypt_type: 1
+    } } }]
+  })
+})
+
+it('accepts a full CDN upload URL without an upload parameter', async () => {
+  mocks.fetch
+    .mockResolvedValueOnce(Response.json({ upload_full_url: ' https://cdn.test/signed-upload ' }))
+    .mockResolvedValueOnce(new Response(null, { headers: { 'x-encrypted-param': 'download-param' } }))
+    .mockResolvedValueOnce(Response.json({ ret: 0 }))
+  await botForUpload().sendVideo('recipient', Buffer.from('video'))
+  expect(mocks.fetch.mock.calls[1][0]).toBe('https://cdn.test/signed-upload')
+})
+
+it('does not submit an attachment if the upload URL is missing', async () => {
+  mocks.fetch.mockResolvedValueOnce(Response.json({}))
+  await expect(botForUpload().sendVideo('recipient', Buffer.from('video'))).rejects.toThrow('did not provide an attachment upload URL')
+  expect(mocks.fetch).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  { status: 413, error: 'WeChat attachment upload failed (HTTP 413)' },
+  { status: 200, error: 'WeChat attachment upload returned no download metadata' }
+])('does not submit an attachment after an unsuccessful CDN upload (HTTP $status)', async ({ status, error }) => {
+  mocks.fetch.mockResolvedValueOnce(Response.json({ upload_param: 'up-param' }))
+    .mockResolvedValueOnce(new Response(null, { status }))
+  await expect(botForUpload().sendVideo('recipient', Buffer.from('video'))).rejects.toThrow(error)
+  expect(mocks.fetch).toHaveBeenCalledTimes(2)
+})
+
+it('surfaces a WeChat sendmessage rejection after the upload succeeds', async () => {
+  mocks.fetch
+    .mockResolvedValueOnce(Response.json({ upload_param: 'up-param' }))
+    .mockResolvedValueOnce(new Response(null, { headers: { 'x-encrypted-param': 'download-param' } }))
+    .mockResolvedValueOnce(Response.json({ ret: -1, errmsg: 'context expired' }))
+  await expect(botForUpload().sendVideo('recipient', Buffer.from('video'))).rejects.toThrow('context expired')
+  expect(mocks.fetch).toHaveBeenCalledTimes(3)
 })
 
 it('removes stored credentials together with cached context tokens', async () => {

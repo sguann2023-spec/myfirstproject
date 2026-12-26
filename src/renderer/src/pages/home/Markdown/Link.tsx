@@ -4,23 +4,46 @@ import { isEmpty, omit } from 'lodash'
 import React, { useMemo } from 'react'
 import type { Node } from 'unist'
 import { ChatTaskContext } from '../../../../../components/Chat/ChatShell/ChatTaskContext'
+import { hasMarkdownArtifactScheme, parseMarkdownArtifactLink } from '../../../../../shared/markdownArtifactLinks'
+import { openMarkdownFileLink } from '../../../../../shared/markdownFileLinks'
 import { parseSubtitleStoryboardLink } from '../../../../../shared/subtitleRecognition'
 
 import CitationTooltip, { CitationSchema } from './CitationTooltip'
 import Hyperlink from './Hyperlink'
-import { openMarkdownFileLink } from '../../../../../shared/markdownFileLinks'
 
 interface LinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
   node?: Omit<Node, 'type'>
 }
 
 const Link: React.FC<LinkProps> = (props) => {
-  const { openSubtitleStoryboard, openWebUrl, openFilePath } = React.useContext(ChatTaskContext)
+  const { openSubtitleStoryboard, openWebUrl, openFilePath, openArtifactById } = React.useContext(ChatTaskContext)
   const citationData = useMemo(() => {
     const raw = parseJSON(findCitationInChildren(props.children))
     const parsed = CitationSchema.safeParse(raw)
     return parsed.success ? parsed.data : null
   }, [props.children])
+
+  if (hasMarkdownArtifactScheme(props.href)) {
+    const id = parseMarkdownArtifactLink(props.href)
+    if (!id) return <span>{props.children}</span>
+    const available = typeof openArtifactById === 'function'
+    const activate = (event: React.SyntheticEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (available) openArtifactById(id)
+    }
+    return (
+      <a
+        role="link"
+        title={available ? props.title : '当前页面不支持产物预览'}
+        aria-disabled={!available}
+        tabIndex={available ? 0 : undefined}
+        onClick={activate}
+        onKeyDown={(event) => { if (event.key === 'Enter') activate(event) }}>
+        {props.children}
+      </a>
+    )
+  }
 
   const storyboardPath = parseSubtitleStoryboardLink(props.href)
   if (storyboardPath) {
@@ -89,6 +112,7 @@ const Link: React.FC<LinkProps> = (props) => {
     <Hyperlink href={props.href || ''}>
       <a
         {...omit(props, ['node', 'citationData'])}
+        href={props.href || undefined}
         target={isWebUrl ? undefined : '_blank'}
         rel="noreferrer"
         onClick={handleOpenInPreview}

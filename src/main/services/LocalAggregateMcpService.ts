@@ -51,7 +51,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       { default: VideoPortraitMatteServer },
       { default: ScraptToolServer },
       { default: DouyinShopSearchServer },
-      { default: SeedAudioServer },
+      { default: SoundServer },
       { default: SocialCopywritingServer },
       { default: SkillsServer },
       { default: SpeechGenerateServer },
@@ -106,7 +106,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
       import('@main/mcpServers/video-portrait-matte'),
       import('@main/mcpServers/scrapt-tool'),
       import('@main/mcpServers/douyin-shop-search'),
-      import('@main/mcpServers/seed-audio'),
+      import('@main/mcpServers/sound'),
       import('@main/mcpServers/social-copywriting'),
       import('@main/mcpServers/skills'),
       import('@main/mcpServers/speech-generate'),
@@ -135,7 +135,7 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
 
     const imageGenerateServer = new ImageGenerateServer({ external: true })
     const videoGenerateServer = new VideoGenerateServer({ external: true })
-    const seedAudioServer = new SeedAudioServer({ external: true })
+    const soundServer = new SoundServer({ external: true })
     const videoUnderstandServer = new VideoUnderstandServer(workspacePath, { external: true })
     const draftRenderServer = new DraftRenderServer(workspacePath, { external: true })
 
@@ -248,9 +248,13 @@ export async function initializeLocalAggregateMcpService(): Promise<void> {
         createInstance: () => new DouyinShopSearchServer().mcpServer
       },
       {
-        serverId: 'seed-audio',
-        serverName: 'seed-audio',
-        createInstance: () => seedAudioServer.createMcpServer()
+        serverId: 'sound',
+        serverName: 'sound',
+        legacyToolNames: {
+          submit: 'mcp__vectcut__seedAudioSubmit',
+          task_status: 'mcp__vectcut__seedAudioTaskStatus'
+        },
+        createInstance: () => soundServer.createMcpServer()
       },
       {
         serverId: 'ffmpeg-media',

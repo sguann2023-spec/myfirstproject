@@ -95,22 +95,36 @@ describe('# reference picker', () => {
     expect(container.querySelector('.chat-panel__reference-footer [aria-selected="true"]').getAttribute('aria-label')).toBe('referencePanel.tabs.effects');
   });
 
-  it('shows a single selection and updates its fixed preview for pointer and keyboard input', async () => {
-    await render();
-    const rows = container.querySelectorAll('.chat-panel__reference-preset-item');
-    const preview = container.querySelector('.chat-panel__reference-preview');
-    expect(preview.querySelector('img').getAttribute('src')).toBe('one.gif');
-    rows[1].dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
-    expect(changeIndex).toHaveBeenCalledWith(1);
-    await render({ activeIndex: 1 });
-    expect(container.querySelectorAll('button.active')).toHaveLength(1);
-    expect(rows[1].classList.contains('active')).toBe(true);
-    expect(rows[0].querySelector('img').getAttribute('src')).toBe('one.jpg');
-    expect(preview.querySelector('img').getAttribute('src')).toBe('two.gif');
-    await render({ activeIndex: 2 });
-    expect(preview.querySelector('img').getAttribute('src')).toBe('three.gif');
-    rows[2].click();
-    expect(select).toHaveBeenCalledWith(items[2]);
+  it('keeps the list full width and previews only the hovered preset outside the scroll container', async () => {
+    vi.useFakeTimers();
+    try {
+      await render();
+      const rows = container.querySelectorAll('.chat-panel__reference-preset-item');
+      const preview = () => document.querySelector('.chat-panel__preset-preview');
+      expect(preview()).toBeNull();
+      expect(container.querySelector('.chat-panel__reference-preview')).toBeNull();
+      expect(rows[1].hasAttribute('title')).toBe(false);
+      await act(async () => rows[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+      rows[1].dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+      expect(changeIndex).toHaveBeenCalledWith(1);
+      await render({ activeIndex: 1 });
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(container.querySelectorAll('button.active')).toHaveLength(1);
+      expect(rows[1].classList.contains('active')).toBe(true);
+      expect(rows[0].querySelector('img').getAttribute('src')).toBe('one.jpg');
+      expect(container.contains(preview())).toBe(false);
+      expect(preview().querySelector('img').getAttribute('src')).toBe('two.gif');
+      await act(async () => preview().querySelector('img').dispatchEvent(new Event('error')));
+      expect(preview().querySelector('img').getAttribute('src')).toBe('two.jpg');
+      await act(async () => rows[1].dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
+      expect(preview()).toBeNull();
+      await render({ activeIndex: 2 });
+      expect(rows[2].querySelector('img').getAttribute('src')).toBe('three.gif');
+      rows[2].click();
+      expect(select).toHaveBeenCalledWith(items[2]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('scrolls only the list for keyboard movement and resets it on a query or category change', async () => {

@@ -5,6 +5,7 @@ import {
   buildPreviewSrc,
   getImageUrl,
   getPrompt,
+  isRecord,
   parseInput,
   parseOutput,
   type MediaGenerationToolProps
@@ -473,7 +474,42 @@ function fitTextToWidth(
   return low
 }
 
-export function ImageGenerationToolBody({ input, output, isRunning }: MediaGenerationToolProps) {
+export function getImageGenerationError(output: unknown, isError: boolean): string | undefined {
+  const payload = parseOutput(output)
+  const status = String(payload?.status ?? '').trim().toLowerCase()
+  if (!isError && status !== 'failed' && status !== 'error') return undefined
+
+  const readText = (value: unknown, depth = 0): string | undefined => {
+    if (depth > 5) return undefined
+    if (typeof value === 'string') {
+      const text = value.trim()
+      if (!text) return undefined
+      try {
+        return readText(JSON.parse(text), depth + 1)
+      } catch {
+        return text.split('\n')[0]
+          .replace(/^Error:\s*/i, '')
+          .replace(/^Image generation task failed:\s*/i, '')
+          .trim() || undefined
+      }
+    }
+    if (!isRecord(value)) return undefined
+    const content = Array.isArray(value.content) ? value.content : []
+    const item = content.find((part) => isRecord(part) && part.type === 'text' && typeof part.text === 'string')
+    return (
+      readText(value.error, depth + 1) ??
+      readText(value.message, depth + 1) ??
+      readText(value.responseRaw, depth + 1) ??
+      readText(value.response, depth + 1) ??
+      readText(value.result, depth + 1) ??
+      (isRecord(item) ? readText(item.text, depth + 1) : undefined)
+    )
+  }
+
+  return readText(payload?.error) ?? readText(output) ?? ''
+}
+
+export function ImageGenerationToolBody({ input, output, isRunning, errorMessage }: MediaGenerationToolProps) {
   const parsedInput = useMemo(() => parseInput(input), [input])
   const parsedOutput = useMemo(() => parseOutput(output), [output])
   const imageUrl = useMemo(() => getImageUrl(parsedOutput), [parsedOutput])
@@ -688,24 +724,28 @@ export function ImageGenerationToolBody({ input, output, isRunning }: MediaGener
         </div>
       ) : null}
 
-      <div
-        className={`image-generation-tool-preview-card${shouldShowLoadingPreview ? ' image-generation-tool-preview-card--loading' : ''}`}>
-        {previewSrc ? (
-          <img className="image-generation-tool-preview-image" src={previewSrc} alt="generated image" />
-        ) : shouldShowLoadingPreview ? (
-          <video
-            className="image-generation-tool-loading-video"
-            src={IMAGE_GENERATION_LOADING_VIDEO_URL}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="auto"
-          />
-        ) : (
-          <div className="image-generation-tool-placeholder" />
-        )}
-      </div>
+      {errorMessage ? (
+        <div role="alert" className="break-words text-danger-600 text-sm">{errorMessage}</div>
+      ) : (
+        <div
+          className={`image-generation-tool-preview-card${shouldShowLoadingPreview ? ' image-generation-tool-preview-card--loading' : ''}`}>
+          {previewSrc ? (
+            <img className="image-generation-tool-preview-image" src={previewSrc} alt="generated image" />
+          ) : shouldShowLoadingPreview ? (
+            <video
+              className="image-generation-tool-loading-video"
+              src={IMAGE_GENERATION_LOADING_VIDEO_URL}
+              autoPlay
+              loop
+              muted
+              playsInline
+              preload="auto"
+            />
+          ) : (
+            <div className="image-generation-tool-placeholder" />
+          )}
+        </div>
+      )}
 
       
     </div>

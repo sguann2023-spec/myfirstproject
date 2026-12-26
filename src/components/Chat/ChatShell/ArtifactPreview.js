@@ -1,23 +1,9 @@
 import { AudioGenerationToolBody } from '@renderer/pages/home/Messages/Tools/MessageAgentTools/AudioGenerationTool';
 import { pinnedAudioToOutput } from '../pinnedAudioMetadata';
 import React from 'react';
-import { FileChartLine, Clapperboard } from 'lucide-react';
+import { FileChartLine, Clapperboard, LayoutGrid, List } from 'lucide-react';
 import MediaPreviewModal from '../MediaPreviewModal';
-
-const VideoItem = ({ video, onOpen, onContextMenu }) => {
-  const [duration, setDuration] = React.useState(null);
-  const src = toMediaSrc(video.videoUrl);
-  React.useEffect(() => setDuration(null), [src]);
-  const label = Number.isFinite(duration) && duration > 0
-    ? `${String(Math.floor(duration / 60)).padStart(2, '0')}:${String(Math.floor(duration % 60)).padStart(2, '0')}` : '--:--';
-  return <button type="button" className="artifact-preview__video-item" aria-label="预览生成视频" onClick={onOpen}
-    onContextMenu={onContextMenu}>
-    <video src={src} muted playsInline preload="metadata"
-      onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
-      onDurationChange={(event) => setDuration(event.currentTarget.duration)} onError={() => setDuration(null)} />
-    <span className="artifact-preview__video-duration">{label}</span>
-  </button>;
-};
+import { getArtifactFileName } from '../artifactFileTarget';
 import { Empty, Image, Tooltip, Typography } from 'antd';
 import DraftIcon from '../../../../public/draft_icon.svg';
 import { toMediaSrc } from '../../../shared/mediaSrc.js';
@@ -27,6 +13,67 @@ import './ArtifactPreview.css';
 import { formatDraftUpdatedAt } from '../pinnedDraftMetadata';
 
 const { Text } = Typography;
+
+const getCreatedAt = ({ createdAt }) => Number.isFinite(createdAt) ? createdAt : 0;
+const newestFirst = (items) => [...items].sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+
+const MediaHeader = ({ title, list, onChange }) => (
+  <div className="artifact-preview__media-header">
+    <h3 className="artifact-preview__section-title">{title}</h3>
+    <div className="artifact-preview__view-switch" role="group" aria-label={`${title}视图`}>
+      <button type="button" title="图标视图" aria-label={`${title}图标视图`} aria-pressed={!list} onClick={() => onChange(false)}>
+        <LayoutGrid size={16} />
+      </button>
+      <button type="button" title="列表视图" aria-label={`${title}列表视图`} aria-pressed={list} onClick={() => onChange(true)}>
+        <List size={16} />
+      </button>
+    </div>
+  </div>
+);
+
+const MediaInfo = ({ item }) => {
+  const name = getArtifactFileName(item);
+  const time = formatDraftUpdatedAt(item.createdAt);
+  return <span className="artifact-preview__item-main">
+    <span className="artifact-preview__item-title" title={name}>{name}</span>
+    {time && <span className="artifact-preview__item-time">{time}</span>}
+  </span>;
+};
+
+const VideoItem = ({ video, list, onOpen, onContextMenu }) => {
+  const [duration, setDuration] = React.useState(null);
+  const src = toMediaSrc(video.videoUrl);
+  React.useEffect(() => setDuration(null), [src]);
+  const label = Number.isFinite(duration) && duration > 0
+    ? `${String(Math.floor(duration / 60)).padStart(2, '0')}:${String(Math.floor(duration % 60)).padStart(2, '0')}` : '--:--';
+  return <button type="button" className={list ? 'artifact-preview__item artifact-preview__media-row' : 'artifact-preview__video-item'}
+    aria-label={`预览生成视频 ${getArtifactFileName(video)}`} onClick={onOpen} onContextMenu={onContextMenu}>
+    <video src={src} muted playsInline preload="metadata"
+      onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+      onDurationChange={(event) => setDuration(event.currentTarget.duration)} onError={() => setDuration(null)} />
+    {list && <MediaInfo item={video} />}
+    <span className="artifact-preview__video-duration">{label}</span>
+  </button>;
+};
+
+const ImageList = ({ images, openContextMenu }) => {
+  const [current, setCurrent] = React.useState(0);
+  const [visible, setVisible] = React.useState(false);
+  const sources = images.map((image) => toMediaSrc(image.imageUrl));
+  return <Image.PreviewGroup items={sources} preview={{
+    visible, current: Math.min(current, images.length - 1), onVisibleChange: setVisible, onChange: setCurrent
+  }}>
+    <div className="artifact-preview__list">
+      {images.map((image, index) => (
+        <button key={image.id} type="button" className="artifact-preview__item artifact-preview__media-row"
+          onClick={() => { setCurrent(index); setVisible(true); }} onContextMenu={openContextMenu(image)}>
+          <img src={sources[index]} alt="" />
+          <MediaInfo item={image} />
+        </button>
+      ))}
+    </div>
+  </Image.PreviewGroup>;
+};
 
 // 与原 PinnedArtifactPannel 展开列表保持一致的状态归一与标题回退逻辑
 const getDraftTitle = (draft, index, sessionActive) => {
@@ -75,6 +122,10 @@ const ArtifactPreview = ({
   onAddToChat,
   onAddDraftToChat
 }) => {
+  const [videoList, setVideoList] = React.useState(false);
+  const [imageList, setImageList] = React.useState(false);
+  const displayImages = React.useMemo(() => newestFirst(images), [images]);
+  const displayVideos = React.useMemo(() => newestFirst(videos), [videos]);
   const [previewVideo, setPreviewVideo] = React.useState(null);
   React.useEffect(() => setPreviewVideo(null), [videos]);
   const [previewDraftKey, setPreviewDraftKey] = React.useState(null);
@@ -94,7 +145,7 @@ const ArtifactPreview = ({
 
   const closeContextMenu = React.useCallback(() => setContextMenu(null), []);
 
-  const displayDrafts = React.useMemo(() => drafts.map((draft, index) => {
+  const displayDrafts = React.useMemo(() => newestFirst(drafts.map((draft, index) => {
     const status = draft.status === 'completed' ? 'completed' : 'in_progress';
     const normalizedStatus = sessionFulfilled && !sessionActive ? 'completed' : status;
 
@@ -105,7 +156,7 @@ const ArtifactPreview = ({
       status: normalizedStatus,
       statusTone: normalizedStatus === 'completed' ? 'completed' : 'processing'
     };
-  }), [drafts, sessionActive, sessionFulfilled]);
+  })), [drafts, sessionActive, sessionFulfilled]);
 
   const openPreviewItem = React.useCallback((draft) => {
     if (!draft) return;
@@ -181,7 +232,7 @@ const ArtifactPreview = ({
         {projects.length > 0 && <section aria-label="剪辑工程">
           <h3 className="artifact-preview__section-title">剪辑工程</h3>
           <div className="artifact-preview__list">
-            {projects.map((project) => {
+            {newestFirst(projects).map((project) => {
               const title = project.name || project.projectId || '剪辑工程';
               return <div className="artifact-preview__card" key={project.id}>
                 <div className="artifact-preview__item artifact-preview__item--completed">
@@ -203,36 +254,39 @@ const ArtifactPreview = ({
           </div>
         </section>}
         {videos.length > 0 && <section aria-label="视频">
-          <h3 className="artifact-preview__section-title">视频</h3>
-          <div className="artifact-preview__video-grid">
-            {videos.map((video) => <VideoItem key={`${video.runtimeSessionId}:${video.id}`} video={video} onOpen={() => setPreviewVideo(video)} onContextMenu={openContextMenu(video)} />)}
+          <MediaHeader title="视频" list={videoList} onChange={setVideoList} />
+          <div className={videoList ? 'artifact-preview__list' : 'artifact-preview__video-grid'}>
+            {displayVideos.map((video) => <VideoItem key={`${video.runtimeSessionId}:${video.id}`} video={video}
+              list={videoList} onOpen={() => setPreviewVideo(video)} onContextMenu={openContextMenu(video)} />)}
           </div>
         </section>}
         <MediaPreviewModal src={previewVideo ? toMediaSrc(previewVideo.videoUrl) : ''} kind="video" name="生成视频" onClose={() => setPreviewVideo(null)} />
         {images.length > 0 && <section aria-label="图片" className="artifact-preview__image-section">
-          <h3 className="artifact-preview__section-title">图片</h3>
-          <Image.PreviewGroup>
-            <div className="artifact-preview__image-grid">
-              {images.map((image, index) => <Image
-                key={image.id}
-                src={toMediaSrc(image.imageUrl)}
-                alt={`生成图片 ${index + 1}`}
-                onContextMenu={openContextMenu(image)}
-              />)}
-            </div>
-          </Image.PreviewGroup>
+          <MediaHeader title="图片" list={imageList} onChange={setImageList} />
+          {imageList ? <ImageList images={displayImages} openContextMenu={openContextMenu} /> : (
+            <Image.PreviewGroup>
+              <div className="artifact-preview__image-grid">
+                {displayImages.map((image, index) => <Image
+                  key={image.id}
+                  src={toMediaSrc(image.imageUrl)}
+                  alt={`生成图片 ${index + 1}`}
+                  onContextMenu={openContextMenu(image)}
+                />)}
+              </div>
+            </Image.PreviewGroup>
+          )}
         </section>}
         {audios.length > 0 && <section aria-label="音频" className="artifact-preview__audio-section">
           <h3 className="artifact-preview__section-title">音频</h3>
           <div className="artifact-preview__list">
-            {audios.map((audio) => <div className="artifact-preview__card" key={audio.id} onContextMenu={openContextMenu(audio)}>
+            {newestFirst(audios).map((audio) => <div className="artifact-preview__card" key={audio.id} onContextMenu={openContextMenu(audio)}>
               <AudioGenerationToolBody output={pinnedAudioToOutput(audio)} title={audio.text} isRunning={false} compact />
             </div>)}
           </div>
         </section>}
         {documents.length > 0 && <section aria-label="文档">
           <h3 className="artifact-preview__section-title">文档</h3>
-          <div className="artifact-preview__list">{documents.map((item) => <div className="artifact-preview__card" key={item.id} onContextMenu={openContextMenu(item)}>
+          <div className="artifact-preview__list">{newestFirst(documents).map((item) => <div className="artifact-preview__card" key={item.id} onContextMenu={openContextMenu(item)}>
             <div className="artifact-preview__item">
               <div className="artifact-preview__cover is-placeholder"><FileChartLine size={28} strokeWidth={1} /></div>
               <div className="artifact-preview__item-main">

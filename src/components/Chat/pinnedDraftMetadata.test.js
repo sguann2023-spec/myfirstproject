@@ -71,6 +71,11 @@ describe('session draft metadata', () => {
     expect(sessions.A).toHaveLength(1);
     expect(sessions.A[0].draftId).toBe('final');
   });
+  it('keeps the first addition time when an existing draft is modified', () => {
+    const draft = normalizePinnedDraftFromEvent({ draftId: 'draft-1', createdAt: 100 });
+    const updated = normalizePinnedDraftFromEvent({ action: 'modify', draftId: 'draft-1', createdAt: 200, updated_at: 200 });
+    expect(mergePinnedDraft([draft], updated)[0]).toMatchObject({ createdAt: 100, updated_at: 200 });
+  });
   it('round trips lightweight metadata without persisting track previews', () => {
     const drafts = normalizePinnedDrafts([{ id: 'a', title: 'Title', cover: 'cover', updated_at: 123, trackPreview: { tracks: [] } }, null]);
     expect(normalizePinnedDrafts(JSON.parse(JSON.stringify(drafts)))).toEqual(drafts);

@@ -274,7 +274,8 @@ describe('SpeechGenerateServer', () => {
     expect(result.tools[0].name).toBe('generate_speech')
     expect(result.tools[0].description).toContain('Use only for plain off-screen narration')
     expect(result.tools[0].description).toContain('Do not use for character dialogue or lip-sync')
-    expect(result.tools[0].description).toContain('generate_seed_audio')
+    expect(result.tools[0].description).toContain('In the built-in Agent, call `mcp__vectcut__sound__generate_seed_audio`')
+    expect(result.tools[0].description).toContain('In the external VectCut MCP, call `mcp__vectcut__soundSubmit` and query `mcp__vectcut__soundTaskStatus`')
   })
 
   it('should generate speech with default minimax provider and voice', async () => {

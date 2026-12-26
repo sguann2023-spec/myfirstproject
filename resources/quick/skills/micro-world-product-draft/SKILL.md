@@ -1,7 +1,7 @@
 ---
 name: 微缩世界化妆品带货
 description: 固化复用“微观奇观开场＋痛点拟人反派＋产品英雄登场＋爽点清除＋实拍落地＋三连卖点＋信任状＋CTA”的约30秒竖屏带货风格。用户下次只需提供新的商品实拍、商品图、包装信息和自然语言要求，不需要再提供参考视频；技能会理解本次商品素材，重写适配商品的冲突与文案，优先用 MiniMax H3 生成新的微缩世界镜头，并从零生成一个字幕、花字、动画、运镜和音频均可编辑的剪映草稿。当用户说“再做一条和刚才一样的”“沿用微观小怪英雄产品风格”“换个商品做同款”“用这些素材套之前30秒爆款结构”“做微缩世界AI带货剪映草稿”时应主动使用。
-compatibility: VectCut MCP 工具（视频/图像理解、image/video/seed-audio、subtitle-recognition、draft-management、draft-elements、draft-render、draft-download、file-upload）+ ffmpeg/ffprobe + python3 + node
+compatibility: VectCut MCP 工具（视频/图像理解、image/video/sound、subtitle-recognition、draft-management、draft-elements、draft-render、draft-download、file-upload）+ ffmpeg/ffprobe + python3 + node
 ---
 
 # 微缩世界化妆品带货

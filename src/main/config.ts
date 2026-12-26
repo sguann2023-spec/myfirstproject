@@ -3,7 +3,7 @@ import { app } from 'electron'
 
 import { getDataPath } from './utils'
 
-if (isDev) {
+if (isDev && !process.argv.some(arg => arg.startsWith('--relocated-user-data='))) {
   const currentUserDataPath = app.getPath('userData')
   if (!currentUserDataPath.endsWith('Dev')) {
     app.setPath('userData', currentUserDataPath + 'Dev')

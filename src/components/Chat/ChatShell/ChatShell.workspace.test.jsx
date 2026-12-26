@@ -1,9 +1,11 @@
+import { message } from 'antd';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ChatShell from './ChatShell';
 import { ChatTaskContext } from './ChatTaskContext';
 import WorkspaceTreeView from './WorkSpace/WorkspaceTreeView';
+import Markdown from '../MessagePane/Markdown/Markdown';
 import { readOptionalSkillExampleText } from '../Composer/skillExample';
 
 const probe = vi.hoisted(() => ({
@@ -120,10 +122,10 @@ vi.mock('./SkillMembers/SkillMembersSection', () => ({ default: (props) => {
   return <section data-testid="my-skills"><h1>{props.title}</h1></section>;
 } }));
 vi.mock('./MCPSettings/MCPSettings', () => ({ default: () => null }));
+vi.mock('../MessagePane/Markdown/CodeBlock', () => ({ default: () => null }));
 vi.mock('../../PartSplitToolDetail', () => ({ default: () => null }));
 vi.mock('../../Icons/SidebarToggleIcon', () => ({ default: () => null }));
 vi.mock('../Composer/skillExample', () => ({ readOptionalSkillExampleText: vi.fn() }));
-vi.mock('../../../shared/markdownFileLinks', () => ({ resolveMarkdownFilePath: vi.fn((path) => path) }));
 vi.mock('../../../api/newguiderReward', () => ({ claimNewguiderReward: vi.fn() }));
 vi.mock('../../../shared/DownloadController.js', () => ({ DownloadController: {} }));
 vi.mock('../../../shared/draftDownloaderUrl', () => ({ parseDraftDownloaderUrl: vi.fn(() => null) }));
@@ -159,14 +161,15 @@ let listeners;
 let getSession;
 let updateSession;
 let seedWorkspace;
+const artifactId = 'f5bda333-8c96-42c7-9c7d-c464836d023f';
 const ChatActionsProbe = () => {
   probe.chatActions = React.useContext(ChatTaskContext);
   return <span>chat content</span>;
 };
-const render = async (updates = {}) => {
+const render = async (updates = {}, content = null) => {
   props = { ...props, ...updates };
   await act(async () => {
-    root.render(<ChatShell {...props}><ChatActionsProbe /></ChatShell>);
+    root.render(<ChatShell {...props}><ChatActionsProbe />{content}</ChatShell>);
   });
 };
 const start = async (callback) => {
@@ -787,6 +790,71 @@ describe('ChatShell inline preview collapse integration', () => {
     expect(previewElement()).toBe(originalElement);
     expect(probe.previewMount).toHaveBeenCalledOnce();
     expect(probe.previewUnmount).not.toHaveBeenCalled();
+  });
+
+  it('opens a registered video from a historical Markdown link without a pinned card', async () => {
+    const filePath = '/workspace/rough cut.mp4';
+    const invoke = vi.fn().mockResolvedValue({ status: 'file', filePath });
+    vi.stubGlobal('ipc', { invoke });
+    try {
+      await render({ webPreview: null }, <Markdown content={`[查看两端数字人版本](artifact://${artifactId})`} />);
+      await click(container.querySelector('.chat-markdown [role="link"]'));
+      expect(invoke).toHaveBeenCalledExactlyOnceWith('app:artifact-preview-resolve', { sessionId: 'runtime-a', artifactId });
+      expectPreviewVisibility(true);
+      expect(probe.preview.preview).toMatchObject({ previewType: 'file', path: filePath, kind: 'video', status: 'ready' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens a project artifact with the existing project preview ticket', async () => {
+    const invoke = vi.fn().mockResolvedValueOnce({ status: 'project' }).mockResolvedValueOnce({ token: 'project-ticket' });
+    const send = vi.fn();
+    vi.stubGlobal('ipc', { invoke, send });
+    try {
+      await render({ webPreview: null });
+      await act(async () => { await probe.chatActions.openArtifactById(artifactId); });
+      expect(invoke.mock.calls).toEqual([
+        ['app:artifact-preview-resolve', { sessionId: 'runtime-a', artifactId }],
+        ['app:project-preview-open', { sessionId: 'runtime-a', artifactId }],
+      ]);
+      expect(probe.preview.preview).toMatchObject({ previewType: 'project', token: 'project-ticket' });
+      expect(send).toHaveBeenCalledWith('vectcut-project:preview-tab-opened', { token: 'project-ticket' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not open an old artifact result after switching away and back', async () => {
+    const lookup = deferred();
+    vi.stubGlobal('ipc', { invoke: vi.fn().mockReturnValue(lookup.promise) });
+    try {
+      await render({ webPreview: null });
+      const { result } = await start(() => probe.chatActions.openArtifactById(artifactId));
+      await render({ chatSessionId: 'chat-b', runtimeSessionId: 'runtime-b' });
+      await render({ chatSessionId: 'chat-a', runtimeSessionId: 'runtime-a' });
+      await settle(lookup, { status: 'file', filePath: '/workspace/stale.mp4' });
+      await result;
+      expectPreviewVisibility(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    ['not-found', '当前会话中找不到该产物'],
+    ['unreadable', '产物文件不存在或无法读取'],
+    ['unsupported', '该类型的产物不支持从聊天链接打开'],
+  ])('reports an artifact marked %s without opening a preview', async (status, warning) => {
+    vi.stubGlobal('ipc', { invoke: vi.fn().mockResolvedValue({ status }) });
+    try {
+      await render({ webPreview: null });
+      await act(async () => { await probe.chatActions.openArtifactById(artifactId); });
+      expect(message.warning).toHaveBeenCalledWith(warning);
+      expectPreviewVisibility(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('reports requested:true before previewWindowReady while passing visible:false, and preserves state across readiness', async () => {

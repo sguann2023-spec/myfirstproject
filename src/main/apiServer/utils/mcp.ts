@@ -39,6 +39,7 @@ export type AggregateServerEntry = {
   serverId: string
   serverName: string
   timeoutMs?: number
+  legacyToolNames?: Readonly<Partial<Record<string, string>>>
   createInstance: () => AggregateServerInstance | Promise<AggregateServerInstance>
 }
 const aggregateServerEntries = new Map<string, AggregateServerEntry>()
@@ -206,7 +207,8 @@ export async function getExposedMcpServersForAgent(
 }
 
 export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcpExternalAgentId): Promise<Server> {
-  const toolMappings = new Map<string, { serverId: string; toolName: string; bridge: AggregateSdkBridge; timeoutMs?: number }>()
+  type ToolMapping = { toolName: string; bridge: AggregateSdkBridge; timeoutMs?: number }
+  let toolMappings = new Map<string, ToolMapping>()
   // Keep bridges alive across relists, including concurrent discovery requests.
   const bridges = new Map<string, Promise<AggregateSdkBridge>>()
   const bridgeFor = (entry: AggregateServerEntry) => {
@@ -250,7 +252,8 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
     }
     const tools: ListToolsResult['tools'] = []
     const existingBridgedNames = new Set<string>()
-    toolMappings.clear()
+    const mappings = new Map<string, ToolMapping>()
+    const legacyMappings = new Map<string, ToolMapping>()
 
     for (const entry of entries) {
       try {
@@ -263,12 +266,12 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
             maxLength: 128,
             existingNames: existingBridgedNames
           })
-          toolMappings.set(bridgedName, {
-            serverId: entry.serverId,
-            toolName: tool.name,
-            bridge,
-            timeoutMs: entry.timeoutMs
-          })
+          const mapping = { toolName: tool.name, bridge, timeoutMs: entry.timeoutMs }
+          mappings.set(bridgedName, mapping)
+          const legacyName = entry.legacyToolNames?.[tool.name]
+          if (legacyName && !legacyMappings.has(legacyName)) {
+            legacyMappings.set(legacyName, mapping)
+          }
           tools.push({
             ...tool,
             name: bridgedName,
@@ -286,6 +289,11 @@ export async function createExposedAggregateMcpServerForAgent(_agentId: LocalMcp
       }
     }
 
+    // Keep legacy names callable without advertising them or shadowing a discovered tool.
+    for (const [name, mapping] of legacyMappings) {
+      if (!mappings.has(name)) mappings.set(name, mapping)
+    }
+    toolMappings = mappings
     return tools
   }
 

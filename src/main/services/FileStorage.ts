@@ -1684,6 +1684,37 @@ class FileStorage {
     }
   }
 
+  public copyExternalPath = async (_: Electron.IpcMainInvokeEvent, sourcePath: string, destPath: string): Promise<void> => {
+    if (!path.isAbsolute(sourcePath) || !path.isAbsolute(destPath)) {
+      throw new Error('Source and destination must be absolute paths')
+    }
+
+    const source = await fs.promises.realpath(sourcePath)
+    const stats = await fs.promises.stat(source)
+    if (stats.isFile()) {
+      await fs.promises.copyFile(source, destPath, fs.constants.COPYFILE_EXCL)
+      return
+    }
+    if (!stats.isDirectory()) throw new Error('Only files and directories can be copied')
+
+    // Require a new root: fs.cp can otherwise merge into an existing directory.
+    await fs.promises.mkdir(destPath)
+    try {
+      await fs.promises.cp(source, destPath, {
+        recursive: true,
+        force: false,
+        errorOnExist: true,
+        mode: fs.constants.COPYFILE_EXCL,
+        verbatimSymlinks: true
+      })
+    } catch (error) {
+      await fs.promises.rm(destPath, { recursive: true, force: true }).catch((cleanupError) => {
+        logger.warn('Failed to clean up incomplete directory copy:', cleanupError)
+      })
+      throw error
+    }
+  }
+
   public writeFileWithId = async (_: Electron.IpcMainInvokeEvent, id: string, content: string): Promise<void> => {
     try {
       const filePath = path.join(this.storageDir, id)

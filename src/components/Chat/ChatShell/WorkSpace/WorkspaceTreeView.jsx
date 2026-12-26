@@ -15,13 +15,13 @@ export function WorkspaceTreeView({ controller, renderTreeNodes }) {
   const nodes = workspaceTrees[currentWorkspacePath] || [];
   return (
     <div
-      className={`chat-panel__workspace-section is-bound ${isWorkspaceDragActive ? 'drag-active' : ''}`.trim()}
+      className={`chat-panel__workspace-section is-bound ${isWorkspaceDragActive || workspaceDropPending ? 'drag-active' : ''}`.trim()}
       onDragEnter={handleWorkspaceDragEnter}
       onDragOver={handleWorkspaceDragOver}
       onDragLeave={handleWorkspaceDragLeave}
       onDrop={handleWorkspaceDrop}
     >
-      {isWorkspaceDragActive ? (
+      {isWorkspaceDragActive || workspaceDropPending ? (
         <div className="chat-panel__workspace-drag-upload-overlay" aria-hidden="true">
           <div className="chat-panel__workspace-drag-upload-card">
             <UploadIcon className="chat-panel__workspace-drag-upload-icon" />

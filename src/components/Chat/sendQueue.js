@@ -95,6 +95,35 @@ export class SendQueue {
     this.sessions = new Map();
     this.listeners = new Set();
     this.serial = 0;
+    this.storageWaiting = false;
+    this.restartSealed = false;
+    this.preparing = new Set();
+    this.storageBlockedPumps = new Map();
+  }
+  setStorageWaiting(waiting) {
+    if (!waiting) this.restartSealed = false;
+    if (this.storageWaiting === waiting) return;
+    this.storageWaiting = waiting;
+    const blocked = waiting ? [] : [...this.storageBlockedPumps];
+    if (!waiting) this.storageBlockedPumps.clear();
+    this.emit();
+    for (const [state, send] of blocked) {
+      if (this.sessions.get(state.sessionId) === state) this.pump(state.sessionId, send);
+    }
+  }
+  canRelocate(phase) {
+    if (this.preparing.size || [...this.sessions.values()].some(state => state.active || state.items.length)) return false;
+    if (phase === 'commit') {
+      this.restartSealed = true;
+      this.emit();
+    }
+    return true;
+  }
+  beginPreparation() {
+    if (this.restartSealed) return null;
+    const ticket = {};
+    this.preparing.add(ticket);
+    return () => this.preparing.delete(ticket);
   }
   state(id) {
     if (!this.sessions.has(id)) this.sessions.set(id, {
@@ -115,6 +144,7 @@ export class SendQueue {
     this.emit();
   }
   clear(id) {
+    this.storageBlockedPumps.delete(this.sessions.get(id));
     this.sessions.delete(id);
     this.emit();
   }
@@ -135,9 +165,11 @@ export class SendQueue {
   }
   // A fresh user submission may bypass a paused backlog, never an active request.
   submit(id, text, options) {
+    if (this.restartSealed) return false;
     const s = this.state(id);
     this.resetIdlePause(s);
     this.enqueue(id, text, options, s.paused);
+    return true;
   }
   enqueue(id, text, options, independent = false) {
     const s = this.state(id);
@@ -194,6 +226,10 @@ export class SendQueue {
   pump(id, send, busy = false) {
     const s = this.state(id);
     if (s.active || busy || !s.items.length) return;
+    if (this.storageWaiting) {
+      this.storageBlockedPumps.set(s, send);
+      return;
+    }
     const item = s.items.find(x => x.independent)
       || (!s.paused && (s.items.find(x => x.id === s.immediate) || s.items[0]));
     if (!item) return;
@@ -208,6 +244,12 @@ export class SendQueue {
       if (sending) synchronousOutcome = outcome;
       finished = true;
       s.active = null;
+      if (outcome === 'storage-waiting') {
+        if (!s.items.includes(item)) s.items.unshift(item);
+        this.storageBlockedPumps.set(s, send);
+        this.emit();
+        return;
+      }
       if (outcome === 'error') {
         item.independent = false;
         s.paused = true;
@@ -235,7 +277,7 @@ export class SendQueue {
       // Synchronous rejection must not consume an unsent queue item.
       // A synchronous error is an explicit admission rejection; terminal success
       // is already accepted and must be removed before the next pump.
-      if (finished && synchronousOutcome === 'error') {
+      if (finished && (synchronousOutcome === 'error' || synchronousOutcome === 'storage-waiting')) {
         Promise.resolve(result).catch(() => {});
         return;
       }

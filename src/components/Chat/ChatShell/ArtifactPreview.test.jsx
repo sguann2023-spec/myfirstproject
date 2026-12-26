@@ -94,6 +94,62 @@ it('renders real image-only grid and opens group preview only on click', async (
   expect(document.querySelector('.ant-image-preview')).not.toBeNull();
   expect(document.querySelector('.ant-image-preview-switch-right')).not.toBeNull();
 });
+it('switches the two media views independently and keeps preview and context actions on image rows', async () => {
+  const newer = { ...image, id: 'newer', imageUrl: 'https://example.com/new%20image.png?v=2', createdAt: 2 };
+  const onSaveAs = vi.fn();
+  await act(async () => root.render(<ArtifactPreview images={[image, newer]} videos={[{ id: 'v', videoUrl: 'v.mp4' }]} onSaveAs={onSaveAs} />));
+  const button = (name) => container.querySelector(`button[aria-label="${name}"]`);
+  expect(button('图片图标视图').getAttribute('aria-pressed')).toBe('true');
+  await act(async () => button('图片列表视图').click());
+  expect(button('图片列表视图').getAttribute('aria-pressed')).toBe('true');
+  expect(button('视频图标视图').getAttribute('aria-pressed')).toBe('true');
+  expect(container.querySelector('.artifact-preview__video-grid video')).not.toBeNull();
+  const rows = container.querySelectorAll('section[aria-label="图片"] .artifact-preview__media-row');
+  expect([...rows].map((row) => row.querySelector('.artifact-preview__item-title').textContent)).toEqual(['new image.png', 'a.png']);
+  expect(rows[0].querySelector('img').src).toBe(newer.imageUrl);
+  expect(rows[0].querySelector('.artifact-preview__item-time').textContent).toBe(formatDraftUpdatedAt(newer.createdAt));
+  await act(async () => rows[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+  await act(async () => document.querySelector('.artifact-context-menu [role="menuitem"]').click());
+  expect(onSaveAs).toHaveBeenCalledWith(newer);
+  expect(document.querySelector('.ant-image-preview')).toBeNull();
+  await act(async () => rows[1].querySelector('.artifact-preview__item-title').click());
+  expect(document.querySelector('.ant-image-preview-img').src).toBe(image.imageUrl);
+  await act(async () => document.querySelector('.ant-image-preview-switch-left').click());
+  expect(document.querySelector('.ant-image-preview-img').src).toBe(newer.imageUrl);
+  await act(async () => document.querySelector('.ant-image-preview-close').click());
+  await act(async () => button('图片图标视图').click());
+  expect(container.querySelectorAll('.artifact-preview__image-grid img')).toHaveLength(2);
+});
+
+it('shows the latest additions first within each section without changing the source order', async () => {
+  const artifacts = [
+    { id: 'old', createdAt: 1 },
+    { id: 'new', createdAt: 3 },
+    { id: 'unknown' },
+    { id: 'middle', createdAt: 2 },
+    { id: 'same-time', createdAt: 3 }
+  ];
+  const group = (fields) => Object.freeze(artifacts.map((item) => ({ ...item, ...fields(item.id) })));
+  await act(async () => root.render(<ArtifactPreview
+    drafts={group((title) => ({ title }))}
+    projects={group((name) => ({ name }))}
+    videos={group((id) => ({ videoUrl: `https://example.com/${id}.mp4` }))}
+    images={group((id) => ({ imageUrl: `https://example.com/${id}.png` }))}
+    audios={group((id) => ({ audioUrl: `${id}.mp3`, text: id }))}
+    documents={group((name) => ({ name }))}
+  />));
+
+  const expected = ['new', 'same-time', 'middle', 'old', 'unknown'];
+  const select = (selector, read = (el) => el.textContent) => [...container.querySelectorAll(selector)].map(read);
+  expect(select('h3')).toEqual(['草稿', '剪辑工程', '视频', '图片', '音频', '文档']);
+  expect(select('.artifact-preview__body > .artifact-preview__list .artifact-preview__item-title')).toEqual(expected);
+  expect(select('section[aria-label="剪辑工程"] .artifact-preview__item-title')).toEqual(expected);
+  expect(select('.artifact-preview__video-grid video', (el) => el.src)).toEqual(expected.map((id) => `https://example.com/${id}.mp4`));
+  expect(select('.artifact-preview__image-grid img', (el) => el.src)).toEqual(expected.map((id) => `https://example.com/${id}.png`));
+  expect(player.mock.calls.map(([props]) => props.title)).toEqual(expected);
+  expect(select('section[aria-label="文档"] .artifact-preview__item-title')).toEqual(expected);
+});
+
 it('orders sections as drafts, images, audio', async () => {
   await act(async () => root.render(<ArtifactPreview drafts={[{ id: 'd', status: 'completed' }]} images={[image]} audios={[audio]} />));
   expect([...container.querySelectorAll('h3')].map((el) => el.textContent)).toEqual(['草稿', '图片', '音频']);

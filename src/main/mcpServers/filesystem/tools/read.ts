@@ -3,7 +3,14 @@ import path from 'path'
 import * as z from 'zod'
 import { MAX_INLINE_PAYLOAD_BYTES, formatByteSize, limitInlineText } from '@shared/sessionPayloadLimits'
 
-import { DEFAULT_READ_LIMIT, isBinaryFile, MAX_LINE_LENGTH, validatePath } from '../types'
+import {
+  DEFAULT_READ_LIMIT,
+  type FilesystemToolPathResolver,
+  isBinaryFile,
+  MAX_LINE_LENGTH,
+  unrestrictedPathDescription,
+  validatePath
+} from '../types'
 
 const MAX_READ_OUTPUT_BYTES = 5 * 1024
 const LARGE_FILE_HEAD_SAMPLE_BYTES = 2 * 1024
@@ -18,12 +25,13 @@ export const ReadToolSchema = z.object({
 })
 
 // Tool definition with detailed description
-export const readToolDefinition = {
-  name: 'read',
-  description: `Reads a file from the local filesystem.
+export function getReadToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'read',
+    description: `Reads a file from the local filesystem.
 
-- Only files within the configured workspace root can be read
-- The file_path parameter must resolve within the configured workspace root
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : `Only files within the configured workspace root can be read
+- The file_path parameter must resolve within the configured workspace root`}
 - By default, reads up to 2000 lines starting from the beginning
 - You can optionally specify a line offset and limit for long files
 - Any lines longer than 2000 characters will be truncated
@@ -32,7 +40,8 @@ export const readToolDefinition = {
 - Final inline output is capped at 5 KB
 - Binary files are detected and rejected with an error
 - Empty files return a warning`,
-  inputSchema: z.toJSONSchema(ReadToolSchema)
+    inputSchema: z.toJSONSchema(ReadToolSchema)
+  }
 }
 
 function normalizePreviewLines(sample: string, options: { fromTail?: boolean; dropFirstPartialLine?: boolean } = {}): string[] {
@@ -99,14 +108,14 @@ async function buildLargeFileSummary(validPath: string, relativePath: string, fi
 }
 
 // Handler implementation
-export async function handleReadTool(args: unknown, baseDir: string) {
+export async function handleReadTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = ReadToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for read: ${parsed.error}`)
   }
 
   const filePath = parsed.data.file_path
-  const validPath = await validatePath(filePath, baseDir)
+  const validPath = await resolvePath(filePath, baseDir)
 
   // Check if file exists
   let fileSize = 0

@@ -1,7 +1,7 @@
 ---
 name: 一张图生成餐厅引流团购视频
 description: 用户只需提供一张餐厅图片和营销活动，即自动策划钩子、卖点和台词，先用豆包Seed Audio生成带餐厅环境音、惊讶感的自然快语速对白，再以音频参考和餐厅图片生成快速落座、当面对镜说话的竖屏视频，添加红条标题、黄白字幕、价格爆点、红箭头和对位音效；默认同时交付MP4成片与剪映草稿，人声轨最大音量+20dB。用户说餐厅引流团购、一张餐厅图做视频、换商家做同款、按刚才快速坐下来那条做时使用，不必再提供原参考片或逐项填写钩子和台词。
-compatibility: VectCut video/seed-audio/subtitle-recognition/draft-management/draft-elements/draft-download/artifact_server + ffmpeg
+compatibility: VectCut video/sound/subtitle-recognition/draft-management/draft-elements/draft-download/artifact_server + ffmpeg
 ---
 
 # 一张图生成餐厅引流团购视频
@@ -34,7 +34,7 @@ compatibility: VectCut video/seed-audio/subtitle-recognition/draft-management/dr
 用图像理解确认品类与可见场景；提取活动事实，自动组织钩子→价格/套餐→卖点/双人利益→活动→CTA。不要为了模板而虚构商业事实。默认语音8秒左右、视频9秒左右，完整说完优先，不截断音节。
 
 ### 2 先豆包语音，再做画面（必须）
-发现并查看 `seed-audio__generate_seed_audio`，用豆包Seed Audio生成真实现场感的丰富音频。提示词必须包含：
+发现并查看当前环境的 `sound` 工具：内置 Agent 用 `mcp__vectcut__sound__generate_seed_audio`；外部 VectCut MCP 用 `mcp__vectcut__soundSubmit` 提交，再用 `mcp__vectcut__soundTaskStatus` 查询结果。用豆包Seed Audio生成真实现场感的丰富音频。提示词必须包含：
 
 > 年轻成年女性刚快速坐到朋友旁，看到满桌菜与优惠，轻微惊讶兴奋、亲切自然、略带笑意，像朋友直接说话。快语速短句连贯，强调价格和人数，短停顿，不尖叫、不主持腔、不朗诵。只说〈逐字台词〉，不添加字句。近距离手机收音，轻微落座衣料/椅子声、烤盘滋滋、远处模糊交谈与餐具轻碰、真实室内短混响，环境声显著低于人声，不能盖台词。无背景音乐、无第二个抢话人；留短尾音。
 

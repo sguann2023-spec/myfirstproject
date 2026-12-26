@@ -2545,6 +2545,7 @@
           "filesystem_server": "文件系统",
           "aigc_detect": "AI 鉴别",
           "image": "图像",
+          "image_contact_sheet": "图片联系表",
           "image_understand": "图片理解",
           "image_ocr": "本地文字识别",
           "koubo_template": "口播模板",
@@ -2556,6 +2557,7 @@
           "figure_search": "火柴人素材搜索",
           "search": "联网搜索",
           "seed_audio": "AI生成音频",
+          "sound": "AI生成音频",
           "skills": "技能",
           "speech": "语音",
           "storyboard_editor": "字幕分镜",
@@ -2821,6 +2823,11 @@
             "web_search": "联网搜索"
           },
           "seed_audio": {
+            "generate_seed_audio": "生成音频",
+            "dub_seed_audio": "视频翻配",
+            "separate_seed_audio": "音频分轨"
+          },
+          "sound": {
             "generate_seed_audio": "生成音频",
             "dub_seed_audio": "视频翻配",
             "separate_seed_audio": "音频分轨"

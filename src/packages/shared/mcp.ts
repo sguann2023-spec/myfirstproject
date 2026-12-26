@@ -164,8 +164,8 @@ export const VECTCUT_BUILTIN_MCP_SERVERS = new Set([
   'points-transactions',
   'remocn',
   'search',
-  'seed-audio',
   'skills',
+  'sound',
   'speech',
   'stock-search',
   'storyboard-editor',
@@ -189,6 +189,7 @@ export function normalizeVectcutMcpToolName(toolName: string): string {
   // Migrate persisted permissions without exposing the legacy service in discovery.
   const normalized = String(toolName || '').trim()
     .replace(/^mcp__(?:vectcut__)?pixabay__/, `mcp__${VECTCUT_MCP_NAMESPACE}__media-search__`)
+    .replace(/^mcp__(?:vectcut__)?seed-audio__/, `mcp__${VECTCUT_MCP_NAMESPACE}__sound__`)
   if (!normalized.startsWith('mcp__') || normalized.startsWith(`mcp__${VECTCUT_MCP_NAMESPACE}__`)) {
     return normalized
   }

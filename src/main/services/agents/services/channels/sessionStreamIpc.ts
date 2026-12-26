@@ -19,7 +19,7 @@ import DraftElementsServer from '@main/mcpServers/draft-elements'
 import DraftManagementServer from '@main/mcpServers/draft-management'
 import DigitalHumanServer from '@main/mcpServers/digital-human'
 import KouboTemplateServer from '@main/mcpServers/koubo-template'
-import SeedAudioServer from '@main/mcpServers/seed-audio'
+import SoundServer from '@main/mcpServers/sound'
 import SpeechGenerateServer from '@main/mcpServers/speech-generate'
 import ImageGenerateServer from '@main/mcpServers/image-generate'
 import VideoGenerateServer from '@main/mcpServers/video-generate'
@@ -33,6 +33,7 @@ import { editingMemoryStore, resolveEditingMemoryWorkspace } from '@main/service
 import { getDataPath } from '@main/utils'
 import { t } from '@main/utils/locales'
 import { IpcChannel } from '@shared/IpcChannel'
+import { isMarkdownArtifactId } from '../../../../../shared/markdownArtifactLinks'
 import { validateTextStyleRanges } from '../../../../../shared/textTypography'
 import { normalizeTextEffectParams } from '../../../../../shared/textEffects'
 import { normalizeSeedAudioSubmissionRequestPayload } from '../../../../../shared/seedAudioRequest'
@@ -62,6 +63,13 @@ import { activateWechatDesktopSession, createWechatDesktopRelay, validateWechatD
 
 const activeSubscriptions = new Map<string, () => void>()
 const activeAbortControllers = new Map<string, { controller: AbortController; requestId: string }>()
+const pendingHistoryWrites = new Set<string>()
+let pendingSessionRequests = 0
+
+export function hasPendingDesktopSessionWork(): boolean {
+  return pendingSessionRequests > 0 || activeAbortControllers.size > 0 || pendingHistoryWrites.size > 0
+}
+
 const cancelledRequestIds = new Set<string>()
 let sessionStreamIpcRegistered = false
 let sessionMessageServicePromise: Promise<import('../SessionMessageService').SessionMessageService | null> | null = null
@@ -372,7 +380,7 @@ async function callSpeechTool(toolName: string, args: Record<string, unknown>, r
 }
 
 async function callSeedAudioTool(toolName: string, args: Record<string, unknown>, runtimeSessionId?: string, workspaceRoot?: string) {
-  const server = new SeedAudioServer({ runtimeSessionId, workspaceRoot })
+  const server = new SoundServer({ runtimeSessionId, workspaceRoot })
   const handlers = (server.mcpServer.server as any)?._requestHandlers
   const callToolHandler = handlers?.get('tools/call')
   if (typeof callToolHandler !== 'function') {
@@ -1928,15 +1936,15 @@ function buildDirectSeedAudioAssistantBlocks(input: {
       status,
       model: modelId,
       toolId: toolCallId,
-      toolName: 'mcp__vectcut__seed-audio__generate_seed_audio',
+      toolName: 'mcp__vectcut__sound__generate_seed_audio',
       arguments: toolArgs,
       content: toolResponse,
       metadata: {
         rawMcpToolResponse: {
           id: toolCallId,
           tool: {
-            id: 'mcp__vectcut__seed-audio__generate_seed_audio',
-            name: 'mcp__vectcut__seed-audio__generate_seed_audio',
+            id: 'mcp__vectcut__sound__generate_seed_audio',
+            name: 'mcp__vectcut__sound__generate_seed_audio',
             serverName: 'vectcut',
             serverId: 'vectcut',
             type: 'mcp'
@@ -3106,6 +3114,7 @@ export function registerSessionStreamIpc(): void {
             type: 'complete',
             ...(deliveryError ? { error: { message: deliveryError, code: 'WECHAT_DELIVERY_FAILED' } } : {})
           })
+          if (historyPersisted) pendingHistoryWrites.add(requestId)
           void historyPersisted?.then((completionResult) => {
             if (!completionResult?.assistantMessage || isRequestCancelled(requestId)) {
               return
@@ -3118,7 +3127,7 @@ export function registerSessionStreamIpc(): void {
               requestId,
               error: error instanceof Error ? error.message : String(error)
             })
-          })
+          }).finally(() => pendingHistoryWrites.delete(requestId))
         } catch (error) {
           relayCancelled = true
           if (isRequestCancelled(requestId)) {
@@ -5327,6 +5336,7 @@ export function registerSessionStreamIpc(): void {
     const request = Symbol()
     // Keep an unresolved request protected until its workspace has been loaded.
     pendingWorkspaceRequests.set(request, null)
+    pendingSessionRequests++
     try {
       const payload = args[1] || {}
       const sessionId = String(payload.sessionId || payload.id || '').trim()
@@ -5338,13 +5348,40 @@ export function registerSessionStreamIpc(): void {
       return await handler(...args)
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
-    } finally { pendingWorkspaceRequests.delete(request) }
+    } finally {
+      pendingWorkspaceRequests.delete(request)
+      pendingSessionRequests--
+    }
   }
   ipcMain.handle('app:artifacts-sync', async (event, payload = {}) => {
     if (event.sender !== windowService.getMainWindow()?.webContents) throw new Error('Untrusted sender')
     const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.trim() : ''
     if (!sessionId || !await resolveSessionById(sessionId)) throw new Error('Unknown session')
     return syncLegacyArtifacts(sessionId, payload.items)
+  })
+  ipcMain.handle('app:artifact-preview-resolve', async (event, payload = {}) => {
+    const mainContents = windowService.getMainWindow()?.webContents
+    if (!mainContents || event.sender !== mainContents || !event.senderFrame || event.senderFrame !== mainContents.mainFrame) {
+      throw new Error('Untrusted sender')
+    }
+    const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : ''
+    const artifactId = payload?.artifactId
+    if (!isMarkdownArtifactId(artifactId)) throw new Error('Invalid artifact ID')
+    if (!sessionId || !await resolveSessionById(sessionId)) throw new Error('Unknown session')
+    const { listArtifacts } = await import('@main/services/artifactIndex')
+    const artifact = listArtifacts(sessionId).find((item) => item.id === artifactId)
+    if (!artifact) return { status: 'not-found' }
+    if (artifact.type === 'project') return { status: 'project' }
+    if (artifact.type === 'draft') return { status: 'unsupported' }
+    const filePath = artifact.filePath
+    if (!filePath || !path.isAbsolute(filePath)) return { status: 'unreadable' }
+    try {
+      if (!(await fs.promises.stat(filePath)).isFile()) return { status: 'unreadable' }
+      await fs.promises.access(filePath, fs.constants.R_OK)
+    } catch {
+      return { status: 'unreadable' }
+    }
+    return { status: 'file', filePath }
   })
   // 路径只从产物索引取，渲染进程传不了任意路径。
   ipcMain.handle('app:project-preview-open', async (event, payload = {}) => {

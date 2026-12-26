@@ -1050,14 +1050,14 @@ const buildSeedAudioRequestProcessingBlocks = ({
     status: 'processing',
     model: modelId,
     toolId: toolCallId,
-    toolName: 'mcp__vectcut__seed-audio__generate_seed_audio',
+    toolName: 'mcp__vectcut__sound__generate_seed_audio',
     arguments: seedAudioRequest,
     metadata: {
       rawMcpToolResponse: {
         id: toolCallId,
         tool: {
-          id: 'mcp__vectcut__seed-audio__generate_seed_audio',
-          name: 'mcp__vectcut__seed-audio__generate_seed_audio',
+          id: 'mcp__vectcut__sound__generate_seed_audio',
+          name: 'mcp__vectcut__sound__generate_seed_audio',
           serverName: 'vectcut',
           serverId: 'vectcut',
           type: 'mcp'
@@ -6225,6 +6225,11 @@ const HomePage = () => {
   };
 
   const handleSendChatMessage = async (inputText, options = {}) => {
+    // Defer only before any upload, optimistic message or session mutation.
+    if (sendQueue.storageWaiting && options.onQueueComplete) {
+      options.onQueueComplete('storage-waiting');
+      return;
+    }
     const requestModel = options.queueModel || chatModel;
     let text = String(inputText || '').trim();
     const videoUnderstandRequest = options?.videoUnderstandRequest

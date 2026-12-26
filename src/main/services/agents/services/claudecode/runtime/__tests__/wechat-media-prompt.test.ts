@@ -51,7 +51,7 @@ const makeSession = (configuration: Record<string, unknown> = {}, accessiblePath
   accessible_paths: accessiblePaths, instructions: 'You are a helpful assistant.'
 } as any)
 
-function build(configuration: Record<string, unknown>, accessiblePaths?: string[]) {
+function build(configuration: Record<string, unknown>, accessiblePaths?: string[], isAssistant = false) {
   return buildInvocationPromptState({
     session: makeSession(configuration, accessiblePaths),
     cwd: workspace,
@@ -60,7 +60,7 @@ function build(configuration: Record<string, unknown>, accessiblePaths?: string[
     modelId: 'deepseek-v4.1-flash',
     toolSurface,
     toolGuidanceOptions: {} as any,
-    isAssistant: false,
+    isAssistant,
     agentConfig: {} as any,
     invocationIds: {
       traceId: 'trace-1', turnId: 'turn-1', userMessageId: 'msg-u', assistantMessageId: 'msg-a'
@@ -71,19 +71,28 @@ function build(configuration: Record<string, unknown>, accessiblePaths?: string[
 const wechatConfiguration = { wechat_channel: { channelId: 'ch-1', chatId: 'user@im.wechat' } }
 
 describe('WeChat media delivery guidance in the invocation prompt', () => {
-  it('ends the system prompt with the delivery instruction and no channel security block', async () => {
-    const state = await build(wechatConfiguration)
+  it.each([false, true])('ends the WeChat system prompt with the delivery instruction (isAssistant=%s)', async isAssistant => {
+    const state = await build(wechatConfiguration, undefined, isAssistant)
     const prompt = state.promptEnvelope.systemPrompt
     expect(prompt).toContain(WECHAT_INTERACTION_GUIDANCE)
     expect(prompt).toContain(WECHAT_MEDIA_PROMPT)
-    expect(prompt).toContain('mcp__vectcut__channel-media__send_media')
+    expect(prompt).toContain('return await tools["mcp__vectcut__channel-media__send_media"]')
+    expect(prompt).toContain('videos (MP4/MOV)')
+    expect(prompt).toContain('audio (MP3/WAV)')
+    expect(prompt).not.toContain('plain text only')
     expect(prompt).not.toContain('## External Channel Context')
+    expect(prompt).not.toContain('desktop reply')
     expect(prompt.trimEnd().endsWith(WECHAT_MEDIA_PROMPT.trimEnd())).toBe(true)
   })
 
-  it('keeps the delivery instruction out of sessions without a WeChat binding', async () => {
-    const state = await build({})
-    expect(state.promptEnvelope.systemPrompt).not.toContain(WECHAT_MEDIA_PROMPT)
+  it.each([false, true])('uses real tool paths for desktop links only (isAssistant=%s)', async isAssistant => {
+    const state = await build({}, undefined, isAssistant)
+    const prompt = state.promptEnvelope.systemPrompt
+    expect(prompt).not.toContain(WECHAT_MEDIA_PROMPT)
+    expect(prompt).toContain('use the Markdown link provided by the tool')
+    expect(prompt).toContain('percent-encoded file:// URL from the actual filePath returned by the tool')
+    expect(prompt).toContain('If the tool returned no filePath, omit the local link')
+    expect(prompt).toContain('Never build an artifact:// link from an artifact ID')
   })
 })
 

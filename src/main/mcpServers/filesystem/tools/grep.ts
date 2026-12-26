@@ -2,23 +2,35 @@ import fs from 'fs/promises'
 import path from 'path'
 import * as z from 'zod'
 
-import type { GrepMatch } from '../types'
-import { isBinaryFile, logger, MAX_GREP_MATCHES, MAX_LINE_LENGTH, runRipgrep, validatePath } from '../types'
+import type { FilesystemToolPathResolver, GrepMatch } from '../types'
+import {
+  isBinaryFile,
+  logger,
+  MAX_GREP_MATCHES,
+  MAX_LINE_LENGTH,
+  runRipgrep,
+  unrestrictedPathDescription,
+  validatePath
+} from '../types'
 
 // Schema definition
-export const GrepToolSchema = z.object({
-  pattern: z.string().describe('The regex pattern to search for in file contents'),
-  path: z
-    .string()
-    .optional()
-    .describe('The directory to search in (must be absolute path). Defaults to the base directory'),
-  include: z.string().optional().describe('File pattern to include in the search (e.g. "*.js", "*.{ts,tsx}")')
-})
+const makeGrepToolSchema = (allowOutsideWorkspace: boolean) =>
+  z.object({
+    pattern: z.string().describe('The regex pattern to search for in file contents'),
+    path: z.string().optional().describe(
+      allowOutsideWorkspace
+        ? 'The file or directory to search. Defaults to the base directory'
+        : 'The directory to search in (must be absolute path). Defaults to the base directory'
+    ),
+    include: z.string().optional().describe('File pattern to include in the search (e.g. "*.js", "*.{ts,tsx}")')
+  })
+export const GrepToolSchema = makeGrepToolSchema(false)
 
 // Tool definition with detailed description
-export const grepToolDefinition = {
-  name: 'grep',
-  description: `Fast content search tool that works with any codebase size.
+export function getGrepToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'grep',
+    description: `Fast content search tool that works with any codebase size.
 
 - Searches file contents using regular expressions
 - Supports full regex syntax (e.g., "log.*Error", "function\\s+\\w+")
@@ -27,13 +39,14 @@ export const grepToolDefinition = {
 - Results are limited to 100 matches
 - Binary files are automatically skipped
 - Common directories (node_modules, .git, dist) are excluded
-- The path parameter must resolve within the configured workspace root if specified
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The path parameter must resolve within the configured workspace root if specified'}
 - If path is not specified, defaults to the base directory`,
-  inputSchema: z.toJSONSchema(GrepToolSchema)
+    inputSchema: z.toJSONSchema(allowOutsideWorkspace ? makeGrepToolSchema(true) : GrepToolSchema)
+  }
 }
 
 // Handler implementation
-export async function handleGrepTool(args: unknown, baseDir: string) {
+export async function handleGrepTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = GrepToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for grep: ${parsed.error}`)
@@ -46,7 +59,7 @@ export async function handleGrepTool(args: unknown, baseDir: string) {
   }
 
   const searchPath = data.path || baseDir
-  const validPath = await validatePath(searchPath, baseDir)
+  const validPath = await resolvePath(searchPath, baseDir)
 
   const matches: GrepMatch[] = []
   let truncated = false
@@ -71,17 +84,22 @@ export async function handleGrepTool(args: unknown, baseDir: string) {
     '!__pycache__/**'
   ]
 
+  const allowOutsideWorkspace = resolvePath !== validatePath
   if (data.include) {
     for (const pat of data.include
       .split(',')
       .map((p) => p.trim())
       .filter(Boolean)) {
-      rgArgs.push('--glob', pat)
+      if (allowOutsideWorkspace) rgArgs.push(`--glob=${pat}`)
+      else rgArgs.push('--glob', pat)
     }
   }
 
-  rgArgs.push(data.pattern)
-  rgArgs.push(validPath)
+  if (allowOutsideWorkspace) {
+    // An explicit path may be a single file. Keep its name in each match and protect dash-prefixed patterns.
+    rgArgs.push('--with-filename', '--')
+  }
+  rgArgs.push(data.pattern, validPath)
 
   try {
     regex = new RegExp(data.pattern, 'gi')
@@ -151,9 +169,9 @@ export async function handleGrepTool(args: unknown, baseDir: string) {
           continue
         }
 
-        // Validate path to prevent symlink escapes
+        // Apply this instance's path policy to paths found during the walk.
         try {
-          await validatePath(fullPath, baseDir)
+          await resolvePath(fullPath, baseDir)
         } catch {
           logger.debug('Skipping path outside workspace root', { path: fullPath })
           continue
@@ -200,7 +218,7 @@ export async function handleGrepTool(args: unknown, baseDir: string) {
           break
         }
 
-        const firstColon = line.indexOf(':')
+        const firstColon = line.indexOf(':', allowOutsideWorkspace && /^[a-z]:[\\/]/i.test(line) ? 2 : 0)
         const secondColon = line.indexOf(':', firstColon + 1)
         if (firstColon === -1 || secondColon === -1) continue
 
@@ -212,9 +230,9 @@ export async function handleGrepTool(args: unknown, baseDir: string) {
 
         const absoluteFilePath = path.isAbsolute(filePart) ? filePart : path.resolve(baseDir, filePart)
 
-        // Re-validate each result to filter out symlink escapes
+        // Apply this instance's path policy to ripgrep results.
         try {
-          await validatePath(absoluteFilePath, baseDir)
+          await resolvePath(absoluteFilePath, baseDir)
         } catch {
           logger.debug('Skipping grep match outside workspace root', { file: absoluteFilePath })
           continue

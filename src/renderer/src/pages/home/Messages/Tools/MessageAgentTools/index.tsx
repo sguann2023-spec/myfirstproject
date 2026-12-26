@@ -169,6 +169,7 @@ function ToolContent({
   input,
   output,
   isStreaming = false,
+  isError = false,
   progress,
   progressMessage
 }: {
@@ -177,6 +178,7 @@ function ToolContent({
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput | unknown
   isStreaming?: boolean
+  isError?: boolean
   progress?: number
   progressMessage?: string
 }) {
@@ -190,7 +192,8 @@ function ToolContent({
           output,
           progress,
           progressMessage,
-          isRunning: isStreaming
+          isRunning: isStreaming,
+          isError
         })
       : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
@@ -336,6 +339,7 @@ export function MessageAgentTools({ toolResponse }: { toolResponse: NormalToolRe
       input={args ?? parsedPartialArgs}
       output={resolvedOutput}
       isStreaming={isLoading}
+      isError={effectiveStatus === 'error'}
       progress={progress}
       progressMessage={progressMessage}
     />

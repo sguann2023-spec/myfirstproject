@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 
 import { getDataPath } from '@main/utils'
@@ -19,6 +20,8 @@ import { FILE_EXTENSION_MIME_MAP, splitMessage } from '../../utils'
 import { type IncomingMessage, WeixinBot } from './WeChatProtocol'
 
 const WECHAT_MAX_LENGTH = 2000
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp'])
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.avi', '.mkv', '.webm'])
 
 export function resolveWeChatTokenPath(channelId: string, channelConfig: Record<string, unknown>): string {
   return (channelConfig.token_path as string) || path.join(getDataPath('Channels'), `weixin_bot_${channelId}.json`)
@@ -118,6 +121,23 @@ class WeChatAdapter extends ChannelAdapter {
       if (i < chunks.length - 1) {
         await new Promise((resolve) => setTimeout(resolve, 100))
       }
+    }
+  }
+
+  override async sendMedia(chatId: string, filePath: string): Promise<void> {
+    const bot = this.bot
+    if (!bot || !this.connected) throw new Error('WeChat is not connected')
+
+    const data = await readFile(filePath)
+    if (this.bot !== bot || !this.connected) throw new Error('WeChat is not connected')
+
+    const extension = path.extname(filePath).toLowerCase()
+    if (IMAGE_EXTENSIONS.has(extension)) {
+      await bot.sendImage(chatId, data)
+    } else if (VIDEO_EXTENSIONS.has(extension)) {
+      await bot.sendVideo(chatId, data)
+    } else {
+      await bot.sendFile(chatId, data, path.basename(filePath))
     }
   }
 

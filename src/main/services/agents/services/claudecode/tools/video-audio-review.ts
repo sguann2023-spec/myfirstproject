@@ -26,7 +26,7 @@ export function createVideoAudioReview(sessionId: string, cwd: string, accessibl
     const local = /^https?:\/\//i.test(source)
       ? listArtifacts(sessionId, 'audio').find(audio => audio.url === source && audio.filePath)?.filePath
       : source.startsWith('file://') ? fileURLToPath(source) : path.resolve(cwd, source)
-    if (!local) throw new Error('Use a local workspace audio file or the filePath from Seed Audio. Remote audio must first be saved as a session artifact.')
+    if (!local) throw new Error('Use a local workspace audio file or the filePath from `mcp__vectcut__sound__generate_seed_audio`. Remote audio must first be saved as a session artifact.')
     for (const root of [cwd, ...accessiblePaths]) {
       const file = await validatePath(local, root).catch(() => undefined)
       if (!file) continue

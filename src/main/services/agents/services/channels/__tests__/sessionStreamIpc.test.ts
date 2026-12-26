@@ -1,5 +1,8 @@
 import { normalizeChatError } from '../../../../../../shared/chatError'
 import { readFileSync } from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { getEventListeners } from 'node:events'
 import { runInNewContext } from 'node:vm'
 import { transpileModule } from 'typescript'
@@ -23,6 +26,11 @@ const { resolveMemoryWorkspace, getMemorySnapshot, subscribeMemory, saveMemory }
   resolveMemoryWorkspace: vi.fn(), getMemorySnapshot: vi.fn(),
   subscribeMemory: vi.fn((_listener: (workspaceKey: string) => void) => () => undefined),
   saveMemory: vi.fn()
+}))
+
+const { listArtifactsMock, registerArtifactMock } = vi.hoisted(() => ({ listArtifactsMock: vi.fn(), registerArtifactMock: vi.fn() }))
+vi.mock('@main/services/artifactIndex', () => ({
+  listArtifacts: listArtifactsMock, registerArtifact: registerArtifactMock, artifactTypes: ['project', 'draft', 'video', 'image', 'audio', 'document']
 }))
 
 vi.mock('@main/services/EditingMemoryService', () => ({
@@ -106,7 +114,7 @@ vi.mock('@main/mcpServers/digital-human', () => ({ default: class {
 vi.mock('@main/mcpServers/koubo-template', () => ({ default: class {
   mcpServer = { server: { _requestHandlers: new Map([['tools/call', packagingCall]]) } }
 } }))
-vi.mock('@main/mcpServers/seed-audio', () => ({ default: class {
+vi.mock('@main/mcpServers/sound', () => ({ default: class {
   mcpServer = { server: { _requestHandlers: new Map([['tools/call', seedAudioCall]]) } }
 } }))
 vi.mock('@main/mcpServers/speech-generate', () => ({ default: class MockMcpServer {} }))
@@ -252,6 +260,46 @@ describe('sessionStreamIpc abort handling', () => {
     tokenStatsMock.mockResolvedValue({ ok: true, historyComplete: true })
     expect(await getStats({ sender: mainWebContents }, { sessionId: 'session-1' })).toMatchObject({ ok: true })
     expect(tokenStatsMock).toHaveBeenCalledWith('agent-1', 'session-1')
+  })
+
+  it('resolves artifact IDs only in the requested session from the top-level main window', async () => {
+    const handlers = new Map<string, any>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const resolveArtifact = handlers.get('app:artifact-preview-resolve')
+    const event = { sender: mainWebContents, senderFrame: mainWebContents.mainFrame }
+    const artifactId = 'f5bda333-8c96-42c7-9c7d-c464836d023f'
+    const payload = { sessionId: 'session-1', artifactId, filePath: '/ignored.mp4' }
+    await expect(resolveArtifact({ ...event, sender: {} }, payload)).rejects.toThrow('Untrusted sender')
+    await expect(resolveArtifact({ ...event, senderFrame: {} }, payload)).rejects.toThrow('Untrusted sender')
+    await expect(resolveArtifact(event, { ...payload, artifactId: `${artifactId}/escape` })).rejects.toThrow('Invalid artifact ID')
+    expect(getSessionMock).not.toHaveBeenCalled()
+    getSessionMock.mockResolvedValueOnce(null)
+    await expect(resolveArtifact(event, payload)).rejects.toThrow('Unknown session')
+    expect(listArtifactsMock).not.toHaveBeenCalled()
+
+    const dir = await mkdtemp(join(tmpdir(), 'artifact-preview-test-'))
+    try {
+      const filePath = join(dir, 'rough cut.mp4')
+      await writeFile(filePath, 'preview fixture')
+      listArtifactsMock.mockImplementation((sessionId) => sessionId === 'session-1'
+        ? [{ id: artifactId, type: 'video', filePath, aliases: ['/private'] }] : [])
+      expect(await resolveArtifact(event, payload)).toEqual({ status: 'file', filePath })
+      getSessionMock.mockResolvedValueOnce({ id: 'session-2' })
+      expect(await resolveArtifact(event, { ...payload, sessionId: 'session-2' })).toEqual({ status: 'not-found' })
+      expect(listArtifactsMock.mock.calls).toEqual([['session-1'], ['session-2']])
+      listArtifactsMock.mockReturnValueOnce([{ id: artifactId, type: 'video', filePath: join(dir, 'missing.mp4') }])
+      expect(await resolveArtifact(event, payload)).toEqual({ status: 'unreadable' })
+      listArtifactsMock.mockReturnValueOnce([{ id: artifactId, type: 'project' }])
+      expect(await resolveArtifact(event, payload)).toEqual({ status: 'project' })
+      listArtifactsMock.mockReturnValueOnce([{ id: artifactId, type: 'draft' }])
+      expect(await resolveArtifact(event, payload)).toEqual({ status: 'unsupported' })
+      expect(registerArtifactMock).not.toHaveBeenCalled()
+    } finally {
+      listArtifactsMock.mockReset()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('bridges editing memory using only session IDs and a payload-free listener', () => {
@@ -525,8 +573,10 @@ describe('sessionStreamIpc abort handling', () => {
     }, {})
     const exchange = persistDirect.mock.calls[0][0]
     expect(exchange.user.payload.message.seedAudioRequest).toEqual(expectedArgs)
+    const toolName = 'mcp__vectcut__sound__generate_seed_audio'
     expect(exchange.assistant.payload.blocks[0]).toMatchObject({
-      arguments: expectedArgs, content: toolResponse, metadata: { rawMcpToolResponse: { responseRaw: toolResponse } }
+      toolName, arguments: expectedArgs, content: toolResponse,
+      metadata: { rawMcpToolResponse: { responseRaw: toolResponse, tool: { id: toolName, name: toolName } } }
     })
   })
 

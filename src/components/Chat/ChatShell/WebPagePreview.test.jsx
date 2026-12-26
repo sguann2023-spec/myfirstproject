@@ -542,10 +542,9 @@ describe('new preview tab', () => {
     await act(async () => root.render(<WebPagePreview preview={{ previewType: 'new-tab' }} renderSkillMembers={renderSkillMembers} />));
     const launcher = tabs()[0];
     const content = container.querySelector('.chat-preview-start__content');
-    const divider = content.querySelector('hr');
     const skills = content.querySelector('.chat-preview-start__skills');
-    expect(content.querySelector('.chat-preview-start__entries').compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(divider.nextElementSibling).toBe(skills);
+    expect(content.querySelector('hr')).toBeNull();
+    expect(content.querySelector('.chat-preview-start__entries').compareDocumentPosition(skills) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect([...content.querySelectorAll('h1')].map((heading) => heading.textContent)).toEqual(['我的技能']);
     expect(skills.getAttribute('aria-label')).toBe('我的技能');
     expect(launcher.querySelector('.chat-web-preview__tab-title').textContent).toBe('新标签页');
@@ -555,9 +554,8 @@ describe('new preview tab', () => {
     expect(container.querySelector('.chat-preview-start__skills').textContent).toContain('示例技能');
   });
 
-  it('omits skills and the divider when the host has no skills renderer', async () => {
+  it('omits skills when the host has no skills renderer', async () => {
     await renderPreview({ previewType: 'new-tab' });
-    expect(container.querySelector('.chat-preview-start__divider')).toBeNull();
     expect(container.querySelector('.chat-preview-start__skills')).toBeNull();
   });
 

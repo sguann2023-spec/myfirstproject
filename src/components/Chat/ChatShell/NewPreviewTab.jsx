@@ -77,12 +77,9 @@ const NewPreviewTab = ({ onOpenWorkspace, onCreateWorkspace, hasWorkspace = fals
           <EditingMemoryCard key={JSON.stringify(editingMemoryScope)} scope={editingMemoryScope} pending={editingMemoryPending} />
         ) : null}
         {renderSkillMembers ? (
-          <>
-            <hr className="chat-preview-start__divider" />
-            <section className="chat-preview-start__skills" aria-label={t('previewTab.mySkills')}>
-              {renderSkillMembers()}
-            </section>
-          </>
+          <section className="chat-preview-start__skills" aria-label={t('previewTab.mySkills')}>
+            {renderSkillMembers()}
+          </section>
         ) : null}
       </div>
     </section>

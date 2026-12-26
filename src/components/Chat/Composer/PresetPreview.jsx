@@ -42,14 +42,14 @@ function FontSample({ item, compact }) {
 }
 
 function MediaSample({ item, play }) {
-  const [failed, setFailed] = React.useState(null);
-  const source = item.imageUrl || ((play || !item.sheetUrl) && item.gifUrl);
-  const image = source && source !== failed ? source : item.sheetUrl;
-  if (!image || image === failed) return <Film size={16} />;
+  const [failed, setFailed] = React.useState([]);
+  const image = [item.imageUrl, play && item.gifUrl, item.sheetUrl, item.gifUrl]
+    .find((src) => src && !failed.includes(src));
+  if (!image) return <Film size={16} />;
   return (
     <img
       className={image === item.sheetUrl ? 'chat-panel__reference-sheet' : undefined}
-      src={image} alt="" loading="lazy" onError={() => setFailed(image)}
+      src={image} alt="" loading="lazy" onError={() => setFailed((previous) => [...previous, image])}
     />
   );
 }
@@ -74,7 +74,7 @@ function renderPresetPreview(item) {
 
 export function PresetPreview({ item, placement, children }) {
   return (
-    <ReferenceHoverPreview file={item} placement={placement} renderPreview={renderPresetPreview}>
+    <ReferenceHoverPreview file={item} placement={placement} renderPreview={renderPresetPreview} zIndex={1401}>
       {children}
     </ReferenceHoverPreview>
   );

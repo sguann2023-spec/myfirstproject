@@ -41,6 +41,11 @@ describe('session artifact index', () => {
     expect(items[0]).not.toHaveProperty('malicious')
     expect(listArtifacts('b')).toEqual([])
   })
+  it('retains legacy addition times and keeps the first timestamp on reimport', () => {
+    const audio = { type: 'audio', runtimeSessionId: 'a', url: 'https://example.com/a', createdAt: 100 }
+    expect(syncLegacyArtifacts('a', [audio])[0].createdAt).toBe(100)
+    expect(syncLegacyArtifacts('a', [{ ...audio, createdAt: 200 }])[0].createdAt).toBe(100)
+  })
   it('updates local paths and metadata while retaining original aliases', () => {
     const first = registerArtifact({ runtimeSessionId: 'a', type: 'audio', url: 'https://example.com/a' })
     const updated = registerArtifact({ runtimeSessionId: 'a', type: 'audio', url: 'https://example.com/a', filePath: '/workspace/artifact/a.mp3', name: 'updated' })

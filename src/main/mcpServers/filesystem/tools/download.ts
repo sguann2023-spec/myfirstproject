@@ -8,7 +8,7 @@ import type { ReadableStream } from 'stream/web'
 import { net } from 'electron'
 import * as z from 'zod'
 
-import { logger, validatePath } from '../types'
+import { type FilesystemToolPathResolver, logger, unrestrictedPathDescription, validatePath } from '../types'
 
 export const DownloadToolSchema = z
   .object({
@@ -20,15 +20,17 @@ export const DownloadToolSchema = z
     message: 'Either file_path or path is required'
   })
 
-export const downloadToolDefinition = {
-  name: 'download',
-  description: `Downloads a remote file into the local filesystem workspace.
+export function getDownloadToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'download',
+    description: `Downloads a remote file into the local filesystem${allowOutsideWorkspace ? '' : ' workspace'}.
 
 - Use this tool for HTTP or HTTPS file downloads instead of shell commands
-- The destination must resolve within the configured workspace root
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The destination must resolve within the configured workspace root'}
 - Parent directories will be created automatically if they do not exist
 - Prefer saving artifacts into the current workspace rather than the user's Downloads folder`,
-  inputSchema: z.toJSONSchema(DownloadToolSchema)
+    inputSchema: z.toJSONSchema(DownloadToolSchema)
+  }
 }
 
 export async function downloadWithRetry(args: unknown, baseDir: string) {
@@ -73,14 +75,14 @@ export async function saveArtifactFile(input: { workspaceRoot?: string; url?: st
   return path.join(artifactDir, path.basename(target))
 }
 
-export async function handleDownloadTool(args: unknown, baseDir: string) {
+export async function handleDownloadTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = DownloadToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for download: ${parsed.error}`)
   }
 
   const requestedPath = String(parsed.data.file_path || parsed.data.path || '').trim()
-  const validPath = await validatePath(requestedPath, baseDir)
+  const validPath = await resolvePath(requestedPath, baseDir)
 
   const parentDir = path.dirname(validPath)
   await fs.mkdir(parentDir, { recursive: true })

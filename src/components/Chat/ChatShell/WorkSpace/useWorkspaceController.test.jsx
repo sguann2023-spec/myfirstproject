@@ -66,6 +66,7 @@ beforeEach(() => {
       openPath: vi.fn().mockResolvedValue(undefined),
       get: vi.fn().mockResolvedValue(null),
       getPathForFile: vi.fn((file) => `/source/${file.name}`),
+      copyExternalPath: vi.fn().mockResolvedValue(undefined),
       deleteExternalFile: vi.fn().mockResolvedValue(undefined),
       deleteExternalDir: vi.fn().mockResolvedValue(undefined),
       showInFolder: vi.fn(),
@@ -412,10 +413,47 @@ describe('workspace controller trees and shared surfaces', () => {
     expect(controller.isWorkspaceDragActive).toBe(true);
     act(() => controller.handleWorkspaceDrop(event));
     await flush();
-    expect(window.api.copy).toHaveBeenCalledWith('/source/a.txt', '/bound/a-1.txt');
+    expect(window.api.file.copyExternalPath).toHaveBeenCalledWith('/source/a.txt', '/bound/a-1.txt');
+    expect(window.api.copy).not.toHaveBeenCalled();
     expect(controller.workspaceDropPending).toBe(false);
     expect(controller.isWorkspaceDragActive).toBe(false);
     expect(window.api.file.listDirectory).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts multiple folders from the workspace drop surface and shows copy progress', async () => {
+    renderSurfaces = true;
+    await render({ currentWorkspacePath: '/bound', hasLockedWorkspace: true });
+    const firstFolder = deferred();
+    window.api.file.copyExternalPath.mockReturnValueOnce(firstFolder.promise);
+    window.api.file.isDirectory.mockImplementation(async (path) => path === '/bound/数字达人形象');
+    const files = [{ name: '数字达人形象' }, { name: '探店素材' }];
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files } });
+    const surface = container.querySelector('.chat-panel__workspace-section.is-bound');
+    act(() => surface.dispatchEvent(drop));
+    expect(drop.defaultPrevented).toBe(true);
+    expect(window.api.file.getPathForFile).toHaveBeenCalledTimes(2);
+    await flush();
+    expect(window.api.file.copyExternalPath).toHaveBeenCalledExactlyOnceWith('/source/数字达人形象', '/bound/数字达人形象-1');
+    expect(surface.textContent).toContain('正在添加文件到工作空间');
+    await settle(firstFolder);
+    expect(window.api.file.copyExternalPath).toHaveBeenNthCalledWith(2, '/source/探店素材', '/bound/探店素材');
+    expect(window.api.file.listDirectory).toHaveBeenCalledTimes(2);
+    expect(surface.textContent).not.toContain('正在添加文件到工作空间');
+  });
+
+  it('continues importing and refreshes the tree when a dropped entry fails', async () => {
+    await render({ currentWorkspacePath: '/bound', hasLockedWorkspace: true });
+    window.api.file.copyExternalPath.mockRejectedValueOnce(new Error('权限不足'));
+    act(() => controller.handleWorkspaceDrop({
+      dataTransfer: { types: ['Files'], files: [{ name: 'locked.txt' }, { name: 'ok.txt' }] },
+      preventDefault: vi.fn(), stopPropagation: vi.fn(),
+    }));
+    await flush();
+    expect(window.api.file.copyExternalPath).toHaveBeenNthCalledWith(2, '/source/ok.txt', '/bound/ok.txt');
+    expect(window.api.file.listDirectory).toHaveBeenCalledTimes(2);
+    expect(window.toast.warning).toHaveBeenCalledWith('已添加 1 项，1 项未能导入。locked.txt：权限不足');
+    expect(controller.workspaceDropPending).toBe(false);
   });
 
   it('preserves delete confirmation and refresh, ignoring confirmations from an old session', async () => {

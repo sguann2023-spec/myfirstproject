@@ -48,6 +48,14 @@ describe('composer secondary layout contract', () => {
     expect(declarations('.chat-panel__tool-content-scroll')['overflow-x']).toBe('auto');
   });
 
+  it('uses the storage spinner without routing its click to stop generation', () => {
+    const source = read('./Composer.js');
+    expect(source).toContain("aria-label={storageSendWaiting ? '等待存储就绪'");
+    expect(source).toContain('aria-busy={storageSendWaiting || modelListLoading}');
+    expect(source).toContain('!storageSendWaiting ? handleStop : attemptSendWithAttachments');
+    expect(source).toMatch(/storageSendWaiting \|\| modelListLoading\s*\? <Loader2/);
+  });
+
   it('keeps the first tool background padded while aligning its icon with the input', () => {
     expect(declarations('.chat-panel__tool-button').padding).toBe('6px 6px');
     expect(declarations('.chat-panel__tool-content-shell')['margin-left']).toBe('-6px');

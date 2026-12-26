@@ -2,7 +2,7 @@ import fs from 'fs/promises'
 import path from 'path'
 import * as z from 'zod'
 
-import { logger, validatePath } from '../types'
+import { type FilesystemToolPathResolver, logger, unrestrictedPathDescription, validatePath } from '../types'
 
 // Schema definition
 export const DeleteToolSchema = z.object({
@@ -11,30 +11,35 @@ export const DeleteToolSchema = z.object({
 })
 
 // Tool definition with detailed description
-export const deleteToolDefinition = {
-  name: 'delete',
-  description: `Deletes a file or directory from the filesystem.
+export function getDeleteToolDefinition(allowOutsideWorkspace: boolean) {
+  return {
+    name: 'delete',
+    description: `Deletes a file or directory from the filesystem.
 
 CAUTION: This operation cannot be undone!
 
 - For files: simply provide the path
 - For empty directories: provide the path
 - For non-empty directories: set recursive=true
-- The path must resolve within the configured workspace root
+- ${allowOutsideWorkspace ? unrestrictedPathDescription : 'The path must resolve within the configured workspace root'}
 - Always verify the path before deleting to avoid data loss`,
-  inputSchema: z.toJSONSchema(DeleteToolSchema)
+    inputSchema: z.toJSONSchema(DeleteToolSchema)
+  }
 }
 
 // Handler implementation
-export async function handleDeleteTool(args: unknown, baseDir: string) {
+export async function handleDeleteTool(args: unknown, baseDir: string, resolvePath: FilesystemToolPathResolver = validatePath) {
   const parsed = DeleteToolSchema.safeParse(args)
   if (!parsed.success) {
     throw new Error(`Invalid arguments for delete: ${parsed.error}`)
   }
 
   const targetPath = parsed.data.path
-  const validPath = await validatePath(targetPath, baseDir)
+  const validPath = await resolvePath(targetPath, baseDir)
   const recursive = parsed.data.recursive || false
+  if (resolvePath !== validatePath && recursive && path.dirname(validPath) === validPath) {
+    throw new Error('Cannot recursively delete a filesystem root')
+  }
 
   // Check if path exists and get stats
   let stats

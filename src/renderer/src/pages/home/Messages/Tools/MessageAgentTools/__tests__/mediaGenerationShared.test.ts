@@ -179,6 +179,18 @@ describe('mediaGenerationShared.parseOutput', () => {
 })
 
 
+describe('audio generation tool recognition', () => {
+  it.each([
+    'generate_seed_audio',
+    'mcp__sound__generate_seed_audio',
+    'mcp__vectcut__sound__generate_seed_audio',
+    'mcp__seed-audio__generate_seed_audio',
+    'mcp__vectcut__seed-audio__generate_seed_audio'
+  ])('routes %s to the audio card', (toolName) => {
+    expect(getMediaGenerationVariant(toolName)).toBe('audio')
+  })
+})
+
 describe('default avatar tool recognition', () => {
   it.each(['', 'mcp__digital-human__', 'mcp__vectcut__digital-human__'])('recognizes canonical and legacy avatar names with prefix %s', (prefix) => {
     expect(getMediaGenerationVariant(`${prefix}create_default_image_driven_digital_human`)).toBe('digitalHuman')

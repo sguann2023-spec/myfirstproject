@@ -262,6 +262,21 @@ describe('popover placement and selection behavior', () => {
     expect(container.querySelector('.chat-panel__draft-select-picker')).toBeNull();
   });
 
+  it('uses the sound namespace in the music prompt and optimistic tool metadata', () => {
+    const toolName = 'mcp__vectcut__sound__generate_seed_audio';
+    const legacyToolName = 'mcp__vectcut__seed-audio__generate_seed_audio';
+    const composer = composerFile('Composer.js');
+    const home = readFileSync(`${process.cwd()}/src/page/HomePage/HomePage.jsx`, 'utf8');
+    const optimisticBlock = home.match(/const buildSeedAudioRequestProcessingBlocks = [\s\S]*?\n};/)?.[0];
+
+    expect(composer).toContain(`请调用 ${toolName} 生成音频`);
+    expect(composer).not.toContain(legacyToolName);
+    for (const field of ['toolName', 'id', 'name']) {
+      expect(optimisticBlock).toContain(`${field}: '${toolName}'`);
+    }
+    expect(optimisticBlock).not.toContain(legacyToolName);
+  });
+
   it('builds and validates new music requests with 1.5 even when using the 1.0 alias', () => {
     expect(buildMusicGenerateRequestParams('  Generate ambience ')).toEqual({ text_prompt: 'Generate ambience', model: 'seed-audio-1.5' });
     const model = ' SEED-AUDIO-1.0 ';

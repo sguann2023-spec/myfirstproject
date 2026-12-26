@@ -4,7 +4,7 @@
  * Inlined from @pinixai/weixin-bot to avoid the external dependency
  * and its fragile postinstall build step.
  */
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { chmod, type FileHandle, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -44,6 +44,12 @@ enum MessageItemType {
   VIDEO = 5
 }
 
+enum UploadMediaType {
+  IMAGE = 1,
+  VIDEO = 2,
+  FILE = 3
+}
+
 interface CDNMedia {
   encrypt_query_param?: string
   aes_key?: string
@@ -73,8 +79,8 @@ interface MessageItem {
   text_item?: { text: string }
   image_item?: ImageItem
   voice_item?: { text?: string }
-  file_item?: FileItem
-  video_item?: FileItem
+  file_item?: FileItem & { len?: string }
+  video_item?: FileItem & { video_size?: number }
   ref_msg?: unknown
 }
 
@@ -258,62 +264,72 @@ function resolveFileAesKey(item: FileItem): Buffer | null {
 // --------------- CDN upload ---------------
 
 const GetUploadUrlRespSchema = z.object({
-  upload_param: z.string()
+  upload_param: z.string().optional(),
+  upload_full_url: z.string().optional()
 })
 
-async function cdnUploadImage(
+interface UploadedMedia {
+  media: CDNMedia
+  ciphertextSize: number
+}
+
+async function cdnUploadMedia(
   baseUrl: string,
   token: string,
   uin: string,
   toUserId: string,
-  imageData: Buffer
-): Promise<{ downloadEncryptedQueryParam: string; aeskey: Buffer; ciphertextSize: number } | null> {
+  data: Buffer,
+  mediaType: UploadMediaType
+): Promise<UploadedMedia> {
   const aeskey = randomBytes(16)
+  const aeskeyHex = aeskey.toString('hex')
   const filekey = randomBytes(16).toString('hex')
-  const md5Hash = await import('node:crypto').then((c) => c.createHash('md5').update(imageData).digest('hex'))
 
-  // Step 1: get upload URL
   const raw = await apiFetch(
     baseUrl,
     '/ilink/bot/getuploadurl',
     {
       filekey,
-      media_type: 1,
+      media_type: mediaType,
       to_user_id: toUserId,
-      rawsize: imageData.length,
-      rawfilemd5: md5Hash,
-      filesize: imageData.length,
+      rawsize: data.length,
+      rawfilemd5: createHash('md5').update(data).digest('hex'),
+      filesize: data.length + (16 - (data.length % 16)),
       no_need_thumb: true,
-      aeskey: aeskey.toString('hex'),
+      aeskey: aeskeyHex,
       base_info: buildBaseInfo()
     },
     token,
     uin,
     15_000
   )
-  const { upload_param } = GetUploadUrlRespSchema.parse(raw)
+  const { upload_param, upload_full_url } = GetUploadUrlRespSchema.parse(raw)
+  let uploadUrl = upload_full_url?.trim()
+  if (!uploadUrl) {
+    if (!upload_param) throw new Error('WeChat did not provide an attachment upload URL')
+    uploadUrl = `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(upload_param)}&filekey=${encodeURIComponent(filekey)}`
+  }
 
-  // Step 2: encrypt and upload
-  const ciphertext = aesEcbEncrypt(imageData, aeskey)
-  const uploadUrl = `${CDN_BASE_URL}/upload?encrypted_query_param=${encodeURIComponent(upload_param)}&filekey=${encodeURIComponent(filekey)}`
+  const ciphertext = aesEcbEncrypt(data, aeskey)
   const uploadResp = await net.fetch(uploadUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
-    body: new Uint8Array(ciphertext)
+    body: new Uint8Array(ciphertext),
+    signal: AbortSignal.timeout(10 * 60_000)
   })
-
-  if (!uploadResp.ok) {
-    logger.error('CDN upload failed', { status: uploadResp.status })
-    return null
-  }
+  if (!uploadResp.ok) throw new Error(`WeChat attachment upload failed (HTTP ${uploadResp.status})`)
 
   const downloadEncryptedQueryParam = uploadResp.headers.get('x-encrypted-param')
-  if (!downloadEncryptedQueryParam) {
-    logger.error('CDN upload response missing x-encrypted-param header')
-    return null
-  }
+  if (!downloadEncryptedQueryParam) throw new Error('WeChat attachment upload returned no download metadata')
 
-  return { downloadEncryptedQueryParam, aeskey, ciphertextSize: ciphertext.length }
+  return {
+    media: {
+      encrypt_query_param: downloadEncryptedQueryParam,
+      aes_key: Buffer.from(aeskeyHex).toString('base64'),
+      encrypt_type: 1
+    },
+    ciphertextSize: ciphertext.length
+  }
 }
 
 // --------------- API helpers ---------------
@@ -781,44 +797,48 @@ export class WeixinBot {
     })
   }
 
-  /**
-   * Send an image to a user by uploading to WeChat CDN.
-   */
-  async sendImage(userId: string, imageData: Buffer): Promise<void> {
-    const contextToken = this.contextTokens.get(userId)
-    if (!contextToken) {
-      logger.warn('No cached context token for sendImage, sending without context', { userId })
-    }
+  async sendImage(userId: string, data: Buffer): Promise<void> {
+    await this.sendMediaItem(userId, data, UploadMediaType.IMAGE, ({ media, ciphertextSize }) => ({
+      type: MessageItemType.IMAGE,
+      image_item: { media, mid_size: ciphertextSize }
+    }))
+  }
 
+  async sendVideo(userId: string, data: Buffer): Promise<void> {
+    await this.sendMediaItem(userId, data, UploadMediaType.VIDEO, ({ media, ciphertextSize }) => ({
+      type: MessageItemType.VIDEO,
+      video_item: { media, video_size: ciphertextSize }
+    }))
+  }
+
+  async sendFile(userId: string, data: Buffer, fileName: string): Promise<void> {
+    await this.sendMediaItem(userId, data, UploadMediaType.FILE, ({ media }) => ({
+      type: MessageItemType.FILE,
+      file_item: { media, file_name: fileName, len: String(data.length) }
+    }))
+  }
+
+  private async sendMediaItem(
+    userId: string,
+    data: Buffer,
+    mediaType: UploadMediaType,
+    buildItem: (uploaded: UploadedMedia) => MessageItem
+  ): Promise<void> {
     const credentials = await this.ensureCredentials()
-    const uploaded = await cdnUploadImage(this.baseUrl, credentials.token, this.uin, userId, imageData)
-    if (!uploaded) {
-      throw new Error('Failed to upload image to WeChat CDN')
-    }
+    const baseUrl = this.baseUrl
+    const uploaded = await cdnUploadMedia(baseUrl, credentials.token, this.uin, userId, data, mediaType)
+    const contextToken = this.contextTokens.get(userId)
+    if (!contextToken) logger.warn('No cached context token for media send, sending without context', { userId })
 
-    const msg = {
+    await apiSendMessage(baseUrl, credentials.token, this.uin, {
       from_user_id: '',
       to_user_id: userId,
       client_id: randomUUID(),
       message_type: MessageType.BOT,
       message_state: MessageState.FINISH,
       context_token: contextToken ?? '',
-      item_list: [
-        {
-          type: MessageItemType.IMAGE,
-          image_item: {
-            media: {
-              encrypt_query_param: uploaded.downloadEncryptedQueryParam,
-              aes_key: Buffer.from(uploaded.aeskey).toString('base64'),
-              encrypt_type: 1
-            },
-            mid_size: uploaded.ciphertextSize
-          }
-        }
-      ]
-    }
-
-    await apiSendMessage(this.baseUrl, credentials.token, this.uin, msg)
+      item_list: [buildItem(uploaded)]
+    })
   }
 
   async run(): Promise<void> {

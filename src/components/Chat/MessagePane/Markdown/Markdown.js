@@ -6,6 +6,7 @@ import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
 import { ChatTaskContext } from '../../ChatShell/ChatTaskContext';
 import CodeBlock from './CodeBlock';
+import { hasMarkdownArtifactScheme, parseMarkdownArtifactLink } from '../../../../shared/markdownArtifactLinks';
 import { markdownUrlTransform, openMarkdownFileLink } from '../../../../shared/markdownFileLinks';
 import './Markdown.css';
 
@@ -18,9 +19,32 @@ const normalizeLatexBrackets = (text) => {
 };
 
 const Markdown = ({ content, components }) => {
-  const { openWebUrl, openFilePath } = React.useContext(ChatTaskContext);
+  const { openWebUrl, openFilePath, openArtifactById } = React.useContext(ChatTaskContext);
   const normalizedContent = React.useMemo(() => normalizeLatexBrackets(content), [content]);
-  const Link = React.useCallback(({ href, children, node: _node, ...props }) => {
+  const overrideLink = components?.a;
+  const Link = React.useCallback(({ href, children, node, ...props }) => {
+    if (hasMarkdownArtifactScheme(href)) {
+      const id = parseMarkdownArtifactLink(href);
+      if (!id) return <span>{children}</span>;
+      const available = typeof openArtifactById === 'function';
+      const activate = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (available) openArtifactById(id);
+      };
+      return (
+        <a
+          role="link"
+          title={available ? props.title : '当前页面不支持产物预览'}
+          aria-disabled={!available}
+          tabIndex={available ? 0 : undefined}
+          onClick={activate}
+          onKeyDown={(event) => { if (event.key === 'Enter') activate(event); }}>
+          {children}
+        </a>
+      );
+    }
+    if (overrideLink) return React.createElement(overrideLink, { ...props, href, node }, children);
     const normalizedHref = String(href || '').trim();
     const isHashUrl = normalizedHref.startsWith('#');
     const isWebUrl = (() => {
@@ -57,12 +81,12 @@ const Markdown = ({ content, components }) => {
         {children}
       </a>
     );
-  }, [openWebUrl, openFilePath]);
+  }, [openWebUrl, openFilePath, openArtifactById, overrideLink]);
   const mergedComponents = React.useMemo(() => ({
-    a: Link,
     code: (props) => <CodeBlock {...props} />,
     pre: ({ children }) => <>{children}</>,
-    ...(components || {})
+    ...components,
+    a: Link
   }), [Link, components]);
 
   return (

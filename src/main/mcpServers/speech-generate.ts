@@ -20,8 +20,8 @@ const DEFAULT_SPEECH_VOICE_ID = 'gv_6e52beeb34614e13ab166b64d08fe8c2'
 const GENERATE_SPEECH_TOOL: Tool = {
   name: 'generate_speech',
   description:
-    'Use only for plain off-screen narration; for speaking avatars or AI video characters use Seed Audio instead. This separate narrator track is not spoken by a character in the scene and can optionally be added to a draft. ' +
-    'Do not use for character dialogue or lip-sync, including digital humans/avatars, motion comics, and AI-generated videos, even if the request calls it voiceover or dubbing. Use seed-audio (generate_seed_audio) instead for these uses, for expressive or dramatic voice performances, and for ambience, background music, and sound effects.',
+    'Use only for plain off-screen narration; for speaking avatars or AI video characters use the `sound` MCP instead. This separate narrator track is not spoken by a character in the scene and can optionally be added to a draft. ' +
+    'Do not use for character dialogue or lip-sync, including digital humans/avatars, motion comics, and AI-generated videos, even if the request calls it voiceover or dubbing. Use the `sound` MCP instead for these uses, for expressive or dramatic voice performances, and for ambience, background music, and sound effects. In the built-in Agent, call `mcp__vectcut__sound__generate_seed_audio`. In the external VectCut MCP, call `mcp__vectcut__soundSubmit` and query `mcp__vectcut__soundTaskStatus`.',
   inputSchema: {
     type: 'object',
     properties: {
