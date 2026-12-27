@@ -7058,9 +7058,10 @@ const HomePage = () => {
         setChatSessionSending(targetSessionId, false, 'text-add-request.complete');
         setChatSessionInFlight(targetSessionId, false, 'text-add-request.complete');
         setChatSessionFulfilled(targetSessionId, true, 'text-add-request.complete');
-        recordTaskFinished(targetSessionId, 'success', requestId);
+        const succeeded = directTextAddResult.toolResponse?.success === true;
+        recordTaskFinished(targetSessionId, succeeded ? 'success' : 'error', requestId);
         setChatSending(false);
-        finishQueuedRequest(requestId, 'complete');
+        finishQueuedRequest(requestId, succeeded ? 'complete' : 'error');
         return;
       }
 
@@ -7114,9 +7115,10 @@ const HomePage = () => {
         setChatSessionSending(targetSessionId, false, 'preset-add-request.complete');
         setChatSessionInFlight(targetSessionId, false, 'preset-add-request.complete');
         setChatSessionFulfilled(targetSessionId, true, 'preset-add-request.complete');
-        recordTaskFinished(targetSessionId, 'success', requestId);
+        const succeeded = directPresetAddResult.toolResponse?.success === true;
+        recordTaskFinished(targetSessionId, succeeded ? 'success' : 'error', requestId);
         setChatSending(false);
-        finishQueuedRequest(requestId, 'complete');
+        finishQueuedRequest(requestId, succeeded ? 'complete' : 'error');
         return;
       }
 
@@ -7171,9 +7173,10 @@ const HomePage = () => {
         setChatSessionSending(targetSessionId, false, 'audio-add-request.complete');
         setChatSessionInFlight(targetSessionId, false, 'audio-add-request.complete');
         setChatSessionFulfilled(targetSessionId, true, 'audio-add-request.complete');
-        recordTaskFinished(targetSessionId, 'success', requestId);
+        const succeeded = directAudioAddResult.toolResponse?.success === true;
+        recordTaskFinished(targetSessionId, succeeded ? 'success' : 'error', requestId);
         setChatSending(false);
-        finishQueuedRequest(requestId, 'complete');
+        finishQueuedRequest(requestId, succeeded ? 'complete' : 'error');
         return;
       }
 
@@ -7227,9 +7230,10 @@ const HomePage = () => {
         setChatSessionSending(targetSessionId, false, 'image-add-request.complete');
         setChatSessionInFlight(targetSessionId, false, 'image-add-request.complete');
         setChatSessionFulfilled(targetSessionId, true, 'image-add-request.complete');
-        recordTaskFinished(targetSessionId, 'success', requestId);
+        const succeeded = directImageAddResult.toolResponse?.success === true;
+        recordTaskFinished(targetSessionId, succeeded ? 'success' : 'error', requestId);
         setChatSending(false);
-        finishQueuedRequest(requestId, 'complete');
+        finishQueuedRequest(requestId, succeeded ? 'complete' : 'error');
         return;
       }
 
@@ -7492,7 +7496,11 @@ const HomePage = () => {
           return sortChatSessions(updated);
         });
       } else {
-        updateChatAssistantMessage(targetSessionId, assistantMessageId, { error: normalizedError });
+        const draftMutation = draftRequest || draftModifyRequest || textAddRequest || presetAddRequest || audioAddRequest || imageAddRequest;
+        updateChatAssistantMessage(targetSessionId, assistantMessageId, {
+          ...(draftMutation ? { blocks: [] } : {}),
+          error: normalizedError,
+        });
       }
       setChatSending(false);
     }

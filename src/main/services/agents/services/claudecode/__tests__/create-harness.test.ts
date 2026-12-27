@@ -1647,12 +1647,22 @@ describe('buildPiBashTool', () => {
     }))
   })
 
-  it('keeps the native schema and diagnostics while guiding large results into workspace files', () => {
+  it('exposes timeoutSeconds and keeps native diagnostics and workspace output guidance', () => {
     const tool = createTool()
     const nativeTool = codingAgent.createBashTool(process.cwd())
     expect(tool.name).toBe('Bash')
     expect(tool.label).toBe('Bash')
-    expect(tool.parameters).toEqual(nativeTool.parameters)
+    expect(tool.parameters).toMatchObject({
+      type: 'object',
+      properties: {
+        command: { type: 'string' },
+        timeoutSeconds: { type: 'number', exclusiveMinimum: 0, description: expect.stringContaining('not milliseconds') }
+      },
+      required: ['command'],
+      additionalProperties: false
+    })
+    expect(tool.parameters.properties).not.toHaveProperty('timeout')
+    expect(tool.description).toContain('120 for two minutes')
     expect(tool.description).toContain(nativeTool.description)
     expect(tool.description).toContain('save the full result to a file inside the current workspace')
     expect(tool.description).toContain('print only its path, status, counts and the relevant fields')
@@ -1683,10 +1693,16 @@ describe('buildPiBashTool', () => {
     expect((result.content[0] as { text: string }).text).toContain('Command exited with code 7')
   })
 
-  it('uses native timeout handling', async () => {
+  it('uses native timeout handling with timeoutSeconds', async () => {
     await expect(createTool().execute(
-      'bash-3', { command: 'sleep 5', timeout: 0.05 }, undefined, undefined, undefined
+      'bash-3', { command: 'sleep 5', timeoutSeconds: 0.05 }, undefined, undefined, undefined
     )).rejects.toThrow('Command timed out after 0.05 seconds')
+  })
+
+  it('rejects the ambiguous timeout argument rather than interpreting it as seconds', async () => {
+    await expect(createTool().execute(
+      'bash-legacy-timeout', { command: 'exit 0', timeout: 120000 }
+    )).rejects.toThrow('Use timeoutSeconds instead of timeout')
   })
 
   it('defaults Bash execution to a three-minute timeout', async () => {

@@ -95,6 +95,22 @@ describe('DraftElementsServer', () => {
     mockStoreGet.mockImplementation((key: string) => (key === 'auth.refresh_token' ? 'refresh-token' : undefined))
   })
 
+  it('publishes direct previews only after a confirmed write', async () => {
+    const server = new DraftElementsServer(undefined, 'session-1', { previewOnSuccessOnly: true })
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ error: 'invalid_grant' }, false, 400))
+    const failed = await callTool(server, 'add_text', { draft_id: 'draft-1', text: 'Hello', start: 0, end: 3 })
+    expect(failed.isError).toBe(true)
+    expect(mockNetFetch).toHaveBeenCalledOnce()
+    expect(mockWebContentsSend).not.toHaveBeenCalled()
+
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'token' }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, output: { draft_id: 'draft-1' } }))
+    await callTool(server, 'add_text', { draft_id: 'draft-1', text: 'Hello', start: 0, end: 3 })
+    expect(mockWebContentsSend).toHaveBeenCalledExactlyOnceWith('app:draft-created', expect.objectContaining({
+      status: 'completed', draftId: 'draft-1'
+    }))
+  })
+
   it('keeps text pre-render guidance inside authorized drafts and library browsing draft-free', async () => {
     const { tools } = await listTools(createServer())
     for (const name of ['add_text', 'add_batch_text', 'add_subtitle', 'modify_text', 'add_text_template']) {

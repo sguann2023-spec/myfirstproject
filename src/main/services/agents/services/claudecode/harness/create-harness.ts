@@ -9,7 +9,6 @@ import path from 'node:path'
 
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
-import type { BashToolInput } from '@earendil-works/pi-coding-agent'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -345,6 +344,7 @@ export function buildPiBashTool(input: {
   cwd: string
   env: Record<string, string>
 }): PiAgentHarnessTool {
+  const defaultTimeoutSeconds = 180
   const nativeTool = input.codingAgent.createBashTool(input.cwd, {
     // Resolve lazily so conversations without shell calls do not require Git Bash.
     operations: {
@@ -358,14 +358,27 @@ export function buildPiBashTool(input: {
     ...nativeTool,
     name: 'Bash',
     label: 'Bash',
+    parameters: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', description: 'Shell command to execute' },
+        timeoutSeconds: { type: 'number', exclusiveMinimum: 0, description: `Execution timeout in seconds (not milliseconds). Defaults to ${defaultTimeoutSeconds} seconds.` }
+      },
+      required: ['command'],
+      additionalProperties: false
+    },
     description: [
       nativeTool.description,
+      `Use timeoutSeconds to override the ${defaultTimeoutSeconds}-second default (for example, 120 for two minutes).`,
       'For large JSON, API responses, transcripts or analysis reports, save the full result to a file inside the current workspace and print only its path, status, counts and the relevant fields needed for the next decision. Redirect output at the source; do not dump the full body with cat, tee, JSON.stringify or pretty-printing, or read the whole saved file back into the conversation. Use bounded queries such as jq selectors or a script to extract only required fields. Keep useful error diagnostics visible. This does not change the inline schemas returned by codemode tool discovery.'
     ].join('\n'),
     async execute(toolCallId, params, signal, onUpdate) {
-      const bashParams = params as BashToolInput
+      if (Object.prototype.hasOwnProperty.call(params, 'timeout')) {
+        throw new Error('Use timeoutSeconds instead of timeout. The value must be in seconds.')
+      }
+      const { command, timeoutSeconds } = params as { command: string; timeoutSeconds?: number }
       return await nativeTool.execute(
-        toolCallId, { ...bashParams, timeout: bashParams.timeout ?? 180 }, signal, onUpdate
+        toolCallId, { command, timeout: timeoutSeconds ?? defaultTimeoutSeconds }, signal, onUpdate
       )
     }
   }

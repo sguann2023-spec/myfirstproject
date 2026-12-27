@@ -1416,7 +1416,11 @@ class DraftElementsServer {
   private accessToken: PendingToken | null = null
   private refreshPromise: Promise<string> | null = null
 
-  constructor(workspacePath?: string, private readonly runtimeSessionId?: string) {
+  constructor(
+    workspacePath?: string,
+    private readonly runtimeSessionId?: string,
+    private readonly options: { previewOnSuccessOnly?: boolean } = {}
+  ) {
     this.workspacePath = workspacePath
     this.mcpServer = new McpServer(
       {
@@ -2295,7 +2299,7 @@ class DraftElementsServer {
     if (preview) {
       // This ID correlates UI updates only; it is not a VectCut API parameter.
       delete body.clientRequestId
-      this.emitDraftPreview({
+      if (!this.options.previewOnSuccessOnly) this.emitDraftPreview({
         ...preview,
         action: preview.draftId ? 'modify' : 'create',
         draftId: preview.draftId || `pending:${preview.clientRequestId}`,
@@ -2309,7 +2313,7 @@ class DraftElementsServer {
     })
     const data = (await response.json()) as VectCutResponse
 
-    if (preview && response.ok && data.success !== false && !data.error) {
+    if (preview && response.ok && data.success === true && !data.error && !data.error_code) {
       const output = data.output && typeof data.output === 'object' && !Array.isArray(data.output)
         ? data.output as Record<string, unknown>
         : undefined
@@ -2325,6 +2329,7 @@ class DraftElementsServer {
     }
 
     return {
+      ...(!response.ok ? { isError: true } : {}),
       content: [
         {
           type: 'text' as const,

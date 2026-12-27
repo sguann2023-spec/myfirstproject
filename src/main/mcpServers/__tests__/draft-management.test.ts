@@ -99,6 +99,22 @@ describe('DraftManagementServer', () => {
     mockStoreGet.mockImplementation((key: string) => (key === 'auth.refresh_token' ? 'refresh-token' : undefined))
   })
 
+  it('publishes direct previews only after a confirmed write', async () => {
+    const server = new DraftManagementServer(undefined, 'session-1', { previewOnSuccessOnly: true })
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ error: 'invalid_grant' }, false, 400))
+    const failed = await callTool(server, 'create_draft', { name: '123' })
+    expect(failed.isError).toBe(true)
+    expect(mockNetFetch).toHaveBeenCalledOnce()
+    expect(mockWebContentsSend).not.toHaveBeenCalled()
+
+    mockNetFetch.mockResolvedValueOnce(mockJsonResponse({ access_token: 'token' }))
+      .mockResolvedValueOnce(mockJsonResponse({ success: true, output: { draft_id: 'draft-1' } }))
+    await callTool(server, 'create_draft', { name: '123' })
+    expect(mockWebContentsSend).toHaveBeenCalledExactlyOnceWith('app:draft-created', expect.objectContaining({
+      status: 'completed', draftId: 'draft-1'
+    }))
+  })
+
   it('should expose create, modify, and query tools', async () => {
     const server = createServer()
     const result = await listTools(server)

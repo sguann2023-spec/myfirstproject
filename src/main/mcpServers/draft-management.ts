@@ -165,7 +165,11 @@ class DraftManagementServer {
   private accessToken: PendingToken | null = null
   private refreshPromise: Promise<string> | null = null
 
-  constructor(workspacePath?: string, private readonly runtimeSessionId?: string) {
+  constructor(
+    workspacePath?: string,
+    private readonly runtimeSessionId?: string,
+    private readonly options: { previewOnSuccessOnly?: boolean } = {}
+  ) {
     this.workspacePath = workspacePath
     this.mcpServer = new McpServer(
       {
@@ -526,7 +530,7 @@ class DraftManagementServer {
     const clientRequestId = this.getOptionalTrimmedString(args.clientRequestId) || randomUUID()
     const pendingDraftId = `pending:${clientRequestId}`
 
-    if (!isTest) this.emitDraftCreated({
+    if (!isTest && !this.options.previewOnSuccessOnly) this.emitDraftCreated({
       action: 'create',
       clientRequestId,
       draftId: pendingDraftId,
@@ -552,20 +556,21 @@ class DraftManagementServer {
     })
 
     const createdDraftId = this.getOptionalTrimmedString(result.output?.draft_id)
-    if (isTest && createdDraftId && result.success !== false && !result.error) {
-      draftTestRegistry.markTest(createdDraftId)
-    }
-    if (createdDraftId && !isTest) {
-      this.emitDraftCreated({
-        action: 'create',
-        clientRequestId,
-        draftId: createdDraftId,
-        name: this.getOptionalTrimmedString(args.name),
-        cover: this.getOptionalTrimmedString(payload.cover),
-        width: typeof payload.width === 'number' ? payload.width : undefined,
-        height: typeof payload.height === 'number' ? payload.height : undefined,
-        status: 'completed'
-      })
+    if (createdDraftId && !createdDraftId.startsWith('pending:') && result.success === true && !result.error && !result.error_code) {
+      if (isTest) {
+        draftTestRegistry.markTest(createdDraftId)
+      } else {
+        this.emitDraftCreated({
+          action: 'create',
+          clientRequestId,
+          draftId: createdDraftId,
+          name: this.getOptionalTrimmedString(args.name),
+          cover: this.getOptionalTrimmedString(payload.cover),
+          width: typeof payload.width === 'number' ? payload.width : undefined,
+          height: typeof payload.height === 'number' ? payload.height : undefined,
+          status: 'completed'
+        })
+      }
     }
 
     return this.formatJsonResult({
@@ -579,7 +584,7 @@ class DraftManagementServer {
     const payload = await this.buildModifyDraftPayload(args)
     const clientRequestId = this.getOptionalTrimmedString(args.clientRequestId) || randomUUID()
 
-    this.emitDraftCreated({
+    if (!this.options.previewOnSuccessOnly) this.emitDraftCreated({
       action: 'modify',
       clientRequestId,
       draftId: String(payload.draft_id),
@@ -602,7 +607,7 @@ class DraftManagementServer {
       draftId: result.output?.draft_id ?? payload.draft_id
     })
 
-    this.emitDraftCreated({
+    if (result.success === true && !result.error && !result.error_code) this.emitDraftCreated({
       action: 'modify',
       clientRequestId,
       draftId: this.getOptionalTrimmedString(result.output?.draft_id) || String(payload.draft_id),

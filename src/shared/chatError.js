@@ -29,6 +29,10 @@ export const isAbortError = (error) => {
 const classifyError = ({ message = '', status } = {}) => {
   const lower = String(message || '').toLowerCase();
 
+  if (message === '登录已失效，请重新登录后重试。') {
+    return { category: 'auth', title: message };
+  }
+
   // A number of compatible gateways use HTTP 403 for exhausted balance.
   // Explicit upstream quota signals must win over the generic status code.
   if (

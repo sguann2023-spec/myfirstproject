@@ -37,8 +37,8 @@ vi.mock('@main/services/EditingMemoryService', () => ({
   resolveEditingMemoryWorkspace: resolveMemoryWorkspace,
   editingMemoryStore: { getMemory: getMemorySnapshot, subscribe: subscribeMemory, write: saveMemory }
 }))
-const { digitalHumanCall, packagingCall, exportCall, seedAudioCall, persistDirect, saveTurn } = vi.hoisted(() => ({
-  digitalHumanCall: vi.fn(), packagingCall: vi.fn(), exportCall: vi.fn(), seedAudioCall: vi.fn(),
+const { draftCall, digitalHumanCall, packagingCall, exportCall, seedAudioCall, persistDirect, saveTurn } = vi.hoisted(() => ({
+  draftCall: vi.fn(), digitalHumanCall: vi.fn(), packagingCall: vi.fn(), exportCall: vi.fn(), seedAudioCall: vi.fn(),
   persistDirect: vi.fn(), saveTurn: vi.fn()
 }))
 const { wechatSend, wechatGetChannel, wechatGetAdapter } = vi.hoisted(() => ({
@@ -81,6 +81,8 @@ vi.mock('@shared/IpcChannel', () => ({
     CherryChatStream_Subscribe: 'CherryChatStream_Subscribe',
     CherryChatStream_Unsubscribe: 'CherryChatStream_Unsubscribe',
     CherryChatStream_Chunk: 'CherryChatStream_Chunk',
+    CherryChatStream_DraftRequest: 'CherryChatStream_DraftRequest',
+    CherryChatStream_TextAddRequest: 'CherryChatStream_TextAddRequest',
     CherryChatStream_DigitalHumanRequest: 'CherryChatStream_DigitalHumanRequest',
     CherryChatStream_SeedAudioRequest: 'CherryChatStream_SeedAudioRequest',
     AgentSession_Changed: 'AgentSession_Changed'
@@ -106,8 +108,12 @@ vi.mock('@main/apiServer/services/models', () => ({
 vi.mock('@main/mcpServers/draft-download', () => ({ default: class {
   mcpServer = { server: { _requestHandlers: new Map([['tools/call', exportCall]]) } }
 } }))
-vi.mock('@main/mcpServers/draft-elements', () => ({ default: class MockMcpServer {} }))
-vi.mock('@main/mcpServers/draft-management', () => ({ default: class MockMcpServer {} }))
+vi.mock('@main/mcpServers/draft-elements', () => ({ default: class {
+  mcpServer = { server: { _requestHandlers: new Map([['tools/call', draftCall]]) } }
+} }))
+vi.mock('@main/mcpServers/draft-management', () => ({ default: class {
+  mcpServer = { server: { _requestHandlers: new Map([['tools/call', draftCall]]) } }
+} }))
 vi.mock('@main/mcpServers/digital-human', () => ({ default: class {
   mcpServer = { server: { _requestHandlers: new Map([['tools/call', digitalHumanCall]]) } }
 } }))
@@ -510,6 +516,55 @@ describe('sessionStreamIpc abort handling', () => {
     expect(publishMock).toHaveBeenCalledWith('session-1', expect.objectContaining({ chunk }))
     expect(publishMock).toHaveBeenCalledWith('session-1', expect.objectContaining({ type: 'complete' }))
     expect(publishMock.mock.calls.some(([, event]) => event.type === 'error')).toBe(false)
+  })
+
+  async function sendDraftMutation(tool: 'create_draft' | 'add_text', text: string, isError = false) {
+    const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<any>>()
+    handleMock.mockImplementation((channel, handler) => handlers.set(channel, handler))
+    draftCall.mockResolvedValueOnce({ isError, content: [{ type: 'text', text }] })
+    const { registerSessionStreamIpc } = await import('../sessionStreamIpc')
+    registerSessionStreamIpc()
+    const channel = tool === 'create_draft' ? 'CherryChatStream_DraftRequest' : 'CherryChatStream_TextAddRequest'
+    const result = await handlers.get(channel)!(null, {
+      sessionId: 'session-1', draftRequest: { name: '123' }, textAddRequest: { draftId: 'draft-1', text: 'Hello' }
+    })
+    expect(draftCall).toHaveBeenCalledExactlyOnceWith({
+      method: 'tools/call', params: { name: tool, arguments: expect.any(Object) }
+    }, {})
+    return result
+  }
+
+  it.each(['create_draft', 'add_text'] as const)('rejects %s when MCP reports an expired login', async tool => {
+    const result = await sendDraftMutation(tool, 'Error: Token refresh failed (400): {"error":"invalid_grant"}', true)
+    expect(result).toEqual({ ok: false, error: '登录已失效，请重新登录后重试。' })
+    expect(saveTurn).not.toHaveBeenCalled()
+    expect(persistDirect).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'not JSON', '{}', 'null', '{"success":true}', '{"success":true,"output":{"draft_id":"pending:1"}}'])
+    ('does not confirm draft creation without a real ID: %s', async text => {
+      expect((await sendDraftMutation('create_draft', text)).ok).toBe(false)
+      expect(saveTurn).not.toHaveBeenCalled()
+    })
+
+  it('rejects add_text when MCP flags even a success-shaped HTTP response as an error', async () => {
+    expect((await sendDraftMutation('add_text', '{"success":true}', true)).ok).toBe(false)
+    expect(saveTurn).not.toHaveBeenCalled()
+  })
+
+  it('preserves the overlap hint and marks the text turn failed on business errors', async () => {
+    const result = await sendDraftMutation('add_text', '{"success":true,"error_code":"SEGMENT_OVERLAP"}')
+    expect(result.assistantText).toContain('重叠')
+    expect(result.toolResponse.success).toBe(false)
+    expect(saveTurn.mock.calls[0][0].status).toBe('failed')
+    expect(persistDirect.mock.calls[0][0].assistant.payload.message.status).toBe('error')
+  })
+
+  it.each(['create_draft', 'add_text'] as const)('confirms successful %s writes', async tool => {
+    const result = await sendDraftMutation(tool, '{"success":true,"output":{"draft_id":"draft-1"}}')
+    expect(result.ok).toBe(true)
+    expect(result.assistantText).toContain('成功')
+    expect(saveTurn.mock.calls[0][0].status).toBe('completed')
   })
 
   it.each(['packaging', 'export'])('commits completed digital-human stages when %s throws', async failedStage => {

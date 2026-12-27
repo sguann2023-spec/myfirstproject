@@ -303,8 +303,22 @@ function parseDraftResultText(result: any): Record<string, any> {
   }
 }
 
+// MCP may resolve with isError and a plain-text error instead of rejecting the call.
+function parseDraftMutationResult(result: any, action: string): Record<string, any> {
+  const response = parseDraftResultText(result)
+  const detail = String(response?.rawText || response?.error || '')
+  if (/invalid_grant|no refresh token found/i.test(detail)) {
+    throw new Error('登录已失效，请重新登录后重试。')
+  }
+  if (result?.isError || response?.rawText || typeof response?.success !== 'boolean') {
+    throw new Error(`${action}失败，未收到有效的执行结果。请检查草稿后重试。`)
+  }
+  if (response.success && !response.error && !response.error_code) return response
+  return { ...response, success: false }
+}
+
 async function callDraftManagementTool(toolName: string, args: Record<string, unknown>, runtimeSessionId?: string) {
-  const server = new DraftManagementServer(getDefaultAgentWorkspacePath(DEFAULT_RUNTIME_AGENT_ID), runtimeSessionId)
+  const server = new DraftManagementServer(getDefaultAgentWorkspacePath(DEFAULT_RUNTIME_AGENT_ID), runtimeSessionId, { previewOnSuccessOnly: true })
   const handlers = (server.mcpServer.server as any)?._requestHandlers
   const callToolHandler = handlers?.get('tools/call')
   if (typeof callToolHandler !== 'function') {
@@ -342,7 +356,7 @@ async function callDraftDownloadTool(toolName: string, args: Record<string, unkn
 }
 
 async function callDraftElementsTool(toolName: string, args: Record<string, unknown>, runtimeSessionId?: string) {
-  const server = new DraftElementsServer(undefined, runtimeSessionId)
+  const server = new DraftElementsServer(undefined, runtimeSessionId, { previewOnSuccessOnly: true })
   const handlers = (server.mcpServer.server as any)?._requestHandlers
   const callToolHandler = handlers?.get('tools/call')
   if (typeof callToolHandler !== 'function') {
@@ -3211,7 +3225,11 @@ export function registerSessionStreamIpc(): void {
 
       const toolCallId = `draft_request_${requestId}`
       const toolResult = await callDraftManagementTool('create_draft', toolArgs, session.id)
-      const toolResponse = parseDraftResultText(toolResult)
+      const toolResponse = parseDraftMutationResult(toolResult, '创建草稿')
+      const createdId = String(toolResponse.output?.draft_id || '').trim()
+      if (!toolResponse.success || !createdId || createdId.startsWith('pending:')) {
+        throw new Error('创建草稿失败，未获得有效的草稿 ID。请检查草稿列表后重试。')
+      }
       const assistantText = buildDirectDraftAssistantText({
         action,
         width,
@@ -3590,7 +3608,8 @@ export function registerSessionStreamIpc(): void {
       }
 
       const toolResult = await callDraftManagementTool('modify_draft', toolArgs, session.id)
-      const toolResponse = parseDraftResultText(toolResult)
+      const toolResponse = parseDraftMutationResult(toolResult, '修改草稿')
+      if (!toolResponse.success) throw new Error('修改草稿失败，请检查草稿状态后重试。')
       const assistantText = buildDirectDraftModifyAssistantText({
         draftId,
         name,
@@ -3719,10 +3738,9 @@ export function registerSessionStreamIpc(): void {
       const toolArgs: Record<string, unknown> = { ...normalizedTextAddRequest }
 
       const toolResult = await callDraftElementsTool('add_text', toolArgs, session.id)
-      const toolResponse = parseDraftResultText(toolResult)
+      const toolResponse = parseDraftMutationResult(toolResult, '添加文本')
       const errorCode = String(toolResponse?.error_code || '').trim()
-      const errorMessage = String(toolResponse?.error || '').trim()
-      const responseSuccess = toolResponse?.success !== false && !errorCode
+      const responseSuccess = toolResponse.success
       const assistantText = responseSuccess
         ? buildDirectTextAddAssistantText({
             draftId,
@@ -3758,7 +3776,7 @@ export function registerSessionStreamIpc(): void {
         assistantText,
         startedAt: createdAtIso,
         completedAt: createdAtIso,
-        status: 'completed'
+        status: responseSuccess ? 'completed' : 'failed'
       })
 
       const topicId = `agent-session:${session.id}`
@@ -3812,7 +3830,7 @@ export function registerSessionStreamIpc(): void {
         }
       })
 
-      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: 'success' })
+      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: responseSuccess ? 'success' : 'error' })
 
       return {
         ok: true,
@@ -3856,9 +3874,9 @@ export function registerSessionStreamIpc(): void {
       const toolArgs: Record<string, unknown> = { ...normalizedPresetAddRequest }
 
       const toolResult = await callDraftElementsTool('add_preset', toolArgs, session.id)
-      const toolResponse = parseDraftResultText(toolResult)
+      const toolResponse = parseDraftMutationResult(toolResult, '添加预设')
       const errorCode = String(toolResponse?.error_code || '').trim()
-      const responseSuccess = toolResponse?.success !== false && !errorCode
+      const responseSuccess = toolResponse.success
       const assistantText = responseSuccess
         ? buildDirectPresetAddAssistantText({ draftId, presetId })
         : buildDirectPresetAddErrorAssistantText({
@@ -3941,7 +3959,7 @@ export function registerSessionStreamIpc(): void {
         }
       })
 
-      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: 'success' })
+      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: responseSuccess ? 'success' : 'error' })
 
       return {
         ok: true,
@@ -3986,9 +4004,9 @@ export function registerSessionStreamIpc(): void {
       const toolArgs: Record<string, unknown> = { ...normalizedAudioAddRequest }
 
       const toolResult = await callDraftElementsTool('add_audio', toolArgs, session.id)
-      const toolResponse = parseDraftResultText(toolResult)
+      const toolResponse = parseDraftMutationResult(toolResult, '添加音频')
       const errorCode = String(toolResponse?.error_code || '').trim()
-      const responseSuccess = toolResponse?.success !== false && !errorCode
+      const responseSuccess = toolResponse.success
       const assistantText = responseSuccess
         ? buildDirectAudioAddAssistantText({ draftId, audioUrl, musicId })
         : buildDirectAudioAddErrorAssistantText({ draftId, audioUrl, musicId, errorCode })
@@ -4067,7 +4085,7 @@ export function registerSessionStreamIpc(): void {
         }
       })
 
-      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: 'success' })
+      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: responseSuccess ? 'success' : 'error' })
 
       return {
         ok: true,
@@ -4111,9 +4129,9 @@ export function registerSessionStreamIpc(): void {
       const toolArgs: Record<string, unknown> = { ...normalizedImageAddRequest }
 
       const toolResult = await callDraftElementsTool('add_image', toolArgs, session.id)
-      const toolResponse = parseDraftResultText(toolResult)
+      const toolResponse = parseDraftMutationResult(toolResult, '添加图片')
       const errorCode = String(toolResponse?.error_code || '').trim()
-      const responseSuccess = toolResponse?.success !== false && !errorCode
+      const responseSuccess = toolResponse.success
       const assistantText = responseSuccess
         ? buildDirectImageAddAssistantText({ draftId, imageUrl })
         : buildDirectImageAddErrorAssistantText({ draftId, imageUrl, errorCode })
@@ -4192,7 +4210,7 @@ export function registerSessionStreamIpc(): void {
         }
       })
 
-      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: 'success' })
+      broadcastSessionChanged(session.agent_id, session.id, true, { reason: 'turn-completed', requestId, outcome: responseSuccess ? 'success' : 'error' })
 
       return {
         ok: true,
